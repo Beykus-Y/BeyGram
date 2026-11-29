@@ -89,7 +89,7 @@ import kotlin.math.roundToInt
 private val PANEL_MIN_HEIGHT = 220.dp
 private val PANEL_MAX_HEIGHT = 420.dp
 private val MIN_PANEL_WITH_KEYBOARD = 96.dp
-private const val SEARCH_DEBOUNCE_MS = 350L
+internal const val SEARCH_DEBOUNCE_MS = 350L
 
 /**
  * Unified emoji, sticker and GIF panel opened from the composer. Emoji are inserted into the draft and the panel stays
