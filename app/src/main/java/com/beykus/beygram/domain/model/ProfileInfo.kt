@@ -107,7 +107,10 @@ data class ProfileInfo(
     val profileAudios: List<ProfileAudio> = emptyList(),
     /** Real TDLib profile cover palette; null when the profile uses the default theme accent. */
     val profileAccentTheme: ProfileAccentTheme? = null,
-    /** Custom emoji pattern id for the profile background when provided by TDLib; 0 when absent. */
+    /**
+     * Custom emoji pattern id for the profile background when provided by TDLib; 0 when absent.
+     * Not read by any screen yet: kept on purpose for Profile C, do not remove.
+     */
     val profileBackgroundCustomEmojiId: Long = 0L,
     /** Upgraded gift id when the user's emoji status is an upgraded collectible gift. */
     val emojiStatusUpgradedGiftId: Long? = null
