@@ -24,4 +24,8 @@
     <string name="coexistence_percent">%1$s · %2$d%%</string>
     <string name="coexistence_pause_lane">Приостановить %1$s</string>
     <string name="coexistence_play_lane">Воспроизвести %1$s</string>
+    <string name="coexistence_silent">Беззвучно</string>
+    <string name="miniplayer_section_voice">Голосовое</string>
+    <string name="miniplayer_section_video_note">Кружок</string>
+    <string name="miniplayer_section_music">Музыка</string>
 </resources>
