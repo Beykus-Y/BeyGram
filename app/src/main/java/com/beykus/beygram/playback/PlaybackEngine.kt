@@ -47,6 +47,8 @@ import com.beykus.beygram.media.bgwave.BgWaveHub
 import com.beykus.beygram.media.bgwave.BgWaveRenderersFactory
 import com.beykus.beygram.media.bgmix.BgMixStatus
 import java.io.File
+import com.beykus.beygram.R
+import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -251,6 +253,8 @@ object PlaybackEngine {
     private const val PROGRESS_INTERVAL_MS = 250L
     private const val PROGRESS_FAST_INTERVAL_MS = 50L
     private const val BG_DUCK_VOLUME = 0.25f
+    /** Сколько ждать GAIN после потери фокуса, прежде чем снять приостановку речи. */
+    private const val FOCUS_GAIN_WAIT_MS = 3_000L
     /** Maximum lookahead from the playing track, independent of native queue growth. */
     private const val BG_MIX_DOWNLOAD_AHEAD = 2
     /** Completed copies kept as a small offline window: N−1 (ownership keeps it one further back) through N+3. */
@@ -524,6 +528,8 @@ object PlaybackEngine {
     private var focusGranted = false
     private var musicWantsFocus = false
     private var focusSuspended = false
+    /** Снимает приостановку, если GAIN после потери фокуса так и не пришёл. */
+    private var focusSuspendTimeout: Job? = null
     private var resumeMusicOnFocus = false
     private var resumeSpeechOnFocus: String? = null
     private var actionFocusGeneration = 0L
@@ -654,7 +660,19 @@ object PlaybackEngine {
     internal fun toggleSpeech(key: String): Boolean {
         if (recordingOwners.isNotEmpty()) return false
         resumeSpeechOnFocus = null
-        return speech.toggle(key)
+        val manualPlay = speechState.value.item?.key == key && !speechState.value.intentPlaying
+        if (manualPlay && focusSuspended) {
+            // Ручной Play снимает приостановку после потери фокуса, иначе кнопка молча ничего не делает.
+            focusSuspended = false
+            focusSuspendTimeout?.cancel()
+            focusSuspendTimeout = null
+            reconcileFocus()
+        }
+        val handled = speech.toggle(key)
+        if (manualPlay && handled && speechState.value.waitingForFocus) {
+            coexistenceContext?.let { Toast.makeText(it, R.string.speech_waiting_for_focus, Toast.LENGTH_SHORT).show() }
+        }
+        return handled
     }
     fun onAppLocked() {
         resumeSpeechOnFocus = null
@@ -2036,6 +2054,8 @@ object PlaybackEngine {
     private fun onAudioFocusChanged(change: Int) {
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
+                focusSuspendTimeout?.cancel()
+                focusSuspendTimeout = null
                 focusGranted = true
                 focusSuspended = false
                 systemFocusGain = 1f
@@ -2074,6 +2094,14 @@ object PlaybackEngine {
                 }
                 pauseMusicForInterruption()
                 speech.pause()
+                focusSuspendTimeout?.cancel()
+                focusSuspendTimeout = if (transient) {
+                    scope.launch {
+                        delay(FOCUS_GAIN_WAIT_MS)
+                        focusSuspended = false
+                        focusSuspendTimeout = null
+                    }
+                } else null
                 if (!transient) {
                     actionFocusGeneration++
                     actionFocus?.let { request ->
@@ -2103,7 +2131,12 @@ object PlaybackEngine {
     }
 
     private fun playPrimary(target: ExoPlayer) {
-        if (requestPrimaryFocus()) target.play()
+        if (requestPrimaryFocus()) {
+            target.play()
+        } else if (_state.value.item?.systemPrivate != true) {
+            // Фокус отказан: уведомление, которое стартовало до запроса фокуса, не должно остаться пустым.
+            stopPlaybackService()
+        }
     }
 
     private fun releasePrimaryFocus() {
@@ -3882,8 +3915,8 @@ object PlaybackEngine {
     }
 
     fun setVoiceSpeed(speed: Float) {
-        speech.setSpeed(speed)
         if (speed !in PLAYBACK_SPEED_OPTIONS) return
+        speech.setSpeed(speed)
         val current = _state.value
         val item = current.item
         val applies = item != null && item.kind != MediaKind.Audio

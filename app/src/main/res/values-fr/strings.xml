@@ -1158,4 +1158,5 @@
     <string name="updates_group_auto_check">Vérification automatique</string>
     <string name="updates_auto_check_title">Rechercher les mises à jour automatiquement</string>
     <string name="updates_auto_check_detail">Au démarrage, au retour dans l\'app et environ toutes les 30 minutes. La vérification manuelle fonctionne toujours.</string>
+    <string name="speech_waiting_for_focus">En attente du focus audio. Arrêtez l\'autre lecteur audio pour continuer</string>
 </resources>

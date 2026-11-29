@@ -1132,4 +1132,5 @@
     <string name="updates_group_auto_check">Automatic checks</string>
     <string name="updates_auto_check_title">Check for updates automatically</string>
     <string name="updates_auto_check_detail">On launch, on return to the app, and about every 30 minutes. Manual checks always work.</string>
+    <string name="speech_waiting_for_focus">Waiting for audio focus. Stop the other audio player to continue</string>
 </resources>
