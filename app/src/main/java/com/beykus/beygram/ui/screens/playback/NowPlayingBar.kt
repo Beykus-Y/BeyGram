@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -392,7 +393,7 @@ internal fun SpeechTransportBar(
             if (music != null) {
                 val anchor = rememberMiniPlayerAnchor()
                 LaneTransport(
-                    title = music.item?.trackTitle.orEmpty(),
+                    title = music.item?.musicTitle().orEmpty(),
                     subtitle = music.item?.performer.orEmpty(),
                     progress = music.fraction,
                     playing = music.intentPlaying,
@@ -449,47 +450,50 @@ private fun LaneTransport(
     closeLabel: String = "",
 ) {
     val palette = beyGramPalette()
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (artwork != null && LocalDensity.current.fontScale <= 1.3f) {
-                TrackArtwork(
-                    artworkPath = artwork.artworkPath,
-                    audioPath = artwork.path,
-                    modifier = Modifier.padding(start = 6.dp).size(28.dp),
-                    background = palette.accentSoft,
-                    tint = palette.accentInk,
-                    symbolSize = 16.dp,
-                )
-            }
-            Column(
-                Modifier.weight(1f)
-                    .then(gestures)
-                    .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
-                    .padding(start = 10.dp),
-            ) {
-                Text(title, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (subtitle.isNotBlank()) {
-                    Text(subtitle, fontSize = 11.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BoxWithConstraints(modifier) {
+        val showArtwork = maxWidth >= 180.dp && LocalDensity.current.fontScale <= 1.3f
+        Column(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (artwork != null && showArtwork) {
+                    TrackArtwork(
+                        artworkPath = artwork.artworkPath,
+                        audioPath = artwork.path,
+                        modifier = Modifier.padding(start = 6.dp).size(28.dp),
+                        background = palette.accentSoft,
+                        tint = palette.accentInk,
+                        symbolSize = 16.dp,
+                    )
+                }
+                Column(
+                    Modifier.weight(1f)
+                        .then(gestures)
+                        .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+                        .padding(start = 10.dp),
+                ) {
+                    Text(title, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (subtitle.isNotBlank()) {
+                        Text(subtitle, fontSize = 11.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                IconButton(onClick = onToggle, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(
+                            if (playing) R.string.coexistence_pause_lane else R.string.coexistence_play_lane,
+                            controlLabel,
+                        ),
+                        tint = palette.textPrimary,
+                    )
+                }
+                if (onClose != null) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.Close, closeLabel, tint = palette.textSecondary)
+                    }
                 }
             }
-            IconButton(onClick = onToggle, modifier = Modifier.size(48.dp)) {
-                Icon(
-                    if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = stringResource(
-                        if (playing) R.string.coexistence_pause_lane else R.string.coexistence_play_lane,
-                        controlLabel,
-                    ),
-                    tint = palette.textPrimary,
-                )
+            Box(Modifier.fillMaxWidth().height(2.dp).background(palette.divider)) {
+                Box(Modifier.fillMaxWidth(progress).height(2.dp).background(palette.textPrimary))
             }
-            if (onClose != null) {
-                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.Close, closeLabel, tint = palette.textSecondary)
-                }
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(2.dp).background(palette.divider)) {
-            Box(Modifier.fillMaxWidth(progress).height(2.dp).background(palette.textPrimary))
         }
     }
 }

@@ -51,7 +51,7 @@ class AudioCoexistenceScreenshotTest {
         val music = mutableStateOf<PlaybackState?>(
             PlaybackState(PlaybackItem("track", MediaKind.Audio, "", "Track", 100), intentPlaying = true)
         )
-        val speech = PlaybackState(PlaybackItem("voice", MediaKind.Voice, "", "Voice", 30), positionMs = 12000)
+        val speech = PlaybackState(PlaybackItem("voice", MediaKind.Voice, "", "Voice", 30), positionMs = 12000, intentPlaying = true)
         val commands = mutableListOf<String>()
         compose.setContent {
             BeyGramTheme {
@@ -66,6 +66,7 @@ class AudioCoexistenceScreenshotTest {
                     onToggleSpeech = { commands += it },
                     onOpenSpeech = {},
                     onCloseSpeech = { commands += "close " + it },
+                    onCloseMusic = { commands += "close music" },
                 )
             }
         }
@@ -75,13 +76,14 @@ class AudioCoexistenceScreenshotTest {
             compose.onRoot().captureRoboImage(target.absolutePath)
         }
         val musicControl = context.getString(R.string.coexistence_pause_lane, context.getString(R.string.coexistence_internal))
-        val voiceControl = context.getString(R.string.coexistence_play_lane, context.getString(R.string.media_kind_voice))
+        val voiceControl = context.getString(R.string.coexistence_pause_lane, context.getString(R.string.media_kind_voice))
         compose.onNodeWithContentDescription(musicControl).performClick()
         compose.onNodeWithContentDescription(voiceControl).performClick()
         val closeVoice = context.getString(R.string.player_stop) + ": " + context.getString(R.string.media_kind_voice)
         compose.onNodeWithContentDescription(closeVoice).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.player_stop)).performClick()
         compose.runOnIdle {
-            assertEquals(listOf("music", "voice", "close voice"), commands)
+            assertEquals(listOf("music", "voice", "close voice", "close music"), commands)
             music.value = null
         }
         compose.onNodeWithContentDescription(musicControl).assertDoesNotExist()

@@ -4,7 +4,9 @@ import android.app.Application
 import android.media.AudioManager
 import android.os.Looper
 import java.time.Duration
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
+import com.beykus.beygram.domain.model.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -99,7 +101,7 @@ class PlaybackEngineFocusTest {
         AudioCoexistenceSettings.update(context) {
             it.copy(policies = it.policies - record)
         }
-        looper.idle()
+        engine.updateRecording(context, owner, record)
         assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, audio.lastAudioFocusRequest.durationHint)
 
         field("speechAction").set(engine, null)
@@ -107,6 +109,79 @@ class PlaybackEngineFocusTest {
         looper.idleFor(Duration.ofSeconds(1))
         assertEquals(0, field("focusGain").getInt(engine))
         assertEquals(1f, field("coexistenceGain").getFloat(engine), 0.001f)
+    }
+
+    @Test
+    fun replacingAndClosingSpeechPreservesMusicFocusUntilExplicitPause() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        engine.setActiveAccount("first")
+        AudioCoexistenceSettings.update(context) {
+            it.copy(
+                policies = mapOf(
+                    CoexistenceAction.PlayVoice to
+                        CoexistencePolicy(MusicInterference.Duck, external = ExternalAudioInterference.Duck)
+                )
+            )
+        }
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        val first = PlaybackItem("voice-1", MediaKind.Voice, "", "", 30, accountId = "first")
+        val second = first.copy(key = "voice-2")
+        try {
+            engine.play(context, first)
+            assertEquals(first.key, engine.speechState.value.item?.key)
+            val request = engine.javaClass.getDeclaredMethod("requestPrimaryFocus").apply { isAccessible = true }
+            assertEquals(true, request.invoke(engine))
+            val musicFocus = audio.lastAudioFocusRequest.audioFocusRequest
+
+            engine.play(context, second)
+            engine.stopSpeech(first.key)
+            assertEquals(second.key, engine.speechState.value.item?.key)
+            engine.stopSpeech(second.key)
+            assertEquals(null, engine.speechState.value.item)
+            assertEquals(musicFocus, field("actionFocus").get(engine))
+
+            engine.play(context, first)
+            engine.pause()
+            assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, audio.lastAudioFocusRequest.durationHint)
+            engine.setActiveAccount("second")
+            assertEquals(null, engine.speechState.value.item)
+            assertEquals(0, field("focusGain").getInt(engine))
+        } finally {
+            engine.stopAll()
+        }
+    }
+
+    @Test
+    fun endingSpeechPolicyRestoresBothExoCrossfadeEnvelopes() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val looper = shadowOf(Looper.getMainLooper())
+        val outgoing = ExoPlayer.Builder(context).build()
+        val incoming = ExoPlayer.Builder(context).build()
+        val setEnvelope = engine.javaClass.getDeclaredMethod(
+            "setMusicEnvelope", ExoPlayer::class.java, Float::class.javaPrimitiveType
+        ).apply { isAccessible = true }
+        val owner = Any()
+        try {
+            setEnvelope.invoke(engine, outgoing, 0.75f)
+            setEnvelope.invoke(engine, incoming, 0.25f)
+            field("speechAction").set(engine, CoexistenceAction.PlayVoice)
+            engine.updateRecording(context, owner, null)
+            looper.idleFor(Duration.ofSeconds(1))
+            assertEquals(0.15f, outgoing.volume, 0.001f)
+            assertEquals(0.05f, incoming.volume, 0.001f)
+
+            field("speechAction").set(engine, null)
+            engine.updateRecording(context, owner, null)
+            looper.idleFor(Duration.ofSeconds(1))
+            assertEquals(0.75f, outgoing.volume, 0.001f)
+            assertEquals(0.25f, incoming.volume, 0.001f)
+        } finally {
+            engine.stopAll()
+            (field("musicEnvelopes").get(engine) as MutableMap<*, *>).clear()
+            outgoing.release()
+            incoming.release()
+        }
     }
 
     private fun change(value: Int) {
