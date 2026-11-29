@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.media.AudioManager
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Looper
 import java.time.Duration
 import androidx.media3.exoplayer.ExoPlayer
@@ -20,6 +22,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowAudioTrack
 
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -217,6 +223,68 @@ class PlaybackEngineFocusTest {
             assertFalse(music.value.intentPlaying)
         } finally {
             engine.stopAll()
+        }
+    }
+
+    @Test
+    @Config(shadows = [VolumeAudioTrackShadow::class])
+    fun endingSpeechPolicyRestoresExoAndBgMixDuringHandover() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val looper = shadowOf(Looper.getMainLooper())
+        val exo = ExoPlayer.Builder(context).build()
+        val bgPlayer = BgMixPlayer(context.cacheDir)
+        val driver = BgMixQueueDriver(context.cacheDir)
+        val output = AudioTrack.Builder()
+            .setAudioFormat(
+                AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
+            )
+            .setBufferSizeInBytes(4096)
+            .build()
+        val volume = Shadow.extract<VolumeAudioTrackShadow>(output)
+        val trackField = bgPlayer.javaClass.getDeclaredField("track").apply { isAccessible = true }
+        bgPlayer.javaClass.getDeclaredField("running").apply { isAccessible = true }.setBoolean(bgPlayer, true)
+        driver.javaClass.getDeclaredField("player").apply { isAccessible = true }.set(driver, bgPlayer)
+        trackField.set(bgPlayer, output)
+        field("bgMix").set(engine, driver)
+        field("bgEnvelope").setFloat(engine, 0.4f)
+        field("bgMixHandoverFading").setBoolean(engine, true)
+        engine.javaClass.getDeclaredMethod("setMusicEnvelope", ExoPlayer::class.java, Float::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+            .invoke(engine, exo, 0.6f)
+        val owner = Any()
+        try {
+            field("speechAction").set(engine, CoexistenceAction.PlayVoice)
+            engine.updateRecording(context, owner, null)
+            looper.idleFor(Duration.ofSeconds(1))
+            assertEquals(0.12f, exo.volume, 0.001f)
+            assertEquals(0.08f, volume.applied, 0.001f)
+
+            field("speechAction").set(engine, null)
+            engine.updateRecording(context, owner, null)
+            looper.idleFor(Duration.ofSeconds(1))
+            assertEquals(0.6f, exo.volume, 0.001f)
+            assertEquals(0.4f, volume.applied, 0.001f)
+            assertTrue(field("bgMixHandoverFading").getBoolean(engine))
+        } finally {
+            trackField.set(bgPlayer, null)
+            output.release()
+            field("bgMixHandoverFading").setBoolean(engine, false)
+            engine.stopAll()
+            (field("musicEnvelopes").get(engine) as MutableMap<*, *>).clear()
+            exo.release()
+        }
+    }
+
+    @Implements(AudioTrack::class)
+    class VolumeAudioTrackShadow : ShadowAudioTrack() {
+        var applied = 1f
+            private set
+
+        @Implementation
+        protected fun setVolume(volume: Float): Int {
+            applied = volume
+            return AudioTrack.SUCCESS
         }
     }
 
