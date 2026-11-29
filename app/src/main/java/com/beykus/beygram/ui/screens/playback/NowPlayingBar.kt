@@ -325,7 +325,7 @@ internal fun NowPlayingBarHost(
                             bottomInset = bottomInset,
                             floatingDock = floatingDock,
                             compact = compact,
-                            onOpenMusic = { PlayerExpansion.open(null) },
+                            onOpenMusic = PlayerExpansion::open,
                             onToggleMusic = PlaybackEngine::togglePlayPause,
                             onToggleSpeech = { key -> PlaybackEngine.toggleSpeech(key) },
                             onOpenSpeech = PlaybackEngine::requestShowInChat,
@@ -372,7 +372,7 @@ internal fun SpeechTransportBar(
     bottomInset: Boolean,
     floatingDock: Boolean,
     compact: Boolean,
-    onOpenMusic: () -> Unit,
+    onOpenMusic: (Long) -> Unit,
     onToggleMusic: () -> Unit,
     onToggleSpeech: (String) -> Unit,
     onOpenSpeech: (com.beykus.beygram.playback.PlaybackOrigin) -> Unit,
@@ -398,8 +398,11 @@ internal fun SpeechTransportBar(
                     playing = music.intentPlaying,
                     controlLabel = stringResource(R.string.coexistence_internal),
                     onToggle = onToggleMusic,
-                    onOpen = onOpenMusic,
-                    modifier = Modifier.weight(1f),
+                    onOpen = { onOpenMusic(anchor.id) },
+                    modifier = Modifier.weight(1f).onGloballyPositioned {
+                        anchor.container = it
+                        anchor.seq = PlayerExpansion.nextSeq()
+                    },
                     artwork = music.item?.takeUnless { it.systemPrivate },
                     gestures = Modifier.miniPlayerGestures(
                         anchorId = anchor.id,
