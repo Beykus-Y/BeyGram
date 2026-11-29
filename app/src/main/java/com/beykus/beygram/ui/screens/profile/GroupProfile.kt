@@ -279,7 +279,7 @@ internal fun GroupProfileScreen(
         (profileTransition == null || !profileTransition.flightActive())
     ) {
         ProfileCollapsingOverlay(
-            collapse = collapse.value,
+            collapse = { collapse.value },
             geometry = collapseGeometry,
             title = title,
             status = compactStatus,

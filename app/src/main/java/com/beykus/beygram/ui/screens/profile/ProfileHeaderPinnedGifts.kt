@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,6 +96,11 @@ internal fun computePinnedGiftSlots(
     }
 }
 
+private data class PinnedGiftHeaderBounds(
+    val photoWidthPx: Float,
+    val stageHeightPx: Float
+)
+
 /**
  * Compact header/cover showcase of real pinned collectible gifts for Profile C (#1135).
  * Reuses GiftArtworkFrame and shared GiftAnimationBudget(maxActive = 2); clicking opens GiftDetailSheet.
@@ -120,16 +126,21 @@ internal fun ProfileHeaderPinnedGifts(
     val density = LocalDensity.current.density
     val itemSizeDp = 40.dp
     val itemSizePx = with(LocalDensity.current) { itemSizeDp.toPx() }
-    val currentFrame = frame() ?: return
+    val headerBounds by remember(frame) {
+        derivedStateOf {
+            frame()?.let { PinnedGiftHeaderBounds(it.photoWidthPx, it.stageHeightPx) }
+        }
+    }
+    val bounds = headerBounds ?: return
 
-    val width = max(currentFrame.photoWidthPx, 320f * density)
+    val width = max(bounds.photoWidthPx, 320f * density)
     val avatarRadius = 56f * density
     val avatarCenterX = width / 2f
     val avatarCenterY = stageTopLocalPx + avatarRadius
     val restTitleTop = stageTopLocalPx + avatarRadius * 2f + 16f * density
     val slots = remember(
         width,
-        currentFrame.stageHeightPx,
+        bounds.stageHeightPx,
         avatarCenterX,
         avatarCenterY,
         toolbarBottomLocalPx,
@@ -139,7 +150,7 @@ internal fun ProfileHeaderPinnedGifts(
     ) {
         computePinnedGiftSlots(
             containerWidthPx = width,
-            containerHeightPx = max(currentFrame.stageHeightPx, 200f * density),
+            containerHeightPx = max(bounds.stageHeightPx, 200f * density),
             avatarCenterXPx = avatarCenterX,
             avatarCenterYPx = avatarCenterY,
             avatarRadiusPx = avatarRadius,

@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.profile
 
 import android.graphics.ImageDecoder
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -12,8 +13,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +59,58 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+internal data class ProfilePhotoDecodeKey(
+    val path: String,
+    val maxDimension: Int
+)
+
+internal class ProfileSceneBitmapCache(maxBytes: Int = 16 * 1024 * 1024) {
+    private val cache = object : LruCache<ProfilePhotoDecodeKey, ImageBitmap>(maxBytes.coerceAtLeast(1)) {
+        override fun sizeOf(key: ProfilePhotoDecodeKey, value: ImageBitmap): Int =
+            (value.width.toLong() * value.height.toLong() * 4L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    fun get(key: ProfilePhotoDecodeKey): ImageBitmap? = cache.get(key)
+
+    fun put(key: ProfilePhotoDecodeKey, bitmap: ImageBitmap) {
+        cache.put(key, bitmap)
+    }
+
+    fun evictAll() {
+        cache.evictAll()
+    }
+}
+
+internal typealias ProfileSceneBitmapDecoder = suspend (path: String, maxDimension: Int) -> ImageBitmap?
+
+internal val DefaultProfileSceneBitmapDecoder: ProfileSceneBitmapDecoder = { path, maxDimension ->
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val file = File(path)
+            if (!file.isFile) return@runCatching null
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val longest = maxOf(info.size.width, info.size.height)
+                if (longest > maxDimension) {
+                    decoder.setTargetSize(
+                        (info.size.width.toLong() * maxDimension / longest).toInt().coerceAtLeast(1),
+                        (info.size.height.toLong() * maxDimension / longest).toInt().coerceAtLeast(1)
+                    )
+                }
+            }.asImageBitmap()
+        }.getOrNull()
+    }
+}
+
+private data class DisplayedProfilePhoto(
+    val photoKey: Long,
+    val photoIndex: Int,
+    val bitmap: ImageBitmap,
+    val isFullRes: Boolean
+)
+
+private fun AvatarPhoto.sceneKey(): Long = photoId.takeIf { it > 0L } ?: -bigFileId.toLong()
+
 /** One square image layer morphs continuously from circular avatar to edge-to-edge full-bleed cover and into toolbar. */
 @Composable
 internal fun ProfileSceneAvatarLayer(
@@ -69,10 +126,140 @@ internal fun ProfileSceneAvatarLayer(
     modifier: Modifier = Modifier,
     surfaceFadeColor: Color = Color.Black,
     photoCount: Int = 0,
-    photoIndex: Int = 0
+    photoIndex: Int = 0,
+    accountId: String = "",
+    profileId: Long = 0L,
+    adjacentPhotos: List<AvatarPhoto> = emptyList(),
+    decoder: ProfileSceneBitmapDecoder = DefaultProfileSceneBitmapDecoder
 ) {
     var origin by remember { mutableStateOf(Offset.Zero) }
     val mask = remember { Path() }
+    val backgroundDownload = LocalBackgroundMediaDownload.current
+    val bitmapCache = remember(accountId, profileId) { ProfileSceneBitmapCache() }
+    DisposableEffect(accountId, profileId) {
+        onDispose { bitmapCache.evictAll() }
+    }
+    var displayed by remember(accountId, profileId) { mutableStateOf<DisplayedProfilePhoto?>(null) }
+    var requestGeneration by remember(accountId, profileId) { mutableIntStateOf(0) }
+
+    val photoKey = photo?.sceneKey()
+    val smallId = photo?.smallFileId?.takeIf { it > 0 }
+    val bigId = photo?.bigFileId?.takeIf { loadLargePhoto && it > 0 && it != smallId }
+    val smallPath = smallId?.let { id ->
+        key(id) {
+            val file by remember(id, observeFile) { observeFile(id) }.collectAsStateWithLifecycle()
+            file.localPath
+        }
+    }
+    val bigPath = bigId?.let { id ->
+        key(id) {
+            val file by remember(id, observeFile) { observeFile(id) }.collectAsStateWithLifecycle()
+            file.localPath
+        }
+    }
+    val smallKey = smallPath?.let { ProfilePhotoDecodeKey(it, 448) }
+    val bigKey = bigPath?.let { ProfilePhotoDecodeKey(it, 1280) }
+    val cachedSmall = smallKey?.let { bitmapCache.get(it) }
+    val cachedBig = bigKey?.let { bitmapCache.get(it) }
+
+    val activeImage: ImageBitmap?
+    val activeIndicatorIndex: Int
+    if (photoKey == null) {
+        activeImage = null
+        activeIndicatorIndex = 0
+        if (displayed != null) {
+            SideEffect { displayed = null }
+        }
+    } else if (cachedBig != null) {
+        activeImage = cachedBig
+        activeIndicatorIndex = photoIndex
+        val next = DisplayedProfilePhoto(photoKey, photoIndex, cachedBig, isFullRes = true)
+        if (displayed != next) {
+            SideEffect { displayed = next }
+        }
+    } else if (cachedSmall != null && (displayed?.photoKey != photoKey || displayed?.isFullRes != true)) {
+        activeImage = cachedSmall
+        activeIndicatorIndex = photoIndex
+        val next = DisplayedProfilePhoto(photoKey, photoIndex, cachedSmall, isFullRes = false)
+        if (displayed != next) {
+            SideEffect { displayed = next }
+        }
+    } else {
+        activeImage = displayed?.bitmap
+        activeIndicatorIndex = displayed?.photoIndex ?: photoIndex
+    }
+
+    LaunchedEffect(smallId) { smallId?.let { (backgroundDownload ?: downloadFile)(it) } }
+    LaunchedEffect(bigId) { bigId?.let { (backgroundDownload ?: downloadFile)(it) } }
+
+    LaunchedEffect(accountId, profileId, photoKey, photoIndex, smallPath, bigPath, loadLargePhoto, decoder) {
+        val generation = ++requestGeneration
+        if (photoKey == null) {
+            displayed = null
+            return@LaunchedEffect
+        }
+        val currentBigKey = bigPath?.let { ProfilePhotoDecodeKey(it, 1280) }
+        val currentSmallKey = smallPath?.let { ProfilePhotoDecodeKey(it, 448) }
+        if (currentSmallKey != null &&
+            bitmapCache.get(currentSmallKey) == null &&
+            !(displayed?.photoKey == photoKey && displayed?.isFullRes == true)
+        ) {
+            val thumbBitmap = decoder(currentSmallKey.path, currentSmallKey.maxDimension)
+            if (thumbBitmap != null) {
+                bitmapCache.put(currentSmallKey, thumbBitmap)
+                if (generation == requestGeneration &&
+                    (displayed?.photoKey != photoKey || displayed?.isFullRes != true)
+                ) {
+                    displayed = DisplayedProfilePhoto(photoKey, photoIndex, thumbBitmap, isFullRes = false)
+                }
+            }
+        }
+        if (currentBigKey != null && bitmapCache.get(currentBigKey) == null) {
+            val fullBitmap = decoder(currentBigKey.path, currentBigKey.maxDimension)
+            if (fullBitmap != null) {
+                bitmapCache.put(currentBigKey, fullBitmap)
+                if (generation == requestGeneration) {
+                    displayed = DisplayedProfilePhoto(photoKey, photoIndex, fullBitmap, isFullRes = true)
+                }
+            }
+        }
+    }
+
+    // Pre-decode adjacent ±1 photos into the bounded profile cache so rapid A -> B -> C -> A swipes hit warm bitmaps.
+    adjacentPhotos.forEach { neighbor ->
+        key(accountId, profileId, neighbor.sceneKey()) {
+            val nSmallId = neighbor.smallFileId.takeIf { it > 0 }
+            val nBigId = neighbor.bigFileId.takeIf { loadLargePhoto && it > 0 && it != nSmallId }
+            val nSmallPath = nSmallId?.let { id ->
+                key(id) {
+                    val file by remember(id, observeFile) { observeFile(id) }.collectAsStateWithLifecycle()
+                    file.localPath
+                }
+            }
+            val nBigPath = nBigId?.let { id ->
+                key(id) {
+                    val file by remember(id, observeFile) { observeFile(id) }.collectAsStateWithLifecycle()
+                    file.localPath
+                }
+            }
+            LaunchedEffect(nSmallId) { nSmallId?.let { (backgroundDownload ?: downloadFile)(it) } }
+            LaunchedEffect(nBigId) { nBigId?.let { (backgroundDownload ?: downloadFile)(it) } }
+            LaunchedEffect(nSmallPath, nBigPath, decoder) {
+                if (nSmallPath != null) {
+                    val key = ProfilePhotoDecodeKey(nSmallPath, 448)
+                    if (bitmapCache.get(key) == null) {
+                        decoder(key.path, key.maxDimension)?.let { bitmapCache.put(key, it) }
+                    }
+                }
+                if (nBigPath != null) {
+                    val key = ProfilePhotoDecodeKey(nBigPath, 1280)
+                    if (bitmapCache.get(key) == null) {
+                        decoder(key.path, key.maxDimension)?.let { bitmapCache.put(key, it) }
+                    }
+                }
+            }
+        }
+    }
 
     Box(
         modifier
@@ -135,21 +322,6 @@ internal fun ProfileSceneAvatarLayer(
                 }
             }
     ) {
-        val backgroundDownload = LocalBackgroundMediaDownload.current
-        val smallId = photo?.smallFileId?.takeIf { it > 0 }
-        val bigId = photo?.bigFileId?.takeIf { loadLargePhoto && it > 0 && it != smallId }
-        val smallPath = smallId?.let { id ->
-            val file by remember(id, observeFile) { observeFile(id) }.collectAsStateWithLifecycle()
-            file.localPath
-        }
-        val bigPath = bigId?.let { id ->
-            val file by remember(id, observeFile) { observeFile(id) }.collectAsStateWithLifecycle()
-            file.localPath
-        }
-        val thumbnail = rememberProfileSceneBitmap(smallPath, 448)
-        val largePhoto = rememberProfileSceneBitmap(bigPath, 1280)
-        LaunchedEffect(smallId) { smallId?.let { (backgroundDownload ?: downloadFile)(it) } }
-        LaunchedEffect(bigId) { bigId?.let { (backgroundDownload ?: downloadFile)(it) } }
         Box(
             Modifier.layout { measurable, constraints ->
                 val side = (frame()?.layerSidePx ?: 112.dp.toPx()).roundToInt().coerceAtLeast(1)
@@ -172,14 +344,14 @@ internal fun ProfileSceneAvatarLayer(
             }.background(color),
             contentAlignment = Alignment.Center
         ) {
-            val image = largePhoto ?: thumbnail
-            if (image != null) {
-                Image(image, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (activeImage != null) {
+                Image(activeImage, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
                 Avatar(initials, color, 112.dp)
             }
         }
         if (photoCount > 1) {
+            val clampedActiveIndex = activeIndicatorIndex.coerceIn(0, photoCount - 1)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -201,7 +373,7 @@ internal fun ProfileSceneAvatarLayer(
                             .weight(1f)
                             .height(2.5.dp)
                             .background(
-                                color = Color.White.copy(alpha = if (index == photoIndex) 0.95f else 0.32f),
+                                color = Color.White.copy(alpha = if (index == clampedActiveIndex) 0.95f else 0.32f),
                                 shape = RoundedCornerShape(2.dp)
                             )
                     )
@@ -209,27 +381,4 @@ internal fun ProfileSceneAvatarLayer(
             }
         }
     }
-}
-
-@Composable
-private fun rememberProfileSceneBitmap(path: String?, maxDimension: Int): ImageBitmap? {
-    if (path == null) return null
-    return remember(path, maxDimension) { mutableStateOf<ImageBitmap?>(null) }.also { bitmap ->
-        LaunchedEffect(path, maxDimension) {
-            bitmap.value = withContext(Dispatchers.IO) {
-                runCatching {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(File(path))) { decoder, info, _ ->
-                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        val longest = maxOf(info.size.width, info.size.height)
-                        if (longest > maxDimension) {
-                            decoder.setTargetSize(
-                                (info.size.width.toLong() * maxDimension / longest).toInt().coerceAtLeast(1),
-                                (info.size.height.toLong() * maxDimension / longest).toInt().coerceAtLeast(1)
-                            )
-                        }
-                    }.asImageBitmap()
-                }.getOrNull()
-            }
-        }
-    }.value
 }
