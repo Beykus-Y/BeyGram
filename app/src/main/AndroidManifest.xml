@@ -53,6 +53,10 @@
             </intent-filter>
         </service>
         <service
+            android:name=".playback.SpeechForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <service
             android:name=".media.bgwave.BgWaveListenerService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />

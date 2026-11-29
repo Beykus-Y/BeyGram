@@ -2898,4 +2898,7 @@
     <string name="updates_auto_check_detail">При запуске, при возврате в приложение и примерно каждые 30 минут. Ручная проверка работает всегда.</string>
     <string name="chat_peek_open_chat">Открыть чат</string>
     <string name="speech_waiting_for_focus">Ожидание аудиофокуса. Остановите другой аудиоплеер, чтобы продолжить</string>
+    <string name="speech_notification_channel">Воспроизведение сообщений</string>
+    <string name="speech_notification_title">Воспроизведение голосовых</string>
+    <string name="speech_notification_text">Сообщение играет в фоне</string>
 </resources>
