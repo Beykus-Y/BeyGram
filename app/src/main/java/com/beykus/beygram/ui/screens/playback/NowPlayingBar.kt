@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -177,12 +178,13 @@ val LocalOpenMyMusic = compositionLocalOf<(() -> Unit)?> { null }
 @Composable
 internal fun rememberBottomPlayerBarVisible(hideWhenImeVisible: Boolean = true): Boolean {
     val mini = rememberMiniPlayerUi()?.takeUnless { it.isVideoNote }
+    val speech by PlaybackEngine.speechState.collectAsStateWithLifecycle()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val undoAvailable by PlaybackEngine.undoClose.collectAsStateWithLifecycle()
     val wave by BgWaveHub.controller.state.collectAsStateWithLifecycle()
     val waveListening = wave?.role == BgWaveRole.Listener && wave?.phase == BgWavePhase.Live
     return resolveNowPlayingBarSlot(
-        hasItem = mini != null,
+        hasItem = mini != null || speech.visibleSpeech(),
         undoAvailable = undoAvailable,
         hideWhenImeVisible = hideWhenImeVisible,
         keyboardVisible = keyboardVisible,
@@ -205,6 +207,7 @@ fun NowPlayingBar(
     val mini = rememberMiniPlayerUi()?.takeUnless { it.isVideoNote }
     // Root and tab bars yield their space to the keyboard; the chat-integrated bar
     // keeps its own composer layout. Playback and the full-player sheet stay alive.
+    val speech by PlaybackEngine.speechState.collectAsStateWithLifecycle()
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val undoAvailable by PlaybackEngine.undoClose.collectAsStateWithLifecycle()
     // A listener in a live wave gets this bar when no track is playing; a track in the player always wins the slot.
@@ -212,6 +215,7 @@ fun NowPlayingBar(
     val waveListening = wave?.role == BgWaveRole.Listener && wave?.phase == BgWavePhase.Live
     NowPlayingBarHost(
         mini = mini,
+        speech = speech,
         keyboardVisible = keyboardVisible,
         undoAvailable = undoAvailable,
         waveListening = waveListening,
@@ -235,7 +239,8 @@ internal fun NowPlayingBarHost(
     onOpenEqualizer: (() -> Unit)? = null,
     floatingDock: Boolean = false,
     railCover: Boolean = false,
-    compact: Boolean = false
+    compact: Boolean = false,
+    speech: PlaybackState = PlaybackState(),
 ) {
     val openMyMusic = LocalOpenMyMusic.current
     val hiddenForIme = hideWhenImeVisible && keyboardVisible
@@ -264,7 +269,8 @@ internal fun NowPlayingBarHost(
         }
     }
 
-    if (railCover) {
+    val showSpeech = speech.visibleSpeech() && (mini?.isMusic != true || speech.intentPlaying)
+    if (railCover && !showSpeech) {
         // The slim rail spends no height on a bar: a tap pauses or resumes, a long press opens the full player.
         val shown = mini ?: lastMini
         val railInstant = hiddenForIme || enterSpec.isInstant || exitSpec.isInstant
@@ -277,7 +283,7 @@ internal fun NowPlayingBarHost(
         }
     } else {
         val slot = resolveNowPlayingBarSlot(
-            hasItem = mini != null,
+            hasItem = mini != null || speech.visibleSpeech(),
             undoAvailable = undoAvailable,
             hideWhenImeVisible = hideWhenImeVisible,
             keyboardVisible = keyboardVisible,
@@ -312,7 +318,22 @@ internal fun NowPlayingBarHost(
                 NowPlayingBarSlot.Hidden -> Box(Modifier.fillMaxWidth())
                 NowPlayingBarSlot.MiniPlayer -> {
                     val shown = mini ?: lastMini
-                    if (mini == null && waveListening) {
+                    if (showSpeech) {
+                        val musicState by PlaybackEngine.state.collectAsStateWithLifecycle()
+                        SpeechTransportBar(
+                            music = musicState.takeIf { mini?.isMusic == true },
+                            speech = speech,
+                            bottomInset = bottomInset,
+                            floatingDock = floatingDock,
+                            compact = compact,
+                            onOpenMusic = PlayerExpansion::open,
+                            onToggleMusic = PlaybackEngine::togglePlayPause,
+                            onToggleSpeech = { key -> PlaybackEngine.toggleSpeech(key) },
+                            onOpenSpeech = PlaybackEngine::requestShowInChat,
+                            onCloseSpeech = PlaybackEngine::stopSpeech,
+                            onCloseMusic = PlaybackEngine::close,
+                        )
+                    } else if (mini == null && waveListening) {
                         WaveListenerBar(bottomInset = bottomInset, floatingDock = floatingDock, compact = compact)
                     } else if (shown != null) {
                         MiniPlayerBar(
@@ -343,6 +364,144 @@ internal fun NowPlayingBarHost(
     }
 }
 
+private fun PlaybackState.visibleSpeech(): Boolean = item?.systemPrivate == false && !ended && !failed
+
+@Composable
+internal fun SpeechTransportBar(
+    music: PlaybackState?,
+    speech: PlaybackState,
+    bottomInset: Boolean,
+    floatingDock: Boolean,
+    compact: Boolean,
+    onOpenMusic: (Long) -> Unit,
+    onToggleMusic: () -> Unit,
+    onToggleSpeech: (String) -> Unit,
+    onOpenSpeech: (com.beykus.beygram.playback.PlaybackOrigin) -> Unit,
+    onCloseSpeech: (String) -> Unit,
+    onCloseMusic: (() -> Unit)? = null,
+) {
+    val item = speech.item ?: return
+    val palette = beyGramPalette()
+    val speechTitle = stringResource(
+        if (item.kind == MediaKind.VideoNote) R.string.coexistence_play_circle else R.string.media_kind_voice
+    )
+    val content: @Composable () -> Unit = {
+        Row(
+            modifier = miniPlayerChromeModifier(bottomInset, floatingDock).heightIn(min = if (compact) 48.dp else 54.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (music != null) {
+                val anchor = rememberMiniPlayerAnchor()
+                LaneTransport(
+                    title = music.item?.musicTitle().orEmpty(),
+                    subtitle = music.item?.performer.orEmpty(),
+                    progress = music.fraction,
+                    playing = music.intentPlaying,
+                    controlLabel = stringResource(R.string.coexistence_internal),
+                    onToggle = onToggleMusic,
+                    onOpen = { onOpenMusic(anchor.id) },
+                    modifier = Modifier.weight(1f).onGloballyPositioned {
+                        anchor.container = it
+                        anchor.seq = PlayerExpansion.nextSeq()
+                    },
+                    artwork = music.item?.takeUnless { it.systemPrivate },
+                    gestures = Modifier.miniPlayerGestures(
+                        anchorId = anchor.id,
+                        onPrevious = { PlaybackEngine.previous() },
+                        onNext = { PlaybackEngine.next() },
+                    ),
+                    onClose = onCloseMusic,
+                    closeLabel = stringResource(R.string.player_stop),
+                )
+                Spacer(Modifier.width(1.dp).height(30.dp).background(palette.divider))
+            }
+            val origin = item.origin?.takeUnless { item.systemPrivate }
+            LaneTransport(
+                title = speechTitle,
+                subtitle = duration((speech.positionMs / 1000).toInt()) + " / " +
+                    duration(totalSeconds(speech)),
+                progress = speech.fraction,
+                playing = speech.intentPlaying,
+                controlLabel = speechTitle,
+                onToggle = { onToggleSpeech(item.key) },
+                onClose = { onCloseSpeech(item.key) },
+                closeLabel = stringResource(R.string.player_stop) + ": " + speechTitle,
+                onOpen = origin?.let { { onOpenSpeech(it) } },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+    if (floatingDock) MiniDockCard(content) else content()
+}
+
+@Composable
+private fun LaneTransport(
+    title: String,
+    subtitle: String,
+    progress: Float,
+    playing: Boolean,
+    controlLabel: String,
+    onToggle: () -> Unit,
+    onOpen: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    artwork: PlaybackItem? = null,
+    gestures: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
+    closeLabel: String = "",
+) {
+    val palette = beyGramPalette()
+    BoxWithConstraints(modifier) {
+        val showArtwork = maxWidth >= 180.dp && LocalDensity.current.fontScale <= 1.3f
+        Column(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (artwork != null && showArtwork) {
+                    TrackArtwork(
+                        artworkPath = artwork.artworkPath,
+                        audioPath = artwork.path,
+                        modifier = Modifier.padding(start = 6.dp).size(28.dp),
+                        background = palette.accentSoft,
+                        tint = palette.accentInk,
+                        symbolSize = 16.dp,
+                        // The bar shows one track: the next cover replaces the previous one in a single crossfade.
+                        holdPrevious = true,
+                        trackKey = artwork.key,
+                        visualScope = artwork.origin?.accountId ?: "local"
+                    )
+                }
+                Column(
+                    Modifier.weight(1f)
+                        .then(gestures)
+                        .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+                        .padding(start = 10.dp),
+                ) {
+                    Text(title, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (subtitle.isNotBlank()) {
+                        Text(subtitle, fontSize = 11.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                IconButton(onClick = onToggle, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(
+                            if (playing) R.string.coexistence_pause_lane else R.string.coexistence_play_lane,
+                            controlLabel,
+                        ),
+                        tint = palette.textPrimary,
+                    )
+                }
+                if (onClose != null) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.Close, closeLabel, tint = palette.textSecondary)
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(2.dp).background(palette.divider)) {
+                Box(Modifier.fillMaxWidth(progress).height(2.dp).background(palette.textPrimary))
+            }
+        }
+    }
+}
+
 @Composable
 private fun MiniPlayerBar(ui: MiniPlayerUi, bottomInset: Boolean, floatingDock: Boolean, compact: Boolean, onOpen: (Long?) -> Unit, onLongOpen: (() -> Unit)? = null) {
     val anchor = rememberMiniPlayerAnchor()
@@ -351,7 +510,8 @@ private fun MiniPlayerBar(ui: MiniPlayerUi, bottomInset: Boolean, floatingDock: 
         artworkPath = ui.artworkPath,
         audioPath = ui.audioPath,
         enabled = ui.isMusic,
-        maxAmount = MINI_COVER_TINT
+        maxAmount = MINI_COVER_TINT,
+        visualScope = ui.origin?.accountId ?: "local"
     )
     // Signature keeps the chrome on the canvas: the cover tint reaches only the artwork and the progress line, so the
     // player never becomes the loudest element on the screen. Other styles tint the whole bar, as before.
@@ -523,7 +683,10 @@ private fun MiniPlayerBarContent(
                         tint = artPalette.accentInk,
                         symbolSize = artworkSymbol,
                         cornerRadius = artworkRadius,
-                        border = artPalette.divider.copy(alpha = 0.55f)
+                        border = artPalette.divider.copy(alpha = 0.55f),
+                        holdPrevious = true,
+                        trackKey = ui.key,
+                        visualScope = ui.origin?.accountId ?: "local"
                     )
                 }
                 Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
@@ -654,7 +817,8 @@ private fun RailMiniPlayerCover(ui: MiniPlayerUi, onOpen: (Long?) -> Unit) {
         artworkPath = ui.artworkPath,
         audioPath = ui.audioPath,
         enabled = ui.isMusic,
-        maxAmount = MINI_COVER_TINT
+        maxAmount = MINI_COVER_TINT,
+        visualScope = ui.origin?.accountId ?: "local"
     )
     val playing = ui.playing || ui.intentPlaying
     val label = stringResource(if (playing) R.string.common_pause else R.string.common_play)
@@ -701,7 +865,10 @@ private fun RailMiniPlayerCover(ui: MiniPlayerUi, onOpen: (Long?) -> Unit) {
                 tint = palette.accentInk,
                 symbolSize = 18.dp,
                 cornerRadius = 18.dp,
-                border = palette.divider.copy(alpha = 0.55f)
+                border = palette.divider.copy(alpha = 0.55f),
+                holdPrevious = true,
+                trackKey = ui.key,
+                visualScope = ui.origin?.accountId ?: "local"
             )
             Canvas(Modifier.size(44.dp)) {
                 val stroke = 2.dp.toPx()
@@ -930,7 +1097,10 @@ internal fun NowPlayingControls(
             audioPath = item.path.takeIf { item.kind == MediaKind.Audio },
             modifier = Modifier.size(144.dp),
             background = colors.accentSoft, tint = colors.accent, symbolSize = 56.dp,
-            cornerRadius = 16.dp
+            cornerRadius = 16.dp,
+            holdPrevious = true,
+            trackKey = item.occurrenceId,
+            visualScope = item.origin?.accountId ?: "local"
         )
         Spacer(Modifier.height(16.dp))
         Text(item.title, color = colors.primary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -942,7 +1112,13 @@ internal fun NowPlayingControls(
             value = dragFraction ?: state.fraction,
             onValueChange = { dragFraction = it },
             onValueChangeFinished = {
-                dragFraction?.let { PlaybackEngine.seekTo(it, fallbackDurationMs = item.durationSeconds * 1000L) }
+                dragFraction?.let {
+                    if (item.kind == MediaKind.Voice || item.kind == MediaKind.VideoNote) {
+                        PlaybackEngine.seekSpeech(item.key, (it * totalMs).toLong())
+                    } else {
+                        PlaybackEngine.seekTo(it, fallbackDurationMs = item.durationSeconds * 1000L)
+                    }
+                }
                 dragFraction = null
             },
             enabled = enabled && (state.durationMs > 0L || item.durationSeconds > 0),

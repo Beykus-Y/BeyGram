@@ -435,7 +435,10 @@ private fun LyricsHeader(
                 tint = palette.accentInk,
                 symbolSize = 18.dp,
                 cornerRadius = 8.dp,
-                border = palette.divider.copy(alpha = 0.5f)
+                border = palette.divider.copy(alpha = 0.5f),
+                holdPrevious = true,
+                trackKey = player.item.occurrenceId,
+                visualScope = player.item.origin?.accountId ?: "local"
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {

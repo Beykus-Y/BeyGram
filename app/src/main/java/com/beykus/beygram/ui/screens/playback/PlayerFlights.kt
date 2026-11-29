@@ -246,7 +246,9 @@ internal fun PlayerFlights(player: MusicPlayerUi, cover: CoverTokens) {
             tint = palette.accentInk,
             symbolSize = bigDp * 0.22f,
             cornerRadius = 0.dp,
-            border = null
+            border = null,
+            holdPrevious = true,
+            trackKey = player.item.occurrenceId
         )
         Canvas(Modifier.fillMaxSize()) {
             val p = PlayerExpansion.progress
@@ -341,7 +343,9 @@ internal fun QueueFlights(player: MusicPlayerUi, queueProgress: () -> Float, roo
             tint = palette.accentInk,
             symbolSize = bigDp * 0.22f,
             cornerRadius = 0.dp,
-            border = null
+            border = null,
+            holdPrevious = true,
+            trackKey = player.item.occurrenceId
         )
     }
     Canvas(Modifier.fillMaxSize()) {
