@@ -47,6 +47,8 @@ import com.beykus.beygram.media.bgwave.BgWaveHub
 import com.beykus.beygram.media.bgwave.BgWaveRenderersFactory
 import com.beykus.beygram.media.bgmix.BgMixStatus
 import java.io.File
+import com.beykus.beygram.R
+import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -654,7 +656,17 @@ object PlaybackEngine {
     internal fun toggleSpeech(key: String): Boolean {
         if (recordingOwners.isNotEmpty()) return false
         resumeSpeechOnFocus = null
-        return speech.toggle(key)
+        val manualPlay = speechState.value.item?.key == key && !speechState.value.intentPlaying
+        if (manualPlay && focusSuspended) {
+            // Ручной Play снимает приостановку после потери фокуса, иначе кнопка молча ничего не делает.
+            focusSuspended = false
+            reconcileFocus()
+        }
+        val handled = speech.toggle(key)
+        if (manualPlay && handled && speechState.value.waitingForFocus) {
+            coexistenceContext?.let { Toast.makeText(it, R.string.speech_waiting_for_focus, Toast.LENGTH_SHORT).show() }
+        }
+        return handled
     }
     fun onAppLocked() {
         resumeSpeechOnFocus = null
@@ -3882,8 +3894,8 @@ object PlaybackEngine {
     }
 
     fun setVoiceSpeed(speed: Float) {
-        speech.setSpeed(speed)
         if (speed !in PLAYBACK_SPEED_OPTIONS) return
+        speech.setSpeed(speed)
         val current = _state.value
         val item = current.item
         val applies = item != null && item.kind != MediaKind.Audio

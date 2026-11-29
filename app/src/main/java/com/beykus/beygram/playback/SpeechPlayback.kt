@@ -9,6 +9,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.beykus.beygram.domain.model.MediaKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -27,10 +28,23 @@ internal class SpeechPlayback(
     val state = current.asStateFlow()
     private var player: ExoPlayer? = null
     private var ticker: Job? = null
+    private var idleRelease: Job? = null
     private var surface: Pair<Any, TextureView>? = null
     private var foreground = true
     private var startedCallback: (() -> Unit)? = null
     private var pendingSeek: Long? = null
+    /** Последний запуск. Нужен, чтобы пересоздать плеер после освобождения по простою. */
+    private var session: Session? = null
+    /** Последняя громкость, выставленная координатором. Переживает освобождение плеера. */
+    private var lastGain: Float? = null
+
+    private class Session(
+        val context: Context,
+        val item: PlaybackItem,
+        val media: MediaItem,
+        val preview: Boolean,
+        var speed: Float,
+    )
 
     fun start(
         context: Context,
@@ -45,9 +59,18 @@ internal class SpeechPlayback(
         stop(releasePolicy = false)
         registerSource()
         startedCallback = onStarted
+        lastGain = null
         current.value = PlaybackState(item = item, intentPlaying = true, speed = speed, voiceSpeed = speed)
-        val target = ExoPlayer.Builder(context.applicationContext)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(PlaybackDataSourceFactory(context.applicationContext)))
+        session = Session(context, item, media, preview, speed)
+        open(positionMs, speed, autoplay = true)
+    }
+
+    /** Создаёт плеер для [session]. [autoplay] сразу запускает воспроизведение, если фокус позволяет. */
+    private fun open(positionMs: Long, speed: Float, autoplay: Boolean) {
+        val s = session ?: return
+        val item = s.item
+        val target = ExoPlayer.Builder(s.context.applicationContext)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(PlaybackDataSourceFactory(s.context.applicationContext)))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),
                 false,
@@ -55,7 +78,7 @@ internal class SpeechPlayback(
             .setHandleAudioBecomingNoisy(true)
             .build()
         player = target
-        target.volume = AudioCoexistenceSettings.state.value.speechPercent / 100f
+        target.volume = lastGain ?: (AudioCoexistenceSettings.state.value.speechPercent / 100f)
         target.setPlaybackSpeed(speed)
         target.addListener(object : Player.Listener {
             override fun onEvents(source: Player, events: Player.Events) {
@@ -64,7 +87,7 @@ internal class SpeechPlayback(
                     val failed = target.playerError != null
                     val snapshot = current.value
                     stop()
-                    if (!item.systemPrivate || (preview && failed)) current.value = snapshot.copy(
+                    if (!item.systemPrivate || (s.preview && failed)) current.value = snapshot.copy(
                         playing = false, intentPlaying = false, isBuffering = false, ended = !failed, failed = failed,
                     )
                     return
@@ -75,10 +98,12 @@ internal class SpeechPlayback(
             }
         })
         pendingSeek = positionMs.takeIf { shouldDeferGrowingSeek(item.growing, it) }
-        target.setMediaItem(media, if (pendingSeek != null) 0 else positionMs)
+        target.setMediaItem(s.media, if (pendingSeek != null) 0 else positionMs)
         onActivityChanged(item)
         target.prepare()
-        if (canPlay()) target.play() else onActivityChanged(null)
+        if (autoplay) {
+            if (canPlay()) target.play() else onActivityChanged(null)
+        }
         ticker = scope.launch {
             while (isActive && player === target) {
                 delay(100)
@@ -94,14 +119,41 @@ internal class SpeechPlayback(
     }
 
     fun toggle(key: String): Boolean {
-        val target = player ?: return false
         val item = state.value.item?.takeIf { it.key == key } ?: return false
+        val target = player
+        if (target == null) {
+            // Плеер освобождён по простою: пересоздаём его на сохранённой позиции.
+            val s = session?.takeIf { it.item.key == key } ?: return false
+            idleRelease?.cancel()
+            idleRelease = null
+            open(state.value.positionMs, s.speed, autoplay = false)
+            val reopened = player ?: return false
+            if (canPlay()) {
+                reopened.play()
+                current.value = current.value.copy(waitingForFocus = false)
+            } else {
+                onActivityChanged(null)
+                current.value = current.value.copy(waitingForFocus = true)
+            }
+            publish(reopened)
+            scheduleIdleRelease()
+            return true
+        }
         if (target.playWhenReady) {
             target.pause()
             onActivityChanged(null)
+            current.value = current.value.copy(waitingForFocus = false)
+            publish(target)
+            scheduleIdleRelease()
+            return true
+        }
+        onActivityChanged(item)
+        if (canPlay()) {
+            target.play()
+            current.value = current.value.copy(waitingForFocus = false)
         } else {
-            onActivityChanged(item)
-            if (canPlay()) target.play() else onActivityChanged(null)
+            onActivityChanged(null)
+            current.value = current.value.copy(waitingForFocus = true)
         }
         publish(target)
         return true
@@ -109,7 +161,11 @@ internal class SpeechPlayback(
 
     fun seek(key: String, positionMs: Long) {
         val item = state.value.item?.takeIf { it.key == key } ?: return
-        val target = player ?: return
+        val target = player
+        if (target == null) {
+            if (session?.item?.key == key) current.value = state.value.copy(positionMs = positionMs)
+            return
+        }
         pendingSeek = positionMs.takeIf { shouldDeferGrowingSeek(item.growing, it) }
         if (pendingSeek == null) target.seekTo(positionMs)
         publish(target)
@@ -126,13 +182,16 @@ internal class SpeechPlayback(
         target.pause()
         publish(target)
         onActivityChanged(null)
+        scheduleIdleRelease()
     }
 
     fun setGain(gain: Float) {
+        lastGain = gain
         player?.volume = gain
     }
 
     fun setSpeed(speed: Float) {
+        session?.speed = speed
         player?.setPlaybackSpeed(speed)
         current.value = state.value.copy(speed = speed, voiceSpeed = speed)
     }
@@ -155,15 +214,41 @@ internal class SpeechPlayback(
     fun stop(releasePolicy: Boolean = true) {
         ticker?.cancel()
         ticker = null
+        idleRelease?.cancel()
+        idleRelease = null
         val previous = player
         player = null
         previous?.release()
         surface = null
         pendingSeek = null
         startedCallback = null
+        session = null
         state.value.item?.systemMediaId?.let(PlaybackSources::remove)
         current.value = PlaybackState()
         if (releasePolicy) onActivityChanged(null)
+    }
+
+    /**
+     * Голосовое на паузе держит ExoPlayer и тикер. Через [IDLE_RELEASE_MS] после паузы плеер освобождается,
+     * позиция остаётся в состоянии, а toggle() создаёт плеер заново.
+     */
+    private fun scheduleIdleRelease() {
+        // Видео-кружок держит свой TextureView: при освобождении surface потерялся бы, поэтому плеер остаётся.
+        if (state.value.item?.kind == MediaKind.VideoNote) return
+        idleRelease?.cancel()
+        idleRelease = scope.launch {
+            delay(IDLE_RELEASE_MS)
+            val target = player ?: return@launch
+            if (target.playWhenReady) return@launch
+            ticker?.cancel()
+            ticker = null
+            player = null
+            surface?.second?.let(target::clearVideoTextureView)
+            surface = null
+            pendingSeek = null
+            target.release()
+            idleRelease = null
+        }
     }
 
     private fun dispatchStarted() {
@@ -177,6 +262,8 @@ internal class SpeechPlayback(
         val snapshot = current.value
         current.value = snapshot.copy(
             playing = target.isPlaying,
+            // Поздний GAIN запускает плеер, и ожидание фокуса больше не актуально.
+            waitingForFocus = snapshot.waitingForFocus && !target.isPlaying,
             intentPlaying = target.playWhenReady,
             started = snapshot.started || target.isPlaying,
             positionMs = pendingSeek ?: target.currentPosition,
@@ -184,5 +271,9 @@ internal class SpeechPlayback(
             isBuffering = target.playbackState == Player.STATE_BUFFERING,
             bufferedFraction = target.bufferedPercentage / 100f,
         )
+    }
+
+    private companion object {
+        const val IDLE_RELEASE_MS = 60_000L
     }
 }
