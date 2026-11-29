@@ -29,6 +29,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.DesignStyle
@@ -151,6 +152,31 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
             assertEquals("мир", fragment.text)
             assertEquals(7, fragment.position)
             assertTrue(fragment.entities.isEmpty())
+        }
+    }
+
+    @Test fun draggingASelectionHandleExtendsTheQuotedRange() {
+        open(privateChat(), textMessage())
+        editor.performTouchInput { longClick(Offset(9f, center.y)) }
+        val endHandle = compose.onNode(
+            SemanticsMatcher("native end selection handle") { node ->
+                node.config.any { (key, value) ->
+                    key.name == "SelectionHandleInfo" && value.toString().contains("SelectionEnd")
+                }
+            },
+            useUnmergedTree = true
+        )
+        val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        val readLayout = editor.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult]
+        compose.runOnIdle { check(readLayout.action?.invoke(results) == true) }
+        val layout = results.single()
+        val distance = layout.getHorizontalPosition(13, true) - layout.getHorizontalPosition(6, true)
+        endHandle.performTouchInput { swipe(center, center + Offset(distance, 0f)) }
+        compose.onNodeWithText(quoteLabel).performTouchInput { click() }
+        compose.runOnIdle {
+            val fragment = requireNotNull(quote)
+            assertEquals("Repeat repeat", fragment.text)
+            assertEquals(0, fragment.position)
         }
     }
 
