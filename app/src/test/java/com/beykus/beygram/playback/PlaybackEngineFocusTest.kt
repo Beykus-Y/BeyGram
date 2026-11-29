@@ -1,12 +1,16 @@
 package com.beykus.beygram.playback
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Intent
 import android.media.AudioManager
 import android.os.Looper
 import java.time.Duration
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import com.beykus.beygram.domain.model.MediaKind
+import com.beykus.beygram.media.bgmix.BgMixPlayer
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -181,6 +185,38 @@ class PlaybackEngineFocusTest {
             (field("musicEnvelopes").get(engine) as MutableMap<*, *>).clear()
             outgoing.release()
             incoming.release()
+        }
+    }
+
+    @Test
+    fun noisyRoutePausesBgMixAndInvalidatesItsFocusCallback() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        field("coexistenceContext").set(engine, context)
+        val driver = BgMixQueueDriver(context.cacheDir)
+        // Use the BG Mix transport path without opening a native audio device.
+        driver.javaClass.getDeclaredField("player").apply { isAccessible = true }
+            .set(driver, BgMixPlayer(context.cacheDir))
+        field("bgMix").set(engine, driver)
+        @Suppress("UNCHECKED_CAST")
+        val music = field("_state").get(engine) as MutableStateFlow<PlaybackState>
+        music.value = PlaybackState(PlaybackItem("track", MediaKind.Audio, "", "Track", 30), intentPlaying = true)
+        try {
+            val request = engine.javaClass.getDeclaredMethod("requestPrimaryFocus").apply { isAccessible = true }
+            assertEquals(true, request.invoke(engine))
+            val focus = audio.lastAudioFocusRequest
+            focus.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            assertTrue(field("resumeMusicOnFocus").getBoolean(engine))
+
+            val receiver = field("bgNoisyReceiver").get(engine) as BroadcastReceiver
+            receiver.onReceive(context, Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+            assertEquals(focus.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+            focus.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            assertFalse(field("resumeMusicOnFocus").getBoolean(engine))
+            assertFalse(music.value.intentPlaying)
+        } finally {
+            engine.stopAll()
         }
     }
 
