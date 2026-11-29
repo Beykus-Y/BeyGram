@@ -340,7 +340,8 @@ fun ChatScreen(
         conversation.cancelMessageJump(chat.id, forumTopicId)
     }
     var jumpToMessageHandler: (Long, Int) -> Unit = { _, _ -> }
-    var sending by remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
+    val sendingState = remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
+    var sending by sendingState
     val sendApplication = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val textSendGeneration by remember(accountId) { PendingTextSendSessions.generation(accountId) }.collectAsStateWithLifecycle()
     val textSendQueue = remember(sendApplication, accountId, textSendGeneration) {
@@ -359,7 +360,8 @@ fun ChatScreen(
     var failedSendTarget by remember(accountId, chat.id, forumTopicId) { mutableStateOf<FailedSendTarget?>(null) }
     var sendOptionsOpen by remember(chat.id) { mutableStateOf(false) }
     // A sticker long-pressed in the picker waits for the explicit send-options choice (silent/scheduled).
-    var pendingSticker by remember(chat.id) { mutableStateOf<OutgoingMedia?>(null) }
+    val pendingStickerState = remember(chat.id) { mutableStateOf<OutgoingMedia?>(null) }
+    var pendingSticker by pendingStickerState
     // The unified sticker/GIF panel replaces the attachment strip above the composer, not the attach menu.
     var stickerPanelOpen by rememberSaveable(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
     var stickerPanelKeyboardHeight by rememberSaveable(accountId, chat.id, forumTopicId) { mutableFloatStateOf(0f) }
@@ -400,7 +402,8 @@ fun ChatScreen(
             attempt++
         }
     }
-    var error by remember { mutableStateOf<String?>(null) }
+    val errorState = remember { mutableStateOf<String?>(null) }
+    var error by errorState
     val queueStorageFailed by textSendQueue.storageFailed.collectAsStateWithLifecycle()
     val queueStorageCorrupt by textSendQueue.storageCorrupt.collectAsStateWithLifecycle()
     val queueStorageFailureText = stringResource(R.string.chat_send_queue_storage_failed)
@@ -1425,220 +1428,31 @@ fun ChatScreen(
     // Composer sends confirm first while hidden presence warns about sending; asked once per chat screen (see StealthSendGuard).
     val sendGuard = rememberStealthSendGuard(chat.id, conversation)
     val delayed = rememberDelayedSend(chat.id, sendForumTopicId, conversation)
-    // A plain text send that came before the account's delay was read. It is sent again once that is known, if the composer still
-    // holds it; see below.
-    var sendWaitingForDelay by remember(chat.id, forumTopicId) { mutableStateOf<HeldDelayedSend?>(null) }
-    var paidTextConfirmation by remember(conversation, chat.id, forumTopicId) { mutableStateOf<PaidTextConfirmation?>(null) }
+    // A plain text send that came before the account's delay was read is held here and sent again once that is known.
+    val sendWaitingForDelayState = remember(chat.id, forumTopicId) { mutableStateOf<HeldDelayedSend?>(null) }
+    val paidTextConfirmationState = remember(conversation, chat.id, forumTopicId) { mutableStateOf<PaidTextConfirmation?>(null) }
+    var paidTextConfirmation by paidTextConfirmationState
     val paidTextContext by rememberUpdatedState(Triple(conversation, chat.id, sendForumTopicId))
     val paidTextDestination by rememberUpdatedState(com.beykus.beygram.domain.model.PaidTextDestination(accountId, chat.id, sendForumTopicId))
-    /**
-     * Sends the current text draft or prepared attachments with [options]. The send-options menu is one-shot:
-     * the choice applies to this send only and is not kept for the next one.
-     */
-    fun sendCurrentDraft(options: MessageSendOptions, priceChecked: Boolean = false) {
-        if (secretChatClosed || editId != null || inlineSending || sending || paidTextConfirmation != null || textSendQueue.isComposerWriting(textSendScopeKey)) return
-        // Check ordinary private and group text (including explicit forum topics).
-        // Other content continues to carry zero Stars authorization.
-        if (!priceChecked && com.beykus.beygram.domain.model.supportsPaidTextQuote(chat) &&
-            pendingSticker == null && !attachments.active && draft.isNotBlank()) {
-            val submitted = composerDraft
-            val target = Triple(conversation, chat.id, sendForumTopicId)
-            val destination = paidTextDestination
-            sending = true
-            scope.launch {
-                var ordinary = false
-                try {
-                    // If the read fails, TDLib can still accept a regular message with a zero Stars authorization.
-                    // Never translate a failed lookup into permission to spend.
-                    val price = conversation.paidTextPrice(chat.id).getOrNull()
-                    if (paidTextContext != target || paidTextDestination != destination || composerDraft != submitted || attachments.active || pendingSticker != null) return@launch
-                    if (price == null || price <= 0L) {
-                        ordinary = true
-                    } else {
-                        if (options.scheduledAtSeconds != null || conversation.stealthHoldsSends()) {
-                            error = context.getString(R.string.stealth_schedule_unavailable_paid)
-                            return@launch
-                        }
-                        val balance = conversation.starBalance().getOrElse {
-                            error = it.userMessage(context, R.string.stars_load_error)
-                            return@launch
-                        }
-                        if (paidTextContext != target || paidTextDestination != destination || composerDraft != submitted || attachments.active || pendingSticker != null) return@launch
-                        paidTextConfirmation = PaidTextConfirmation(submitted, price, balance, options.disableNotification, destination, options.disableLinkPreview)
-                    }
-                } finally {
-                    sending = false
-                }
-                if (ordinary && paidTextContext == target && paidTextDestination == destination && composerDraft == submitted && !attachments.active && pendingSticker == null) {
-                    sendCurrentDraft(options, priceChecked = true)
-                }
-            }
-            return
-        }
-        // Everything below sends: text, attachments, stickers and the paid path that came back here after its check.
-        noteLocalSend()
-        pendingSticker?.let { sticker ->
-            pendingSticker = null
-            attachments.sendStickerWithOptions(sticker, options)
-            return
-        }
-        // View-once is selected in the attachment panel; scheduling or groups silently drop the flag instead of
-        // producing a TDLib error, and the composer hides those paths for view-once media.
-        val quotedOptions = quoteState.applyTo(options, replyId)
-        val effectiveOptions = if (attachments.active) {
-            quotedOptions.copy(viewOnce = attachments.viewOnce && ViewOncePolicy.canSend(attachments.pending, isPrivateChat = allowViewOnce, isSecretChat = chat.isSecret, scheduled = quotedOptions.scheduledAtSeconds != null))
-        } else quotedOptions
-        if (attachments.active) {
-            attachments.send(
-                draft, draftEntities, replyId, sendForumTopicId, effectiveOptions,
-                onCaptionConsumed = { sentCaption -> updateDraft { it.withAttachmentCaptionConsumed(sentCaption) } },
-                onReplyConsumed = { sentReplyId ->
-                    quoteState.clearFor(sentReplyId)
-                    updateDraft { it.withAttachmentReplyConsumed(sentReplyId) }
-                }
-            )
-            return
-        }
-        val outgoingAnimation = messageAnimations.direction(outgoing = true)
-        val outgoing = composerLaunchPayload(draft, draftEntities, limits.text)
-        // Stealth mode requires Telegram's scheduled queue (#541). Local delay is separate and is skipped even for
-        // an invalid legacy stealth lead, which the repository refuses instead of sending normally.
-        val stealthScheduled = stealthWillSchedule(conversation, effectiveOptions)
-        val stealthHolds = effectiveOptions.scheduledAtSeconds == null && conversation.stealthHoldsSends()
-        // A delayed text is stored first and only then cleared from the composer. A bot's forced reply is always sent directly.
-        val delayable = !stealthScheduled && !stealthHolds && !effectiveOptions.sendNowConsent && botKeyboard?.forceReply != true
-        when (if (delayable) delayed.route(outgoing.text, effectiveOptions) else DelayedSendRoute.SendNow) {
-            // The delay is not read yet: the text waits for it, instead of going out as if no delay were set.
-            DelayedSendRoute.Hold -> { sendWaitingForDelay = HeldDelayedSend(effectiveOptions, composerDraft); return }
-            DelayedSendRoute.Queue -> {
-                // Only the text that was stored leaves the composer: text typed while the write ran stays.
-                // Snapshot now: draft is a live derived state, and the callback runs after the write.
-                val storedText = draft
-                val storedReplyId = replyId
-                delayed.enqueue(outgoing.text, outgoing.entities, replyId, sendForumTopicId, effectiveOptions, onQueued = {
-                    quoteState.clearFor(storedReplyId)
-                    updateDraft { current -> draftAfterDelayedQueue(current, storedText = storedText) }
-                })
-                return
-            }
-            DelayedSendRoute.SendNow -> Unit
-        }
-        if (effectiveOptions.scheduledAtSeconds == null && !stealthScheduled) {
-            if (outgoing.text.isBlank()) return
-            val replySnapshot = replyId
-            val replyPreviewSnapshot = replySnapshot?.let { id ->
-                val target = messages.firstOrNull { it.id == id }
-                MessageReply(
-                    chatId = chat.id,
-                    messageId = id,
-                    text = target?.text?.takeIf { it.isNotBlank() }?.let { com.beykus.beygram.domain.UiText.Raw(it) }
-                        ?: com.beykus.beygram.domain.UiText.Res(R.string.chat_message),
-                    senderName = target?.senderName?.ifBlank {
-                        if (target.isOutgoing) context.getString(R.string.chat_you) else chat.title
-                    } ?: ""
-                )
-            }
-            val forceReplyId = botKeyboard?.takeIf { it.forceReply }?.messageId
-            val launch = if (messageAnimations.enabled && outgoingAnimation.preset == MessageAnimationPreset.ComposerLaunch) {
-                composerLaunch.start(outgoing, replySnapshot, history.liveArrivalSequence, outgoingAnimation.tuning.speed)
-            } else null
-            val timeLabel = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
-            val baselineSeq = history.liveArrivalSequence
-            error = null
-            val submittedDraft = composerDraft
-            textSendQueue.launchComposerWrite(textSendScopeKey) {
-                try {
-                    val attempt = textSendQueue.enqueue(
-                        scopeKey = textSendScopeKey,
-                        text = outgoing.text,
-                        entities = outgoing.entities,
-                        replyToMessageId = replySnapshot,
-                        replyPreview = replyPreviewSnapshot,
-                        options = effectiveOptions,
-                        baselineSequence = baselineSeq,
-                        timeLabel = timeLabel,
-                        dismissForceReplyMessageId = forceReplyId,
-                        // Fixed when the text is queued: a feed text goes to the reply's topic or General, whatever the composer does next.
-                        destinationTopicId = sendForumTopicId,
-                        execute = { attempt -> executeTextSendAttempt(conversation, attempt) },
-                        onSuccess = {
-                            launch?.awaitingSend = false
-                        },
-                        onFailure = { attempt, failure ->
-                            launch?.awaitingSend = false
-                            launch?.let(composerLaunch::cancel)
-                            attachments.stealthFallback.offer(failure) {
-                                retryLocalTextAttempt(attempt.attemptId, sendNowConsent = true)
-                            }
-                        },
-                        formatError = { it.userMessage(context, R.string.err_chat_send_failed) }
-                    )
-                    launch?.localAttemptId = attempt.attemptId
-                    launch?.message = attempt.toChatMessage()
-                    launch?.awaitingSend = false
-                } catch (_: TextSendStorageException) {
-                    launch?.awaitingSend = false
-                    launch?.let(composerLaunch::cancel)
-                    error = queueStorageFailureText
-                    return@launchComposerWrite
-                }
-                var clearedDraft = false
-                updateDraft { current ->
-                    if (current == submittedDraft) {
-                        clearedDraft = true
-                        MessageDraft()
-                    } else current
-                }
-                if (clearedDraft) quoteState.clearFor(replySnapshot)
-                launch?.let(composerLaunch::releaseDraft)
-            }
-            return
-        }
-        // A scheduled message is not in the chat yet, so it must not run the Composer Launch animation.
-        val submitted = composerDraft
-        sending = true; error = null
-        scope.launch {
-            try {
-                val result = conversation.sendMessage(
-                    chat.id, outgoing.text, replyId, outgoing.entities, forumTopicId = sendForumTopicId,
-                    clearDraft = false, options = effectiveOptions
-                )
-                if (result.isSuccess) {
-                    var clearedDraft = false
-                    updateDraft { current ->
-                        if (current == submitted) {
-                            clearedDraft = true
-                            MessageDraft()
-                        } else current
-                    }
-                    if (clearedDraft) quoteState.clearFor(submitted.replyToMessageId)
-                    botKeyboard?.takeIf { it.forceReply }?.let { conversation.dismissBotKeyboard(chat.id, it.messageId) }
-                    if (effectiveOptions.scheduledAtSeconds != null) {
-                        Toast.makeText(context, context.getString(R.string.chat_schedule_success), Toast.LENGTH_SHORT).show()
-                    } else if (stealthScheduled) {
-                        showStealthScheduledNotice(context)
-                    }
-                } else if (!attachments.stealthFallback.offer(result.exceptionOrNull()) { sendCurrentDraft(effectiveOptions.copy(sendNowConsent = true)) }) {
-                    error = result.exceptionOrNull()?.userMessage(context, R.string.err_chat_send_failed)
-                }
-            } finally {
-                sending = false
-            }
-        }
-    }
+    // The composer's send path (#1238 A-1). Built on each composition so its captured values match the screen's.
+    val composerSend = ChatComposerSendController(
+        context = context, scope = scope, chat = chat, conversation = conversation, accountId = accountId,
+        forumTopicId = forumTopicId, sendForumTopicId = sendForumTopicId, history = history,
+        messageAnimations = messageAnimations, allowViewOnce = allowViewOnce, secretChatClosed = secretChatClosed,
+        queueStorageFailureText = queueStorageFailureText, composerDraftState = composerDraftState,
+        sendingState = sendingState, errorState = errorState, pendingStickerState = pendingStickerState,
+        paidTextConfirmationState = paidTextConfirmationState, sendWaitingForDelayState = sendWaitingForDelayState,
+        paidTextContextProvider = { paidTextContext }, paidTextDestinationProvider = { paidTextDestination },
+        editIdProvider = { editId }, inlineSendingProvider = { inlineSending }, botKeyboardProvider = { botKeyboard },
+        textLimit = { limits.text }, noteLocalSend = { noteLocalSend() }, updateDraft = { transform -> updateDraft(transform) },
+        retryLocalTextAttempt = { attemptId, sendNowConsent -> retryLocalTextAttempt(attemptId, sendNowConsent) },
+        quoteState = quoteState, attachments = attachments, composerLaunch = composerLaunch,
+        textSendQueue = textSendQueue, textSendScopeKey = textSendScopeKey, delayed = delayed
+    )
 
-    // A send held while the account's delay was read goes through the same path once that is known, if the composer still holds
-    // the text that was sent. An edit made meanwhile cancels it: nothing else goes out, and the composer keeps what is there.
+    // A held send goes through the controller once the account's delay is read (see ChatComposerSendController).
     LaunchedEffect(delayed.ready) {
-        val held = sendWaitingForDelay
-        if (delayed.ready && held != null) {
-            sendWaitingForDelay = null
-            if (!heldSendStillMatches(held.draft, composerDraft, attachments.active, pendingSticker != null)) {
-                Toast.makeText(context, R.string.delayed_send_edited_while_waiting, Toast.LENGTH_LONG).show()
-            } else if (draft.isNotBlank()) {
-                sendCurrentDraft(held.options)
-            }
-        }
+        composerSend.resumeHeldSendIfReady()
     }
 
     val pinnedChrome = rememberChatPinnedChromeState(
@@ -2295,7 +2109,7 @@ fun ChatScreen(
                             } finally { editBusy = false }
                         }
                     } else {
-                        sendGuard.run { sendCurrentDraft(MessageSendOptions()) }
+                        sendGuard.run { composerSend.sendCurrentDraft(MessageSendOptions()) }
                     }
                 }
                 .semantics {
@@ -2628,7 +2442,7 @@ fun ChatScreen(
         queueStorageFailureText = queueStorageFailureText,
         sendOptionsOpen = sendOptionsOpen,
         onDismissSendOptions = { sendOptionsOpen = false },
-        onSendCurrentDraft = ::sendCurrentDraft,
+        onSendCurrentDraft = composerSend::sendCurrentDraft,
         scheduledMessagesOpen = scheduledMessagesOpen,
         onDismissScheduledMessages = { scheduledMessagesOpen = false },
         onRequestReplyFocus = { replyFocusRequest++ },
