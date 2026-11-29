@@ -5,22 +5,11 @@ import android.graphics.BitmapFactory
 import java.io.RandomAccessFile
 import android.util.LruCache
 import androidx.compose.animation.Crossfade
-import com.beykus.beygram.ui.motion.MotionToken
-import com.beykus.beygram.ui.motion.rememberMotionSpec
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,8 +21,23 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.beykus.beygram.ui.accessibility.systemReducedMotion
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material3.Icon
+import com.beykus.beygram.ui.motion.MotionToken
+import com.beykus.beygram.ui.motion.rememberMotionSpec
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -58,16 +62,22 @@ private object ArtworkCache {
 }
 
 /**
- * Covers that were on screen recently, bounded by bytes. A freshly composed artwork (flight, full player, queue) starts
- * with its cover instead of fading in from the placeholder.
+ * Covers that were on screen recently, bounded by bytes. Keyed by the request a surface makes (both paths) so a cover
+ * that is already decoded is drawn on the first frame, and by the track occurrence so a cover survives the handoff
+ * between two surfaces of the same track — swipe preview → current card, mini player → full player.
  */
-private object ArtworkPeek {
+internal object ArtworkPeek {
     private val cache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
+    private val tracks = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    }
     @Synchronized fun get(key: String): Bitmap? = cache.get(key)
-    @Synchronized fun put(key: String, bitmap: Bitmap) {
+    @Synchronized fun getTrack(trackKey: String): Bitmap? = tracks.get(trackKey)
+    @Synchronized fun put(key: String, bitmap: Bitmap, trackKey: String? = null) {
         cache.put(key, bitmap)
+        if (trackKey != null) tracks.put(trackKey, bitmap)
     }
 }
 
@@ -78,6 +88,10 @@ internal fun artworkCacheKey(artFile: File?, audioFile: File?): String? {
         file?.let { "${it.absolutePath}:${it.length()}:${it.lastModified()}" } ?: "-"
     }
 }
+
+/** The request a surface makes, before any file is stat'ed. Stable for one pair of paths. */
+internal fun artworkRequestKey(artworkPath: String?, audioPath: String?): String =
+    "${artworkPath.orEmpty()}|${audioPath.orEmpty()}"
 
 private fun BitmapFactory.Options.finishSampling(): BitmapFactory.Options {
     var sample = 1
@@ -182,7 +196,46 @@ internal fun loadTrackArtwork(artworkPath: String?, audioPath: String?): Bitmap?
     return decoded
 }
 
-/** TDLib cover first, then embedded file artwork; missing/corrupt art uses the theme-friendly fallback. */
+/** A decoded cover and the request it answers. A bitmap that belongs to another request is never drawn as that one. */
+internal data class ArtworkImage(val source: String, val bitmap: Bitmap?)
+
+/**
+ * The cover a surface shows while its request changes: the requested resource and the displayed one are separate, so a
+ * track switch holds the previous cover until the target is ready instead of crossfading through the placeholder.
+ *
+ * [held] is a plain field, written while the composition that produced the image runs; it is not snapshot state because
+ * the composition already restarts on the next request or on the new image.
+ */
+@Stable
+internal class TrackArtworkState {
+    var held: Bitmap? = null
+
+    /** What a fresh request may show immediately: a cover already decoded for these paths, or for this track. */
+    fun cached(request: String, trackKey: String?): Bitmap? =
+        ArtworkPeek.get(request) ?: trackKey?.let(ArtworkPeek::getTrack)
+
+    /** The image to draw: the target result, a cached cover, or — for one visual identity — the previous cover. */
+    fun visible(image: ArtworkImage, request: String, cached: Bitmap?, holdPrevious: Boolean): Bitmap? = when {
+        image.source == request -> image.bitmap
+        cached != null -> cached
+        holdPrevious -> held
+        else -> null
+    }
+}
+
+/**
+ * TDLib cover first, then embedded file artwork; missing/corrupt art uses the theme-friendly fallback.
+ *
+ * [trackKey] names the occurrence the cover belongs to, so the cover already shown for this track is reused when another
+ * surface starts drawing it (swipe preview → current card, mini player → full player).
+ *
+ * [holdPrevious] is for a surface that shows one track at a time: the cover of the previous track stays while the next
+ * one decodes, so a switch is one crossfade instead of a fade through the placeholder. Lists keep it off, because a
+ * recycled row must never show another row's cover.
+ *
+ * [visualScope] identifies the owner of the held cover (for example the account of the queue). A new value drops the
+ * held image at once, so a cover of another account or another visual context can never be shown as this one.
+ */
 @Composable
 internal fun TrackArtwork(
     artworkPath: String?,
@@ -192,22 +245,30 @@ internal fun TrackArtwork(
     tint: Color,
     symbolSize: Dp = 22.dp,
     cornerRadius: Dp = 9.dp,
-    border: Color? = null
+    border: Color? = null,
+    trackKey: String? = null,
+    holdPrevious: Boolean = false,
+    visualScope: Any? = null
 ) {
-    val displayKey = "${artworkPath.orEmpty()}|${audioPath.orEmpty()}"
+    val displayKey = artworkRequestKey(artworkPath, audioPath)
+    val state = remember(visualScope) { TrackArtworkState() }
+    val cached = remember(displayKey, trackKey) { state.cached(displayKey, trackKey) }
     val image by produceState<ArtworkImage>(
-        initialValue = ArtworkImage(displayKey, ArtworkPeek.get(displayKey)),
+        initialValue = ArtworkImage(displayKey, cached),
         key1 = artworkPath,
         key2 = audioPath
     ) {
-        value = withContext(Dispatchers.IO) { ArtworkImage(displayKey, loadTrackArtwork(artworkPath, audioPath)) }
-        value.bitmap?.let { ArtworkPeek.put(displayKey, it) }
+        // The state keeps the previous value across a key change, so the resolved source is the only proof of readiness.
+        val decoded = withContext(Dispatchers.IO) { ArtworkImage(displayKey, loadTrackArtwork(artworkPath, audioPath)) }
+        value = decoded
+        decoded.bitmap?.let { ArtworkPeek.put(displayKey, it, trackKey) }
     }
+    // Record the ready cover of the request that owns this composition, so the next request can hold it.
+    if (image.source == displayKey && image.bitmap != null) state.held = image.bitmap
+    val visible = state.visible(image, displayKey, cached, holdPrevious)
     val mediaMotion = rememberMotionSpec(MotionToken.MediaExpand)
     val shape = RoundedCornerShape(cornerRadius)
     val gradientEnd = lerp(background, tint, 0.14f)
-    // A bitmap from another track is never shown: while a new cover decodes, the placeholder is visible.
-    val visible = image.bitmap.takeIf { image.source == displayKey }
     Box(
         modifier
             .clip(shape)
@@ -247,4 +308,36 @@ internal fun TrackArtwork(
     }
 }
 
-private data class ArtworkImage(val source: String, val bitmap: Bitmap?)
+/** One cover to warm: the occurrence it belongs to and the two sources the surface will ask for. */
+internal data class ArtworkRequest(val trackKey: String, val artworkPath: String?, val audioPath: String?)
+
+/**
+ * Decodes the covers of the tracks that come next in the real play order, so a swipe or an automatic transition starts
+ * with the target cover instead of a placeholder. Requests are serialised and the newest one owns the work: the result
+ * of an older request is discarded, and the shared bounded caches are the only place a prefetched cover lives.
+ */
+internal object ArtworkPreloader {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var generation = 0
+
+    /**
+     * Starts (or restarts) the prefetch for [requests], nearest first. A newer request — the next track changed, the queue
+     * was replaced — cancels the previous work, and only the newest request may publish a cover.
+     */
+    fun preload(requests: List<ArtworkRequest>) {
+        val work = requests.filter { it.artworkPath != null || it.audioPath != null }
+        val token = synchronized(this) { ++generation }
+        if (work.isEmpty()) return
+        scope.launch {
+            for (request in work) {
+                if (synchronized(this@ArtworkPreloader) { token != generation }) return@launch
+                val key = artworkRequestKey(request.artworkPath, request.audioPath)
+                if (ArtworkPeek.get(key) != null) continue
+                val bitmap = loadTrackArtwork(request.artworkPath, request.audioPath) ?: continue
+                // The last request wins: a cover decoded for a track the reader has already left is thrown away.
+                if (synchronized(this@ArtworkPreloader) { token != generation }) return@launch
+                ArtworkPeek.put(key, bitmap, request.trackKey)
+            }
+        }
+    }
+}

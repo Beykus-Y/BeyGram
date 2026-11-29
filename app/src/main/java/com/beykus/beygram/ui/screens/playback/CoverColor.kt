@@ -6,6 +6,7 @@ import androidx.compose.animation.animateColorAsState
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -109,13 +110,22 @@ internal fun coverSurface(
         amount = (amount - TINT_STEP).coerceAtLeast(0f)
     }
     val surface = lerp(base, source, amount)
+    val (textOnSurface, mutedOnSurface) = coverInkOn(surface, base, text, muted)
+    return CoverSurface(surface, textOnSurface, mutedOnSurface)
+}
+
+/**
+ * Text colours that read on [surface] the way the theme read on [base]. Used both for the target of a cover change and
+ * for every frame of the animated surface, so a crossfade never shows text over a background it was not chosen for.
+ */
+internal fun coverInkOn(surface: Color, base: Color, text: Color, muted: Color): Pair<Color, Color> {
     val textOnSurface =
         if (contrastRatio(text, surface) >= minOf(MinTextContrast, contrastRatio(text, base))) text
         else readableInk(surface)
     val mutedOnSurface =
         if (contrastRatio(muted, surface) >= minOf(MinTextContrast, contrastRatio(muted, base))) muted
         else textOnSurface
-    return CoverSurface(surface, textOnSurface, mutedOnSurface)
+    return textOnSurface to mutedOnSurface
 }
 
 /** Tokens for a player whose surface follows its cover, the surface colour, and a soft precomputed ambient tint. */
@@ -136,8 +146,11 @@ internal fun coverAmbientColor(surface: Color, source: Color?, maxAmount: Float 
 
 /**
  * Tokens of a player tinted by the cover of [artworkPath] and [audioPath]. A track without a cover takes the theme
- * accent instead. While the cover is still decoding, the surface keeps the theme colour and then fades to the tint.
+ * accent instead. The requested cover and the displayed one are separate: while the next cover is still decoding, the
+ * surface keeps the colour of the cover that is on screen, so a track switch never flashes the bare theme in between.
  * With [enabled] false the tokens stay the theme's.
+ *
+ * [visualScope] owns the held colour — another account or another queue must not tint a player with it.
  */
 @Composable
 internal fun rememberCoverTokens(
@@ -145,18 +158,37 @@ internal fun rememberCoverTokens(
     audioPath: String?,
     enabled: Boolean,
     maxAmount: Float,
-    base: Color? = null
+    base: Color? = null,
+    visualScope: Any? = null
 ): CoverTokens {
     val tokens = LocalBeyGramTokens.current
     val surfaceBase = base ?: tokens.surface
     val key = "${artworkPath.orEmpty()}|${audioPath.orEmpty()}|$enabled"
+    val held = remember(visualScope) { CoverTintState() }
+    val known = remember(key) { CoverTintIndex.get(key) }
     val lookup by produceState(initialValue = CoverLookup("", null), key1 = key) {
-        value = CoverLookup(key, if (enabled) trackCoverColor(artworkPath, audioPath) else null)
+        val color = if (enabled) trackCoverColor(artworkPath, audioPath) else null
+        CoverTintIndex.put(key, color)
+        value = CoverLookup(key, color)
     }
-    val ready = enabled && lookup.key == key
-    val target = remember(ready, lookup, surfaceBase, tokens, maxAmount) {
+    val resolved = resolveCoverTint(
+        enabled = enabled,
+        requestKey = key,
+        resolvedKey = lookup.key,
+        resolvedColor = lookup.color,
+        known = known,
+        heldColor = held.color,
+        heldReady = held.ready
+    )
+    // A resolved request (even a track without a cover) becomes the held surface; until then the previous one stays.
+    if (resolved.ready && (lookup.key == key || known != null)) {
+        held.color = resolved.color
+        held.ready = true
+    }
+    val ready = resolved.ready
+    val target = remember(ready, resolved.color, surfaceBase, tokens, maxAmount) {
         if (ready) {
-            coverSurface(surfaceBase, lookup.color ?: tokens.accent, tokens.text, tokens.muted, tokens.accent, maxAmount)
+            coverSurface(surfaceBase, resolved.color ?: tokens.accent, tokens.text, tokens.muted, tokens.accent, maxAmount)
         } else {
             CoverSurface(surfaceBase, tokens.text, tokens.muted)
         }
@@ -167,17 +199,22 @@ internal fun rememberCoverTokens(
         animationSpec = mediaMotion.animationSpec(),
         label = "coverSurface"
     )
-    val ambientTarget = remember(ready, target.surface, lookup.color, tokens.accent) {
-        if (ready) coverAmbientColor(target.surface, lookup.color ?: tokens.accent) else target.surface
+    val ambientTarget = remember(ready, target.surface, resolved.color, tokens.accent) {
+        if (ready) coverAmbientColor(target.surface, resolved.color ?: tokens.accent) else target.surface
     }
     val ambient by animateColorAsState(
         targetValue = ambientTarget,
         animationSpec = mediaMotion.animationSpec(),
         label = "coverAmbient"
     )
-    return remember(tokens, surface, ambient, target.text, target.muted) {
+    // The text follows the surface actually on screen, frame by frame: the colour is never chosen for the surface the
+    // animation is heading to. It switches at most once per transition, where both candidates read equally well.
+    val ink = remember(surface, surfaceBase, target.text, target.muted) {
+        coverInkOn(surface, surfaceBase, target.text, target.muted)
+    }
+    return remember(tokens, surface, ambient, ink) {
         CoverTokens(
-            tokens = tokens.copy(bg = surface, surface = surface, text = target.text, muted = target.muted),
+            tokens = tokens.copy(bg = surface, surface = surface, text = ink.first, muted = ink.second),
             surface = surface,
             ambientAccent = ambient
         )
@@ -185,6 +222,55 @@ internal fun rememberCoverTokens(
 }
 
 private data class CoverLookup(val key: String, val color: Color?)
+
+/** What a player surface tints with while [requestKey] resolves, and whether that colour belongs to the request. */
+internal data class CoverTintResolution(val color: Color?, val ready: Boolean)
+
+/**
+ * The colour a surface should show. A resolved answer for another request is stale and never becomes this one's tint:
+ * the surface keeps exactly what is on screen (a cover tint or the accent of a cover-less track) until the target
+ * resolves. Only a surface that has not shown anything yet starts from the plain theme.
+ */
+internal fun resolveCoverTint(
+    enabled: Boolean,
+    requestKey: String,
+    resolvedKey: String,
+    resolvedColor: Color?,
+    known: CoverTint?,
+    heldColor: Color?,
+    heldReady: Boolean
+): CoverTintResolution = when {
+    !enabled -> CoverTintResolution(null, false)
+    resolvedKey == requestKey -> CoverTintResolution(resolvedColor, true)
+    known != null -> CoverTintResolution(known.color, true)
+    heldReady -> CoverTintResolution(heldColor, true)
+    else -> CoverTintResolution(null, false)
+}
+
+/**
+ * The last colour a player surface showed. A plain field: the composition already restarts on the resolved lookup, and
+ * the value is read while the next cover decodes.
+ */
+@Stable
+private class CoverTintState {
+    var color: Color? = null
+    var ready: Boolean = false
+}
+
+/**
+ * Colours already resolved for a request key (both paths plus [enabled]). Reading one lets a surface that comes back —
+ * previous track, reopen of the player — start tinted instead of fading from the theme. Bounded like the other caches.
+ */
+internal class CoverTint(val color: Color?)
+
+private object CoverTintIndex {
+    private val cache = LruCache<String, CoverTint>(CACHED_COVER_COLORS)
+
+    @Synchronized fun get(key: String): CoverTint? = cache.get(key)
+    @Synchronized fun put(key: String, color: Color?) {
+        cache.put(key, CoverTint(color))
+    }
+}
 
 /**
  * The colour of a track's cover, or null when it has none. The file is decoded on IO and sampled on the default

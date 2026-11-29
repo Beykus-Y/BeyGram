@@ -462,6 +462,10 @@ private fun LaneTransport(
                         background = palette.accentSoft,
                         tint = palette.accentInk,
                         symbolSize = 16.dp,
+                        // The bar shows one track: the next cover replaces the previous one in a single crossfade.
+                        holdPrevious = true,
+                        trackKey = artwork.key,
+                        visualScope = artwork.origin?.accountId ?: "local"
                     )
                 }
                 Column(
@@ -506,7 +510,8 @@ private fun MiniPlayerBar(ui: MiniPlayerUi, bottomInset: Boolean, floatingDock: 
         artworkPath = ui.artworkPath,
         audioPath = ui.audioPath,
         enabled = ui.isMusic,
-        maxAmount = MINI_COVER_TINT
+        maxAmount = MINI_COVER_TINT,
+        visualScope = ui.origin?.accountId ?: "local"
     )
     // Signature keeps the chrome on the canvas: the cover tint reaches only the artwork and the progress line, so the
     // player never becomes the loudest element on the screen. Other styles tint the whole bar, as before.
@@ -678,7 +683,10 @@ private fun MiniPlayerBarContent(
                         tint = artPalette.accentInk,
                         symbolSize = artworkSymbol,
                         cornerRadius = artworkRadius,
-                        border = artPalette.divider.copy(alpha = 0.55f)
+                        border = artPalette.divider.copy(alpha = 0.55f),
+                        holdPrevious = true,
+                        trackKey = ui.key,
+                        visualScope = ui.origin?.accountId ?: "local"
                     )
                 }
                 Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
@@ -809,7 +817,8 @@ private fun RailMiniPlayerCover(ui: MiniPlayerUi, onOpen: (Long?) -> Unit) {
         artworkPath = ui.artworkPath,
         audioPath = ui.audioPath,
         enabled = ui.isMusic,
-        maxAmount = MINI_COVER_TINT
+        maxAmount = MINI_COVER_TINT,
+        visualScope = ui.origin?.accountId ?: "local"
     )
     val playing = ui.playing || ui.intentPlaying
     val label = stringResource(if (playing) R.string.common_pause else R.string.common_play)
@@ -856,7 +865,10 @@ private fun RailMiniPlayerCover(ui: MiniPlayerUi, onOpen: (Long?) -> Unit) {
                 tint = palette.accentInk,
                 symbolSize = 18.dp,
                 cornerRadius = 18.dp,
-                border = palette.divider.copy(alpha = 0.55f)
+                border = palette.divider.copy(alpha = 0.55f),
+                holdPrevious = true,
+                trackKey = ui.key,
+                visualScope = ui.origin?.accountId ?: "local"
             )
             Canvas(Modifier.size(44.dp)) {
                 val stroke = 2.dp.toPx()
@@ -1085,7 +1097,10 @@ internal fun NowPlayingControls(
             audioPath = item.path.takeIf { item.kind == MediaKind.Audio },
             modifier = Modifier.size(144.dp),
             background = colors.accentSoft, tint = colors.accent, symbolSize = 56.dp,
-            cornerRadius = 16.dp
+            cornerRadius = 16.dp,
+            holdPrevious = true,
+            trackKey = item.occurrenceId,
+            visualScope = item.origin?.accountId ?: "local"
         )
         Spacer(Modifier.height(16.dp))
         Text(item.title, color = colors.primary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)

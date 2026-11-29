@@ -15,8 +15,11 @@ import com.beykus.beygram.ui.components.BeyGramPopoverItem
 import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.ui.components.beyGramPalette
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -26,15 +29,25 @@ import com.beykus.beygram.data.music.provider.ProviderCovers
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderWaves
 
-/** The cached file of a source cover, or null while it downloads or when there is none. */
+/**
+ * The cached file of a source cover, or null while it downloads or when there is none. A cover this process already
+ * downloaded is returned on the first frame of the request, so switching to a track whose cover is ready does not
+ * render one frame without it.
+ */
 @Composable
 internal fun rememberProviderCover(url: String?): String? {
     val context = LocalContext.current
-    val path by produceState<String?>(null, url) {
-        value = null
-        if (url.isNullOrBlank()) return@produceState
+    var path by remember(url) {
+        mutableStateOf(url?.takeIf { it.isNotBlank() }?.let(ProviderCovers::cachedPath))
+    }
+    LaunchedEffect(url) {
+        if (url.isNullOrBlank()) {
+            path = null
+            return@LaunchedEffect
+        }
         ProviderArtwork.watch(context)
-        value = ProviderCovers.file(context, url)?.absolutePath
+        // The effect is cancelled when the row asks for another cover, so a slower answer cannot overwrite the newer one.
+        path = ProviderCovers.file(context, url)?.absolutePath
     }
     return path
 }

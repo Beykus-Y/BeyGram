@@ -116,7 +116,8 @@ internal fun PlayerExpansionHost() {
         audioPath = player?.item?.path?.takeIf { it.isNotBlank() },
         enabled = true,
         maxAmount = FULL_COVER_TINT,
-        base = sheetSurfaceColor()
+        base = sheetSurfaceColor(),
+        visualScope = player?.item?.origin?.accountId ?: "local"
     )
     // Always composed, so the overlay's root coordinates exist before the player first opens.
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { PlayerExpansion.rootCoords = it }) {
