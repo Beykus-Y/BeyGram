@@ -178,7 +178,7 @@ internal fun ProfileHeaderPinnedGifts(
                 slots.forEachIndexed { index, slot ->
                     val gift = pinned.getOrNull(index) ?: return@forEachIndexed
                     // Stable identity per gift: the same gift keeps its composition when the slot order changes.
-                    key(gift.id) {
+                    key(gift.uiKey) {
                     val label = gift.collectible?.let {
                         val baseName = gift.name.ifBlank { it.title }.ifBlank { stringResource(R.string.gifts_gift_generic) }
                         "$baseName #${it.number}"

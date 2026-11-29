@@ -77,7 +77,7 @@ internal fun ProfileGiftsShowcase(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(showcase, key = { it.id.ifBlank { "${it.dateSeconds}:${it.emoji}" } }) { gift ->
+                items(showcase, key = { it.uiKey }) { gift ->
                     Column(
                         Modifier
                             .clickable(role = Role.Button) { detailGift = gift }

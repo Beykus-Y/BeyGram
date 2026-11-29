@@ -668,7 +668,7 @@ fun GiftsScreen(
                             // Spacing matches the old Column: 10dp between rows (4dp list gap + 3dp + 3dp), 6dp at the ends.
                             val receivedRows = gifts.received.chunked(gridColumns)
                             receivedRows.forEachIndexed { rowIndex, rowGifts ->
-                                item("received_row_${rowIndex}_${rowGifts.first().id}") {
+                                item("received_row_${rowIndex}_${rowGifts.first().uiKey}") {
                                     Row(
                                         Modifier.fillMaxWidth().padding(
                                             start = 16.dp,
@@ -936,7 +936,11 @@ fun GiftsScreen(
                                 info = info?.let { current ->
                                     current.copy(
                                         received = current.received.map { item ->
-                                            if (item.id == g.id) item.copy(isSaved = nextSaved) else item
+                                            if (item.id.isNotBlank() && item.id == g.id) {
+                                                item.copy(isSaved = nextSaved)
+                                            } else {
+                                                item
+                                            }
                                         }
                                     )
                                 }

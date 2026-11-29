@@ -59,6 +59,7 @@ import com.beykus.beygram.domain.model.StarTransactionKind
 import com.beykus.beygram.domain.model.StarTransactionsPage
 import com.beykus.beygram.domain.model.StarsInfo
 import com.beykus.beygram.domain.model.validateGiftText
+import com.beykus.beygram.domain.model.dedupeReceivedGifts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -933,7 +934,10 @@ internal class TdPayments(
         }
     }
 
-    private suspend fun receivedItems(gifts: List<TdApi.ReceivedGift>): List<ReceivedGiftItem> = coroutineScope {
+    private suspend fun receivedItems(
+        gifts: List<TdApi.ReceivedGift>,
+        pageKey: String
+    ): List<ReceivedGiftItem> = coroutineScope {
         val keys = gifts.mapNotNull { gift -> gift.senderId?.let { sender -> sender.senderKey() } }.distinct()
         val names = keys.map { key ->
             async {
@@ -944,11 +948,13 @@ internal class TdPayments(
                 }
             }
         }.awaitAll().toMap()
-        gifts.map { gift ->
+        gifts.mapIndexed { index, gift ->
             gift.toReceivedGift(
                 senderName = gift.senderId?.let { sender -> sender.senderKey() }?.let { key -> names[key] },
                 visualOf = { sticker -> giftVisual(sticker) },
-                collectibleOf = { upgraded -> giftCollectible(upgraded) }
+                collectibleOf = { upgraded -> giftCollectible(upgraded) },
+                pageKey = pageKey,
+                index = index
             )
         }
     }
@@ -990,8 +996,10 @@ internal class TdPayments(
                 offset = offset
             )
         )
+        // Gifts of other users come back without a receivedGiftId, so their row key is the page position.
+        val pageKey = "o:$offset:c:$collectionId"
         return ReceivedGiftsPage(
-            gifts = receivedItems(page.gifts.orEmpty().toList()).distinctBy { it.id },
+            gifts = dedupeReceivedGifts(receivedItems(page.gifts.orEmpty().toList(), pageKey)),
             nextOffset = page.nextOffset.orEmpty()
         )
     }
@@ -1151,7 +1159,9 @@ internal fun TdApi.UpgradedGiftAttributeRarity?.toRarityTier(): GiftRarityTier? 
 private fun TdApi.ReceivedGift.toReceivedGift(
     senderName: String?,
     visualOf: (TdApi.Sticker?) -> GiftVisual?,
-    collectibleOf: (TdApi.UpgradedGift?) -> GiftCollectibleDetails?
+    collectibleOf: (TdApi.UpgradedGift?) -> GiftCollectibleDetails?,
+    pageKey: String,
+    index: Int
 ): ReceivedGiftItem {
     val sent = gift
     val regular = (sent as? TdApi.SentGiftRegular)?.gift
@@ -1175,7 +1185,8 @@ private fun TdApi.ReceivedGift.toReceivedGift(
         collectible = collectibleOf(upgraded),
         isPinned = isPinned,
         canBeUpgraded = canBeUpgraded,
-        canBeTransferred = canBeTransferred
+        canBeTransferred = canBeTransferred,
+        uiKey = receivedGiftId.ifBlank { "$pageKey#$index" }
     )
 }
 
