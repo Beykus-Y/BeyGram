@@ -20,7 +20,6 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import kotlinx.coroutines.Job
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -45,8 +44,6 @@ class PlaybackEngineFocusTest {
     /** Engine is a singleton: every test starts from the same focus and speech state, in any order. */
     private fun resetSingletonFocus() {
         engine.stopAll()
-        (field("focusSuspendTimeout").get(engine) as Job?)?.cancel()
-        field("focusSuspendTimeout").set(engine, null)
         field("focusSuspended").setBoolean(engine, false)
         field("focusGranted").setBoolean(engine, false)
         field("focusGain").setInt(engine, 0)
@@ -68,7 +65,7 @@ class PlaybackEngineFocusTest {
     }
 
     @Test
-    fun manualSpeechPlayAfterFocusLossPlaysOrWaitsForFocus() {
+    fun manualSpeechPlayAfterFocusLossStartsPlayback() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val audio = shadowOf(context.getSystemService(AudioManager::class.java))
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
@@ -82,17 +79,18 @@ class PlaybackEngineFocusTest {
         engine.toggleSpeech(voice.key)
         assertFalse(field("focusSuspended").getBoolean(engine))
         val speech = engine.speechState.value
-        assertTrue(speech.intentPlaying || speech.waitingForFocus)
+        assertTrue(speech.intentPlaying)
+        assertFalse(speech.waitingForFocus)
     }
 
     @Test
-    fun suspendIsReleasedWhenGainNeverArrives() {
+    fun suspensionIsNotReleasedByTimeAlone() {
+        // Длинный звонок даёт LOSS_TRANSIENT на минуты: время само по себе приостановку не снимает.
         val context = ApplicationProvider.getApplicationContext<Application>()
         field("coexistenceContext").set(engine, context)
         change(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30))
         assertTrue(field("focusSuspended").getBoolean(engine))
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4))
-        assertFalse(field("focusSuspended").getBoolean(engine))
     }
 
     @Test
@@ -106,6 +104,7 @@ class PlaybackEngineFocusTest {
         val speech = field("speech").get(engine) as SpeechPlayback
         val playerField = speech.javaClass.getDeclaredField("player").apply { isAccessible = true }
         val position = engine.speechState.value.positionMs
+        assertEquals(5_000L, position)
 
         looper.idleFor(Duration.ofSeconds(61))
         assertEquals(null, playerField.get(speech))
@@ -113,8 +112,9 @@ class PlaybackEngineFocusTest {
         assertEquals(position, engine.speechState.value.positionMs)
 
         engine.toggleSpeech(voice.key)
-        assertTrue(playerField.get(speech) != null)
-        assertEquals(position, engine.speechState.value.positionMs)
+        val reopened = playerField.get(speech) as ExoPlayer?
+        assertTrue(reopened != null)
+        assertEquals(position, reopened!!.currentPosition)
         engine.stopAll()
     }
 

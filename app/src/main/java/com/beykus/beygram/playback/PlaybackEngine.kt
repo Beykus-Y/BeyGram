@@ -253,8 +253,6 @@ object PlaybackEngine {
     private const val PROGRESS_INTERVAL_MS = 250L
     private const val PROGRESS_FAST_INTERVAL_MS = 50L
     private const val BG_DUCK_VOLUME = 0.25f
-    /** Сколько ждать GAIN после потери фокуса, прежде чем снять приостановку речи. */
-    private const val FOCUS_GAIN_WAIT_MS = 3_000L
     /** Maximum lookahead from the playing track, independent of native queue growth. */
     private const val BG_MIX_DOWNLOAD_AHEAD = 2
     /** Completed copies kept as a small offline window: N−1 (ownership keeps it one further back) through N+3. */
@@ -528,8 +526,6 @@ object PlaybackEngine {
     private var focusGranted = false
     private var musicWantsFocus = false
     private var focusSuspended = false
-    /** Снимает приостановку, если GAIN после потери фокуса так и не пришёл. */
-    private var focusSuspendTimeout: Job? = null
     private var resumeMusicOnFocus = false
     private var resumeSpeechOnFocus: String? = null
     private var actionFocusGeneration = 0L
@@ -664,8 +660,6 @@ object PlaybackEngine {
         if (manualPlay && focusSuspended) {
             // Ручной Play снимает приостановку после потери фокуса, иначе кнопка молча ничего не делает.
             focusSuspended = false
-            focusSuspendTimeout?.cancel()
-            focusSuspendTimeout = null
             reconcileFocus()
         }
         val handled = speech.toggle(key)
@@ -2054,8 +2048,6 @@ object PlaybackEngine {
     private fun onAudioFocusChanged(change: Int) {
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
-                focusSuspendTimeout?.cancel()
-                focusSuspendTimeout = null
                 focusGranted = true
                 focusSuspended = false
                 systemFocusGain = 1f
@@ -2094,14 +2086,6 @@ object PlaybackEngine {
                 }
                 pauseMusicForInterruption()
                 speech.pause()
-                focusSuspendTimeout?.cancel()
-                focusSuspendTimeout = if (transient) {
-                    scope.launch {
-                        delay(FOCUS_GAIN_WAIT_MS)
-                        focusSuspended = false
-                        focusSuspendTimeout = null
-                    }
-                } else null
                 if (!transient) {
                     actionFocusGeneration++
                     actionFocus?.let { request ->
@@ -2131,12 +2115,7 @@ object PlaybackEngine {
     }
 
     private fun playPrimary(target: ExoPlayer) {
-        if (requestPrimaryFocus()) {
-            target.play()
-        } else if (_state.value.item?.systemPrivate != true) {
-            // Фокус отказан: уведомление, которое стартовало до запроса фокуса, не должно остаться пустым.
-            stopPlaybackService()
-        }
+        if (requestPrimaryFocus()) target.play()
     }
 
     private fun releasePrimaryFocus() {

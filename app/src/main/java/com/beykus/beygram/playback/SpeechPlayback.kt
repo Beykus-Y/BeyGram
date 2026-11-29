@@ -9,6 +9,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.beykus.beygram.domain.model.MediaKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -135,6 +136,7 @@ internal class SpeechPlayback(
                 current.value = current.value.copy(waitingForFocus = true)
             }
             publish(reopened)
+            scheduleIdleRelease()
             return true
         }
         if (target.playWhenReady) {
@@ -231,12 +233,13 @@ internal class SpeechPlayback(
      * позиция остаётся в состоянии, а toggle() создаёт плеер заново.
      */
     private fun scheduleIdleRelease() {
+        // Видео-кружок держит свой TextureView: при освобождении surface потерялся бы, поэтому плеер остаётся.
+        if (state.value.item?.kind == MediaKind.VideoNote) return
         idleRelease?.cancel()
         idleRelease = scope.launch {
             delay(IDLE_RELEASE_MS)
             val target = player ?: return@launch
             if (target.playWhenReady) return@launch
-            publish(target)
             ticker?.cancel()
             ticker = null
             player = null
@@ -259,6 +262,8 @@ internal class SpeechPlayback(
         val snapshot = current.value
         current.value = snapshot.copy(
             playing = target.isPlaying,
+            // Поздний GAIN запускает плеер, и ожидание фокуса больше не актуально.
+            waitingForFocus = snapshot.waitingForFocus && !target.isPlaying,
             intentPlaying = target.playWhenReady,
             started = snapshot.started || target.isPlaying,
             positionMs = pendingSeek ?: target.currentPosition,
