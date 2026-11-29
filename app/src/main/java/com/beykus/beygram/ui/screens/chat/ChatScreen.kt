@@ -738,7 +738,7 @@ fun ChatScreen(
             }
         }
     }
-    val audioNote = rememberAudioNoteRecorder(::capturedRecording, onCoexistence = recordingPolicy) { error = it }
+    val audioNote = rememberAudioNoteRecorder(::capturedRecording, onError = { error = it }, onCoexistence = recordingPolicy)
     // The other members see a recording while it runs; the recorder's own state ends it.
     DisposableEffect(chat.id, audioNote.active) {
         val chatId = chat.id
