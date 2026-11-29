@@ -2,6 +2,8 @@ package com.beykus.beygram.playback
 
 import android.app.Application
 import android.media.AudioManager
+import android.os.Looper
+import java.time.Duration
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,8 +13,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
 
 @RunWith(RobolectricTestRunner::class)
+@LooperMode(LooperMode.Mode.PAUSED)
 @Config(sdk = [34], application = Application::class)
 class PlaybackEngineFocusTest {
     private val engine = PlaybackEngine
@@ -66,6 +70,43 @@ class PlaybackEngineFocusTest {
         assertEquals(granted.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
         granted.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
         assertEquals(1f, field("systemFocusGain").getFloat(engine), 0f)
+    }
+
+    @Test
+    fun recordingAndSpeechPolicyChangesReplaceFocusAndRestoreGain() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val looper = shadowOf(Looper.getMainLooper())
+        val owner = Any()
+        val record = CoexistenceAction.RecordVoice
+        val voice = CoexistenceAction.PlayVoice
+        AudioCoexistenceSettings.update(context) {
+            it.copy(
+                policies = mapOf(
+                    record to CoexistencePolicy(MusicInterference.Continue, external = ExternalAudioInterference.Pause),
+                    voice to CoexistencePolicy(MusicInterference.Duck, external = ExternalAudioInterference.Duck),
+                )
+            )
+        }
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.updateRecording(context, owner, record)
+        field("speechAction").set(engine, voice)
+        engine.updateRecording(context, owner, record)
+        looper.idleFor(Duration.ofSeconds(1))
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, audio.lastAudioFocusRequest.durationHint)
+        assertEquals(0.2f, field("coexistenceGain").getFloat(engine), 0.001f)
+
+        AudioCoexistenceSettings.update(context) {
+            it.copy(policies = it.policies - record)
+        }
+        looper.idle()
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, audio.lastAudioFocusRequest.durationHint)
+
+        field("speechAction").set(engine, null)
+        engine.updateRecording(context, owner, null)
+        looper.idleFor(Duration.ofSeconds(1))
+        assertEquals(0, field("focusGain").getInt(engine))
+        assertEquals(1f, field("coexistenceGain").getFloat(engine), 0.001f)
     }
 
     private fun change(value: Int) {
