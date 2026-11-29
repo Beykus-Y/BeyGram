@@ -296,7 +296,7 @@ fun GiftsScreen(
     }
 
     fun chooseGift(gift: GiftCatalogItem) {
-        if (sending || pendingGiftId != 0L) return
+        if (isSelf || sending || pendingGiftId != 0L) return
         notice = null
         selectedGift = gift
         giftText = ""
@@ -719,6 +719,16 @@ fun GiftsScreen(
                         item("catalog_header") {
                             MonetizationSectionHeader(stringResource(R.string.gifts_catalog_title))
                         }
+                        if (isSelf) {
+                            item("catalog_own_hint") {
+                                Text(
+                                    stringResource(R.string.gifts_catalog_own_hint),
+                                    color = palette.textSecondary,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                         if (gifts.catalog.isEmpty()) {
                             item("catalog_empty") {
                                 Text(
@@ -751,7 +761,7 @@ fun GiftsScreen(
                                 items(filteredCatalog, key = { it.id }) { gift ->
                                     val blockReason = giftBlockReason(
                                         gift = gift,
-                                        isSelf = false,
+                                        isSelf = isSelf,
                                         isPremium = gifts.isPremium,
                                         balanceStars = gifts.balance?.starCount,
                                         busy = sending
@@ -759,7 +769,8 @@ fun GiftsScreen(
                                     GiftCatalogRow(
                                         gift = gift,
                                         blockReason = blockReason,
-                                        enabled = !sending && pendingGiftId == 0L,
+                                        enabled = !isSelf && !sending && pendingGiftId == 0L,
+                                        showSend = !isSelf,
                                         onSend = { chooseGift(gift) },
                                         onAuction = { if (!sending && pendingGiftId == 0L) auctionGift = gift },
                                         onResale = { if (!sending && pendingGiftId == 0L) resaleCatalog = gift }
@@ -1107,7 +1118,10 @@ private fun GiftCatalogRow(
                     if (details.isNotEmpty()) {
                         Text(details.joinToString(" · "), color = palette.textSecondary, fontSize = 12.sp)
                     }
-                    blockReason?.takeUnless { it == GiftBlockReason.AuctionOnly && !gift.auctionId.isNullOrBlank() }?.let { reason ->
+                    blockReason?.takeUnless {
+                        (it == GiftBlockReason.AuctionOnly && !gift.auctionId.isNullOrBlank()) ||
+                            (it == GiftBlockReason.OwnProfile && !showSend)
+                    }?.let { reason ->
                         Text(
                             stringResource(giftBlockMessage(reason)),
                             color = palette.danger,
@@ -1129,7 +1143,7 @@ private fun GiftCatalogRow(
                 ) {
                     Text(stringResource(R.string.gifts_send))
                 }
-            } else if (blockReason != null) {
+            } else if (blockReason != null && !(blockReason == GiftBlockReason.OwnProfile && !showSend)) {
                 Icon(Icons.Rounded.CardGiftcard, null, tint = palette.disabled, modifier = Modifier.size(24.dp))
             }
         }

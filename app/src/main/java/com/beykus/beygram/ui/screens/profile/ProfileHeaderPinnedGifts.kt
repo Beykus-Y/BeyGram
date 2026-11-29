@@ -164,46 +164,55 @@ internal fun ProfileHeaderPinnedGifts(
     }
     if (slots.isEmpty()) return
 
-    ProvideGiftAnimationBudget(maxActive = 2) {
-        Box(modifier.fillMaxSize()) {
-            slots.forEachIndexed { index, slot ->
-                val gift = pinned.getOrNull(index) ?: return@forEachIndexed
-                val label = gift.collectible?.let {
-                    val baseName = gift.name.ifBlank { it.title }.ifBlank { stringResource(R.string.gifts_gift_generic) }
-                    "$baseName #${it.number}"
-                } ?: gift.name.ifBlank { stringResource(R.string.gifts_gift_generic) }
-                Box(
-                    Modifier
-                        .offset { IntOffset(slot.xPx.roundToInt(), slot.yPx.roundToInt()) }
-                        .size(itemSizeDp)
-                        .graphicsLayer {
-                            val sc = frame()
-                            val c = sc?.collapse ?: 0f
-                            val r = reveal().coerceIn(0f, 1f)
-                            val fade = (1f - c * 2.4f).coerceIn(0f, 1f)
-                            alpha = fade * (0.95f - r * 0.08f)
-                            val converge = c * 0.35f
-                            translationX = (avatarCenterX - itemSizePx / 2f - slot.xPx) * converge +
-                                slot.immersiveXOffsetPx * r * (1f - c)
-                            translationY = (avatarCenterY - itemSizePx / 2f - slot.yPx) * converge +
-                                slot.immersiveYOffsetPx * r * (1f - c)
-                            val scale = (1f - c * 0.35f).coerceAtLeast(0.5f)
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                        .clickable(role = Role.Button) { detailGift = gift }
-                        .semantics { contentDescription = label }
-                ) {
-                    GiftArtworkFrame(
-                        visual = gift.visual,
-                        emoji = gift.emoji,
-                        collectible = gift.collectible,
-                        frameSize = itemSizeDp,
-                        stickerSize = 28.dp,
-                        symbolSize = 12.dp,
-                        cornerRadius = 14.dp,
-                        staticOnly = reduceMotion
-                    )
+    val giftsInteractive by remember(frame) {
+        derivedStateOf {
+            val sc = frame()
+            sc != null && (1f - sc.collapse * 2.4f) > 0.01f
+        }
+    }
+
+    if (giftsInteractive) {
+        ProvideGiftAnimationBudget(maxActive = 2) {
+            Box(modifier.fillMaxSize()) {
+                slots.forEachIndexed { index, slot ->
+                    val gift = pinned.getOrNull(index) ?: return@forEachIndexed
+                    val label = gift.collectible?.let {
+                        val baseName = gift.name.ifBlank { it.title }.ifBlank { stringResource(R.string.gifts_gift_generic) }
+                        "$baseName #${it.number}"
+                    } ?: gift.name.ifBlank { stringResource(R.string.gifts_gift_generic) }
+                    Box(
+                        Modifier
+                            .offset { IntOffset(slot.xPx.roundToInt(), slot.yPx.roundToInt()) }
+                            .size(itemSizeDp)
+                            .graphicsLayer {
+                                val sc = frame()
+                                val c = sc?.collapse ?: 0f
+                                val r = reveal().coerceIn(0f, 1f)
+                                val fade = (1f - c * 2.4f).coerceIn(0f, 1f)
+                                alpha = fade * (0.95f - r * 0.08f)
+                                val converge = c * 0.35f
+                                translationX = (avatarCenterX - itemSizePx / 2f - slot.xPx) * converge +
+                                    slot.immersiveXOffsetPx * r * (1f - c)
+                                translationY = (avatarCenterY - itemSizePx / 2f - slot.yPx) * converge +
+                                    slot.immersiveYOffsetPx * r * (1f - c)
+                                val scale = (1f - c * 0.35f).coerceAtLeast(0.5f)
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                            .clickable(role = Role.Button) { detailGift = gift }
+                            .semantics { contentDescription = label }
+                    ) {
+                        GiftArtworkFrame(
+                            visual = gift.visual,
+                            emoji = gift.emoji,
+                            collectible = gift.collectible,
+                            frameSize = itemSizeDp,
+                            stickerSize = 28.dp,
+                            symbolSize = 12.dp,
+                            cornerRadius = 14.dp,
+                            staticOnly = reduceMotion
+                        )
+                    }
                 }
             }
         }

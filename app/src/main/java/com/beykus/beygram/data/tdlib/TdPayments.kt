@@ -982,21 +982,12 @@ internal class TdPayments(
         offset: String = ""
     ): ReceivedGiftsPage {
         val page = requests(
-            TdApi.GetReceivedGifts(
-                "",
-                owner,
-                collectionId,
-                filter == ReceivedGiftFilter.Saved,
-                filter == ReceivedGiftFilter.Unsaved,
-                false,
-                false,
-                filter == ReceivedGiftFilter.Collectible,
-                filter == ReceivedGiftFilter.Regular,
-                false,
-                false,
-                sort == ReceivedGiftSort.Price,
-                offset,
-                RECEIVED_LIMIT
+            buildGetReceivedGiftsRequest(
+                owner = owner,
+                collectionId = collectionId,
+                filter = filter,
+                sort = sort,
+                offset = offset
             )
         )
         return ReceivedGiftsPage(
@@ -1276,3 +1267,27 @@ private const val GIFT_SEND_TIMEOUT_MS = 60_000L
 private const val PREMIUM_GIFT_CODE_APPLY_TIMEOUT_MS = 60_000L
 private const val PREMIUM_CLICK_TIMEOUT_MS = 3_000L
 private const val PAID_CONTENT_PAYMENT_TIMEOUT_MS = 60_000L
+
+internal fun buildGetReceivedGiftsRequest(
+    owner: TdApi.MessageSender,
+    collectionId: Int = 0,
+    filter: ReceivedGiftFilter = ReceivedGiftFilter.All,
+    sort: ReceivedGiftSort = ReceivedGiftSort.Date,
+    offset: String = "",
+    limit: Int = RECEIVED_LIMIT
+): TdApi.GetReceivedGifts = TdApi.GetReceivedGifts(
+    "",
+    owner,
+    collectionId,
+    filter == ReceivedGiftFilter.Saved,
+    filter == ReceivedGiftFilter.Unsaved,
+    filter == ReceivedGiftFilter.Collectible,
+    filter == ReceivedGiftFilter.Collectible,
+    filter == ReceivedGiftFilter.Collectible,
+    filter == ReceivedGiftFilter.Regular,
+    false,
+    false,
+    sort == ReceivedGiftSort.Price,
+    offset,
+    limit
+)
