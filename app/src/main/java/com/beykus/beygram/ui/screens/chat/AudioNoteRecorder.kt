@@ -12,6 +12,7 @@ import com.beykus.beygram.diagnostics.report.EventKind
 import com.beykus.beygram.diagnostics.report.Severity
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.OutgoingMedia
+import com.beykus.beygram.playback.CoexistenceAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,7 +34,9 @@ internal class AudioNoteRecorder(
     private val context: Context,
     private val scope: CoroutineScope,
     private val onFinished: (OutgoingMedia, previewFirst: Boolean) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    /** Политика записи (пауза музыки и речи) выставляется синхронно со стартом, до первого байта MediaRecorder. */
+    private val onCoexistence: (CoexistenceAction?) -> Unit = {}
 ) {
     var active by androidx.compose.runtime.mutableStateOf(false)
         private set
@@ -59,6 +62,7 @@ internal class AudioNoteRecorder(
         val directory = File(context.filesDir, "uploads").resolve(UUID.randomUUID().toString()).apply { mkdirs() }
         val target = directory.resolve("voice-note.ogg")
         Log.i(TAG, "voice_start_requested")
+        onCoexistence(CoexistenceAction.RecordVoice)
         try {
             val created = MediaRecorder()
             recorder = created
@@ -90,6 +94,7 @@ internal class AudioNoteRecorder(
             }
         } catch (failure: Exception) {
             Log.e(TAG, "voice_recording_start_failed")
+            onCoexistence(null)
             recordAppEvent(EventKind.UI, "voice_note_start_failed", "Голосовое: запись не запустилась", Severity.ERROR, mapOf("cause" to failure.javaClass.simpleName))
             runCatching { recorder?.release() }
             recorder = null
@@ -128,6 +133,7 @@ internal class AudioNoteRecorder(
     private fun finish(previewFirst: Boolean) {
         val target = file ?: return
         active = false
+        onCoexistence(null)
         locked = false
         canceling = false
         timer?.cancel(); timer = null
@@ -182,6 +188,7 @@ internal class AudioNoteRecorder(
     private fun discard() {
         Log.i(TAG, "voice_recording_discarded")
         active = false
+        onCoexistence(null)
         locked = false
         canceling = false
         timer?.cancel(); timer = null
@@ -217,12 +224,19 @@ internal class AudioNoteRecorder(
 }
 
 @Composable
-internal fun rememberAudioNoteRecorder(onFinished: (OutgoingMedia, Boolean) -> Unit, onError: (String) -> Unit): AudioNoteRecorder {
+internal fun rememberAudioNoteRecorder(
+    onFinished: (OutgoingMedia, Boolean) -> Unit,
+    onError: (String) -> Unit,
+    onCoexistence: (CoexistenceAction?) -> Unit = {}
+): AudioNoteRecorder {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val currentOnFinished by rememberUpdatedState(onFinished)
     val currentOnError by rememberUpdatedState(onError)
-    val recorder = remember(context) { AudioNoteRecorder(context, scope, { media, preview -> currentOnFinished(media, preview) }, { currentOnError(it) }) }
+    val currentOnCoexistence by rememberUpdatedState(onCoexistence)
+    val recorder = remember(context) {
+        AudioNoteRecorder(context, scope, { media, preview -> currentOnFinished(media, preview) }, { currentOnError(it) }, { currentOnCoexistence(it) })
+    }
     DisposableEffect(recorder) { onDispose { recorder.dispose() } }
     return recorder
 }

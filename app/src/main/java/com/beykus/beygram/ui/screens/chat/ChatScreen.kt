@@ -709,7 +709,10 @@ fun ChatScreen(
         else -> chat.canSendPolls || info?.kind == ProfileKind.Bot
     }
     ComposerExtraPickers(chat.id, pollsAllowed, conversation, attachments, remember(accountId, chat.isSecret) { if (chat.isSecret) null else ComposerMusicSource(accountId, observeFile, onDownloadFile) })
-    val videoNote = rememberVideoNoteRecorder(recordingSettings, recordingRecovery.processingScope, chat.id, sendForumTopicId, accountId = accountId, replyToMessageId = replyId, onError = { error = it })
+    val recordingOwner = remember(chat.id) { Any() }
+    // Синхронно со стартом записи (до первого кадра), а не через LaunchedEffect после композиции.
+    val recordingPolicy: (CoexistenceAction?) -> Unit = { action -> PlaybackEngine.updateRecording(context, recordingOwner, action) }
+    val videoNote = rememberVideoNoteRecorder(recordingSettings, recordingRecovery.processingScope, chat.id, sendForumTopicId, accountId = accountId, replyToMessageId = replyId, onCoexistence = recordingPolicy, onError = { error = it })
     // Video delivery, including TDLib send retries, belongs to the app-wide center.
     // Only automatic notes are claimed here; preview and failed notes remain visible.
     // A note goes to the topic it was recorded in, so another topic never claims it; the feed claims the notes of every topic.
@@ -735,7 +738,7 @@ fun ChatScreen(
             }
         }
     }
-    val audioNote = rememberAudioNoteRecorder(::capturedRecording) { error = it }
+    val audioNote = rememberAudioNoteRecorder(::capturedRecording, onError = { error = it }, onCoexistence = recordingPolicy)
     // The other members see a recording while it runs; the recorder's own state ends it.
     DisposableEffect(chat.id, audioNote.active) {
         val chatId = chat.id
@@ -791,7 +794,6 @@ fun ChatScreen(
         if (granted) Toast.makeText(context, context.getString(R.string.voice_recorder_permission_granted_retry), Toast.LENGTH_SHORT).show()
         else error = context.getString(R.string.voice_recorder_permission_denied)
     }
-    val recordingOwner = remember(chat.id) { Any() }
     val recordingAction = when {
         videoNote.active && videoNote.started -> CoexistenceAction.RecordVideoNote
         audioNote.active -> CoexistenceAction.RecordVoice
