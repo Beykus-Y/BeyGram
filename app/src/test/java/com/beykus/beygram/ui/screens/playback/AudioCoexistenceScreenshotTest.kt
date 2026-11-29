@@ -49,6 +49,7 @@ class AudioCoexistenceScreenshotTest {
                     onToggleMusic = { commands += "music" },
                     onToggleSpeech = { commands += it },
                     onOpenSpeech = {},
+                    onCloseSpeech = { commands += "close " + it },
                 )
             }
         }
@@ -61,8 +62,10 @@ class AudioCoexistenceScreenshotTest {
         val voiceControl = context.getString(R.string.coexistence_play_lane, context.getString(R.string.media_kind_voice))
         compose.onNodeWithContentDescription(musicControl).performClick()
         compose.onNodeWithContentDescription(voiceControl).performClick()
+        val closeVoice = context.getString(R.string.player_stop) + ": " + context.getString(R.string.media_kind_voice)
+        compose.onNodeWithContentDescription(closeVoice).performClick()
         compose.runOnIdle {
-            assertEquals(listOf("music", "voice"), commands)
+            assertEquals(listOf("music", "voice", "close voice"), commands)
             music.value = null
         }
         compose.onNodeWithContentDescription(musicControl).assertDoesNotExist()

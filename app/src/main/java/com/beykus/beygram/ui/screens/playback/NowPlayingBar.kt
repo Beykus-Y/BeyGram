@@ -268,7 +268,8 @@ internal fun NowPlayingBarHost(
         }
     }
 
-    if (railCover && !speech.visibleSpeech()) {
+    val showSpeech = speech.visibleSpeech() && (mini?.isMusic != true || speech.intentPlaying)
+    if (railCover && !showSpeech) {
         // The slim rail spends no height on a bar: a tap pauses or resumes, a long press opens the full player.
         val shown = mini ?: lastMini
         val railInstant = hiddenForIme || enterSpec.isInstant || exitSpec.isInstant
@@ -316,7 +317,7 @@ internal fun NowPlayingBarHost(
                 NowPlayingBarSlot.Hidden -> Box(Modifier.fillMaxWidth())
                 NowPlayingBarSlot.MiniPlayer -> {
                     val shown = mini ?: lastMini
-                    if (speech.visibleSpeech()) {
+                    if (showSpeech) {
                         val musicState by PlaybackEngine.state.collectAsStateWithLifecycle()
                         SpeechTransportBar(
                             music = musicState.takeIf { mini?.isMusic == true },
@@ -328,6 +329,8 @@ internal fun NowPlayingBarHost(
                             onToggleMusic = PlaybackEngine::togglePlayPause,
                             onToggleSpeech = { key -> PlaybackEngine.toggleSpeech(key) },
                             onOpenSpeech = PlaybackEngine::requestShowInChat,
+                            onCloseSpeech = PlaybackEngine::stopSpeech,
+                            onCloseMusic = PlaybackEngine::close,
                         )
                     } else if (mini == null && waveListening) {
                         WaveListenerBar(bottomInset = bottomInset, floatingDock = floatingDock, compact = compact)
@@ -373,6 +376,8 @@ internal fun SpeechTransportBar(
     onToggleMusic: () -> Unit,
     onToggleSpeech: (String) -> Unit,
     onOpenSpeech: (com.beykus.beygram.playback.PlaybackOrigin) -> Unit,
+    onCloseSpeech: (String) -> Unit,
+    onCloseMusic: (() -> Unit)? = null,
 ) {
     val item = speech.item ?: return
     val palette = beyGramPalette()
@@ -385,6 +390,7 @@ internal fun SpeechTransportBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (music != null) {
+                val anchor = rememberMiniPlayerAnchor()
                 LaneTransport(
                     title = music.item?.trackTitle.orEmpty(),
                     subtitle = music.item?.performer.orEmpty(),
@@ -395,6 +401,13 @@ internal fun SpeechTransportBar(
                     onOpen = onOpenMusic,
                     modifier = Modifier.weight(1f),
                     artwork = music.item?.takeUnless { it.systemPrivate },
+                    gestures = Modifier.miniPlayerGestures(
+                        anchorId = anchor.id,
+                        onPrevious = { PlaybackEngine.previous() },
+                        onNext = { PlaybackEngine.next() },
+                    ),
+                    onClose = onCloseMusic,
+                    closeLabel = stringResource(R.string.player_stop),
                 )
                 Spacer(Modifier.width(1.dp).height(30.dp).background(palette.divider))
             }
@@ -407,6 +420,8 @@ internal fun SpeechTransportBar(
                 playing = speech.intentPlaying,
                 controlLabel = speechTitle,
                 onToggle = { onToggleSpeech(item.key) },
+                onClose = { onCloseSpeech(item.key) },
+                closeLabel = stringResource(R.string.player_stop) + ": " + speechTitle,
                 onOpen = origin?.let { { onOpenSpeech(it) } },
                 modifier = Modifier.weight(1f),
             )
@@ -426,6 +441,9 @@ private fun LaneTransport(
     onOpen: (() -> Unit)?,
     modifier: Modifier = Modifier,
     artwork: PlaybackItem? = null,
+    gestures: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
+    closeLabel: String = "",
 ) {
     val palette = beyGramPalette()
     Column(modifier) {
@@ -442,6 +460,7 @@ private fun LaneTransport(
             }
             Column(
                 Modifier.weight(1f)
+                    .then(gestures)
                     .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
                     .padding(start = 10.dp),
             ) {
@@ -459,6 +478,11 @@ private fun LaneTransport(
                     ),
                     tint = palette.textPrimary,
                 )
+            }
+            if (onClose != null) {
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, closeLabel, tint = palette.textSecondary)
+                }
             }
         }
         Box(Modifier.fillMaxWidth().height(2.dp).background(palette.divider)) {
