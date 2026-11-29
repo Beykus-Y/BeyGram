@@ -982,7 +982,7 @@ private fun PlayerArtwork(
     val artworkScope = player.item.origin?.accountId ?: "local"
     // Decode the covers of the neighbours in the actual play order; the audio never waits for this.
     LaunchedEffect(
-        player.item.occurrenceId, currentProviderCover,
+        player.item.occurrenceId,
         nextAdjacent?.item?.occurrenceId, nextProviderCover,
         prevAdjacent?.item?.occurrenceId, prevProviderCover
     ) {
