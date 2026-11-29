@@ -89,7 +89,7 @@ import kotlin.math.roundToInt
 private val PANEL_MIN_HEIGHT = 220.dp
 private val PANEL_MAX_HEIGHT = 420.dp
 private val MIN_PANEL_WITH_KEYBOARD = 96.dp
-private const val SEARCH_DEBOUNCE_MS = 350L
+internal const val SEARCH_DEBOUNCE_MS = 350L
 
 /**
  * Unified emoji, sticker and GIF panel opened from the composer. Emoji are inserted into the draft and the panel stays
@@ -274,105 +274,39 @@ private fun StickerPanel(
     var view by rememberSaveable(stateSaver = StickerPanelViewSaver) { mutableStateOf(StickerPanelView()) }
 
     val accountId = LocalPlaybackAccountId.current
-    val cachedRecentStickers = remember(accountId, conversation) {
-        MediaPickerSessionCache.getRecentStickers(accountId, conversation)
-    }
-    var recentState by remember(accountId, conversation) {
-        mutableStateOf<PickerLoad<List<StickerItem>>>(
-            cachedRecentStickers?.let { PickerLoad.Ready(it.value) } ?: PickerLoad.Loading
-        )
-    }
-    var recentLoadedVersion by remember(accountId, conversation) {
-        mutableStateOf(cachedRecentStickers?.version)
-    }
-    var recentRetry by remember { mutableIntStateOf(0) }
-    val cachedFavoriteStickers = remember(accountId, conversation) {
-        MediaPickerSessionCache.getFavoriteStickers(accountId, conversation)
-    }
-    var favoritesState by remember(accountId, conversation) {
-        mutableStateOf<PickerLoad<List<StickerItem>>>(
-            cachedFavoriteStickers?.let { PickerLoad.Ready(it.value) } ?: PickerLoad.Loading
-        )
-    }
-    var favoritesLoadedVersion by remember(accountId, conversation) {
-        mutableStateOf(cachedFavoriteStickers?.version)
-    }
-    var favoritesRetry by remember { mutableIntStateOf(0) }
-    val cachedSets = remember(accountId, conversation) {
-        MediaPickerSessionCache.getInstalledStickerSets(accountId, conversation)
-    }
-    var setsState by remember(accountId, conversation) {
-        mutableStateOf<PickerLoad<List<StickerSetSummary>>>(
-            cachedSets?.let { PickerLoad.Ready(it.value) } ?: PickerLoad.Loading
-        )
-    }
-    var setsLoadedVersion by remember(accountId, conversation) {
-        mutableStateOf(cachedSets?.version)
-    }
-    var setsRetry by remember { mutableIntStateOf(0) }
-    val packContents = remember(accountId, conversation) {
-        androidx.compose.runtime.mutableStateMapOf<Long, PickerLoad<StickerSetContent>>().apply {
-            MediaPickerSessionCache.snapshotStickerPacks(accountId, conversation).forEach { (id, pack) ->
-                put(id, PickerLoad.Ready(pack))
-            }
-        }
-    }
-    var packState by remember { mutableStateOf<PickerLoad<StickerSetContent>>(PickerLoad.Loading) }
-    var packRetry by remember { mutableIntStateOf(0) }
-    var stickerSearchState by remember { mutableStateOf<PickerLoad<StickerSearchPage>>(PickerLoad.Ready(StickerSearchPage())) }
-    var stickerSearchRetry by remember { mutableIntStateOf(0) }
-    var stickerSearchLoadingMore by remember { mutableStateOf(false) }
-    var stickerSearchMoreError by remember { mutableStateOf<String?>(null) }
-    val cachedGifRecent = remember(accountId, conversation) {
-        MediaPickerSessionCache.getGifRecent(accountId, conversation)
-    }
-    var gifRecentState by remember(accountId, conversation) {
-        mutableStateOf<PickerLoad<AnimationPage>>(
-            cachedGifRecent?.let { PickerLoad.Ready(it) } ?: PickerLoad.Loading
-        )
-    }
-    var gifRecentRetry by remember { mutableIntStateOf(0) }
-    var gifRecentLoadedRetry by remember(accountId, conversation) {
-        mutableIntStateOf(if (cachedGifRecent != null) 0 else -1)
-    }
-    var gifRecentLoadedConversation by remember(accountId, conversation) {
-        mutableStateOf<ConversationRepository?>(if (cachedGifRecent != null) conversation else null)
-    }
-    var gifRecentGeneration by remember { mutableIntStateOf(0) }
-    var gifRecentLoadingMore by remember { mutableStateOf(false) }
-    var gifRecentMoreError by remember { mutableStateOf<String?>(null) }
-    val cachedGifSaved = remember(accountId, conversation) {
-        MediaPickerSessionCache.getGifSaved(accountId, conversation)
-    }
-    var gifSavedState by remember(accountId, conversation) {
-        mutableStateOf<PickerLoad<List<AnimationItem>>>(
-            cachedGifSaved?.let { PickerLoad.Ready(it.value) } ?: PickerLoad.Loading
-        )
-    }
-    var gifSavedRetry by remember { mutableIntStateOf(0) }
-    var gifSavedLoadedRetry by remember(accountId, conversation) {
-        mutableIntStateOf(if (cachedGifSaved != null) 0 else -1)
-    }
-    var gifSavedLoadedVersion by remember(accountId, conversation) {
-        mutableStateOf(cachedGifSaved?.version ?: -1L)
-    }
-    var gifSavedLoadedConversation by remember(accountId, conversation) {
-        mutableStateOf<ConversationRepository?>(if (cachedGifSaved != null) conversation else null)
-    }
-    var gifSearchState by remember { mutableStateOf<PickerLoad<AnimationPage>>(PickerLoad.Ready(AnimationPage())) }
-    var gifSearchRetry by remember { mutableIntStateOf(0) }
-    var gifSearchLoadingMore by remember { mutableStateOf(false) }
-    var gifSearchMoreError by remember { mutableStateOf<String?>(null) }
-    var premium by remember(accountId, conversation) {
-        mutableStateOf(MediaPickerSessionCache.getIsPremium(accountId, conversation))
-    }
-    var notice by remember { mutableStateOf<String?>(null) }
+    val st = rememberStickerPanelState(conversation, accountId)
+    var recentState by st.recentState
+    var recentRetry by st.recentRetry
+    var favoritesState by st.favoritesState
+    var favoritesRetry by st.favoritesRetry
+    var setsState by st.setsState
+    var setsRetry by st.setsRetry
+    var packState by st.packState
+    var packRetry by st.packRetry
+    var stickerSearchState by st.stickerSearchState
+    var stickerSearchRetry by st.stickerSearchRetry
+    var stickerSearchLoadingMore by st.stickerSearchLoadingMore
+    var stickerSearchMoreError by st.stickerSearchMoreError
+    var gifRecentState by st.gifRecentState
+    var gifRecentRetry by st.gifRecentRetry
+    var gifRecentLoadingMore by st.gifRecentLoadingMore
+    var gifRecentMoreError by st.gifRecentMoreError
+    var gifRecentGeneration by st.gifRecentGeneration
+    var gifSavedState by st.gifSavedState
+    var gifSavedRetry by st.gifSavedRetry
+    var gifSearchState by st.gifSearchState
+    var gifSearchRetry by st.gifSearchRetry
+    var gifSearchLoadingMore by st.gifSearchLoadingMore
+    var gifSearchMoreError by st.gifSearchMoreError
+    var premium by st.premium
+    var notice by st.notice
+    var overlay by st.overlay
+    var favoriteBusyKeys by st.favoriteBusyKeys
+    var searchGeneration by st.searchGeneration
+    val packContents = st.packContents
     var reorderingStickers by remember { mutableStateOf(false) }
     var savingGifKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var confirmClearRecent by remember { mutableStateOf(false) }
-    var favoriteBusyKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var searchGeneration by remember { mutableIntStateOf(0) }
-    var overlay by remember { mutableStateOf<StickerPanelOverlay?>(null) }
     val emojiUsage = remember(context, accountId) { PackUsageStore(context, accountId, PackKind.CustomEmoji) }
     var dynamicPacks by remember(stickerUsage) { mutableStateOf(stickerUsage.peekDynamic() ?: true) }
     var packOrderDialog by remember { mutableStateOf(false) }
@@ -417,86 +351,7 @@ private fun StickerPanel(
         .coerceAtMost(availableHeight)
     val displayError = notice ?: error
 
-    LaunchedEffect(conversation) {
-        notice = null
-        overlay = null
-        favoriteBusyKeys = emptySet()
-    }
-    LaunchedEffect(conversation, view.tab, recentRetry, shelfVersions.recentStickers) {
-        if (view.tab != StickerPanelTab.Stickers) return@LaunchedEffect
-        val targetVersion = shelfVersions.recentStickers
-        if (recentRetry == 0 && recentLoadedVersion == targetVersion && recentState is PickerLoad.Ready) {
-            return@LaunchedEffect
-        }
-        recentState = recentState.beginRefresh()
-        conversation.recentStickers().fold(
-            onSuccess = {
-                val deduped = it.distinctBy { sticker -> sticker.key }
-                recentState = PickerLoad.Ready(deduped)
-                recentLoadedVersion = targetVersion
-                MediaPickerSessionCache.putRecentStickers(accountId, conversation, deduped, targetVersion)
-            },
-            onFailure = {
-                val msg = it.userMessage(context, R.string.sticker_panel_load_failed)
-                if (recentState is PickerLoad.Ready) notice = msg else recentState = PickerLoad.Failed(msg)
-            }
-        )
-    }
-    LaunchedEffect(conversation, view.tab, favoritesRetry, shelfVersions.favoriteStickers) {
-        if (view.tab != StickerPanelTab.Stickers) return@LaunchedEffect
-        val targetVersion = shelfVersions.favoriteStickers
-        if (favoritesRetry == 0 && favoritesLoadedVersion == targetVersion && favoritesState is PickerLoad.Ready) {
-            return@LaunchedEffect
-        }
-        favoritesState = favoritesState.beginRefresh()
-        conversation.favoriteStickers().fold(
-            onSuccess = {
-                val deduped = it.distinctBy { sticker -> sticker.key }
-                favoritesState = PickerLoad.Ready(deduped)
-                favoritesLoadedVersion = targetVersion
-                MediaPickerSessionCache.putFavoriteStickers(accountId, conversation, deduped, targetVersion)
-            },
-            onFailure = {
-                val msg = it.userMessage(context, R.string.sticker_panel_load_failed)
-                if (favoritesState is PickerLoad.Ready) notice = msg else favoritesState = PickerLoad.Failed(msg)
-            }
-        )
-    }
-    LaunchedEffect(conversation, view.tab, setsRetry, shelfVersions.stickerPacks) {
-        if (view.tab != StickerPanelTab.Stickers) return@LaunchedEffect
-        val targetVersion = shelfVersions.stickerPacks
-        if (setsRetry == 0 && setsLoadedVersion == targetVersion && setsState is PickerLoad.Ready) {
-            return@LaunchedEffect
-        }
-        setsState = setsState.beginRefresh()
-        conversation.installedStickerSets().fold(
-            onSuccess = {
-                setsState = PickerLoad.Ready(it)
-                setsLoadedVersion = targetVersion
-                MediaPickerSessionCache.putInstalledStickerSets(accountId, conversation, it, targetVersion)
-            },
-            onFailure = {
-                val msg = it.userMessage(context, R.string.sticker_panel_load_failed)
-                if (setsState is PickerLoad.Ready) notice = msg else setsState = PickerLoad.Failed(msg)
-            }
-        )
-    }
-    LaunchedEffect(conversation) {
-        // The one-shot resolves the state even before the profile screen has loaded it; the flow then keeps locked
-        // marks correct when Premium is bought or expires in another client.
-        if (premium == null) {
-            conversation.isPremiumAccount().onSuccess {
-                premium = it
-                MediaPickerSessionCache.putIsPremium(accountId, conversation, it)
-            }
-        }
-        conversation.observeIsPremium().collect { observed ->
-            if (observed != null) {
-                premium = observed
-                MediaPickerSessionCache.putIsPremium(accountId, conversation, observed)
-            }
-        }
-    }
+    StickerPanelLoadsA(st, conversation, accountId, view, shelfVersions)
     // Telegram keeps recent emoji locally, so a fresh install can only rebuild them from own sent messages. The scan
     // starts only when the Emoji tab is actually opened, is bounded in the repository, and is suppressed for good by
     // an explicit clear. A cancelled/failed attempt is retried after the store's pause, not on every dock opening.
@@ -513,95 +368,7 @@ private fun StickerPanel(
             emojiStore.markRestoreDone()
         }
     }
-    LaunchedEffect(conversation, view.selectedSetId, packRetry) {
-        val setId = view.selectedSetId ?: return@LaunchedEffect
-        val cachedPack = if (packRetry == 0) {
-            (packContents[setId] as? PickerLoad.Ready)?.value
-                ?: MediaPickerSessionCache.getStickerPack(accountId, conversation, setId)
-        } else null
-        if (cachedPack != null) {
-            packState = PickerLoad.Ready(cachedPack)
-            packContents[setId] = PickerLoad.Ready(cachedPack)
-            return@LaunchedEffect
-        }
-        if (packState.readyValue()?.id != setId) {
-            packState = PickerLoad.Loading
-        }
-        conversation.stickerSet(setId).fold(
-            onSuccess = {
-                val clean = it.copy(stickers = it.stickers.distinctBy { sticker -> sticker.key })
-                packState = PickerLoad.Ready(clean)
-                packContents[setId] = PickerLoad.Ready(clean)
-                MediaPickerSessionCache.putStickerPack(accountId, conversation, clean)
-            },
-            onFailure = {
-                val msg = it.userMessage(context, R.string.sticker_panel_load_failed)
-                if (packState.readyValue()?.id == setId) notice = msg else packState = PickerLoad.Failed(msg)
-            }
-        )
-    }
-    LaunchedEffect(conversation, view.tab, gifRecentRetry) {
-        if (view.tab != StickerPanelTab.Gifs) return@LaunchedEffect
-        if (gifRecentLoadedRetry == gifRecentRetry && gifRecentLoadedConversation === conversation && gifRecentState.readyValue() != null) return@LaunchedEffect
-        gifRecentGeneration++
-        gifRecentLoadingMore = false
-        gifRecentMoreError = null
-        gifRecentState = PickerLoad.Loading
-        conversation.recentAnimations().fold(
-            onSuccess = {
-                val page = it.copy(animations = it.animations.distinctBy { animation -> animation.key })
-                gifRecentState = PickerLoad.Ready(page)
-                gifRecentLoadedRetry = gifRecentRetry
-                gifRecentLoadedConversation = conversation
-                MediaPickerSessionCache.putGifRecent(accountId, conversation, page)
-            },
-            onFailure = { gifRecentState = PickerLoad.Failed(it.userMessage(context, R.string.gif_panel_load_failed)) }
-        )
-    }
-    LaunchedEffect(conversation, view.tab, gifSavedRetry, shelfVersions.savedAnimations) {
-        if (view.tab != StickerPanelTab.Gifs) return@LaunchedEffect
-        val savedVersion = shelfVersions.savedAnimations
-        if (gifSavedLoadedRetry == gifSavedRetry && gifSavedLoadedVersion == savedVersion &&
-            gifSavedLoadedConversation === conversation && gifSavedState.readyValue() != null
-        ) return@LaunchedEffect
-        gifSavedState = PickerLoad.Loading
-        conversation.savedAnimations().fold(
-            onSuccess = {
-                val deduped = it.distinctBy { animation -> animation.key }
-                gifSavedState = PickerLoad.Ready(deduped)
-                gifSavedLoadedRetry = gifSavedRetry
-                gifSavedLoadedVersion = savedVersion
-                gifSavedLoadedConversation = conversation
-                MediaPickerSessionCache.putGifSaved(accountId, conversation, deduped, savedVersion)
-            },
-            onFailure = { gifSavedState = PickerLoad.Failed(it.userMessage(context, R.string.gif_panel_load_failed)) }
-        )
-    }
-    LaunchedEffect(conversation, view.query, view.tab, stickerSearchRetry, gifSearchRetry) {
-        val needle = view.query.trim()
-        searchGeneration++
-        stickerSearchLoadingMore = false
-        gifSearchLoadingMore = false
-        stickerSearchMoreError = null
-        gifSearchMoreError = null
-        stickerSearchState = PickerLoad.Ready(StickerSearchPage())
-        gifSearchState = PickerLoad.Ready(AnimationPage())
-        if (needle.isEmpty()) return@LaunchedEffect
-        stickerSearchState = PickerLoad.Loading
-        gifSearchState = PickerLoad.Loading
-        delay(SEARCH_DEBOUNCE_MS)
-        when (view.tab) {
-            StickerPanelTab.Emoji -> Unit
-            StickerPanelTab.Stickers -> conversation.searchStickers(needle, 0).fold(
-                onSuccess = { stickerSearchState = PickerLoad.Ready(it.copy(stickers = it.stickers.distinctBy { sticker -> sticker.key })) },
-                onFailure = { stickerSearchState = PickerLoad.Failed(it.userMessage(context, R.string.sticker_panel_load_failed)) }
-            )
-            StickerPanelTab.Gifs -> conversation.searchAnimations(needle).fold(
-                onSuccess = { gifSearchState = PickerLoad.Ready(it.copy(animations = it.animations.distinctBy { animation -> animation.key })) },
-                onFailure = { gifSearchState = PickerLoad.Failed(it.userMessage(context, R.string.gif_panel_load_failed)) }
-            )
-        }
-    }
+    StickerPanelLoadsB(st, conversation, accountId, view, shelfVersions)
     LaunchedEffect(view.searchOpen) {
         if (view.searchOpen) runCatching { focusRequester.requestFocus() } else keyboard?.hide()
     }
