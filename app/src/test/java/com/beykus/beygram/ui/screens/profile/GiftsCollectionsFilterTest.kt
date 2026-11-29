@@ -2,9 +2,14 @@ package com.beykus.beygram.ui.screens.profile
 
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.platform.app.InstrumentationRegistry
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.GiftCatalogItem
@@ -95,5 +100,50 @@ class GiftsCollectionsFilterTest {
         // Switch to Shop tab without losing received gifts tab separation.
         compose.onNodeWithText(context.getString(R.string.gifts_tab_shop)).performClick()
         compose.onNodeWithText(context.getString(R.string.gifts_catalog_title)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.gifts_send)).assertIsDisplayed()
+    }
+
+    @Test
+    fun ownProfileShopIsReadOnlyWithHintAndKeepsAuctionAndResale() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val baseInfo = GiftsInfo(
+            balance = StarBalance(500L),
+            catalog = listOf(
+                GiftCatalogItem(1L, "\uD83C\uDF81", 15L, false, null, false, false),
+                GiftCatalogItem(2L, "\uD83C\uDFC6", 50L, false, null, false, false, auctionId = "auc_1"),
+                GiftCatalogItem(3L, "\uD83D\uDC8E", 100L, true, 0, false, true, resaleCount = 3, minResaleStarCount = 200L)
+            ),
+            received = emptyList(),
+            receivedNextOffset = "",
+            collections = emptyList(),
+            isPremium = true,
+            receivedUnavailable = false,
+            collectionsUnavailable = false,
+            textMaxLength = 128
+        )
+
+        compose.setContent {
+            BeyGramTheme(darkTheme = false) {
+                GiftsScreen(
+                    accountId = "acc_1",
+                    title = "Gifts",
+                    profileId = 1L,
+                    profileTitle = "Me",
+                    isSelf = true,
+                    initialTab = GiftsScreenTab.Shop,
+                    load = { Result.success(baseInfo) },
+                    loadMoreReceived = { Result.success(ReceivedGiftsPage(emptyList(), "")) },
+                    send = { _, _, _ -> GiftSendOutcome.Sent },
+                    onOpenStars = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        compose.onNodeWithText(context.getString(R.string.gifts_catalog_own_hint)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.gifts_send)).assertDoesNotExist()
+        compose.onAllNodesWithText(context.getString(R.string.gift_auction_title)).onFirst().assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(6)
+        compose.onAllNodesWithText(context.getString(R.string.gifts_resale_title)).onLast().assertIsDisplayed()
     }
 }
