@@ -1,0 +1,358 @@
+package com.beykus.beygram.ui.screens.chat
+
+import android.app.Application
+import android.content.Context
+import android.view.View
+import android.view.WindowManager
+import android.widget.Magnifier
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import com.beykus.beygram.R
+import com.beykus.beygram.data.appearance.DesignStyle
+import com.beykus.beygram.data.appearance.GlassQuality
+import com.beykus.beygram.data.appearance.NavigationPlacement
+import com.beykus.beygram.domain.UiText
+import com.beykus.beygram.domain.model.ChatMessage
+import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.CustomEmoji
+import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.model.MessageCapabilities
+import com.beykus.beygram.domain.model.MessageMedia
+import com.beykus.beygram.domain.model.MediaKind
+import com.beykus.beygram.domain.model.MessageTextEntity
+import com.beykus.beygram.domain.model.ReactionOption
+import com.beykus.beygram.domain.model.TextStyleKind
+import com.beykus.beygram.media.bgwave.BgWaveLink
+import com.beykus.beygram.ui.design.designFor
+import com.beykus.beygram.ui.theme.BeyGramTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+
+/**
+ * The context scene through the contract ChatScreen actually uses. Each case renders [MessageContextSceneHost] with a
+ * chat and a message, so an eligibility or wiring regression in the chat screen fails here, not only in an isolated
+ * popup that was assembled by the test itself.
+ */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@Config(
+    sdk = [34],
+    qualifiers = "en-rUS-w360dp-h780dp-xhdpi",
+    application = Application::class,
+    shadows = [SceneHostMagnifierShadow::class]
+)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class MessageContextSceneHostTest(private val style: DesignStyle) {
+    companion object {
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+        fun cases(): List<Array<Any>> = DesignStyle.entries.map { arrayOf<Any>(it) }
+    }
+
+    @get:Rule val compose = createComposeRule()
+
+    private lateinit var quoteLabel: String
+    private lateinit var replyLabel: String
+    private lateinit var copyTextLabel: String
+    private var quote: SelectedMessageQuote? = null
+    private var copied: String? = null
+    private var closed = false
+    private val quickReaction = ReactionOption("👍")
+    private val editor get() = compose.onNode(
+        SemanticsMatcher.keyIsDefined(SemanticsActions.SetSelection),
+        useUnmergedTree = true
+    )
+
+    private fun privateChat() = ChatPreview(
+        id = 1L, title = "Аня", initials = "А", lastMessage = UiText.Raw("Привет"),
+        lastMessageTime = "18:40", unreadCount = 0, avatarColorArgb = 0xFF3366CC
+    )
+
+    private fun groupChat() = privateChat().copy(title = "Команда", isGroup = true)
+
+    private fun channelChat() = privateChat().copy(title = "Канал", isChannel = true)
+
+    private fun savedMessages() = privateChat().copy(title = "Избранное", isSavedMessages = true)
+
+    private fun textMessage(text: String = "Repeat repeat repeat", entities: List<MessageTextEntity> = emptyList()) =
+        ChatMessage(id = 1L, chatId = 1L, text = text, time = "18:41", isOutgoing = false, senderId = 1L, entities = entities)
+
+    private fun waveMessage(): ChatMessage {
+        val link = BgWaveLink.HTTPS_PREFIX + "abc"
+        return textMessage(link).copy(entities = listOf(MessageTextEntity(0, link.length, TextStyleKind.Url, link)))
+    }
+
+    /**
+     * A private chat is wave *capable*, not a BG Wave card: an ordinary message must still reach the scene. This is the
+     * regression that made every one-to-one chat fall back to the compact menu.
+     */
+    @Test fun anOrdinaryPrivateChatMessageOpensTheScene() {
+        assertTrue(isWaveChat(privateChat()))
+        open(privateChat(), textMessage())
+        editor.assertIsDisplayed()
+        compose.onNodeWithText(quoteLabel).assertIsDisplayed()
+    }
+
+    @Test fun longPressingAWordInAPrivateChatQuotesTheExactFragment() {
+        open(privateChat(), textMessage())
+        editor.performTouchInput { longClick(Offset(9f, center.y)) }
+        compose.onNodeWithText(quoteLabel).performTouchInput { click() }
+        compose.runOnIdle { assertEquals(SelectedMessageQuote("Repeat", 0), quote) }
+        editor.assertDoesNotExist()
+    }
+
+    @Test fun theQuotedFragmentCarriesItsEntitiesAndUtf16Offset() {
+        val text = "Привет мир, повтор"
+        val bold = MessageTextEntity(0, 6, TextStyleKind.Bold)
+        open(privateChat(), textMessage(text, listOf(bold)))
+        val layout = compose.runOnIdle { editor.fetchSemanticsNode() }
+        val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        val read = layout.config[SemanticsActions.GetTextLayoutResult]
+        compose.runOnIdle { check(read.action?.invoke(results) == true) }
+        val line = results.single()
+        val secondWordStart = line.getHorizontalPosition(7, true)
+        editor.performTouchInput { longClick(Offset(secondWordStart + 10f, center.y)) }
+        compose.onNodeWithText(quoteLabel).performTouchInput { click() }
+        compose.runOnIdle {
+            val fragment = requireNotNull(quote)
+            assertEquals("мир", fragment.text)
+            assertEquals(7, fragment.position)
+            assertTrue(fragment.entities.isEmpty())
+        }
+    }
+
+    @Test fun tappingTheMessageBodyKeepsTheSceneOpen() {
+        open(privateChat(), textMessage())
+        editor.performTouchInput { click() }
+        editor.assertIsDisplayed()
+        // The passive copy is not a second row: a tap on the bubble must not select, reply or dismiss.
+        compose.onNode(hasTestTag("message-bubble:1") and hasAnyAncestor(isPopup()), useUnmergedTree = true)
+            .performTouchInput { click(Offset(3f, center.y)) }
+        editor.assertIsDisplayed()
+    }
+
+    @Test fun tappingOutsideTheMessageAndTheMenuClosesTheScene() {
+        open(privateChat(), textMessage())
+        val origin = editor.fetchSemanticsNode().boundsInRoot.topLeft
+        editor.performTouchInput { click(Offset(4f, 4f) - origin) }
+        editor.assertDoesNotExist()
+        assertTrue(closed)
+    }
+
+    @Test fun aPrivateChatStillQuotesWithAnOutgoingMessage() {
+        open(privateChat(), textMessage().copy(isOutgoing = true, senderId = 0L))
+        editor.assertIsDisplayed()
+        editor.performTouchInput { longClick(Offset(9f, center.y)) }
+        compose.onNodeWithText(quoteLabel).performTouchInput { click() }
+        compose.runOnIdle { assertEquals("Repeat", requireNotNull(quote).text) }
+    }
+
+    @Test
+    fun groupsKeepTheScene() {
+        open(groupChat(), textMessage())
+        editor.assertIsDisplayed()
+        compose.onNodeWithText(quoteLabel).assertIsDisplayed()
+    }
+
+    @Test
+    fun channelsKeepTheScene() {
+        open(channelChat(), textMessage())
+        editor.assertIsDisplayed()
+        compose.onNodeWithText(quoteLabel).assertIsDisplayed()
+    }
+
+    @Test
+    fun savedMessagesKeepTheScene() {
+        open(savedMessages(), textMessage())
+        editor.assertIsDisplayed()
+        compose.onNodeWithText(quoteLabel).assertIsDisplayed()
+    }
+
+    @Test
+    fun aSecretChatKeepsTheCompactFallback() {
+        open(privateChat().copy(isSecret = true), textMessage())
+        editor.assertDoesNotExist()
+        compose.onNodeWithText(quoteLabel).assertDoesNotExist()
+        compose.onNodeWithText(replyLabel).assertIsDisplayed()
+    }
+
+    @Test
+    fun aProtectedChatKeepsTheCompactFallback() {
+        open(privateChat().copy(hasProtectedContent = true), textMessage())
+        editor.assertDoesNotExist()
+        compose.onNodeWithText(quoteLabel).assertDoesNotExist()
+    }
+
+    @Test fun aWaveCardNeverBecomesSelectableText() {
+        assertFalse(messageContextSceneEligible(privateChat(), waveMessage(), capabilities()))
+        open(privateChat(), waveMessage())
+        editor.assertDoesNotExist()
+        // The hidden invitation link must not be duplicated into the scene as plain text.
+        compose.onNode(
+            hasText(BgWaveLink.HTTPS_PREFIX + "abc") and hasAnyAncestor(isPopup()),
+            useUnmergedTree = true
+        ).assertDoesNotExist()
+    }
+
+    @Test fun viewOnceSpoilerAndSelfDestructingMessagesStayOut() {
+        val viewOnce = textMessage().copy(selfDestruct = com.beykus.beygram.domain.model.MessageSelfDestruct.Immediately)
+        val spoiler = textMessage().copy(entities = listOf(MessageTextEntity(0, 6, TextStyleKind.Spoiler)))
+        val selfDestruct = textMessage().copy(selfDestruct = com.beykus.beygram.domain.model.MessageSelfDestruct.Timer(30))
+        listOf(viewOnce, spoiler, selfDestruct).forEach { message ->
+            assertFalse(messageContextSceneEligible(privateChat(), message, capabilities()))
+        }
+    }
+
+    @Test fun mediaWithoutCopyOrForwardRightsFallsBackOnlyWhenTheAnswerIsKnown() {
+        val media = textMessage().copy(media = MessageMedia(kind = MediaKind.Photo, fileId = 7))
+        // Unknown capabilities must not decide: a decision on "unknown" would pull the bubble out and back.
+        assertTrue(messageContextSceneEligible(privateChat(), media, null))
+        assertTrue(messageContextSceneEligible(privateChat(), media, capabilities(canForward = true)))
+        assertTrue(messageContextSceneEligible(privateChat(), media, capabilities(canCopy = true)))
+        assertFalse(messageContextSceneEligible(privateChat(), media, capabilities(canCopy = false, canForward = false)))
+    }
+
+    @Test fun textWithoutCopyRightsStillOpensTheSceneButCannotSelect() {
+        open(privateChat(), textMessage(), capabilities(canCopy = false))
+        editor.assertDoesNotExist()
+        compose.onNodeWithText(quoteLabel).assertDoesNotExist()
+        compose.onNodeWithText(replyLabel).assertIsDisplayed()
+    }
+
+    private fun capabilities(canCopy: Boolean = true, canForward: Boolean = true) =
+        MessageCapabilities(canReply = true, canCopy = canCopy, canForward = canForward)
+
+    private fun reset() {
+        quote = null
+        copied = null
+        closed = false
+    }
+
+    private fun open(
+        chat: ChatPreview,
+        message: ChatMessage,
+        capabilities: MessageCapabilities? = capabilities()
+    ) {
+        reset()
+        val file = MutableStateFlow(MediaFileState(id = 1))
+        val emoji = MutableStateFlow<CustomEmoji?>(null)
+        compose.setContent {
+            var opened by remember { mutableStateOf(false) }
+            var anchor by remember { mutableStateOf<Rect?>(null) }
+            val context = LocalContext.current
+            quoteLabel = context.getString(R.string.chat_quote_action)
+            replyLabel = context.getString(R.string.message_action_reply)
+            copyTextLabel = context.getString(R.string.message_action_copy_text)
+            val design = remember { designFor(style, GlassQuality.Balanced, NavigationPlacement.Pinned) }
+            BeyGramTheme(design = design) {
+                Box(Modifier.fillMaxSize().padding(top = 180.dp)) {
+                    MessageBubble(
+                        message = message,
+                        observeFile = { file },
+                        onDownloadFile = {},
+                        onOpen = {},
+                        onReaction = { _, _ -> },
+                        observeCustomEmoji = { emoji },
+                        // The chat screen passes the account exactly for the chats that can carry a BG Wave card.
+                        waveAccountId = "acc".takeIf { isWaveChat(chat) },
+                        onActions = { opened = true },
+                        onBubblePositioned = { anchor = it.boundsInWindow() }
+                    )
+                    if (opened) MessageContextSceneHost(
+                        chat = chat,
+                        message = message,
+                        isRead = true,
+                        senderHeader = false,
+                        anchorBounds = anchor,
+                        paneBounds = null,
+                        quoteMaxLength = 1024,
+                        observeFile = { file },
+                        onDownloadFile = {},
+                        observeCustomEmoji = { emoji },
+                        onQuoteFragment = { quote = it; opened = false },
+                        onCopyFragment = { copied = it; opened = false },
+                        onForegroundVisible = {},
+                        actions = MessageContextCallbacks(
+                            capabilities = capabilities,
+                            error = null,
+                            reactionOptions = listOf(quickReaction),
+                            chosenReactions = emptySet(),
+                            canPin = false,
+                            isPinned = false,
+                            onClose = { closed = true; opened = false },
+                            onRetry = {},
+                            onReply = {},
+                            onCopy = {},
+                            onEdit = {},
+                            onDelete = {},
+                            onTogglePin = {},
+                            onQuickReaction = { opened = false }
+                        )
+                    )
+                }
+            }
+        }
+        compose.onNode(hasTestTag("message-bubble:1"), useUnmergedTree = true)
+            .performTouchInput { longClick() }
+        // Robolectric does not deliver a window-focus callback to attached Popup windows, and a read-only text field
+        // opens its selection session only in a focused window.
+        compose.runOnIdle { focusPopupWindows() }
+    }
+
+    private fun focusPopupWindows() {
+        val manager = RuntimeEnvironment.getApplication().getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val shadow = org.robolectric.Shadows.shadowOf(manager) as org.robolectric.shadows.ShadowWindowManagerImpl
+        shadow.views.forEach { view ->
+            if (view.rootView === view) view.dispatchWindowFocusChanged(true)
+        }
+    }
+}
+
+// Robolectric lacks the native Surface used by Magnifier's separate window.
+@Implements(Magnifier::class)
+class SceneHostMagnifierShadow {
+    @Implementation
+    protected fun show(sourceX: Float, sourceY: Float) = Unit
+
+    @Implementation
+    protected fun show(sourceX: Float, sourceY: Float, windowX: Float, windowY: Float) = Unit
+
+    @Implementation
+    protected fun update() = Unit
+
+    @Implementation
+    protected fun dismiss() = Unit
+}

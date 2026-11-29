@@ -1807,37 +1807,17 @@ fun ChatScreen(
                 ?.filter { it.isChosen && !it.isPaid }
                 ?.mapTo(hashSetOf()) { it.option }
                 .orEmpty()
-            val sceneEligible = !chat.isSecret && !chat.hasProtectedContent && !waveChat &&
-                actionMessage.supportsContextScene() &&
-                (actionMessage.media == null || capabilities?.canForward == true ||
-                    (capabilities?.canCopy == true && actionMessage.text.isNotBlank()))
-            MessageContextPopover(
+            MessageContextSceneHost(
+                chat = chat,
+                message = actionMessage,
+                isRead = actionMessage.isOutgoing && actionMessage.id <= history.lastReadOutboxMessageId,
+                senderHeader = senderHeaderByKey["message:${actionMessage.id}"] == true,
                 anchorBounds = actionAnchorBounds,
                 paneBounds = composerLaunch.overlayBounds,
-                foreground = if (sceneEligible) {
-                    { selection ->
-                        MessageBubble(
-                            message = actionMessage,
-                            observeFile = observeFile,
-                            onDownloadFile = onDownloadFile,
-                            isRead = actionMessage.isOutgoing && actionMessage.id <= history.lastReadOutboxMessageId,
-                            onOpen = {},
-                            onPlayed = {},
-                            onAutoDownloadFile = {},
-                            onReaction = { _, _ -> },
-                            onMusicPlay = { _, _ -> },
-                            animateSpecial = false,
-                            observeCustomEmoji = conversation::observeCustomEmoji,
-                            showSenderHeader = senderHeaderByKey["message:${actionMessage.id}"] == true,
-                            paneInset = false,
-                            contextTextSelection = selection,
-                            contextScenePassive = true
-                        )
-                    }
-                } else null,
-                foregroundText = actionMessage.text.takeIf { sceneEligible && it.isNotBlank() },
-                foregroundEntities = actionMessage.entities,
                 quoteMaxLength = limits.quote,
+                observeFile = observeFile,
+                onDownloadFile = onDownloadFile,
+                observeCustomEmoji = conversation::observeCustomEmoji,
                 onQuoteFragment = { fragment ->
                     quoteState.select(
                         actionMessage.id, fragment.text, fragment.position,
@@ -1855,67 +1835,59 @@ fun ChatScreen(
                     if (visible) contextSceneMessageId = actionMessage.id
                     else if (contextSceneMessageId == actionMessage.id) contextSceneMessageId = null
                 },
-                isOutgoing = actionMessage.isOutgoing,
-                capabilities = capabilities?.let { caps ->
-                    // TDLib already forbids this; keep a local guard so a stale capability response cannot expose view-once.
-                    if (actionMessage.isViewOnce) caps.copy(canForward = false, canCopy = false, canGetLink = false, canEdit = false) else caps
-                },
-                error = capabilitiesError,
-                hasText = actionMessage.text.isNotBlank(),
-                isMedia = actionMessage.media != null,
-                canPin = canTogglePin(capabilities?.canPin == true),
-                isPinned = actionMessage.isPinned,
-                reactionOptions = reactionOptions,
-                chosenReactions = chosenReactions,
-                observeCustomEmoji = conversation::observeCustomEmoji,
-                observeFile = observeFile,
-                onDownloadFile = onDownloadFile,
-                onQuickReaction = if (reactionOwner != null) {
-                    { option ->
-                        setReaction(reactionOwner.id, option, addToRecent = true)
-                        closeActions()
-                    }
-                } else null,
-                onClose = ::closeActions,
-                onRetry = { capabilitiesAttempt++ },
-                onReply = { quoteState.clear(); setReplyTarget(actionMessage.id); replyFocusRequest++; closeActions() },
-                onQuote = null,
-                onCopy = { clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.chat_message), actionMessage.text)); closeActions() },
-                onEdit = { editId = actionMessage.id; editText = actionMessage.text; closeActions() },
-                onDelete = { deleteEveryone = capabilities?.canDeleteForSelf == false; deleting = true },
-                onTogglePin = {
-                    if (chat.isChannel && !actionMessage.isPinned) pinConfirm = true
-                    else setPinned(actionMessage, !actionMessage.isPinned)
-                },
-                onCopyLink = {
-                    val target = actionMessage
-                    scope.launch {
-                        conversation.messageLink(chat.id, target.id, inMessageThread = forumTopicId > 0L)
-                            .onSuccess {
-                                clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.message_link), it))
-                                Toast.makeText(context, context.getString(R.string.message_link_copied), Toast.LENGTH_SHORT).show()
-                            }
-                            .onFailure { error = it.userMessage(context, R.string.err_message_link_unavailable) }
-                        closeActions()
-                    }
-                },
-                onReactions = if (reactionOwner != null && reactionOptions.isNotEmpty()) { { reactionPickerOpen = true } } else null,
-                onCopyEntity = if (actionMessage.isViewOnce || chat.hasProtectedContent) null else copyableMessageLinks(actionMessage.text, actionMessage.entities)
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { values -> { copyLinks = values; closeActions() } },
-                onForward = { forwardAsCopy = false; forwardId = actionMessage.id; closeActions() },
-                onForwardCopy = { forwardCopyConfirmId = actionMessage.id; closeActions() },
-                onSelect = { selection.enterSelection(actionMessage) },
-                onTranslate = if (actionMessage.mediaAlbumId == 0L && actionMessage.sendState == MessageSendState.Sent &&
-                    TranslationPolicy.canTranslate(chat.isSecret, actionMessage.text.isNotBlank())) {
-                    { translationPickerId = actionMessage.id; closeActions() }
-                } else null,
-                onReport = if (!actionMessage.isOutgoing && !chat.isSecret) {
-                    { reportMessageId = actionMessage.id; closeActions() }
-                } else null,
-                onAddToPlaylist = if (chat.hasProtectedContent) null else playlistTrackOf(actionMessage, accountId, { id -> observeFile(id).value }, context.getString(R.string.media_kind_audio))?.let { track -> { playlistTrack = track; closeActions() } },
-                onPlayNext = queueActionItem(actionMessage, chat.hasProtectedContent)?.let { item -> { enqueueMusic(item, atEnd = false); closeActions() } },
-                onEnqueue = queueActionItem(actionMessage, chat.hasProtectedContent)?.let { item -> { enqueueMusic(item, atEnd = true); closeActions() } }
+                actions = MessageContextCallbacks(
+                    capabilities = capabilities,
+                    error = capabilitiesError,
+                    reactionOptions = reactionOptions,
+                    chosenReactions = chosenReactions,
+                    canPin = canTogglePin(capabilities?.canPin == true),
+                    isPinned = actionMessage.isPinned,
+                    onClose = ::closeActions,
+                    onRetry = { capabilitiesAttempt++ },
+                    onReply = { quoteState.clear(); setReplyTarget(actionMessage.id); replyFocusRequest++; closeActions() },
+                    onCopy = { clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.chat_message), actionMessage.text)); closeActions() },
+                    onEdit = { editId = actionMessage.id; editText = actionMessage.text; closeActions() },
+                    onDelete = { deleteEveryone = capabilities?.canDeleteForSelf == false; deleting = true },
+                    onTogglePin = {
+                        if (chat.isChannel && !actionMessage.isPinned) pinConfirm = true
+                        else setPinned(actionMessage, !actionMessage.isPinned)
+                    },
+                    onCopyLink = {
+                        val target = actionMessage
+                        scope.launch {
+                            conversation.messageLink(chat.id, target.id, inMessageThread = forumTopicId > 0L)
+                                .onSuccess {
+                                    clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.message_link), it))
+                                    Toast.makeText(context, context.getString(R.string.message_link_copied), Toast.LENGTH_SHORT).show()
+                                }
+                                .onFailure { error = it.userMessage(context, R.string.err_message_link_unavailable) }
+                            closeActions()
+                        }
+                    },
+                    onQuickReaction = if (reactionOwner != null) {
+                        { option ->
+                            setReaction(reactionOwner.id, option, addToRecent = true)
+                            closeActions()
+                        }
+                    } else null,
+                    onReactions = if (reactionOwner != null && reactionOptions.isNotEmpty()) { { reactionPickerOpen = true } } else null,
+                    onCopyEntity = if (actionMessage.isViewOnce || chat.hasProtectedContent) null else copyableMessageLinks(actionMessage.text, actionMessage.entities)
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { values -> { copyLinks = values; closeActions() } },
+                    onForward = { forwardAsCopy = false; forwardId = actionMessage.id; closeActions() },
+                    onForwardCopy = { forwardCopyConfirmId = actionMessage.id; closeActions() },
+                    onSelect = { selection.enterSelection(actionMessage) },
+                    onTranslate = if (actionMessage.mediaAlbumId == 0L && actionMessage.sendState == MessageSendState.Sent &&
+                        TranslationPolicy.canTranslate(chat.isSecret, actionMessage.text.isNotBlank())) {
+                        { translationPickerId = actionMessage.id; closeActions() }
+                    } else null,
+                    onReport = if (!actionMessage.isOutgoing && !chat.isSecret) {
+                        { reportMessageId = actionMessage.id; closeActions() }
+                    } else null,
+                    onAddToPlaylist = if (chat.hasProtectedContent) null else playlistTrackOf(actionMessage, accountId, { id -> observeFile(id).value }, context.getString(R.string.media_kind_audio))?.let { track -> { playlistTrack = track; closeActions() } },
+                    onPlayNext = queueActionItem(actionMessage, chat.hasProtectedContent)?.let { item -> { enqueueMusic(item, atEnd = false); closeActions() } },
+                    onEnqueue = queueActionItem(actionMessage, chat.hasProtectedContent)?.let { item -> { enqueueMusic(item, atEnd = true); closeActions() } }
+                )
             )
         }
         reactionOwner?.takeIf { !deleting && reactionPickerOpen }?.let { owner ->
