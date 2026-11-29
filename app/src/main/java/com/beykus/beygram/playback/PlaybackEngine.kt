@@ -2059,6 +2059,7 @@ object PlaybackEngine {
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS -> {
                 val transient = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                if (transient && focusSuspended) return
                 focusGranted = false
                 focusSuspended = true
                 resumeMusicOnFocus = transient && (musicWantsFocus || interruption?.wasPlaying == true)

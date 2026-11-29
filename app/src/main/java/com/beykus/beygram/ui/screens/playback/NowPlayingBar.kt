@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -268,7 +269,8 @@ internal fun NowPlayingBarHost(
         }
     }
 
-    if (railCover && !speech.visibleSpeech()) {
+    val showSpeech = speech.visibleSpeech() && (mini?.isMusic != true || speech.intentPlaying)
+    if (railCover && !showSpeech) {
         // The slim rail spends no height on a bar: a tap pauses or resumes, a long press opens the full player.
         val shown = mini ?: lastMini
         val railInstant = hiddenForIme || enterSpec.isInstant || exitSpec.isInstant
@@ -316,7 +318,7 @@ internal fun NowPlayingBarHost(
                 NowPlayingBarSlot.Hidden -> Box(Modifier.fillMaxWidth())
                 NowPlayingBarSlot.MiniPlayer -> {
                     val shown = mini ?: lastMini
-                    if (speech.visibleSpeech()) {
+                    if (showSpeech) {
                         val musicState by PlaybackEngine.state.collectAsStateWithLifecycle()
                         SpeechTransportBar(
                             music = musicState.takeIf { mini?.isMusic == true },
@@ -324,10 +326,12 @@ internal fun NowPlayingBarHost(
                             bottomInset = bottomInset,
                             floatingDock = floatingDock,
                             compact = compact,
-                            onOpenMusic = { PlayerExpansion.open(null) },
+                            onOpenMusic = PlayerExpansion::open,
                             onToggleMusic = PlaybackEngine::togglePlayPause,
                             onToggleSpeech = { key -> PlaybackEngine.toggleSpeech(key) },
                             onOpenSpeech = PlaybackEngine::requestShowInChat,
+                            onCloseSpeech = PlaybackEngine::stopSpeech,
+                            onCloseMusic = PlaybackEngine::close,
                         )
                     } else if (mini == null && waveListening) {
                         WaveListenerBar(bottomInset = bottomInset, floatingDock = floatingDock, compact = compact)
@@ -369,10 +373,12 @@ internal fun SpeechTransportBar(
     bottomInset: Boolean,
     floatingDock: Boolean,
     compact: Boolean,
-    onOpenMusic: () -> Unit,
+    onOpenMusic: (Long) -> Unit,
     onToggleMusic: () -> Unit,
     onToggleSpeech: (String) -> Unit,
     onOpenSpeech: (com.beykus.beygram.playback.PlaybackOrigin) -> Unit,
+    onCloseSpeech: (String) -> Unit,
+    onCloseMusic: (() -> Unit)? = null,
 ) {
     val item = speech.item ?: return
     val palette = beyGramPalette()
@@ -385,16 +391,27 @@ internal fun SpeechTransportBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (music != null) {
+                val anchor = rememberMiniPlayerAnchor()
                 LaneTransport(
-                    title = music.item?.trackTitle.orEmpty(),
+                    title = music.item?.musicTitle().orEmpty(),
                     subtitle = music.item?.performer.orEmpty(),
                     progress = music.fraction,
                     playing = music.intentPlaying,
                     controlLabel = stringResource(R.string.coexistence_internal),
                     onToggle = onToggleMusic,
-                    onOpen = onOpenMusic,
-                    modifier = Modifier.weight(1f),
+                    onOpen = { onOpenMusic(anchor.id) },
+                    modifier = Modifier.weight(1f).onGloballyPositioned {
+                        anchor.container = it
+                        anchor.seq = PlayerExpansion.nextSeq()
+                    },
                     artwork = music.item?.takeUnless { it.systemPrivate },
+                    gestures = Modifier.miniPlayerGestures(
+                        anchorId = anchor.id,
+                        onPrevious = { PlaybackEngine.previous() },
+                        onNext = { PlaybackEngine.next() },
+                    ),
+                    onClose = onCloseMusic,
+                    closeLabel = stringResource(R.string.player_stop),
                 )
                 Spacer(Modifier.width(1.dp).height(30.dp).background(palette.divider))
             }
@@ -407,6 +424,8 @@ internal fun SpeechTransportBar(
                 playing = speech.intentPlaying,
                 controlLabel = speechTitle,
                 onToggle = { onToggleSpeech(item.key) },
+                onClose = { onCloseSpeech(item.key) },
+                closeLabel = stringResource(R.string.player_stop) + ": " + speechTitle,
                 onOpen = origin?.let { { onOpenSpeech(it) } },
                 modifier = Modifier.weight(1f),
             )
@@ -426,43 +445,55 @@ private fun LaneTransport(
     onOpen: (() -> Unit)?,
     modifier: Modifier = Modifier,
     artwork: PlaybackItem? = null,
+    gestures: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
+    closeLabel: String = "",
 ) {
     val palette = beyGramPalette()
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (artwork != null && LocalDensity.current.fontScale <= 1.3f) {
-                TrackArtwork(
-                    artworkPath = artwork.artworkPath,
-                    audioPath = artwork.path,
-                    modifier = Modifier.padding(start = 6.dp).size(28.dp),
-                    background = palette.accentSoft,
-                    tint = palette.accentInk,
-                    symbolSize = 16.dp,
-                )
-            }
-            Column(
-                Modifier.weight(1f)
-                    .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
-                    .padding(start = 10.dp),
-            ) {
-                Text(title, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (subtitle.isNotBlank()) {
-                    Text(subtitle, fontSize = 11.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BoxWithConstraints(modifier) {
+        val showArtwork = maxWidth >= 180.dp && LocalDensity.current.fontScale <= 1.3f
+        Column(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (artwork != null && showArtwork) {
+                    TrackArtwork(
+                        artworkPath = artwork.artworkPath,
+                        audioPath = artwork.path,
+                        modifier = Modifier.padding(start = 6.dp).size(28.dp),
+                        background = palette.accentSoft,
+                        tint = palette.accentInk,
+                        symbolSize = 16.dp,
+                    )
+                }
+                Column(
+                    Modifier.weight(1f)
+                        .then(gestures)
+                        .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+                        .padding(start = 10.dp),
+                ) {
+                    Text(title, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (subtitle.isNotBlank()) {
+                        Text(subtitle, fontSize = 11.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                IconButton(onClick = onToggle, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(
+                            if (playing) R.string.coexistence_pause_lane else R.string.coexistence_play_lane,
+                            controlLabel,
+                        ),
+                        tint = palette.textPrimary,
+                    )
+                }
+                if (onClose != null) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.Close, closeLabel, tint = palette.textSecondary)
+                    }
                 }
             }
-            IconButton(onClick = onToggle, modifier = Modifier.size(48.dp)) {
-                Icon(
-                    if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = stringResource(
-                        if (playing) R.string.coexistence_pause_lane else R.string.coexistence_play_lane,
-                        controlLabel,
-                    ),
-                    tint = palette.textPrimary,
-                )
+            Box(Modifier.fillMaxWidth().height(2.dp).background(palette.divider)) {
+                Box(Modifier.fillMaxWidth(progress).height(2.dp).background(palette.textPrimary))
             }
-        }
-        Box(Modifier.fillMaxWidth().height(2.dp).background(palette.divider)) {
-            Box(Modifier.fillMaxWidth(progress).height(2.dp).background(palette.textPrimary))
         }
     }
 }
