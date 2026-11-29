@@ -30,6 +30,22 @@ class AudioCoexistenceScreenshotTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
+    fun pausedSpeechLeavesTheNormalMusicControlsVisible() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val music = PlaybackState(PlaybackItem("track", MediaKind.Audio, "", "Track", 100))
+        val speech = PlaybackState(PlaybackItem("voice", MediaKind.Voice, "", "Voice", 30))
+        compose.setContent {
+            BeyGramTheme {
+                NowPlayingBarHost(mini = music.miniPlayerUi(), speech = speech, keyboardVisible = false)
+            }
+        }
+        compose.onNodeWithContentDescription(context.getString(R.string.player_stop)).assertExists()
+        compose.onNodeWithContentDescription(
+            context.getString(R.string.coexistence_play_lane, context.getString(R.string.media_kind_voice))
+        ).assertDoesNotExist()
+    }
+
+    @Test
     fun speechAndMusicControlsDispatchIndependently() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val music = mutableStateOf<PlaybackState?>(

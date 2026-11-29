@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -45,6 +46,26 @@ class PlaybackEngineFocusTest {
         assertEquals(generation + 1, field("actionFocusGeneration").getLong(engine))
         assertFalse(field("resumeMusicOnFocus").getBoolean(engine))
         assertFalse(field("musicWantsFocus").getBoolean(engine))
+    }
+
+    @Test
+    fun deniedFocusCanBeRetriedAndAbandonedCallbackIsIgnored() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        field("coexistenceContext").set(engine, context)
+        val request = engine.javaClass.getDeclaredMethod("requestPrimaryFocus").apply { isAccessible = true }
+
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        assertEquals(false, request.invoke(engine))
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        assertEquals(true, request.invoke(engine))
+        val granted = audio.lastAudioFocusRequest
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN, granted.durationHint)
+
+        engine.pause()
+        assertEquals(granted.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+        granted.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(1f, field("systemFocusGain").getFloat(engine), 0f)
     }
 
     private fun change(value: Int) {
