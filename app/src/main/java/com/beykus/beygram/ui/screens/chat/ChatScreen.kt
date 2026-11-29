@@ -1498,22 +1498,6 @@ fun ChatScreen(
         drawRect(palette.screen)
         if (!chatGlass) drawRect(topBandFill, size = Size(size.width, statusBarPx))
     }.chatViewportInsets(WindowInsets.safeDrawing, imeInsets)) {
-        // The boundary must reflect what the reader really sees: rows fully hidden behind the overlapping chrome do
-        // not pick the pin, and fast scrolling stays stable because partially visible rows still count.
-        val visibleOldestPinnedBoundary by remember(listState, messageListItems) {
-            derivedStateOf {
-                var oldest: Long? = null
-                val layout = listState.layoutInfo
-                val (coveredTop, coveredBottom) = coveredByChrome
-                for (item in layout.visibleItemsInfo) {
-                    // Reverse list: the lower offsets are under the composer/system area, the higher under the header.
-                    if (chatVisibleItemHeight(item.offset, item.size, layout.viewportStartOffset, layout.viewportEndOffset, coveredTop, coveredBottom) == 0) continue
-                    val messages = messageListItems.getOrNull(item.index)?.messages ?: continue
-                    for (message in messages) if (oldest == null || message.id < oldest) oldest = message.id
-                }
-                oldest
-            }
-        }
         // The pinned bar follows the resolved panels placement: attached it belongs to the header's pane, floating it
         // is its own surface under it. The search, the selection mode, a hidden bar and a keyboard in a short window
         // skip the row, never the data.
@@ -1522,59 +1506,63 @@ fun ChatScreen(
         val pinInHeader = topPanels == ChatTopPanelLayout.Current && !design.navigationFloating
         val showChatPlayer = !windowLayout.twoPane
         val pinnedBarSlot: @Composable () -> Unit = {
-            if (showPinnedBar) PinnedMessagesBar(
-                state = pinnedChrome.messages,
+            ChatTopPinnedBar(
+                pinnedChrome = pinnedChrome,
                 conversation = conversation,
                 observeFile = observeFile,
-                visibleOldestMessageId = visibleOldestPinnedBoundary,
-                onOpen = ::jumpToPinned,
-                onOpenList = pinnedChrome::openList,
-                onOpenListFromPreview = pinnedChrome::openListFromPreview,
-                hiddenPreviewId = pinnedChrome.previewSource?.id?.takeIf { pinnedChrome.isListOpen },
-                onPreviewMeasured = { pinnedChrome.livePreview = it },
-                onHideBar = { chatOverrides.setPinnedBarHidden(chat.id, true) },
-                onUnpin = { message -> setPinned(message, false) },
-                onRowShownChange = { pinnedChrome.previewShown = it },
+                listState = listState,
+                messageListItems = messageListItems,
+                coveredByChrome = { coveredByChrome },
+                showPinnedBar = showPinnedBar,
                 floating = topPanels == ChatTopPanelLayout.Separate ||
                     (topPanels == ChatTopPanelLayout.Current && design.navigationFloating),
-                sharedSurface = topPanels == ChatTopPanelLayout.Combined
+                sharedSurface = topPanels == ChatTopPanelLayout.Combined,
+                onOpen = ::jumpToPinned,
+                onHideBar = { chatOverrides.setPinnedBarHidden(chat.id, true) },
+                onUnpin = { message -> setPinned(message, false) }
             )
         }
         CompositionLocalProvider(com.beykus.beygram.ui.components.LocalSameWindowPopoverHost provides overflowPopoverHost) {
         ChatChromeHost(chatGlass, GlassEdge.BottomHairline, chatBackdrop, { topChromePx = it },
             paneContent = {
-        if (selection.selectionMode) SelectionActionBar(
-            count = selection.selectionIds.size,
-            busy = selection.selectionBusy || forwardBusy,
-            error = selection.selectionError,
-            canCopy = selectionCanCopy,
-            canSave = selectionCanSave,
-            onClose = selection::exitSelection,
-            onMore = singleActionTarget?.let { id -> { selection.exitSelection(); actionAnchorBounds = bubbleRect(id); messageActions.open(id) } },
-            onForward = {
+        ChatTopChromeBar(
+            state = ChatTopChromeState(
+                chat = chat, info = info, lastSeenStyle = lastSeenStyle,
+                observeFile = observeFile, forumTopicTitle = forumTopicTitle,
+                observeCustomEmoji = conversation::observeCustomEmoji,
+                forumTopic = forumTopic, profileTransition = profileTransition,
+                hasUnread = (if (forumTopicId > 0L) topicUnreadCount else chat.unreadCount) > 0,
+                secretChat = secretChat, pinnedBelow = pinInHeader && pinnedChrome.previewShown,
+                showBack = !windowLayout.twoPane || forumTopicId > 0L || forumAllMessages,
+                compact = compactChrome, pinnedCount = pinnedChrome.messages.count,
+                forumNavigationMode = forumNavigationMode, forumAllMessages = forumAllMessages,
+                selectionMode = selection.selectionMode, selectionCount = selection.selectionIds.size,
+                selectionBusy = selection.selectionBusy || forwardBusy, selectionError = selection.selectionError,
+                canCopy = selectionCanCopy, canSave = selectionCanSave,
+                searching = search.searching, searchQuery = search.searchQuery, searchFilter = search.searchFilter,
+                searchSenders = if (chat.isSecret) emptyList() else searchSenders,
+                topicStrip = topicStrip,
+                showNowPlaying = topPanels == ChatTopPanelLayout.Current && showChatPlayer
+            ),
+            onSelectionClose = selection::exitSelection,
+            onSelectionMore = singleActionTarget?.let { id -> { selection.exitSelection(); actionAnchorBounds = bubbleRect(id); messageActions.open(id) } },
+            onSelectionForward = {
                 val ids = forwardIdsForSelection(messages, selection.selectionIds)
                 if (ids.isNotEmpty()) {
                     selection.frozenForwardSelection = ids.toLongArray()
                     forwardAsCopy = false; selection.selectionForwardOpen = true; selection.selectionError = null
                 }
             },
-            onDelete = { selection.requestSelectionDelete(selectedMessages) },
-            onCopy = { selection.copySelection(selectedMessages) },
-            onSave = { selection.saveSelection(selectedMessages) }
-        ) else if (search.searching) ChatSearchBar(
-            query = search.searchQuery,
-            onQueryChange = { search.searchQuery = it },
-            filter = search.searchFilter,
-            senders = if (chat.isSecret) emptyList() else searchSenders,
-            onFilterChange = { search.searchFilter = it },
-            onClose = { search.closeSearch() }
-        ) else ChatTopBar(
-            chat, info, lastSeenStyle, onBack, { scrollPosition.visitContinues = true; onChatInfo() }, search::openSearch,
-            observeFile, onDownloadFile, forumTopicTitle,
-            observeCustomEmoji = conversation::observeCustomEmoji,
-            forumTopic = forumTopic,
-            profileTransition = profileTransition,
-            hasUnread = (if (forumTopicId > 0L) topicUnreadCount else chat.unreadCount) > 0,
+            onSelectionDelete = { selection.requestSelectionDelete(selectedMessages) },
+            onSelectionCopy = { selection.copySelection(selectedMessages) },
+            onSelectionSave = { selection.saveSelection(selectedMessages) },
+            onSearchQueryChange = { search.searchQuery = it },
+            onSearchFilterChange = { search.searchFilter = it },
+            onSearchClose = { search.closeSearch() },
+            onBack = onBack,
+            onChatInfo = { scrollPosition.visitContinues = true; onChatInfo() },
+            onSearch = search::openSearch,
+            onDownloadFile = onDownloadFile,
             onSelectMessages = { selection.enterSelection() },
             onMarkUnread = {
                 scope.launch {
@@ -1588,23 +1576,10 @@ fun ChatScreen(
             onChatSettings = { chatSettingsOpen = true },
             onStatistics = onStatistics,
             onExport = { exportOpen = true },
-            secretChat = secretChat,
-            pinnedBelow = pinInHeader && pinnedChrome.previewShown,
-            showBack = !windowLayout.twoPane || forumTopicId > 0L || forumAllMessages,
-            compact = compactChrome,
-            pinnedCount = pinnedChrome.messages.count,
             onPinnedHeaderMeasured = { pinnedChrome.liveHeader = it },
             onOpenPinned = pinnedChrome::openList,
-            forumNavigationMode = forumNavigationMode,
-            onForumNavigationMode = onForumNavigationMode,
-            forumAllMessages = forumAllMessages
+            onForumNavigationMode = onForumNavigationMode
         )
-        // The forum's Tabs strip sits under the header. Search and selection own that band while they are open.
-        if (!selection.selectionMode && !search.searching && topicStrip != null) topicStrip()
-        // Keep playback accessible below the chat header, not between messages and the composer.
-        // The input/IME and reply controls should remain adjacent to the message list.
-        // In the split layout the player already lives under the list on the left, so the chat has no strip of its own.
-        if (topPanels == ChatTopPanelLayout.Current && showChatPlayer) NowPlayingBar(compact = true)
         // The target picker lives above the message list so the action bar can close before selection.
         val translationTargetMessage = translationPickerId?.let { id -> messages.firstOrNull { it.id == id } }
         if (translationTargetMessage != null && TranslationPolicy.canTranslate(chat.isSecret, translationTargetMessage.text.isNotBlank())) {
@@ -1727,16 +1702,7 @@ fun ChatScreen(
         // Non-inline wrappers keep these large blocks out of ChatScreen's own bytecode (JVM 64 KB method limit).
             },
             floatingContent = {
-                when (topPanels) {
-                    ChatTopPanelLayout.Current -> if (!pinInHeader) pinnedBarSlot()
-                    ChatTopPanelLayout.Separate -> {
-                        if (showChatPlayer) Box(Modifier.fillMaxWidth().chatTopPanelSpacing()) {
-                            NowPlayingBar(floatingDock = true, compact = true)
-                        }
-                        pinnedBarSlot()
-                    }
-                    ChatTopPanelLayout.Combined -> ChatTopPanelCapsule(showChatPlayer, pinnedBarSlot)
-                }
+                ChatTopChromeFloating(topPanels, pinInHeader, showChatPlayer, pinnedBarSlot)
             }
         )
         }
