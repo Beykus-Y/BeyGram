@@ -61,9 +61,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,6 +125,7 @@ fun ProfileScreen(
     onBack: () -> Unit, onRefresh: () -> Unit, onEdit: () -> Unit,
     setPhoto: suspend (OutgoingMedia) -> Result<Unit>,
     lastSeenStyle: LastSeenStyle,
+    accountId: String = "",
     loadProfilePhotos: suspend (Long, Int, Int) -> Result<ProfilePhotosPage> = { _, _, _ -> Result.failure(IllegalStateException("Profile photos unavailable")) },
     deleteMyProfilePhoto: suspend (Long) -> Result<Unit> = { Result.failure(IllegalStateException("Profile photo deletion unavailable")) },
     setPreviousProfilePhoto: suspend (Long) -> Result<Unit> = { Result.failure(IllegalStateException("Previous photo unavailable")) },
@@ -168,7 +171,7 @@ fun ProfileScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val importer = remember { OutgoingMediaImporter(context) }
-    var showPhoto by rememberSaveable(state.info?.id) { mutableStateOf(false) }
+    var showPhoto by rememberSaveable(accountId, state.info?.id) { mutableStateOf(false) }
     // Profile 2.0 C1 (#1138): experimental, off by default. A reveals the avatar's gallery directly.
     remember(context) { ProfileSceneSettings.load(context) }
     val sceneEnabled by ProfileSceneSettings.enabled.collectAsState()
@@ -219,9 +222,11 @@ fun ProfileScreen(
     }
     val groupInfo = state.info?.takeIf { it.kind == ProfileKind.Group }
     val photo = state.info?.photo
-    var photoExpanded by rememberSaveable(state.info?.id, photo?.photoId, sceneC) { mutableStateOf(false) }
+    var photoExpanded by rememberSaveable(accountId, state.info?.id, photo?.photoId, sceneC) { mutableStateOf(false) }
     val inlineHistory = if (sceneC && groupInfo == null && photo != null && pendingPhoto == null) {
-        rememberProfilePhotoHistory(state.info.id, photo, active = photoExpanded || showPhoto, loadProfilePhotos)
+        key(accountId) {
+            rememberProfilePhotoHistory(state.info.id, photo, active = photoExpanded || showPhoto, loadProfilePhotos)
+        }
     } else null
     if (pendingPhoto == null && groupInfo != null) GroupProfileScreen(
         info = groupInfo, state = state, lastSeenStyle = lastSeenStyle, observeFile = observeFile, downloadFile = downloadFile,
@@ -816,15 +821,21 @@ fun ProfileScreen(
                 }
         if (sceneC) {
             state.info?.let { info ->
-                val coverHeightDp = with(LocalDensity.current) {
-                    val h = (sceneFrame?.stageBottomPx ?: (toolbarHeightPx + sceneHeights.stageHeightPx)).toFloat()
-                        .coerceAtLeast(0f)
-                    h.toDp()
-                }
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(coverHeightDp)
+                        .layout { measurable, constraints ->
+                            val heightPx = (sceneFrame?.stageBottomPx
+                                ?: (toolbarHeightPx + sceneHeights.stageHeightPx).toFloat())
+                                .roundToInt()
+                                .coerceAtLeast(0)
+                            val placeable = measurable.measure(
+                                constraints.copy(minHeight = heightPx, maxHeight = heightPx)
+                            )
+                            layout(placeable.width, heightPx) {
+                                placeable.place(0, 0)
+                            }
+                        }
                         .profileSceneCover(
                             palette = palette,
                             accentTheme = info.profileAccentTheme,
@@ -834,6 +845,12 @@ fun ProfileScreen(
                             reduceMotion = sceneReduceMotion
                         )
                 )
+                val adjacentPhotos = if (pagingReady && inlineHistory != null) {
+                    listOfNotNull(
+                        inlineHistory.window.photos.getOrNull(inlineHistory.selectedIndex - 1),
+                        inlineHistory.window.photos.getOrNull(inlineHistory.selectedIndex + 1)
+                    ).map { AvatarPhoto(it.smallFileId, it.bigFileId, it.photoId) }
+                } else emptyList()
                 ProfileSceneAvatarLayer(
                     initials = info.initials,
                     color = palette.accent,
@@ -853,6 +870,9 @@ fun ProfileScreen(
                     surfaceFadeColor = palette.screen,
                     photoCount = if (pagingReady && (inlineHistory?.totalCount ?: 0) > 1) inlineHistory!!.totalCount else 0,
                     photoIndex = inlineHistory?.selectedIndex ?: 0,
+                    accountId = accountId,
+                    profileId = info.id,
+                    adjacentPhotos = adjacentPhotos,
                     modifier = Modifier.matchParentSize()
                 )
             }
@@ -918,7 +938,7 @@ fun ProfileScreen(
                 (profileTransition == null || !profileTransition.flightActive())
             ) {
                 ProfileCollapsingOverlay(
-                    collapse = collapse.value,
+                    collapse = { collapse.value },
                     geometry = collapseGeometry,
                     title = info.profileTitleText(),
                     status = compactStatus.orEmpty(),
@@ -1263,7 +1283,7 @@ internal class ProfileCollapseGeometry {
  */
 @Composable
 internal fun ProfileCollapsingOverlay(
-    collapse: Float,
+    collapse: () -> Float,
     geometry: ProfileCollapseGeometry,
     title: String,
     status: String,
@@ -1290,7 +1310,8 @@ internal fun ProfileCollapsingOverlay(
             Box(
                 Modifier
                     .graphicsLayer {
-                        val current = lerpRect(expandedAvatar, compactAvatar, collapse)
+                        val c = collapse()
+                        val current = lerpRect(expandedAvatar, compactAvatar, c)
                         translationX = current.left - overlayOrigin.x
                         translationY = current.top - overlayOrigin.y
                         scaleX = current.width / avatarLayoutPx
@@ -1303,30 +1324,29 @@ internal fun ProfileCollapsingOverlay(
             }
         }
         if (expandedTitle != null && compactTitle != null && title.isNotBlank()) {
-            val crossfade = if (singleTitle) 0f else collapsingTextCrossfade(collapse)
             val expandedWidthDp = with(density) { expandedTitle.width.toDp() }
             val compactWidthDp = with(density) { compactTitle.width.toDp() }
-            if (crossfade < 1f) {
-                Text(
-                    text = title,
-                    color = palette.textPrimary,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .width(expandedWidthDp)
-                        .graphicsLayer {
-                            val scale = 1f + (17f / 26f - 1f) * collapse
-                            translationX = expandedTitle.left + (compactTitle.left - expandedTitle.left) * collapse - overlayOrigin.x
-                            translationY = expandedTitle.top + (compactTitle.top - expandedTitle.top) * collapse - overlayOrigin.y
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = 1f - crossfade
-                            transformOrigin = TransformOrigin(0f, 0f)
-                        }
-                )
-            }
-            if (crossfade > 0f) {
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .width(expandedWidthDp)
+                    .graphicsLayer {
+                        val c = collapse()
+                        val crossfade = if (singleTitle) 0f else collapsingTextCrossfade(c)
+                        val scale = 1f + (17f / 26f - 1f) * c
+                        translationX = expandedTitle.left + (compactTitle.left - expandedTitle.left) * c - overlayOrigin.x
+                        translationY = expandedTitle.top + (compactTitle.top - expandedTitle.top) * c - overlayOrigin.y
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = 1f - crossfade
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    }
+            )
+            if (!singleTitle) {
                 Text(
                     text = title,
                     color = palette.textPrimary,
@@ -1337,10 +1357,12 @@ internal fun ProfileCollapsingOverlay(
                     modifier = Modifier
                         .widthIn(max = compactWidthDp)
                         .graphicsLayer {
-                            val scale = 26f / 17f + (1f - 26f / 17f) * collapse
+                            val c = collapse()
+                            val crossfade = collapsingTextCrossfade(c)
+                            val scale = 26f / 17f + (1f - 26f / 17f) * c
                             val startLeft = expandedTitle.center.x - (compactTitle.width * (26f / 17f)) / 2f
-                            translationX = startLeft + (compactTitle.left - startLeft) * collapse - overlayOrigin.x
-                            translationY = expandedTitle.top + (compactTitle.top - expandedTitle.top) * collapse - overlayOrigin.y
+                            translationX = startLeft + (compactTitle.left - startLeft) * c - overlayOrigin.x
+                            translationY = expandedTitle.top + (compactTitle.top - expandedTitle.top) * c - overlayOrigin.y
                             scaleX = scale
                             scaleY = scale
                             alpha = crossfade
@@ -1363,9 +1385,10 @@ internal fun ProfileCollapsingOverlay(
                 modifier = Modifier
                     .widthIn(max = statusWidthDp)
                     .graphicsLayer {
-                        val scale = 1f + (13f / 14f - 1f) * collapse
-                        translationX = expandedStatus.left + (compactStatus.left - expandedStatus.left) * collapse - overlayOrigin.x
-                        translationY = expandedStatus.top + (compactStatus.top - expandedStatus.top) * collapse - overlayOrigin.y
+                        val c = collapse()
+                        val scale = 1f + (13f / 14f - 1f) * c
+                        translationX = expandedStatus.left + (compactStatus.left - expandedStatus.left) * c - overlayOrigin.x
+                        translationY = expandedStatus.top + (compactStatus.top - expandedStatus.top) * c - overlayOrigin.y
                         scaleX = scale
                         scaleY = scale
                         transformOrigin = TransformOrigin(0f, 0f)
