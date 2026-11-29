@@ -977,6 +977,27 @@ private fun PlayerArtwork(
     // Preload adjacent provider covers so static artwork appears immediately during swipe.
     val nextProviderCover = rememberProviderCover(nextAdjacent?.let { ProviderTracks.byKey(it.item.key)?.coverUrl })
     val prevProviderCover = rememberProviderCover(prevAdjacent?.let { ProviderTracks.byKey(it.item.key)?.coverUrl })
+    // The current card reads the same provider cover as the preview card, so the handoff after a commit is one key.
+    val currentProviderCover = rememberProviderCover(ProviderTracks.byKey(player.item.key)?.coverUrl)
+    val artworkScope = player.item.origin?.accountId ?: "local"
+    // Decode the covers of the neighbours in the actual play order; the audio never waits for this.
+    LaunchedEffect(
+        player.item.occurrenceId,
+        nextAdjacent?.item?.occurrenceId, nextProviderCover,
+        prevAdjacent?.item?.occurrenceId, prevProviderCover
+    ) {
+        val neighbours = listOfNotNull(
+            nextAdjacent?.item?.let { it to nextProviderCover },
+            prevAdjacent?.item?.let { it to prevProviderCover }
+        ).map { (item, providerCover) ->
+            ArtworkRequest(
+                trackKey = item.occurrenceId,
+                artworkPath = item.artworkPath?.takeIf { it.isNotBlank() } ?: providerCover,
+                audioPath = item.path.takeIf { it.isNotBlank() }
+            )
+        }
+        ArtworkPreloader.preload(neighbours)
+    }
     // Confirmation is event-driven: the preview stays until the target occurrence is actually current, or the queue
     // drops it, or a generous safety timeout expires. A slow provider row is not mistaken for a failed swipe.
     LaunchedEffect(pendingCommit, player.item?.occurrenceId, player.queueIndex) {
@@ -1137,7 +1158,10 @@ private fun PlayerArtwork(
                     tint = palette.accentInk,
                     symbolSize = size * 0.22f,
                     cornerRadius = 20.dp,
-                    border = palette.divider.copy(alpha = 0.55f)
+                    border = palette.divider.copy(alpha = 0.55f),
+                    holdPrevious = true,
+                    trackKey = activeCommit.incomingItem.occurrenceId,
+                    visualScope = artworkScope
                 )
             }
             return@Box
@@ -1171,7 +1195,10 @@ private fun PlayerArtwork(
                 tint = palette.accentInk,
                 symbolSize = size * 0.22f,
                 cornerRadius = 20.dp,
-                border = palette.divider.copy(alpha = 0.45f)
+                border = palette.divider.copy(alpha = 0.45f),
+                holdPrevious = true,
+                trackKey = adjacentItem.item.occurrenceId,
+                visualScope = artworkScope
             )
         }
         val currentTransform = carouselCardTransform(offset, travelDistancePx, reduced)
@@ -1196,14 +1223,19 @@ private fun PlayerArtwork(
                 .shadow(elevation, styledShape(20.dp), clip = false)
         ) {
             TrackArtwork(
-                artworkPath = player.item.artworkPath,
+                // The same pair of paths the preview and the commit card use, so a confirmed swipe keeps the cover that
+                // was already on screen instead of falling back to the placeholder of a provider track.
+                artworkPath = player.item.artworkPath?.takeIf { it.isNotBlank() } ?: currentProviderCover,
                 audioPath = player.item.path.takeIf { it.isNotBlank() },
                 modifier = Modifier.fillMaxSize(),
                 background = palette.accentSoft,
                 tint = palette.accentInk,
                 symbolSize = size * 0.22f,
                 cornerRadius = 20.dp,
-                border = palette.divider.copy(alpha = 0.55f)
+                border = palette.divider.copy(alpha = 0.55f),
+                holdPrevious = true,
+                trackKey = player.item.occurrenceId,
+                visualScope = artworkScope
             )
             BgCanvasOverlay(
                 state = cardCanvasState,

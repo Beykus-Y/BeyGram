@@ -7,6 +7,7 @@ import com.beykus.beygram.playback.PlaybackRadio
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -85,6 +86,23 @@ object ProviderArtwork {
                     }
                 }
             }
+        }
+        // The neighbours in the real play order are downloaded ahead of time, so a swipe or an automatic transition
+        // already has the file. Only the current item is handed to the engine; these stay in the cover cache.
+        scope.launch {
+            PlaybackEngine.state
+                .map { state -> state.item?.occurrenceId }
+                .distinctUntilChanged()
+                .collect {
+                    val urls = listOf(-1, 1).mapNotNull { direction ->
+                        PlaybackEngine.adjacentInPlayOrder(direction)?.item?.key
+                            ?.let(ProviderTracks::byKey)?.coverUrl
+                    }
+                    for (url in urls.distinct()) {
+                        ProviderCovers.file(app, ProviderCovers.sized(url, PLAYER_COVER_PX))
+                            ?: ProviderCovers.file(app, url)
+                    }
+                }
         }
     }
 }

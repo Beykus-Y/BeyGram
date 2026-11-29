@@ -40,6 +40,14 @@ object ProviderCovers {
     private const val RETRY_AFTER_MS = 5L * 60 * 1000
 
     /**
+     * Covers this process already downloaded, by address. A surface asks [cachedPath] before it renders, so a cover that
+     * is on disk is shown on the first frame instead of after a disk check.
+     */
+    private val resolved = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 256
+    }
+
+    /**
      * Bumped by [clear]. A download that started before a clear does not publish its file: the cover of a signed-out
      * account never comes back after the cache was emptied. Publishing and clearing hold [publishLock].
      */
@@ -55,12 +63,13 @@ object ProviderCovers {
      */
     fun sized(url: String, sizePx: Int): String = url.replace(SIZE_SUFFIX, "/${sizePx}x$sizePx")
 
-    /** The cached file of [url], downloading it when needed. Null when it cannot be downloaded. */
+    /** The cached file of [url], downloading it when needed. Null when it cannot be downloaded. Call it off the main thread. */
     suspend fun file(context: Context, url: String): File? = withContext(Dispatchers.IO) {
         if (!url.startsWith("https://")) return@withContext null
         val target = File(root(context), hash(url))
         if (target.isFile && target.length() > 0) {
             target.setLastModified(System.currentTimeMillis())
+            rememberResolved(url, target)
             return@withContext target
         }
         val failedAt = synchronized(failed) { failed[url] }
@@ -68,7 +77,7 @@ object ProviderCovers {
         val lock = synchronized(locks) { locks.getOrPut(url) { Mutex() } }
         try {
             lock.withLock {
-                if (target.isFile && target.length() > 0) return@withLock target
+                if (target.isFile && target.length() > 0) return@withLock target.also { rememberResolved(url, it) }
                 downloads.withPermit { download(context, url, target) }
             }
         } finally {
@@ -76,9 +85,17 @@ object ProviderCovers {
         }
     }
 
+    /** The file of [url] if this process already resolved it. Cheap and main-thread safe: no disk access. */
+    fun cachedPath(url: String): String? = synchronized(resolved) { resolved[url] }
+
+    private fun rememberResolved(url: String, file: File) {
+        synchronized(resolved) { resolved[url] = file.absolutePath }
+    }
+
     /** Deletes every cached cover, for example after sign-out. */
     suspend fun clear(context: Context) = withContext(Dispatchers.IO) {
         synchronized(failed) { failed.clear() }
+        synchronized(resolved) { resolved.clear() }
         synchronized(publishLock) {
             generation++
             root(context).listFiles()?.forEach { it.delete() }
