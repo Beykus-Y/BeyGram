@@ -452,6 +452,9 @@ fun GiftsScreen(
             }
             else -> {
                 val gifts = info!!
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Same column rule as before, measured on the full width minus the grid's 16dp side padding.
+                val gridColumns = ((maxWidth - 32.dp) / 112.dp).toInt().coerceIn(2, 5)
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = chrome.top, bottom = 24.dp),
@@ -661,30 +664,32 @@ fun GiftsScreen(
                                 )
                             }
                         } else if (gifts.received.isNotEmpty()) {
-                            item("received_grid") {
-                                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                                    val columns = (maxWidth / 112.dp).toInt().coerceIn(2, 5)
-                                    val rows = gifts.received.chunked(columns)
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        rows.forEach { rowGifts ->
-                                            Row(
-                                                Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                rowGifts.forEach { gift ->
-                                                    ReceivedGiftGridTile(
-                                                        gift = gift,
-                                                        isSelf = isSelf,
-                                                        sending = sending || pendingGiftId != 0L || listingOperation?.inFlight == true,
-                                                        onClick = { detailTarget = GiftDetailTarget.Received(gift) },
-                                                        onManageListing = { listingGift = gift },
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                }
-                                                repeat(columns - rowGifts.size) {
-                                                    Spacer(Modifier.weight(1f))
-                                                }
-                                            }
+                            // One lazy item per row (was one item holding every row), keyed by the row's first gift.
+                            // Spacing matches the old Column: 10dp between rows (4dp list gap + 3dp + 3dp), 6dp at the ends.
+                            val receivedRows = gifts.received.chunked(gridColumns)
+                            receivedRows.forEachIndexed { rowIndex, rowGifts ->
+                                item("received_row_${rowIndex}_${rowGifts.first().id}") {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            top = if (rowIndex == 0) 6.dp else 3.dp,
+                                            bottom = if (rowIndex == receivedRows.lastIndex) 6.dp else 3.dp
+                                        ),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        rowGifts.forEach { gift ->
+                                            ReceivedGiftGridTile(
+                                                gift = gift,
+                                                isSelf = isSelf,
+                                                sending = sending || pendingGiftId != 0L || listingOperation?.inFlight == true,
+                                                onClick = { detailTarget = GiftDetailTarget.Received(gift) },
+                                                onManageListing = { listingGift = gift },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        repeat(gridColumns - rowGifts.size) {
+                                            Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
@@ -784,6 +789,7 @@ fun GiftsScreen(
                             CircularProgressIndicator(Modifier.size(22.dp).semantics { contentDescription = loadingText }, color = palette.accent)
                         }
                     }
+                }
                 }
             }
         }

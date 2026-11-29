@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -176,6 +177,8 @@ internal fun ProfileHeaderPinnedGifts(
             Box(modifier.fillMaxSize()) {
                 slots.forEachIndexed { index, slot ->
                     val gift = pinned.getOrNull(index) ?: return@forEachIndexed
+                    // Stable identity per gift: the same gift keeps its composition when the slot order changes.
+                    key(gift.id) {
                     val label = gift.collectible?.let {
                         val baseName = gift.name.ifBlank { it.title }.ifBlank { stringResource(R.string.gifts_gift_generic) }
                         "$baseName #${it.number}"
@@ -212,6 +215,7 @@ internal fun ProfileHeaderPinnedGifts(
                             cornerRadius = 14.dp,
                             staticOnly = reduceMotion
                         )
+                    }
                     }
                 }
             }
