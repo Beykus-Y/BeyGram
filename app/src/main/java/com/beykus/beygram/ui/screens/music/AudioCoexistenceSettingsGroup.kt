@@ -39,7 +39,7 @@ internal fun AudioCoexistenceSettingsGroup() {
     var expanded by remember { mutableStateOf(false) }
     SettingsGroup(stringResource(R.string.coexistence_title)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            GainSlider(R.string.coexistence_music_volume, preferences.musicPercent) { percent ->
+            GainSlider(R.string.coexistence_music_volume, preferences.musicPercent, silentAtZero = true) { percent ->
                 AudioCoexistenceSettings.update(context) { it.copy(musicPercent = percent) }
             }
             GainSlider(R.string.coexistence_speech_volume, preferences.speechPercent) { percent ->
@@ -115,12 +115,22 @@ private fun PolicyMenu(label: Int, options: List<Int>, selected: Int, onSelect: 
 }
 
 @Composable
-private fun GainSlider(label: Int, percent: Int, onChange: (Int) -> Unit) {
+private fun GainSlider(label: Int, percent: Int, silentAtZero: Boolean = false, onChange: (Int) -> Unit) {
     val description = stringResource(label)
-    Text(stringResource(R.string.coexistence_percent, description, percent))
+    // The slider drags on local state and writes the preference once, when the finger lifts.
+    var draft by remember(percent) { mutableStateOf(percent.toFloat()) }
+    val shown = draft.roundToInt()
+    Text(
+        if (silentAtZero && shown == 0) {
+            stringResource(R.string.coexistence_selection, description, stringResource(R.string.coexistence_silent))
+        } else {
+            stringResource(R.string.coexistence_percent, description, shown)
+        }
+    )
     Slider(
-        value = percent.toFloat(),
-        onValueChange = { onChange(it.roundToInt()) },
+        value = draft,
+        onValueChange = { draft = it },
+        onValueChangeFinished = { onChange(draft.roundToInt()) },
         valueRange = 0f..100f,
         modifier = Modifier.semantics { contentDescription = description },
     )

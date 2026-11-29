@@ -41,7 +41,7 @@ class AudioCoexistenceScreenshotTest {
         }
         compose.onNodeWithContentDescription(context.getString(R.string.player_stop)).assertExists()
         compose.onNodeWithContentDescription(
-            context.getString(R.string.coexistence_play_lane, context.getString(R.string.media_kind_voice))
+            context.getString(R.string.coexistence_play_lane, context.getString(R.string.miniplayer_section_voice))
         ).assertDoesNotExist()
     }
 
@@ -75,11 +75,11 @@ class AudioCoexistenceScreenshotTest {
             target.parentFile?.mkdirs()
             compose.onRoot().captureRoboImage(target.absolutePath)
         }
-        val musicControl = context.getString(R.string.coexistence_pause_lane, context.getString(R.string.coexistence_internal))
-        val voiceControl = context.getString(R.string.coexistence_pause_lane, context.getString(R.string.media_kind_voice))
+        val musicControl = context.getString(R.string.coexistence_pause_lane, context.getString(R.string.miniplayer_section_music))
+        val voiceControl = context.getString(R.string.coexistence_pause_lane, context.getString(R.string.miniplayer_section_voice))
         compose.onNodeWithContentDescription(musicControl).performClick()
         compose.onNodeWithContentDescription(voiceControl).performClick()
-        val closeVoice = context.getString(R.string.player_stop) + ": " + context.getString(R.string.media_kind_voice)
+        val closeVoice = context.getString(R.string.player_stop) + ": " + context.getString(R.string.miniplayer_section_voice)
         compose.onNodeWithContentDescription(closeVoice).performClick()
         compose.onNodeWithContentDescription(context.getString(R.string.player_stop)).performClick()
         compose.runOnIdle {

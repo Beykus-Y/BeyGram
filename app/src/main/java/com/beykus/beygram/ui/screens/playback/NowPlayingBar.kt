@@ -383,7 +383,7 @@ internal fun SpeechTransportBar(
     val item = speech.item ?: return
     val palette = beyGramPalette()
     val speechTitle = stringResource(
-        if (item.kind == MediaKind.VideoNote) R.string.coexistence_play_circle else R.string.media_kind_voice
+        if (item.kind == MediaKind.VideoNote) R.string.miniplayer_section_video_note else R.string.miniplayer_section_voice
     )
     val content: @Composable () -> Unit = {
         Row(
@@ -397,7 +397,7 @@ internal fun SpeechTransportBar(
                     subtitle = music.item?.performer.orEmpty(),
                     progress = music.fraction,
                     playing = music.intentPlaying,
-                    controlLabel = stringResource(R.string.coexistence_internal),
+                    controlLabel = stringResource(R.string.miniplayer_section_music),
                     onToggle = onToggleMusic,
                     onOpen = { onOpenMusic(anchor.id) },
                     modifier = Modifier.weight(1f).onGloballyPositioned {
