@@ -539,6 +539,7 @@ object PlaybackEngine {
             MediaKind.VideoNote -> CoexistenceAction.PlayVideoNote
             else -> null
         }
+        syncSpeechService(item)
         refreshCoexistence()
     }
     val speechState = speech.state
@@ -688,6 +689,25 @@ object PlaybackEngine {
     }
 
     private fun PlaybackItem.isSpeech(): Boolean = kind == MediaKind.Voice || kind == MediaKind.VideoNote
+
+    /**
+     * Keeps a foreground service up while speech plays, so Home or the lock screen does not stop a long voice message.
+     * Secret-chat speech gets no service (it stops in the background, as before) and shows nothing in the notification.
+     */
+    private fun syncSpeechService(item: PlaybackItem?) {
+        val context = coexistenceContext ?: return
+        val wanted = item != null && !item.systemPrivate
+        if (wanted == speechServiceRunning) return
+        val intent = Intent(context, SpeechForegroundService::class.java)
+        if (wanted) {
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+                .onSuccess { speechServiceRunning = true }
+        } else {
+            runCatching { context.stopService(intent) }
+            speechServiceRunning = false
+        }
+    }
+    private var speechServiceRunning = false
 
     private val crossfader = TrackCrossfader(
         scope = scope,
@@ -2010,6 +2030,9 @@ object PlaybackEngine {
             interruption?.owners?.any { it !== coexistencePauseOwner } == true -> 0
             mode == ExternalAudioInterference.Pause -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
             mode == ExternalAudioInterference.Duck -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            // Speech always asks for focus, even when the other audio is set to Continue: a call or an alarm then
+            // pauses it (see onAudioFocusChanged). The other app's audio may duck under it.
+            speechAction != null -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
             else -> 0
         }
         if (focusSuspended) {

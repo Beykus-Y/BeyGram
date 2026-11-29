@@ -1,0 +1,139 @@
+package com.beykus.beygram.playback
+
+import android.app.Application
+import android.media.AudioManager
+import androidx.test.core.app.ApplicationProvider
+import com.beykus.beygram.domain.model.MediaKind
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+/**
+ * Audio focus of voice messages and video notes. Speech asks for focus even when the other audio is set to Continue,
+ * so a call or an alarm pauses it, and only a transient loss may be resumed by a later gain.
+ * No ExoPlayer is created here: the speech state is set directly, as in [PlaybackEngineFocusTest].
+ */
+@RunWith(RobolectricTestRunner::class)
+@LooperMode(LooperMode.Mode.PAUSED)
+@Config(sdk = [34], application = Application::class)
+class SpeechFocusTest {
+    private val engine = PlaybackEngine
+    private val context: Application get() = ApplicationProvider.getApplicationContext()
+    private val audio get() = shadowOf(context.getSystemService(AudioManager::class.java))
+    private val voice = PlaybackItem("speech-focus-voice", MediaKind.Voice, "", "", 30)
+    private val owner = Any()
+
+    @Before
+    fun setUp() {
+        resetSingletonFocus()
+        AudioCoexistenceSettings.update(context) {
+            it.copy(
+                policies = mapOf(
+                    CoexistenceAction.PlayVoice to
+                        CoexistencePolicy(MusicInterference.Continue, external = ExternalAudioInterference.Continue)
+                )
+            )
+        }
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+    }
+
+    @After
+    fun tearDown() = resetSingletonFocus()
+
+    @Test
+    fun speechWithContinuePolicyStillRequestsMayDuckFocus() {
+        field("speechAction").set(engine, CoexistenceAction.PlayVoice)
+        engine.updateRecording(context, owner, null)
+
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, audio.lastAudioFocusRequest.durationHint)
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, field("focusGain").getInt(engine))
+        assertTrue(field("focusGranted").getBoolean(engine))
+    }
+
+    @Test
+    fun transientLossPausesSpeechAndGainResumesIt() {
+        startSpeech()
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, field("focusGain").getInt(engine))
+
+        change(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertTrue(field("focusSuspended").getBoolean(engine))
+        // The speech is paused here; the resume intent is what GAIN acts on.
+        assertEquals(voice.key, field("resumeSpeechOnFocus").get(engine))
+
+        change(AudioManager.AUDIOFOCUS_GAIN)
+        assertFalse(field("focusSuspended").getBoolean(engine))
+        assertNull(field("resumeSpeechOnFocus").get(engine))
+    }
+
+    @Test
+    fun manualPauseIsNotResumedByGain() {
+        startSpeech()
+        change(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertEquals(voice.key, field("resumeSpeechOnFocus").get(engine))
+
+        // A tap on the speech clears the resume intent before the gain arrives.
+        engine.toggleSpeech(voice.key)
+        assertNull(field("resumeSpeechOnFocus").get(engine))
+
+        change(AudioManager.AUDIOFOCUS_GAIN)
+        assertNull(field("resumeSpeechOnFocus").get(engine))
+        assertFalse(field("focusSuspended").getBoolean(engine))
+    }
+
+    @Test
+    fun stoppedSpeechIsNotResumedByGain() {
+        startSpeech()
+        change(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+
+        engine.stopSpeech(voice.key)
+        assertNull(engine.speechState.value.item)
+
+        change(AudioManager.AUDIOFOCUS_GAIN)
+        assertNull(engine.speechState.value.item)
+        assertNull(field("resumeSpeechOnFocus").get(engine))
+    }
+
+    /** Puts the speech into the playing state and lets the engine request focus for it, as [SpeechPlayback] would. */
+    private fun startSpeech() {
+        val speech = field("speech").get(engine)
+        @Suppress("UNCHECKED_CAST")
+        val current = speech.javaClass.getDeclaredField("current").apply { isAccessible = true }
+            .get(speech) as MutableStateFlow<PlaybackState>
+        current.value = PlaybackState(item = voice, intentPlaying = true)
+        field("speechAction").set(engine, CoexistenceAction.PlayVoice)
+        engine.updateRecording(context, owner, null)
+    }
+
+    private fun change(value: Int) {
+        engine.javaClass.getDeclaredMethod("onAudioFocusChanged", Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+            .invoke(engine, value)
+    }
+
+    private fun resetSingletonFocus() {
+        engine.stopAll()
+        field("focusSuspended").setBoolean(engine, false)
+        field("focusGranted").setBoolean(engine, false)
+        field("focusGain").setInt(engine, 0)
+        field("musicWantsFocus").setBoolean(engine, false)
+        field("resumeMusicOnFocus").setBoolean(engine, false)
+        field("resumeSpeechOnFocus").set(engine, null)
+        field("speechAction").set(engine, null)
+        field("systemFocusGain").setFloat(engine, 1f)
+        field("actionFocus").set(engine, null)
+        field("coexistenceContext").set(engine, null)
+        (field("recordingOwners").get(engine) as MutableMap<*, *>).clear()
+    }
+
+    private fun field(name: String) = engine.javaClass.getDeclaredField(name).apply { isAccessible = true }
+}
