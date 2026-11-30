@@ -36,6 +36,25 @@ class YandexSearchSectionsTest {
     }
 
     @Test
+    fun jsonNullIsAbsentNotTheWordNull() {
+        val root = JSONObject(
+            """{"result":{"artists":{"results":[
+                {"id":3,"name":null},
+                {"id":4,"name":"Nullcover","cover":{"uri":null}}
+            ]}}}""",
+        )
+        val artists = api.parseSearchSections(root, uid = "1", limit = 10).artists
+        assertEquals(listOf(YandexSearchArtist("4", "Nullcover", null)), artists)
+    }
+
+    @Test
+    fun negativeLimitGivesEmptySectionsNotAnError() {
+        val sections = api.parseSearchSections(sample, uid = "99", limit = -1)
+        assertEquals(emptyList<YandexSearchArtist>(), sections.artists)
+        assertEquals(emptyList<String>(), sections.albums.map { it.id })
+    }
+
+    @Test
     fun missingSectionsAreEmptyAndLimitApplies() {
         val empty = api.parseSearchSections(JSONObject("""{"result":{}}"""), uid = "1", limit = 5)
         assertEquals(emptyList<YandexSearchArtist>(), empty.artists)
