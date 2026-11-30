@@ -1431,10 +1431,11 @@ private fun PlayerStatusLine(player: MusicPlayerUi) {
             }
         }
         Row(
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.padding(top = 4.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
+            // The texts share the row width and ellipsize, so a long line cannot push the BG Mix mark off the edge.
             if (transientRes != null) {
                 if (spinning) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = palette.accent)
@@ -1442,6 +1443,7 @@ private fun PlayerStatusLine(player: MusicPlayerUi) {
                 }
                 Text(
                     stringResource(transientRes),
+                    modifier = Modifier.weight(1f, fill = false),
                     color = palette.textSecondary,
                     fontSize = 13.sp,
                     maxLines = 1,
@@ -1452,6 +1454,7 @@ private fun PlayerStatusLine(player: MusicPlayerUi) {
                 if (transientRes != null) Spacer(Modifier.width(8.dp))
                 Text(
                     statusParts.joinToString(" · "),
+                    modifier = Modifier.weight(1f, fill = false),
                     color = palette.textSecondary,
                     fontSize = 12.sp,
                     maxLines = 1,

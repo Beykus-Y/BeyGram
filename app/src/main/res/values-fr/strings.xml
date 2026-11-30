@@ -1158,8 +1158,8 @@
     <string name="updates_group_auto_check">Vérification automatique</string>
     <string name="updates_auto_check_title">Rechercher les mises à jour automatiquement</string>
     <string name="updates_auto_check_detail">Au démarrage, au retour dans l\'app et environ toutes les 30 minutes. La vérification manuelle fonctionne toujours.</string>
-    <string name="speech_waiting_for_focus">En attente du focus audio. Arrêtez l\'autre lecteur audio pour continuer</string>
+    <string name="speech_waiting_for_focus">Le son est occupé (par exemple par un appel). Le message vocal reprendra dès qu\'il sera libre</string>
     <string name="speech_notification_channel">Lecture vocale</string>
-    <string name="speech_notification_title">Lecture des messages vocaux</string>
+    <string name="speech_notification_title">Lecture du message</string>
     <string name="speech_notification_text">Le message continue de se lire en arrière-plan</string>
 </resources>

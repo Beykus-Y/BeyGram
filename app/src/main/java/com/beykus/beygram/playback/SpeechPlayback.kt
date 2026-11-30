@@ -61,7 +61,8 @@ internal class SpeechPlayback(
         startedCallback = onStarted
         lastGain = null
         current.value = PlaybackState(item = item, intentPlaying = true, speed = speed, voiceSpeed = speed)
-        session = Session(context, item, media, preview, speed)
+        // The session outlives the screen that started it, so it keeps only the application context.
+        session = Session(context.applicationContext, item, media, preview, speed)
         open(positionMs, speed, autoplay = true)
     }
 
@@ -102,7 +103,11 @@ internal class SpeechPlayback(
         onActivityChanged(item)
         target.prepare()
         if (autoplay) {
-            if (canPlay()) target.play() else onActivityChanged(null)
+            if (canPlay()) target.play() else {
+                // Without focus the message waits for it; the engine resumes it when the focus comes back.
+                onActivityChanged(null)
+                current.value = current.value.copy(waitingForFocus = true)
+            }
         }
         ticker = scope.launch {
             while (isActive && player === target) {

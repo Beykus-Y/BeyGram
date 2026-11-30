@@ -539,7 +539,7 @@ object PlaybackEngine {
             MediaKind.VideoNote -> CoexistenceAction.PlayVideoNote
             else -> null
         }
-        syncSpeechService(item)
+        syncSpeechService()
         refreshCoexistence()
     }
     val speechState = speech.state
@@ -639,6 +639,7 @@ object PlaybackEngine {
         speech.start(context, item, media, positionMs, if (preview) 1f else _state.value.voiceSpeed, firstStart, preview) {
             PlaybackSources.register(item.systemMediaId, PlaybackSourceHandle(item, null))
         }
+        armSpeechResumeIfWaiting(item.key)
         applySpeechGain()
     }
 
@@ -664,6 +665,7 @@ object PlaybackEngine {
             reconcileFocus()
         }
         val handled = speech.toggle(key)
+        armSpeechResumeIfWaiting(key)
         if (manualPlay && handled && speechState.value.waitingForFocus) {
             coexistenceContext?.let { Toast.makeText(it, R.string.speech_waiting_for_focus, Toast.LENGTH_SHORT).show() }
         }
@@ -693,10 +695,30 @@ object PlaybackEngine {
     /**
      * Keeps a foreground service up while speech plays, so Home or the lock screen does not stop a long voice message.
      * Secret-chat speech gets no service (it stops in the background, as before) and shows nothing in the notification.
+     *
+     * Runs after the speech change that asked for it has finished. The speech player can report "playing" and "paused"
+     * in one synchronous call (focus denied during a call): a start followed by a stop before the service has called
+     * startForeground() makes Android crash the app, so only the final state is applied.
      */
-    private fun syncSpeechService(item: PlaybackItem?) {
+    private fun syncSpeechService() {
+        if (speechServicePending) return
+        speechServicePending = true
+        scope.launch {
+            speechServicePending = false
+            applySpeechService(speechServiceWanted())
+        }
+    }
+
+    /** Speech keeps the service while it plays, waits for the audio focus, or will resume when the focus returns. */
+    private fun speechServiceWanted(): Boolean {
+        val snapshot = speechState.value
+        val item = snapshot.item ?: return false
+        if (item.systemPrivate) return false
+        return snapshot.intentPlaying || snapshot.waitingForFocus || resumeSpeechOnFocus != null
+    }
+
+    private fun applySpeechService(wanted: Boolean) {
         val context = coexistenceContext ?: return
-        val wanted = item != null && !item.systemPrivate
         if (wanted == speechServiceRunning) return
         val intent = Intent(context, SpeechForegroundService::class.java)
         if (wanted) {
@@ -708,6 +730,12 @@ object PlaybackEngine {
         }
     }
     private var speechServiceRunning = false
+    private var speechServicePending = false
+
+    /** Speech that could not start for lack of focus resumes when the focus is granted, see [onAudioFocusChanged]. */
+    private fun armSpeechResumeIfWaiting(key: String) {
+        if (speechState.value.item?.key == key && speechState.value.waitingForFocus) resumeSpeechOnFocus = key
+    }
 
     private val crossfader = TrackCrossfader(
         scope = scope,
@@ -2062,9 +2090,13 @@ object PlaybackEngine {
             .setOnAudioFocusChangeListener({ change ->
                 if (generation == actionFocusGeneration) onAudioFocusChanged(change)
             }, android.os.Handler(android.os.Looper.getMainLooper()))
+            // Speech asks to be queued while a call holds the focus; the GAIN callback then resumes it.
+            .setAcceptsDelayedFocusGain(speechAction != null && !musicWantsFocus)
             .build()
-        focusGranted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (focusGranted) actionFocus = request
+        val result = audio.requestAudioFocus(request)
+        focusGranted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        // A delayed request stays registered so that its callback arrives; it is abandoned with the next reconcile.
+        if (focusGranted || result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) actionFocus = request
         return focusGranted
     }
 
