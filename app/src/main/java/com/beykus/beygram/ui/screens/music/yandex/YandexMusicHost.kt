@@ -62,6 +62,9 @@ import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderTracks
+import com.beykus.beygram.BuildConfig
+import com.beykus.beygram.data.update.UpdateChannel
+import com.beykus.beygram.data.update.updateChannelFor
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexWave
 import com.beykus.beygram.data.yandex.YandexWaveSettings
@@ -412,6 +415,12 @@ class YandexMusicHost : ProviderMusicHost {
             Column(Modifier.fillMaxWidth()) {
             val uid = (provider.state.value as? MusicProviderState.SignedIn)?.account?.uid.orEmpty()
             LaunchedEffect(uid) { waveSettings = YandexWaveSettingsStore.load(context, uid) }
+            // DEV only, and read-only: the server's settings groups are fetched when the sheet opens and cached per account.
+            // Nothing shows them yet, so the sheet and the seeds are unchanged.
+            val devChannel = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
+            LaunchedEffect(waveSettingsOpen, uid) {
+                if (waveSettingsOpen && devChannel) (provider as? YandexMusicProvider)?.waveSettingsCatalog()
+            }
             WaveTile(
                 starting = waveStarting,
                 summary = waveSummary(context, waveSettings),
