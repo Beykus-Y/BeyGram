@@ -46,6 +46,13 @@ class YandexWaveCatalogTest {
     }
 
     @Test
+    fun seedsFollowTheChosenValuesInGroupOrder() {
+        val catalog = parseWaveCatalog(sample)!!
+        assertEquals(listOf("activity:work"), catalog.seedsFor(mapOf("activity" to "work", "mood" to "missing")))
+        assertEquals(emptyList<String>(), catalog.seedsFor(mapOf("activity" to "unknown")))
+    }
+
+    @Test
     fun missingRestrictionsIsNull() {
         assertNull(parseWaveCatalog(JSONObject("""{"result":{"serializedSeed":"x"}}""")))
     }
