@@ -34,6 +34,46 @@ internal data class PendingSwipeCommit(
     val incomingProviderCover: String?,
 )
 
+/** What the artwork carousel draws in one frame. */
+internal enum class ArtworkFrameMode {
+    /** The incoming card is held in the centre until [PlaybackEngine] publishes the same occurrence. */
+    CommitHold,
+
+    /** The engine already plays the confirmed occurrence: it sits at rest and no neighbour is drawn. */
+    Settled,
+
+    /** No commit is pending: the current card follows the gesture and a neighbour shows while it is offset. */
+    Gesture,
+}
+
+/** The frame decision: [offset] is the effective horizontal offset in card widths for the current card. */
+@Immutable
+internal data class ArtworkFrame(
+    val mode: ArtworkFrameMode,
+    val offset: Float,
+)
+
+/**
+ * Decides one frame of the artwork carousel. The engine's publication and the `LaunchedEffect` that resets the gesture
+ * offset run in different frames, so the frame must not rely on that reset: once the pending target is the current
+ * occurrence, the card is drawn at rest in that same frame, and the neighbour of the new track is not drawn.
+ */
+internal fun resolveArtworkFrame(
+    pending: PendingSwipeCommit?,
+    playerOccurrenceId: String,
+    playerQueueIndex: Int,
+    gestureOffset: Float,
+): ArtworkFrame {
+    if (pending == null) return ArtworkFrame(ArtworkFrameMode.Gesture, gestureOffset)
+    val confirmed = playerOccurrenceId == pending.incomingItem.occurrenceId &&
+        playerQueueIndex == pending.targetIndex
+    return if (confirmed) {
+        ArtworkFrame(ArtworkFrameMode.Settled, 0f)
+    } else {
+        ArtworkFrame(ArtworkFrameMode.CommitHold, 0f)
+    }
+}
+
 /**
  * Computes deterministic 3D-like perspective transform for a carousel card at [slotPosition].
  * At `slotPosition == 0f`, the card sits at exact center (`translationX = 0f`, `scale = 1f`,
