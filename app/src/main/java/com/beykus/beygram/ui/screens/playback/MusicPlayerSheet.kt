@@ -1152,8 +1152,14 @@ private fun PlayerArtwork(
             }
             .onGloballyPositioned { targets.artwork = it }
     ) {
+        val frame = resolveCarouselFrame(
+            pending = pendingCommit,
+            playerOccurrenceId = player.item.occurrenceId,
+            playerQueueIndex = player.queueIndex,
+            gestureOffset = if (reduced) 0f else offsetFraction.value,
+        )
         val activeCommit = pendingCommit
-        if (activeCommit != null && player.item.occurrenceId != activeCommit.incomingItem.occurrenceId) {
+        if (frame.mode == CarouselFrameMode.CommitHold && activeCommit != null) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -1182,7 +1188,7 @@ private fun PlayerArtwork(
             return@Box
         }
 
-        val offset = if (reduced) 0f else offsetFraction.value
+        val offset = frame.offset
         val adjacentItem = when {
             offset < -0.001f -> nextAdjacent
             offset > 0.001f -> prevAdjacent
