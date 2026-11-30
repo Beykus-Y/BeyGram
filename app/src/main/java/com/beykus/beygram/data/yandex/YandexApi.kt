@@ -68,6 +68,10 @@ internal open class YandexApi(
             (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it)?.idOf("id") }
         }
 
+    /** One artist's page: popular tracks, albums and similar artists. Read-only; the path and fields are not verified. */
+    fun artistPage(token: String, artistId: String, limit: Int): ProviderResult<YandexArtistPage> =
+        call(token, "/artists/${encode(artistId)}/brief-info") { root -> parseArtistPage(root, limit) }
+
     fun tracksByIds(token: String, ids: List<String>): ProviderResult<List<ProviderTrack>> {
         val result = mutableListOf<ProviderTrack>()
         for (chunk in ids.chunked(YandexConfig.TRACK_CHUNK)) {
