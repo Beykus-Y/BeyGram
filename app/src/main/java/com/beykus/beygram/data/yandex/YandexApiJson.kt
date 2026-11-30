@@ -8,6 +8,13 @@ internal fun JSONObject.result(): JSONObject = optJSONObject("result") ?: this
 
 internal fun JSONObject.resultArray(): JSONArray = optJSONArray("result") ?: JSONArray()
 
+/**
+ * A non-blank string field, or null when it is absent, JSON null or blank. Unlike optString, a JSON null gives null,
+ * not the text "null".
+ */
+internal fun JSONObject.optionalString(name: String): String? =
+    if (has(name) && !isNull(name)) optString(name).takeIf { it.isNotBlank() } else null
+
 internal fun JSONObject.idOf(name: String): String? =
     if (has(name) && !isNull(name)) opt(name).toString().takeIf { it.isNotBlank() } else null
 
