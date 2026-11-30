@@ -56,4 +56,7 @@
     <string name="yandex_wave_diversity_default">Según tu gusto</string>
     <string name="yandex_wave_diversity_discover">Novedades</string>
     <string name="yandex_wave_diversity_popular">Populares</string>
+    <string name="yandex_search_section_artists">Artistas</string>
+    <string name="yandex_search_section_albums">Álbumes</string>
+    <string name="yandex_search_section_playlists">Listas de reproducción</string>
 </resources>

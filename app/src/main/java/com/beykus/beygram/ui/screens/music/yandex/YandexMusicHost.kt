@@ -66,6 +66,7 @@ import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.data.update.UpdateChannel
 import com.beykus.beygram.data.update.updateChannelFor
 import com.beykus.beygram.data.yandex.YandexMusicProvider
+import com.beykus.beygram.data.yandex.YandexSearchSections
 import com.beykus.beygram.data.yandex.YandexWave
 import com.beykus.beygram.data.yandex.YandexWaveCatalog
 import com.beykus.beygram.data.yandex.YandexWaveSettings
@@ -122,17 +123,22 @@ class YandexMusicHost : ProviderMusicHost {
     private var searchTracks by mutableStateOf<List<ProviderTrack>?>(null)
     private var searchFailure by mutableStateOf<MusicProviderFailure?>(null)
     private var searchLoading by mutableStateOf(false)
+    /** DEV only: artists, albums and playlists for the query. Null while loading or when the channel is not DEV. */
+    private var searchSections by mutableStateOf<YandexSearchSections?>(null)
+    private var searchSectionsFailed by mutableStateOf(false)
 
     /** Starts a search for [text] unless the same one is already running or finished. */
     private var searchUid: String? = null
 
-    private fun ensureSearch(provider: MusicProvider, text: String, uid: String) {
+    private fun ensureSearch(provider: MusicProvider, text: String, uid: String, withSections: Boolean) {
         if (uid == searchUid && text == searchText && (searchLoading || searchTracks != null || searchFailure != null)) return
         searchJob?.cancel()
         searchUid = uid
         searchText = text
         searchTracks = null
         searchFailure = null
+        searchSections = null
+        searchSectionsFailed = false
         searchLoading = text.isNotEmpty()
         if (text.isEmpty()) return
         searchJob = scope.launch {
@@ -140,6 +146,13 @@ class YandexMusicHost : ProviderMusicHost {
             when (val result = withContext(Dispatchers.IO) { provider.search(text) }) {
                 is ProviderResult.Success -> searchTracks = result.value
                 is ProviderResult.Failure -> searchFailure = result.failure
+            }
+            if (withSections) {
+                val yandex = provider as? YandexMusicProvider
+                when (val sections = withContext(Dispatchers.IO) { yandex?.searchSections(text, SEARCH_SECTION_LIMIT) }) {
+                    is ProviderResult.Success -> searchSections = sections.value
+                    is ProviderResult.Failure, null -> searchSectionsFailed = true
+                }
             }
             searchLoading = false
         }
@@ -150,6 +163,8 @@ class YandexMusicHost : ProviderMusicHost {
         searchText = ""
         searchTracks = null
         searchFailure = null
+        searchSections = null
+        searchSectionsFailed = false
         searchLoading = false
     }
 
@@ -836,8 +851,10 @@ class YandexMusicHost : ProviderMusicHost {
             }
         }
 
-        LaunchedEffect(text, uid) {
-            if (provider == null || uid == null) clearSearch() else ensureSearch(provider, text, uid)
+        // DEV only, and only on the full results: the carded preview keeps its track list.
+        val devSections = limit == null && updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
+        LaunchedEffect(text, uid, devSections) {
+            if (provider == null || uid == null) clearSearch() else ensureSearch(provider, text, uid, devSections)
         }
 
         if (provider == null || !signedIn || text.isEmpty() || searchText != text || searchUid != uid) return
@@ -863,8 +880,29 @@ class YandexMusicHost : ProviderMusicHost {
                     onShare = ::shareTrack
                 )
             }
+            if (devSections) {
+                searchSections?.let { SearchSectionsList(it) }
+                if (searchSectionsFailed) MusicSearchMessage(stringResource(R.string.yandex_error_generic))
+            }
         }
         pendingShare?.let { ShareProviderLinkDialog(it, onClose = { pendingShare = null }) }
+    }
+
+    /** Artists, albums and playlists of a search, as plain names under their section titles (DEV). */
+    @Composable
+    private fun SearchSectionsList(sections: YandexSearchSections) {
+        if (sections.artists.isNotEmpty()) {
+            MusicSearchMessage(stringResource(R.string.yandex_search_section_artists))
+            sections.artists.forEach { MusicSearchMessage(it.name) }
+        }
+        if (sections.albums.isNotEmpty()) {
+            MusicSearchMessage(stringResource(R.string.yandex_search_section_albums))
+            sections.albums.forEach { MusicSearchMessage(it.title) }
+        }
+        if (sections.playlists.isNotEmpty()) {
+            MusicSearchMessage(stringResource(R.string.yandex_search_section_playlists))
+            sections.playlists.forEach { MusicSearchMessage(it.title) }
+        }
     }
 
     /** A search result with the track menu: play next, like, its album and its link. */
@@ -937,6 +975,7 @@ class YandexMusicHost : ProviderMusicHost {
 
     private companion object {
         const val SEARCH_DEBOUNCE_MS = 350L
+        const val SEARCH_SECTION_LIMIT = 6
         const val LIBRARY_PREVIEW_ROWS = 5
         /** How long a stored library is shown without asking the service again. */
         const val LIBRARY_MAX_AGE_MS = 10 * 60_000L

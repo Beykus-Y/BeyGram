@@ -56,4 +56,7 @@
     <string name="yandex_wave_diversity_default">Your taste</string>
     <string name="yandex_wave_diversity_discover">New</string>
     <string name="yandex_wave_diversity_popular">Popular</string>
+    <string name="yandex_search_section_artists">Artists</string>
+    <string name="yandex_search_section_albums">Albums</string>
+    <string name="yandex_search_section_playlists">Playlists</string>
 </resources>
