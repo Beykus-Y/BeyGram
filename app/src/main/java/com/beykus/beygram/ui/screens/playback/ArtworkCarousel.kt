@@ -35,7 +35,7 @@ internal data class PendingSwipeCommit(
 )
 
 /** What the artwork carousel draws in one frame. */
-internal enum class ArtworkFrameMode {
+internal enum class CarouselFrameMode {
     /** The incoming card is held in the centre until [PlaybackEngine] publishes the same occurrence. */
     CommitHold,
 
@@ -48,8 +48,8 @@ internal enum class ArtworkFrameMode {
 
 /** The frame decision: [offset] is the effective horizontal offset in card widths for the current card. */
 @Immutable
-internal data class ArtworkFrame(
-    val mode: ArtworkFrameMode,
+internal data class CarouselFrame(
+    val mode: CarouselFrameMode,
     val offset: Float,
 )
 
@@ -58,19 +58,19 @@ internal data class ArtworkFrame(
  * offset run in different frames, so the frame must not rely on that reset: once the pending target is the current
  * occurrence, the card is drawn at rest in that same frame, and the neighbour of the new track is not drawn.
  */
-internal fun resolveArtworkFrame(
+internal fun resolveCarouselFrame(
     pending: PendingSwipeCommit?,
     playerOccurrenceId: String,
     playerQueueIndex: Int,
     gestureOffset: Float,
-): ArtworkFrame {
-    if (pending == null) return ArtworkFrame(ArtworkFrameMode.Gesture, gestureOffset)
+): CarouselFrame {
+    if (pending == null) return CarouselFrame(CarouselFrameMode.Gesture, gestureOffset)
     val confirmed = playerOccurrenceId == pending.incomingItem.occurrenceId &&
         playerQueueIndex == pending.targetIndex
     return if (confirmed) {
-        ArtworkFrame(ArtworkFrameMode.Settled, 0f)
+        CarouselFrame(CarouselFrameMode.Settled, 0f)
     } else {
-        ArtworkFrame(ArtworkFrameMode.CommitHold, 0f)
+        CarouselFrame(CarouselFrameMode.CommitHold, 0f)
     }
 }
 

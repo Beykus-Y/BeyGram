@@ -1152,14 +1152,14 @@ private fun PlayerArtwork(
             }
             .onGloballyPositioned { targets.artwork = it }
     ) {
-        val frame = resolveArtworkFrame(
+        val frame = resolveCarouselFrame(
             pending = pendingCommit,
             playerOccurrenceId = player.item.occurrenceId,
             playerQueueIndex = player.queueIndex,
             gestureOffset = if (reduced) 0f else offsetFraction.value,
         )
         val activeCommit = pendingCommit
-        if (frame.mode == ArtworkFrameMode.CommitHold && activeCommit != null) {
+        if (frame.mode == CarouselFrameMode.CommitHold && activeCommit != null) {
             Box(
                 Modifier
                     .fillMaxSize()
