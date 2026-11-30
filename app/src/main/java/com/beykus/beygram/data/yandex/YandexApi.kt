@@ -14,10 +14,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
-import java.security.GeneralSecurityException
-
-private const val LYRICS_FORMAT_LRC = "LRC"
-private const val LYRICS_FORMAT_TEXT = "TEXT"
 
 /** One batch of radio tracks and the session it belongs to. */
 internal data class YandexWaveBatch(
@@ -51,6 +47,8 @@ internal open class YandexApi(
     /** Optional redacted shape report of video/canvas fields on fetched track arrays. */
     private val onCanvasDiagnostics: (String) -> Unit = {},
 ) {
+
+    private val lyricsClient = YandexLyricsClient(http, clock)
 
     open fun account(token: String): ProviderResult<YandexAccount> = call(token, "/account/status") { root ->
         parseAccountStatus(root)
@@ -246,81 +244,10 @@ internal open class YandexApi(
      * The file is fetched without the token. Returns the result and a redacted report: format, status codes, key names,
      * value types and line counts. No token, sign, link, lyrics text or track id goes into the report.
      */
-    open fun lyricsWithReport(token: String, trackId: String): Pair<ProviderResult<ProviderLyrics>, String> {
-        val key = lyricsSignKey()
-        if (key.isBlank()) return ProviderResult.Failure(MusicProviderFailure.Unavailable) to "lyrics.sign=missing"
-        val id = trackId.substringBefore(':')
-        val synced = fetchLyrics(token, id, key, LYRICS_FORMAT_LRC)
-        if (!synced.fallback) return synced.result to synced.report
-        val text = fetchLyrics(token, id, key, LYRICS_FORMAT_TEXT)
-        // Plain text found: use it. When the TEXT request only has no lyrics either (NotFound), the LRC outcome stands.
-        // Any other TEXT failure (auth, network, server) is the real answer and must not be hidden behind that NotFound.
-        val textFailure = (text.result as? ProviderResult.Failure)?.failure
-        val result = if (textFailure == MusicProviderFailure.NotFound) synced.result else text.result
-        return result to "${synced.report}; fallback=TEXT; ${text.report}"
-    }
+    open fun lyricsWithReport(token: String, trackId: String): Pair<ProviderResult<ProviderLyrics>, String> =
+        lyricsClient.lyricsWithReport(token, trackId, lyricsSignKey())
 
     fun lyrics(token: String, trackId: String): ProviderResult<ProviderLyrics> = lyricsWithReport(token, trackId).first
-
-    /** One lyrics request in one format. [fallback] is set on an LRC attempt that found no synced text. */
-    private class LyricsAttempt(val result: ProviderResult<ProviderLyrics>, val report: String, val fallback: Boolean)
-
-    private fun fetchLyrics(token: String, trackId: String, key: String, format: String): LyricsAttempt {
-        val prefix = "lyrics.format=$format"
-        val timeStamp = (clock() / 1_000L).toString()
-        val sign = try {
-            YandexSigning.lyricsSign(trackId, timeStamp, key)
-        } catch (e: GeneralSecurityException) {
-            return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.Unknown), "$prefix; lyrics.sign=error", false)
-        }
-        val url = YandexConfig.API_BASE + "/tracks/$trackId/lyrics" +
-            "?format=$format&timeStamp=$timeStamp&sign=${encode(sign)}"
-        val response = try {
-            http.get(url, token)
-        } catch (e: IOException) {
-            return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.Network), "$prefix; lyrics.api=network", false)
-        }
-        val root = try { JSONObject(response.body) } catch (e: JSONException) { null }
-        val head = "$prefix; lyrics.api=${response.code}; " +
-            (root?.let { shapeSummary(it) } ?: "body is not JSON (${response.body.length} chars)")
-        if (response.code == 404) {
-            return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.NotFound), head, fallback = true)
-        }
-        if (response.code !in 200..299) {
-            return LyricsAttempt(ProviderResult.Failure(YandexAuth.failureForCode(response.code)), head, fallback = false)
-        }
-        val info = root?.optJSONObject("result")
-            ?: return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.ServiceChanged), head, fallback = format == LYRICS_FORMAT_LRC)
-        val link = info.optString("downloadUrl").takeIf { it.isNotBlank() }
-            ?: return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.ServiceChanged), head, fallback = format == LYRICS_FORMAT_LRC)
-        val holder = info.optJSONObject("major")?.optString("name")?.takeIf { it.isNotBlank() }
-        val file = try {
-            http.get(link)
-        } catch (e: IOException) {
-            return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.Network), "$head; lyrics.file=network", fallback = false)
-        }
-        val fileHead = "$head; lyrics.file=${file.code}"
-        if (file.code !in 200..299) {
-            return LyricsAttempt(ProviderResult.Failure(YandexAuth.failureForCode(file.code)), fileHead, fallback = false)
-        }
-        val nonEmpty = file.body.lineSequence().count { it.isNotBlank() }
-        val tagged = file.body.lineSequence().count {
-            val line = it.trim()
-            line.startsWith("[") && line.getOrNull(1)?.isDigit() == true
-        }
-        val report = "$fileHead, lines=$nonEmpty, timeTagged=$tagged"
-        if (format == LYRICS_FORMAT_LRC) {
-            val lines = YandexSigning.parseLrc(file.body)
-            return if (lines.isNotEmpty()) {
-                LyricsAttempt(ProviderResult.Success(ProviderLyrics(lines, null, holder)), report, fallback = false)
-            } else {
-                LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.NotFound), report, fallback = true)
-            }
-        }
-        val plain = YandexSigning.plainLyricsText(file.body)
-            ?: return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.NotFound), report, fallback = false)
-        return LyricsAttempt(ProviderResult.Success(ProviderLyrics(emptyList(), plain, holder)), report, fallback = false)
-    }
 
     /**
      * Full-track MP3 link from the download-info XML. Requires a subscription, which the provider checks first.
@@ -435,178 +362,10 @@ internal open class YandexApi(
         ProviderResult.Failure(MusicProviderFailure.Network)
     }
 
-    private fun JSONObject.result(): JSONObject = optJSONObject("result") ?: this
-
-    private fun JSONObject.resultArray(): JSONArray = optJSONArray("result") ?: JSONArray()
-
     private fun JSONArray.tracks(): List<ProviderTrack> {
         trackCanvasShapeSummary(this)?.let(onCanvasDiagnostics)
         return (0 until length()).mapNotNull { optJSONObject(it)?.let { obj -> parseTrack(obj) } }
     }
 
-    private fun JSONObject.idOf(name: String): String? =
-        if (has(name) && !isNull(name)) opt(name).toString().takeIf { it.isNotBlank() } else null
-
-    private fun coverUrl(raw: String?): String? =
-        raw?.takeIf { it.isNotBlank() }?.let { "https://" + it.replace("%%", "200x200") }
-
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
-}
-
-/**
- * Reads the account from an /account/status body. The subscription flag is looked for under the keys the
- * official client has been seen to use; any of them set to true counts as a subscription.
- */
-internal fun parseAccountStatus(root: JSONObject): YandexAccount? {
-    val result = root.optJSONObject("result") ?: root
-    val account = result.optJSONObject("account") ?: return null
-    val uid = if (account.has("uid") && !account.isNull("uid")) {
-        account.opt("uid").toString().takeIf { it.isNotBlank() }
-    } else {
-        null
-    } ?: return null
-    val name = account.optString("displayName").ifBlank { account.optString("login") }
-    val plus = result.optJSONObject("plus")
-    val subscription = result.optJSONObject("subscription")
-    val hasPlus = listOf(
-        plus?.optBoolean("has_plus") == true,
-        plus?.optBoolean("hasPlus") == true,
-        subscription?.optBoolean("has_plus") == true,
-        subscription?.optBoolean("hasPlus") == true,
-        result.optBoolean("has_plus") == true,
-        account.optBoolean("has_plus") == true,
-    ).any { it }
-    return YandexAccount(uid = uid, displayName = name, hasPlus = hasPlus, plusSummary = plusSummary(result))
-}
-
-/** Keys whose short, plain string values help diagnose a refusal (error codes, status words). */
-private val SHOWN_STRING_KEYS = setOf("error", "errorCode", "code", "status", "type", "message")
-
-/**
- * Key names of a response and the types of its values, one level into "result". Only the short string values of
- * [SHOWN_STRING_KEYS] are shown, and only plain words; anything that could carry a token is dropped.
- */
-internal fun shapeSummary(root: JSONObject): String {
-    val parts = mutableListOf<String>()
-    fun describe(prefix: String, obj: JSONObject) {
-        for (key in obj.keys().asSequence().sorted()) {
-            val value = obj.opt(key)
-            val shown = when (value) {
-                is Boolean, is Number -> value.toString()
-                is JSONObject -> "object"
-                is JSONArray -> "array(${value.length()})"
-                null, JSONObject.NULL -> "null"
-                is String -> stringShape(key, value)
-                else -> "other"
-            }
-            parts += "$prefix$key=$shown"
-        }
-    }
-    describe("", root)
-    root.optJSONObject("result")?.let { describe("result.", it) }
-    return parts.joinToString(", ")
-}
-
-private fun stringShape(key: String, value: String): String {
-    val plain = value.length <= 60 && Regex("[\\p{L}\\p{N} _.:-]+").matches(value)
-    val safe = plain && listOf("oauth", "bearer", "token", "sign").none { value.contains(it, ignoreCase = true) }
-    return if (key in SHOWN_STRING_KEYS && safe) "\"$value\"" else "string"
-}
-
-/**
- * Key names and scalar values of the subscription-related objects, with no names, ids, tokens or other
- * strings. Logged in DEV to compare the service's answer with the flag the app derived.
- */
-internal fun plusSummary(result: JSONObject): String {
-    val parts = mutableListOf<String>()
-    for (section in listOf("plus", "subscription")) {
-        val obj = result.optJSONObject(section)
-        if (obj == null) {
-            parts += "$section=absent"
-            continue
-        }
-        for (key in obj.keys().asSequence().sorted()) {
-            val value = obj.opt(key)
-            val shown = when (value) {
-                is Boolean, is Number -> value.toString()
-                is JSONObject -> "object"
-                is JSONArray -> "array(${value.length()})"
-                null, JSONObject.NULL -> "null"
-                else -> "string"
-            }
-            parts += "$section.$key=$shown"
-        }
-    }
-    return parts.joinToString(", ")
-}
-
-private val ALLOWED_CANVAS_DIAG_KEYS = setOf(
-    "backgroundVideoUri",
-    "backgroundVideoId",
-    "videoUri",
-    "videoUrl",
-    "coverVideoUri",
-    "motionCover",
-    "canvas",
-)
-
-/**
- * Redacted summary of video/canvas/motion fields seen on track objects in a Yandex API response.
- * Reports only aggregated counts and allowlisted key value types (never scalar values, arbitrary key names,
- * URLs, hostnames, paths, tokens, or track ids).
- */
-internal fun trackCanvasShapeSummary(tracks: JSONArray): String? {
-    var checked = 0
-    var withBackgroundVideoUri = 0
-    var httpsCount = 0
-    var mp4Count = 0
-    var otherVideoKeys = 0
-    val allowlistedTypes = sortedMapOf<String, String>()
-    for (index in 0 until tracks.length()) {
-        val track = tracks.optJSONObject(index) ?: continue
-        checked += 1
-        val bgUri = track.opt("backgroundVideoUri") as? String
-        if (!bgUri.isNullOrBlank()) {
-            withBackgroundVideoUri += 1
-            if (bgUri.startsWith("https://", ignoreCase = true)) httpsCount += 1
-            val beforeQuery = bgUri.substringBefore('?')
-            if (beforeQuery.endsWith(".mp4", ignoreCase = true)) mp4Count += 1
-        }
-        for (key in track.keys()) {
-            if (key == "backgroundVideoUri") continue
-            val lower = key.lowercase()
-            if ("video" !in lower && "canvas" !in lower && "motion" !in lower) continue
-            if (key !in ALLOWED_CANVAS_DIAG_KEYS) {
-                otherVideoKeys += 1
-                continue
-            }
-            val value = track.opt(key)
-            val type = when (value) {
-                is Boolean -> "boolean"
-                is Number -> "number"
-                is JSONObject -> "object"
-                is JSONArray -> "array"
-                null, JSONObject.NULL -> "null"
-                is String -> if (value.isBlank()) "blank" else "string"
-                else -> "other"
-            }
-            allowlistedTypes.putIfAbsent(key, type)
-        }
-    }
-    if (checked == 0) return null
-    val parts = mutableListOf(
-        "canvas.checked=$checked",
-        "backgroundVideoUri=$withBackgroundVideoUri",
-    )
-    if (withBackgroundVideoUri > 0) {
-        parts += "scheme.https=$httpsCount"
-        parts += "ext.mp4=$mp4Count"
-    }
-    if (allowlistedTypes.isNotEmpty()) {
-        parts += "keys=[${allowlistedTypes.entries.joinToString(", ") { "${it.key}=${it.value}" }}]"
-    }
-    if (otherVideoKeys > 0) {
-        parts += "otherVideoKeys=$otherVideoKeys"
-    }
-    return parts.joinToString("; ")
 }
