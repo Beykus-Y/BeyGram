@@ -28,6 +28,7 @@ private fun JSONObject.optionalText(key: String): String? =
  * malformed section is empty, and each section keeps at most [limit] entries.
  */
 internal fun YandexApi.parseArtistPage(root: JSONObject, limit: Int): YandexArtistPage? {
+    val cap = limit.coerceAtLeast(0)
     val result = root.result()
     val artist = result.optJSONObject("artist") ?: return null
     val id = artist.idOf("id") ?: return null
@@ -38,13 +39,13 @@ internal fun YandexApi.parseArtistPage(root: JSONObject, limit: Int): YandexArti
         return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
     }
 
-    val popularTracks = objects("popularTracks").mapNotNull { parseTrack(it) }.take(limit)
-    val albums = objects("albums").mapNotNull { parseAlbum(it) }.take(limit)
+    val popularTracks = objects("popularTracks").mapNotNull { parseTrack(it) }.take(cap)
+    val albums = objects("albums").mapNotNull { parseAlbum(it) }.take(cap)
     val similarArtists = objects("similarArtists").mapNotNull { item ->
         val similarId = item.idOf("id") ?: return@mapNotNull null
         val similarName = item.optionalText("name") ?: return@mapNotNull null
         ProviderArtistRef(similarId, similarName)
-    }.take(limit)
+    }.take(cap)
     return YandexArtistPage(
         id = id,
         name = name,

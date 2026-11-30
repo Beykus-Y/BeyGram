@@ -34,6 +34,14 @@ class YandexArtistPageTest {
     }
 
     @Test
+    fun negativeLimitGivesEmptySectionsNotAnError() {
+        val page = api.parseArtistPage(sample, limit = -3)!!
+        assertEquals(emptyList<String>(), page.popularTracks.map { it.trackId })
+        assertEquals(emptyList<String>(), page.albums.map { it.id })
+        assertEquals(emptyList<String>(), page.similarArtists.map { it.id })
+    }
+
+    @Test
     fun missingArtistIsNullAndLimitApplies() {
         assertNull(api.parseArtistPage(JSONObject("""{"result":{"popularTracks":[]}}"""), limit = 5))
         assertNull(api.parseArtistPage(JSONObject("""{"result":{"artist":{"id":5,"name":null}}}"""), limit = 5))
