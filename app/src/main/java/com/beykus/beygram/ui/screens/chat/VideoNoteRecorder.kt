@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.chat
 
 import android.Manifest
+import com.beykus.beygram.playback.CoexistenceAction
 import com.beykus.beygram.ui.design.styledShape
 import android.app.Activity
 import android.content.Context
@@ -153,7 +154,9 @@ internal class VideoNoteRecorder(
     private val currentDestination: () -> VideoNoteDestination,
     /** Сырая запись готова к экспорту: обработку выполняет VideoNoteExportCenter, переживая выход из чата. */
     private val onTakeReady: (raw: File, settings: VideoMessageSettings, sessionName: String, previewFirst: Boolean, destination: VideoNoteDestination) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    /** Политика записи выставляется в [press] синхронно, до открытия камеры; снимается при любом выходе из активной записи. */
+    private val onCoexistence: (CoexistenceAction?) -> Unit = {}
 ) {
     val previewView = configureCircularVideoNotePreview(PreviewView(context))
     var active by mutableStateOf(false)
@@ -369,6 +372,7 @@ internal class VideoNoteRecorder(
             // таймер продолжает тикать, а пользователь получает пустой клип и зависший интерфейс.
             current.discard = true
             active = false
+            onCoexistence(null)
             locked = false
             canceling = false
             started = false
@@ -402,6 +406,7 @@ internal class VideoNoteRecorder(
             return
         }
         active = true
+        onCoexistence(CoexistenceAction.RecordVideoNote)
         locked = false
         canceling = false
         started = false
@@ -481,6 +486,7 @@ internal class VideoNoteRecorder(
         if (!active || locked) return
         Log.i(TAG, "video_recording_released cancel=$cancel elapsedMs=$elapsedMs")
         active = false
+        onCoexistence(null)
         canceling = false
         timer?.cancel()
         timer = null
@@ -538,6 +544,7 @@ internal class VideoNoteRecorder(
     private fun fail(message: String) {
         clearLight()
         active = false
+        onCoexistence(null)
         locked = false
         canceling = false
         started = false
@@ -552,6 +559,7 @@ internal class VideoNoteRecorder(
         clearLight()
         Log.i(TAG, "video_recording_stopping preview=$preview elapsedMs=$elapsedMs")
         active = false
+        onCoexistence(null)
         locked = false
         canceling = false
         started = false
@@ -850,6 +858,7 @@ internal class VideoNoteRecorder(
             unbindCamera()
             // Внеплановый Finalize без stop(): гасим состояние записи, иначе интерфейс остаётся «идёт запись».
             active = false
+            onCoexistence(null)
             locked = false
             canceling = false
             started = false
@@ -953,6 +962,7 @@ internal fun rememberVideoNoteRecorder(
     topicId: Long = 0L,
     accountId: String = com.beykus.beygram.data.tdlib.TdAccountStorageLayout.LEGACY_ACCOUNT_ID,
     replyToMessageId: Long? = null,
+    onCoexistence: (CoexistenceAction?) -> Unit = {},
     onError: (String) -> Unit
 ): VideoNoteRecorder {
     val context = LocalContext.current
@@ -962,6 +972,7 @@ internal fun rememberVideoNoteRecorder(
     val currentAccountId by rememberUpdatedState(accountId)
     val currentReplyToMessageId by rememberUpdatedState(replyToMessageId)
     val currentOnError by rememberUpdatedState(onError)
+    val currentOnCoexistence by rememberUpdatedState(onCoexistence)
     val recorder = remember(owner, settings, processingScope) {
         VideoNoteRecorder(context, owner, processingScope, { settings.settings.value },
             currentDestination = {
@@ -970,7 +981,8 @@ internal fun rememberVideoNoteRecorder(
             onTakeReady = { raw, takeSettings, sessionName, previewFirst, destination ->
                 VideoNoteExportCenter.enqueue(context.applicationContext, destination.chatId, raw, takeSettings, sessionName, previewFirst, destination.topicId, destination.accountId, destination.replyToMessageId)
             },
-            onError = { currentOnError(it) })
+            onError = { currentOnError(it) },
+            onCoexistence = { currentOnCoexistence(it) })
     }
     DisposableEffect(recorder) { onDispose { recorder.dispose() } }
     return recorder

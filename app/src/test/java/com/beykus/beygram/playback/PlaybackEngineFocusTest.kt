@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -32,6 +34,64 @@ import org.robolectric.shadows.ShadowAudioTrack
 @Config(sdk = [34], application = Application::class)
 class PlaybackEngineFocusTest {
     private val engine = PlaybackEngine
+
+    @Before
+    fun resetFocusState() = resetSingletonFocus()
+
+    @After
+    fun tearDownFocusState() = resetSingletonFocus()
+
+    /** Engine is a singleton: every test starts from the same focus and speech state, in any order. */
+    private fun resetSingletonFocus() {
+        engine.stopAll()
+        field("focusSuspended").setBoolean(engine, false)
+        field("focusGranted").setBoolean(engine, false)
+        field("focusGain").setInt(engine, 0)
+        field("musicWantsFocus").setBoolean(engine, false)
+        field("resumeMusicOnFocus").setBoolean(engine, false)
+        field("resumeSpeechOnFocus").set(engine, null)
+        field("speechAction").set(engine, null)
+        field("systemFocusGain").setFloat(engine, 1f)
+        field("actionFocus").set(engine, null)
+        field("coexistenceContext").set(engine, null)
+        (field("recordingOwners").get(engine) as MutableMap<*, *>).clear()
+    }
+
+    @Test
+    fun invalidVoiceSpeedDoesNotChangeSpeech() {
+        engine.setVoiceSpeed(1f)
+        engine.setVoiceSpeed(7.3f)
+        assertEquals(1f, engine.speechState.value.speed, 0f)
+    }
+
+    @Test
+    fun manualSpeechPlayClearsFocusSuspension() {
+        // The test voice has no playable URI, so ExoPlayer would fail it asynchronously and clear the state.
+        // Set the paused speech state directly and check only the focus logic of the manual Play.
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        field("coexistenceContext").set(engine, context)
+        val voice = PlaybackItem("voice-focus", MediaKind.Voice, "", "", 30)
+        val speech = field("speech").get(engine) as SpeechPlayback
+        @Suppress("UNCHECKED_CAST")
+        val current = speech.javaClass.getDeclaredField("current").apply { isAccessible = true }
+            .get(speech) as MutableStateFlow<PlaybackState>
+        current.value = PlaybackState(item = voice, intentPlaying = false)
+        field("focusSuspended").setBoolean(engine, true)
+
+        engine.toggleSpeech(voice.key)
+        assertFalse(field("focusSuspended").getBoolean(engine))
+    }
+
+    @Test
+    fun suspensionIsNotReleasedByTimeAlone() {
+        // Длинный звонок даёт LOSS_TRANSIENT на минуты: время само по себе приостановку не снимает.
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        field("coexistenceContext").set(engine, context)
+        change(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30))
+        assertTrue(field("focusSuspended").getBoolean(engine))
+    }
+
 
     @Test
     fun repeatedTransientLossKeepsResumeIntentUntilManualPause() {

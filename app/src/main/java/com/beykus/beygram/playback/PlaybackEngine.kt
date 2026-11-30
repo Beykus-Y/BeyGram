@@ -47,6 +47,8 @@ import com.beykus.beygram.media.bgwave.BgWaveHub
 import com.beykus.beygram.media.bgwave.BgWaveRenderersFactory
 import com.beykus.beygram.media.bgmix.BgMixStatus
 import java.io.File
+import com.beykus.beygram.R
+import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -522,6 +524,8 @@ object PlaybackEngine {
     private var actionFocus: AudioFocusRequest? = null
     private var focusGain = 0
     private var focusGranted = false
+    /** The current request was answered DELAYED: the system grants it later, with a GAIN callback. */
+    private var focusQueued = false
     private var musicWantsFocus = false
     private var focusSuspended = false
     private var resumeMusicOnFocus = false
@@ -537,6 +541,7 @@ object PlaybackEngine {
             MediaKind.VideoNote -> CoexistenceAction.PlayVideoNote
             else -> null
         }
+        syncSpeechService()
         refreshCoexistence()
     }
     val speechState = speech.state
@@ -636,6 +641,7 @@ object PlaybackEngine {
         speech.start(context, item, media, positionMs, if (preview) 1f else _state.value.voiceSpeed, firstStart, preview) {
             PlaybackSources.register(item.systemMediaId, PlaybackSourceHandle(item, null))
         }
+        armSpeechResumeIfWaiting(item.key)
         applySpeechGain()
     }
 
@@ -654,7 +660,18 @@ object PlaybackEngine {
     internal fun toggleSpeech(key: String): Boolean {
         if (recordingOwners.isNotEmpty()) return false
         resumeSpeechOnFocus = null
-        return speech.toggle(key)
+        val manualPlay = speechState.value.item?.key == key && !speechState.value.intentPlaying
+        if (manualPlay && focusSuspended) {
+            // Ручной Play снимает приостановку после потери фокуса, иначе кнопка молча ничего не делает.
+            focusSuspended = false
+            reconcileFocus()
+        }
+        val handled = speech.toggle(key)
+        armSpeechResumeIfWaiting(key)
+        if (manualPlay && handled && speechState.value.waitingForFocus) {
+            coexistenceContext?.let { Toast.makeText(it, R.string.speech_waiting_for_focus, Toast.LENGTH_SHORT).show() }
+        }
+        return handled
     }
     fun onAppLocked() {
         resumeSpeechOnFocus = null
@@ -676,6 +693,51 @@ object PlaybackEngine {
     }
 
     private fun PlaybackItem.isSpeech(): Boolean = kind == MediaKind.Voice || kind == MediaKind.VideoNote
+
+    /**
+     * Keeps a foreground service up while speech plays, so Home or the lock screen does not stop a long voice message.
+     * Secret-chat speech gets no service (it stops in the background, as before) and shows nothing in the notification.
+     *
+     * Runs after the speech change that asked for it has finished. The speech player can report "playing" and "paused"
+     * in one synchronous call (focus denied during a call): a start followed by a stop before the service has called
+     * startForeground() makes Android crash the app, so only the final state is applied.
+     */
+    private fun syncSpeechService() {
+        if (speechServicePending) return
+        speechServicePending = true
+        scope.launch {
+            speechServicePending = false
+            applySpeechService(speechServiceWanted())
+        }
+    }
+
+    /** Speech keeps the service while it plays, waits for the audio focus, or will resume when the focus returns. */
+    private fun speechServiceWanted(): Boolean {
+        val snapshot = speechState.value
+        val item = snapshot.item ?: return false
+        if (item.systemPrivate) return false
+        return snapshot.intentPlaying || snapshot.waitingForFocus || resumeSpeechOnFocus != null
+    }
+
+    private fun applySpeechService(wanted: Boolean) {
+        val context = coexistenceContext ?: return
+        if (wanted == speechServiceRunning) return
+        val intent = Intent(context, SpeechForegroundService::class.java)
+        if (wanted) {
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+                .onSuccess { speechServiceRunning = true }
+        } else {
+            runCatching { context.stopService(intent) }
+            speechServiceRunning = false
+        }
+    }
+    private var speechServiceRunning = false
+    private var speechServicePending = false
+
+    /** Speech that could not start for lack of focus resumes when the focus is granted, see [onAudioFocusChanged]. */
+    private fun armSpeechResumeIfWaiting(key: String) {
+        if (speechState.value.item?.key == key && speechState.value.waitingForFocus) resumeSpeechOnFocus = key
+    }
 
     private val crossfader = TrackCrossfader(
         scope = scope,
@@ -1987,6 +2049,14 @@ object PlaybackEngine {
         }
     }
 
+    /**
+     * Speech needs the focus while it plays or while it waits for one. The waiting state must count: when the call
+     * refuses the focus, the speech callback reports "no activity" right after it, and the queued request would
+     * otherwise be abandoned before the call ends.
+     */
+    private val speechNeedsFocus: Boolean
+        get() = speechAction != null || speechState.value.waitingForFocus
+
     private fun reconcileFocus(
         mode: ExternalAudioInterference = (recordingOwners.values + listOfNotNull(speechAction))
             .maxOfOrNull { AudioCoexistenceSettings.state.value.policy(it).external }
@@ -1998,18 +2068,24 @@ object PlaybackEngine {
             interruption?.owners?.any { it !== coexistencePauseOwner } == true -> 0
             mode == ExternalAudioInterference.Pause -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
             mode == ExternalAudioInterference.Duck -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            // Speech always asks for focus, even when the other audio is set to Continue: a call or an alarm then
+            // pauses it (see onAudioFocusChanged). The other app's audio may duck under it. A message that waits for
+            // the focus keeps asking too, so the request queued during a call is not dropped (see speechNeedsFocus).
+            speechNeedsFocus -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
             else -> 0
         }
         if (focusSuspended) {
             if (resumeMusicOnFocus || resumeSpeechOnFocus != null || gain != 0) return false
             focusSuspended = false
         }
-        if (gain == focusGain && (gain == 0 || focusGranted)) return true
+        // A queued request of this gain stays registered until its callback arrives.
+        if (gain == focusGain && (gain == 0 || focusGranted || focusQueued)) return focusGranted || gain == 0
         val generation = ++actionFocusGeneration
         actionFocus?.let(audio::abandonAudioFocusRequest)
         actionFocus = null
         focusGain = gain
         focusGranted = false
+        focusQueued = false
         systemFocusGain = 1f
         applyMusicGain()
         applySpeechGain()
@@ -2027,9 +2103,15 @@ object PlaybackEngine {
             .setOnAudioFocusChangeListener({ change ->
                 if (generation == actionFocusGeneration) onAudioFocusChanged(change)
             }, android.os.Handler(android.os.Looper.getMainLooper()))
+            // Speech asks to be queued while a call holds the focus; the GAIN callback then resumes it.
+            .setAcceptsDelayedFocusGain(speechNeedsFocus && !musicWantsFocus)
             .build()
-        focusGranted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (focusGranted) actionFocus = request
+        val result = audio.requestAudioFocus(request)
+        focusGranted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        focusQueued = result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
+        // A delayed request stays registered so that its callback arrives. It is abandoned once speech no longer needs
+        // the focus (stop, pause) or the gain changes, see the early return above.
+        if (focusGranted || result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) actionFocus = request
         return focusGranted
     }
 
@@ -2037,6 +2119,7 @@ object PlaybackEngine {
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 focusGranted = true
+                focusQueued = false
                 focusSuspended = false
                 systemFocusGain = 1f
                 applyMusicGain()
@@ -2081,6 +2164,7 @@ object PlaybackEngine {
                     }
                     actionFocus = null
                     focusGain = 0
+                    focusQueued = false
                     focusSuspended = false
                 }
             }
@@ -3882,8 +3966,8 @@ object PlaybackEngine {
     }
 
     fun setVoiceSpeed(speed: Float) {
-        speech.setSpeed(speed)
         if (speed !in PLAYBACK_SPEED_OPTIONS) return
+        speech.setSpeed(speed)
         val current = _state.value
         val item = current.item
         val applies = item != null && item.kind != MediaKind.Audio

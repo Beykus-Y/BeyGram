@@ -185,7 +185,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.R
 import com.beykus.beygram.data.canvas.BgCanvasMode
 import com.beykus.beygram.data.canvas.CanvasLoadState
+import com.beykus.beygram.media.bgbeat.BG_BEAT_PLAYER_SLOT_HEIGHT
+import com.beykus.beygram.media.bgbeat.BgBeatManager
 import com.beykus.beygram.media.bgbeat.BgBeatSection
+import com.beykus.beygram.media.bgbeat.bgBeatPlayerSlotReserved
 import com.beykus.beygram.ui.accessibility.rememberSystemReducedMotion
 import com.beykus.beygram.ui.motion.LocalMotionSettings
 import com.beykus.beygram.ui.motion.MotionCategory
@@ -884,14 +887,26 @@ private fun PlayerDetails(
     Spacer(Modifier.height(14.dp))
     PlayerActions(player, onOpenQueue, onOpenLyrics, onOpenEqualizer)
     Spacer(Modifier.height(10.dp))
-    BgBeatSection(
-        item = player.item,
-        playbackFractionProvider = playedProvider,
-        onSeekFraction = { fraction ->
-            PlaybackEngine.seekTo(fraction.coerceIn(0f, 1f), fallbackDurationMs = fallbackDurationMs)
-        },
-        modifier = Modifier.padding(horizontal = 4.dp)
-    )
+    // The wave slot keeps its height while BG Beat moves between analysing, ready and a track change, so the column
+    // does not jump. Disabled BG Beat and an item that cannot be analysed take no space.
+    val bgBeatState by BgBeatManager.getInstance(LocalContext.current).uiState.collectAsStateWithLifecycle()
+    val reserveWaveSlot = bgBeatPlayerSlotReserved(bgBeatState, player.item.key)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+            .then(if (reserveWaveSlot) Modifier.heightIn(min = BG_BEAT_PLAYER_SLOT_HEIGHT) else Modifier),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        BgBeatSection(
+            item = player.item,
+            playbackFractionProvider = playedProvider,
+            onSeekFraction = { fraction ->
+                PlaybackEngine.seekTo(fraction.coerceIn(0f, 1f), fallbackDurationMs = fallbackDurationMs)
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }
 
 internal const val ARTWORK_DOUBLE_TAP_SEEK_MS = 10_000L
@@ -1137,8 +1152,14 @@ private fun PlayerArtwork(
             }
             .onGloballyPositioned { targets.artwork = it }
     ) {
+        val frame = resolveCarouselFrame(
+            pending = pendingCommit,
+            playerOccurrenceId = player.item.occurrenceId,
+            playerQueueIndex = player.queueIndex,
+            gestureOffset = if (reduced) 0f else offsetFraction.value,
+        )
         val activeCommit = pendingCommit
-        if (activeCommit != null && player.item.occurrenceId != activeCommit.incomingItem.occurrenceId) {
+        if (frame.mode == CarouselFrameMode.CommitHold && activeCommit != null) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -1167,7 +1188,7 @@ private fun PlayerArtwork(
             return@Box
         }
 
-        val offset = if (reduced) 0f else offsetFraction.value
+        val offset = frame.offset
         val adjacentItem = when {
             offset < -0.001f -> nextAdjacent
             offset > 0.001f -> prevAdjacent
@@ -1380,13 +1401,27 @@ private fun PlayerStatusLine(player: MusicPlayerUi) {
     val palette = beyGramPalette()
     val sleepTimer by PlaybackEngine.sleepTimer.collectAsStateWithLifecycle()
     val minutesRemaining = rememberSleepMinutes(sleepTimer)
+    val activeSpeed = player.speed.takeIf { it != 1f }?.let { stringResource(R.string.player_speed_option, speedLabel(it)) }
+    val sleepText = sleepTimer?.let { sleepTimerStatusText(it, minutesRemaining) }
+    val statusParts = listOfNotNull(activeSpeed, sleepText)
+    val showBgMix = player.bgMix || player.bgMixPreparing
+    // The transient state (buffering, network, ended) and the speed/sleep/BG Mix info share one line. Buffering
+    // used to add a second line next to an active speed, which moved the whole player column.
+    val transientRes: Int? = when {
+        player.failed -> null
+        player.waitingForNetwork -> R.string.player_waiting_network
+        player.intentPlaying && player.buffering -> R.string.player_buffering
+        player.ended -> R.string.player_ended
+        else -> null
+    }
+    val spinning = transientRes == R.string.player_waiting_network || transientRes == R.string.player_buffering
     Column(
         modifier = Modifier.heightIn(min = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-    when {
-        player.failed -> Row(
+        // Failure keeps its own row with the retry button; it is the only state taller than one line.
+        if (player.failed) Row(
             Modifier.padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1395,50 +1430,39 @@ private fun PlayerStatusLine(player: MusicPlayerUi) {
                 Text(stringResource(R.string.player_retry))
             }
         }
-
-        player.waitingForNetwork -> Row(
-            Modifier.padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = palette.accent)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.player_waiting_network), color = palette.textSecondary, fontSize = 13.sp)
-        }
-
-        player.intentPlaying && player.buffering -> Row(
-            Modifier.padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = palette.accent)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.player_buffering), color = palette.textSecondary, fontSize = 13.sp)
-        }
-
-        player.ended -> Text(
-            stringResource(R.string.player_ended),
-            color = palette.textSecondary,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(top = 4.dp)
-        )
-    }
-    val activeSpeed = player.speed.takeIf { it != 1f }?.let { stringResource(R.string.player_speed_option, speedLabel(it)) }
-    val sleepText = sleepTimer?.let { sleepTimerStatusText(it, minutesRemaining) }
-    val statusParts = listOfNotNull(activeSpeed, sleepText)
-    val showBgMix = player.bgMix || player.bgMixPreparing
-    if (statusParts.isNotEmpty() || showBgMix) {
         Row(
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.padding(top = 4.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.Center
         ) {
+            // The texts share the row width and ellipsize, so a long line cannot push the BG Mix mark off the edge.
+            if (transientRes != null) {
+                if (spinning) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = palette.accent)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    stringResource(transientRes),
+                    modifier = Modifier.weight(1f, fill = false),
+                    color = palette.textSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             if (statusParts.isNotEmpty()) {
+                if (transientRes != null) Spacer(Modifier.width(8.dp))
                 Text(
                     statusParts.joinToString(" · "),
+                    modifier = Modifier.weight(1f, fill = false),
                     color = palette.textSecondary,
-                    fontSize = 12.sp
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             if (showBgMix) {
+                if (transientRes != null || statusParts.isNotEmpty()) Spacer(Modifier.width(8.dp))
                 var explain by remember { mutableStateOf(false) }
                 // Two letters instead of a badge: grey while BG Mix prepares the track, the theme accent once BG Mix plays it.
                 val active = player.bgMix
@@ -1464,7 +1488,6 @@ private fun PlayerStatusLine(player: MusicPlayerUi) {
                 )
             }
         }
-    }
     }
 }
 

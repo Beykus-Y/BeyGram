@@ -340,7 +340,8 @@ fun ChatScreen(
         conversation.cancelMessageJump(chat.id, forumTopicId)
     }
     var jumpToMessageHandler: (Long, Int) -> Unit = { _, _ -> }
-    var sending by remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
+    val sendingState = remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
+    var sending by sendingState
     val sendApplication = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val textSendGeneration by remember(accountId) { PendingTextSendSessions.generation(accountId) }.collectAsStateWithLifecycle()
     val textSendQueue = remember(sendApplication, accountId, textSendGeneration) {
@@ -359,7 +360,8 @@ fun ChatScreen(
     var failedSendTarget by remember(accountId, chat.id, forumTopicId) { mutableStateOf<FailedSendTarget?>(null) }
     var sendOptionsOpen by remember(chat.id) { mutableStateOf(false) }
     // A sticker long-pressed in the picker waits for the explicit send-options choice (silent/scheduled).
-    var pendingSticker by remember(chat.id) { mutableStateOf<OutgoingMedia?>(null) }
+    val pendingStickerState = remember(chat.id) { mutableStateOf<OutgoingMedia?>(null) }
+    var pendingSticker by pendingStickerState
     // The unified sticker/GIF panel replaces the attachment strip above the composer, not the attach menu.
     var stickerPanelOpen by rememberSaveable(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
     var stickerPanelKeyboardHeight by rememberSaveable(accountId, chat.id, forumTopicId) { mutableFloatStateOf(0f) }
@@ -400,7 +402,8 @@ fun ChatScreen(
             attempt++
         }
     }
-    var error by remember { mutableStateOf<String?>(null) }
+    val errorState = remember { mutableStateOf<String?>(null) }
+    var error by errorState
     val queueStorageFailed by textSendQueue.storageFailed.collectAsStateWithLifecycle()
     val queueStorageCorrupt by textSendQueue.storageCorrupt.collectAsStateWithLifecycle()
     val queueStorageFailureText = stringResource(R.string.chat_send_queue_storage_failed)
@@ -709,7 +712,10 @@ fun ChatScreen(
         else -> chat.canSendPolls || info?.kind == ProfileKind.Bot
     }
     ComposerExtraPickers(chat.id, pollsAllowed, conversation, attachments, remember(accountId, chat.isSecret) { if (chat.isSecret) null else ComposerMusicSource(accountId, observeFile, onDownloadFile) })
-    val videoNote = rememberVideoNoteRecorder(recordingSettings, recordingRecovery.processingScope, chat.id, sendForumTopicId, accountId = accountId, replyToMessageId = replyId, onError = { error = it })
+    val recordingOwner = remember(chat.id) { Any() }
+    // Синхронно со стартом записи (до первого кадра), а не через LaunchedEffect после композиции.
+    val recordingPolicy: (CoexistenceAction?) -> Unit = { action -> PlaybackEngine.updateRecording(context, recordingOwner, action) }
+    val videoNote = rememberVideoNoteRecorder(recordingSettings, recordingRecovery.processingScope, chat.id, sendForumTopicId, accountId = accountId, replyToMessageId = replyId, onCoexistence = recordingPolicy, onError = { error = it })
     // Video delivery, including TDLib send retries, belongs to the app-wide center.
     // Only automatic notes are claimed here; preview and failed notes remain visible.
     // A note goes to the topic it was recorded in, so another topic never claims it; the feed claims the notes of every topic.
@@ -735,7 +741,7 @@ fun ChatScreen(
             }
         }
     }
-    val audioNote = rememberAudioNoteRecorder(::capturedRecording) { error = it }
+    val audioNote = rememberAudioNoteRecorder(::capturedRecording, onError = { error = it }, onCoexistence = recordingPolicy)
     // The other members see a recording while it runs; the recorder's own state ends it.
     DisposableEffect(chat.id, audioNote.active) {
         val chatId = chat.id
@@ -791,7 +797,6 @@ fun ChatScreen(
         if (granted) Toast.makeText(context, context.getString(R.string.voice_recorder_permission_granted_retry), Toast.LENGTH_SHORT).show()
         else error = context.getString(R.string.voice_recorder_permission_denied)
     }
-    val recordingOwner = remember(chat.id) { Any() }
     val recordingAction = when {
         videoNote.active && videoNote.started -> CoexistenceAction.RecordVideoNote
         audioNote.active -> CoexistenceAction.RecordVoice
@@ -1049,6 +1054,16 @@ fun ChatScreen(
         }
     }
     fun closeEdit() { editId = null; editText = ""; editError = null }
+    fun submitEdit() {
+        scope.launch {
+            val target = editMessage ?: return@launch
+            editBusy = true; editError = null
+            try {
+                val result = conversation.editMessage(target.chatId, target.id, editText, editEntities)
+                if (result.isSuccess) closeEdit() else editError = result.exceptionOrNull()?.userMessage(context, R.string.err_chat_edit_failed)
+            } finally { editBusy = false }
+        }
+    }
     /**
      * Emoji and backspace from the sticker panel change the text the way a typed change does: formatting ranges are
      * adjusted first, then the text changes. A send that holds the draft ignores them, as it ignores typing.
@@ -1423,220 +1438,31 @@ fun ChatScreen(
     // Composer sends confirm first while hidden presence warns about sending; asked once per chat screen (see StealthSendGuard).
     val sendGuard = rememberStealthSendGuard(chat.id, conversation)
     val delayed = rememberDelayedSend(chat.id, sendForumTopicId, conversation)
-    // A plain text send that came before the account's delay was read. It is sent again once that is known, if the composer still
-    // holds it; see below.
-    var sendWaitingForDelay by remember(chat.id, forumTopicId) { mutableStateOf<HeldDelayedSend?>(null) }
-    var paidTextConfirmation by remember(conversation, chat.id, forumTopicId) { mutableStateOf<PaidTextConfirmation?>(null) }
+    // A plain text send that came before the account's delay was read is held here and sent again once that is known.
+    val sendWaitingForDelayState = remember(chat.id, forumTopicId) { mutableStateOf<HeldDelayedSend?>(null) }
+    val paidTextConfirmationState = remember(conversation, chat.id, forumTopicId) { mutableStateOf<PaidTextConfirmation?>(null) }
+    var paidTextConfirmation by paidTextConfirmationState
     val paidTextContext by rememberUpdatedState(Triple(conversation, chat.id, sendForumTopicId))
     val paidTextDestination by rememberUpdatedState(com.beykus.beygram.domain.model.PaidTextDestination(accountId, chat.id, sendForumTopicId))
-    /**
-     * Sends the current text draft or prepared attachments with [options]. The send-options menu is one-shot:
-     * the choice applies to this send only and is not kept for the next one.
-     */
-    fun sendCurrentDraft(options: MessageSendOptions, priceChecked: Boolean = false) {
-        if (secretChatClosed || editId != null || inlineSending || sending || paidTextConfirmation != null || textSendQueue.isComposerWriting(textSendScopeKey)) return
-        // Check ordinary private and group text (including explicit forum topics).
-        // Other content continues to carry zero Stars authorization.
-        if (!priceChecked && com.beykus.beygram.domain.model.supportsPaidTextQuote(chat) &&
-            pendingSticker == null && !attachments.active && draft.isNotBlank()) {
-            val submitted = composerDraft
-            val target = Triple(conversation, chat.id, sendForumTopicId)
-            val destination = paidTextDestination
-            sending = true
-            scope.launch {
-                var ordinary = false
-                try {
-                    // If the read fails, TDLib can still accept a regular message with a zero Stars authorization.
-                    // Never translate a failed lookup into permission to spend.
-                    val price = conversation.paidTextPrice(chat.id).getOrNull()
-                    if (paidTextContext != target || paidTextDestination != destination || composerDraft != submitted || attachments.active || pendingSticker != null) return@launch
-                    if (price == null || price <= 0L) {
-                        ordinary = true
-                    } else {
-                        if (options.scheduledAtSeconds != null || conversation.stealthHoldsSends()) {
-                            error = context.getString(R.string.stealth_schedule_unavailable_paid)
-                            return@launch
-                        }
-                        val balance = conversation.starBalance().getOrElse {
-                            error = it.userMessage(context, R.string.stars_load_error)
-                            return@launch
-                        }
-                        if (paidTextContext != target || paidTextDestination != destination || composerDraft != submitted || attachments.active || pendingSticker != null) return@launch
-                        paidTextConfirmation = PaidTextConfirmation(submitted, price, balance, options.disableNotification, destination, options.disableLinkPreview)
-                    }
-                } finally {
-                    sending = false
-                }
-                if (ordinary && paidTextContext == target && paidTextDestination == destination && composerDraft == submitted && !attachments.active && pendingSticker == null) {
-                    sendCurrentDraft(options, priceChecked = true)
-                }
-            }
-            return
-        }
-        // Everything below sends: text, attachments, stickers and the paid path that came back here after its check.
-        noteLocalSend()
-        pendingSticker?.let { sticker ->
-            pendingSticker = null
-            attachments.sendStickerWithOptions(sticker, options)
-            return
-        }
-        // View-once is selected in the attachment panel; scheduling or groups silently drop the flag instead of
-        // producing a TDLib error, and the composer hides those paths for view-once media.
-        val quotedOptions = quoteState.applyTo(options, replyId)
-        val effectiveOptions = if (attachments.active) {
-            quotedOptions.copy(viewOnce = attachments.viewOnce && ViewOncePolicy.canSend(attachments.pending, isPrivateChat = allowViewOnce, isSecretChat = chat.isSecret, scheduled = quotedOptions.scheduledAtSeconds != null))
-        } else quotedOptions
-        if (attachments.active) {
-            attachments.send(
-                draft, draftEntities, replyId, sendForumTopicId, effectiveOptions,
-                onCaptionConsumed = { sentCaption -> updateDraft { it.withAttachmentCaptionConsumed(sentCaption) } },
-                onReplyConsumed = { sentReplyId ->
-                    quoteState.clearFor(sentReplyId)
-                    updateDraft { it.withAttachmentReplyConsumed(sentReplyId) }
-                }
-            )
-            return
-        }
-        val outgoingAnimation = messageAnimations.direction(outgoing = true)
-        val outgoing = composerLaunchPayload(draft, draftEntities, limits.text)
-        // Stealth mode requires Telegram's scheduled queue (#541). Local delay is separate and is skipped even for
-        // an invalid legacy stealth lead, which the repository refuses instead of sending normally.
-        val stealthScheduled = stealthWillSchedule(conversation, effectiveOptions)
-        val stealthHolds = effectiveOptions.scheduledAtSeconds == null && conversation.stealthHoldsSends()
-        // A delayed text is stored first and only then cleared from the composer. A bot's forced reply is always sent directly.
-        val delayable = !stealthScheduled && !stealthHolds && !effectiveOptions.sendNowConsent && botKeyboard?.forceReply != true
-        when (if (delayable) delayed.route(outgoing.text, effectiveOptions) else DelayedSendRoute.SendNow) {
-            // The delay is not read yet: the text waits for it, instead of going out as if no delay were set.
-            DelayedSendRoute.Hold -> { sendWaitingForDelay = HeldDelayedSend(effectiveOptions, composerDraft); return }
-            DelayedSendRoute.Queue -> {
-                // Only the text that was stored leaves the composer: text typed while the write ran stays.
-                // Snapshot now: draft is a live derived state, and the callback runs after the write.
-                val storedText = draft
-                val storedReplyId = replyId
-                delayed.enqueue(outgoing.text, outgoing.entities, replyId, sendForumTopicId, effectiveOptions, onQueued = {
-                    quoteState.clearFor(storedReplyId)
-                    updateDraft { current -> draftAfterDelayedQueue(current, storedText = storedText) }
-                })
-                return
-            }
-            DelayedSendRoute.SendNow -> Unit
-        }
-        if (effectiveOptions.scheduledAtSeconds == null && !stealthScheduled) {
-            if (outgoing.text.isBlank()) return
-            val replySnapshot = replyId
-            val replyPreviewSnapshot = replySnapshot?.let { id ->
-                val target = messages.firstOrNull { it.id == id }
-                MessageReply(
-                    chatId = chat.id,
-                    messageId = id,
-                    text = target?.text?.takeIf { it.isNotBlank() }?.let { com.beykus.beygram.domain.UiText.Raw(it) }
-                        ?: com.beykus.beygram.domain.UiText.Res(R.string.chat_message),
-                    senderName = target?.senderName?.ifBlank {
-                        if (target.isOutgoing) context.getString(R.string.chat_you) else chat.title
-                    } ?: ""
-                )
-            }
-            val forceReplyId = botKeyboard?.takeIf { it.forceReply }?.messageId
-            val launch = if (messageAnimations.enabled && outgoingAnimation.preset == MessageAnimationPreset.ComposerLaunch) {
-                composerLaunch.start(outgoing, replySnapshot, history.liveArrivalSequence, outgoingAnimation.tuning.speed)
-            } else null
-            val timeLabel = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
-            val baselineSeq = history.liveArrivalSequence
-            error = null
-            val submittedDraft = composerDraft
-            textSendQueue.launchComposerWrite(textSendScopeKey) {
-                try {
-                    val attempt = textSendQueue.enqueue(
-                        scopeKey = textSendScopeKey,
-                        text = outgoing.text,
-                        entities = outgoing.entities,
-                        replyToMessageId = replySnapshot,
-                        replyPreview = replyPreviewSnapshot,
-                        options = effectiveOptions,
-                        baselineSequence = baselineSeq,
-                        timeLabel = timeLabel,
-                        dismissForceReplyMessageId = forceReplyId,
-                        // Fixed when the text is queued: a feed text goes to the reply's topic or General, whatever the composer does next.
-                        destinationTopicId = sendForumTopicId,
-                        execute = { attempt -> executeTextSendAttempt(conversation, attempt) },
-                        onSuccess = {
-                            launch?.awaitingSend = false
-                        },
-                        onFailure = { attempt, failure ->
-                            launch?.awaitingSend = false
-                            launch?.let(composerLaunch::cancel)
-                            attachments.stealthFallback.offer(failure) {
-                                retryLocalTextAttempt(attempt.attemptId, sendNowConsent = true)
-                            }
-                        },
-                        formatError = { it.userMessage(context, R.string.err_chat_send_failed) }
-                    )
-                    launch?.localAttemptId = attempt.attemptId
-                    launch?.message = attempt.toChatMessage()
-                    launch?.awaitingSend = false
-                } catch (_: TextSendStorageException) {
-                    launch?.awaitingSend = false
-                    launch?.let(composerLaunch::cancel)
-                    error = queueStorageFailureText
-                    return@launchComposerWrite
-                }
-                var clearedDraft = false
-                updateDraft { current ->
-                    if (current == submittedDraft) {
-                        clearedDraft = true
-                        MessageDraft()
-                    } else current
-                }
-                if (clearedDraft) quoteState.clearFor(replySnapshot)
-                launch?.let(composerLaunch::releaseDraft)
-            }
-            return
-        }
-        // A scheduled message is not in the chat yet, so it must not run the Composer Launch animation.
-        val submitted = composerDraft
-        sending = true; error = null
-        scope.launch {
-            try {
-                val result = conversation.sendMessage(
-                    chat.id, outgoing.text, replyId, outgoing.entities, forumTopicId = sendForumTopicId,
-                    clearDraft = false, options = effectiveOptions
-                )
-                if (result.isSuccess) {
-                    var clearedDraft = false
-                    updateDraft { current ->
-                        if (current == submitted) {
-                            clearedDraft = true
-                            MessageDraft()
-                        } else current
-                    }
-                    if (clearedDraft) quoteState.clearFor(submitted.replyToMessageId)
-                    botKeyboard?.takeIf { it.forceReply }?.let { conversation.dismissBotKeyboard(chat.id, it.messageId) }
-                    if (effectiveOptions.scheduledAtSeconds != null) {
-                        Toast.makeText(context, context.getString(R.string.chat_schedule_success), Toast.LENGTH_SHORT).show()
-                    } else if (stealthScheduled) {
-                        showStealthScheduledNotice(context)
-                    }
-                } else if (!attachments.stealthFallback.offer(result.exceptionOrNull()) { sendCurrentDraft(effectiveOptions.copy(sendNowConsent = true)) }) {
-                    error = result.exceptionOrNull()?.userMessage(context, R.string.err_chat_send_failed)
-                }
-            } finally {
-                sending = false
-            }
-        }
-    }
+    // The composer's send path (#1238 A-1). Built on each composition so its captured values match the screen's.
+    val composerSend = ChatComposerSendController(
+        context = context, scope = scope, chat = chat, conversation = conversation, accountId = accountId,
+        forumTopicId = forumTopicId, sendForumTopicId = sendForumTopicId, history = history,
+        messageAnimations = messageAnimations, allowViewOnce = allowViewOnce, secretChatClosed = secretChatClosed,
+        queueStorageFailureText = queueStorageFailureText, composerDraftState = composerDraftState,
+        sendingState = sendingState, errorState = errorState, pendingStickerState = pendingStickerState,
+        paidTextConfirmationState = paidTextConfirmationState, sendWaitingForDelayState = sendWaitingForDelayState,
+        paidTextContextProvider = { paidTextContext }, paidTextDestinationProvider = { paidTextDestination },
+        editIdProvider = { editId }, inlineSendingProvider = { inlineSending }, botKeyboardProvider = { botKeyboard },
+        textLimit = { limits.text }, noteLocalSend = { noteLocalSend() }, updateDraft = { transform -> updateDraft(transform) },
+        retryLocalTextAttempt = { attemptId, sendNowConsent -> retryLocalTextAttempt(attemptId, sendNowConsent) },
+        quoteState = quoteState, attachments = attachments, composerLaunch = composerLaunch,
+        textSendQueue = textSendQueue, textSendScopeKey = textSendScopeKey, delayed = delayed
+    )
 
-    // A send held while the account's delay was read goes through the same path once that is known, if the composer still holds
-    // the text that was sent. An edit made meanwhile cancels it: nothing else goes out, and the composer keeps what is there.
+    // A held send goes through the controller once the account's delay is read (see ChatComposerSendController).
     LaunchedEffect(delayed.ready) {
-        val held = sendWaitingForDelay
-        if (delayed.ready && held != null) {
-            sendWaitingForDelay = null
-            if (!heldSendStillMatches(held.draft, composerDraft, attachments.active, pendingSticker != null)) {
-                Toast.makeText(context, R.string.delayed_send_edited_while_waiting, Toast.LENGTH_LONG).show()
-            } else if (draft.isNotBlank()) {
-                sendCurrentDraft(held.options)
-            }
-        }
+        composerSend.resumeHeldSendIfReady()
     }
 
     val pinnedChrome = rememberChatPinnedChromeState(
@@ -1652,7 +1478,6 @@ fun ChatScreen(
     // In a short window the keyboard leaves the messages almost nothing: the pinned strip yields its line while it is up.
     val imeInsets = WindowInsets.ime
     val imeDensity = LocalDensity.current
-    val bottomSystemInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     // Only the open/closed flip recomposes the screen, not every frame of the keyboard animation.
     val keyboardOpen by remember(imeInsets, imeDensity) { derivedStateOf { imeInsets.getBottom(imeDensity) > 0 } }
     val compactChrome = windowLayout.heightCompact
@@ -1673,22 +1498,6 @@ fun ChatScreen(
         drawRect(palette.screen)
         if (!chatGlass) drawRect(topBandFill, size = Size(size.width, statusBarPx))
     }.chatViewportInsets(WindowInsets.safeDrawing, imeInsets)) {
-        // The boundary must reflect what the reader really sees: rows fully hidden behind the overlapping chrome do
-        // not pick the pin, and fast scrolling stays stable because partially visible rows still count.
-        val visibleOldestPinnedBoundary by remember(listState, messageListItems) {
-            derivedStateOf {
-                var oldest: Long? = null
-                val layout = listState.layoutInfo
-                val (coveredTop, coveredBottom) = coveredByChrome
-                for (item in layout.visibleItemsInfo) {
-                    // Reverse list: the lower offsets are under the composer/system area, the higher under the header.
-                    if (chatVisibleItemHeight(item.offset, item.size, layout.viewportStartOffset, layout.viewportEndOffset, coveredTop, coveredBottom) == 0) continue
-                    val messages = messageListItems.getOrNull(item.index)?.messages ?: continue
-                    for (message in messages) if (oldest == null || message.id < oldest) oldest = message.id
-                }
-                oldest
-            }
-        }
         // The pinned bar follows the resolved panels placement: attached it belongs to the header's pane, floating it
         // is its own surface under it. The search, the selection mode, a hidden bar and a keyboard in a short window
         // skip the row, never the data.
@@ -1697,59 +1506,63 @@ fun ChatScreen(
         val pinInHeader = topPanels == ChatTopPanelLayout.Current && !design.navigationFloating
         val showChatPlayer = !windowLayout.twoPane
         val pinnedBarSlot: @Composable () -> Unit = {
-            if (showPinnedBar) PinnedMessagesBar(
-                state = pinnedChrome.messages,
+            ChatTopPinnedBar(
+                pinnedChrome = pinnedChrome,
                 conversation = conversation,
                 observeFile = observeFile,
-                visibleOldestMessageId = visibleOldestPinnedBoundary,
-                onOpen = ::jumpToPinned,
-                onOpenList = pinnedChrome::openList,
-                onOpenListFromPreview = pinnedChrome::openListFromPreview,
-                hiddenPreviewId = pinnedChrome.previewSource?.id?.takeIf { pinnedChrome.isListOpen },
-                onPreviewMeasured = { pinnedChrome.livePreview = it },
-                onHideBar = { chatOverrides.setPinnedBarHidden(chat.id, true) },
-                onUnpin = { message -> setPinned(message, false) },
-                onRowShownChange = { pinnedChrome.previewShown = it },
+                listState = listState,
+                messageListItems = messageListItems,
+                coveredByChrome = { coveredByChrome },
+                showPinnedBar = showPinnedBar,
                 floating = topPanels == ChatTopPanelLayout.Separate ||
                     (topPanels == ChatTopPanelLayout.Current && design.navigationFloating),
-                sharedSurface = topPanels == ChatTopPanelLayout.Combined
+                sharedSurface = topPanels == ChatTopPanelLayout.Combined,
+                onOpen = ::jumpToPinned,
+                onHideBar = { chatOverrides.setPinnedBarHidden(chat.id, true) },
+                onUnpin = { message -> setPinned(message, false) }
             )
         }
         CompositionLocalProvider(com.beykus.beygram.ui.components.LocalSameWindowPopoverHost provides overflowPopoverHost) {
         ChatChromeHost(chatGlass, GlassEdge.BottomHairline, chatBackdrop, { topChromePx = it },
             paneContent = {
-        if (selection.selectionMode) SelectionActionBar(
-            count = selection.selectionIds.size,
-            busy = selection.selectionBusy || forwardBusy,
-            error = selection.selectionError,
-            canCopy = selectionCanCopy,
-            canSave = selectionCanSave,
-            onClose = selection::exitSelection,
-            onMore = singleActionTarget?.let { id -> { selection.exitSelection(); actionAnchorBounds = bubbleRect(id); messageActions.open(id) } },
-            onForward = {
+        ChatTopChromeBar(
+            state = ChatTopChromeState(
+                chat = chat, info = info, lastSeenStyle = lastSeenStyle,
+                observeFile = observeFile, forumTopicTitle = forumTopicTitle,
+                observeCustomEmoji = conversation::observeCustomEmoji,
+                forumTopic = forumTopic, profileTransition = profileTransition,
+                hasUnread = (if (forumTopicId > 0L) topicUnreadCount else chat.unreadCount) > 0,
+                secretChat = secretChat, pinnedBelow = pinInHeader && pinnedChrome.previewShown,
+                showBack = !windowLayout.twoPane || forumTopicId > 0L || forumAllMessages,
+                compact = compactChrome, pinnedCount = pinnedChrome.messages.count,
+                forumNavigationMode = forumNavigationMode, forumAllMessages = forumAllMessages,
+                selectionMode = selection.selectionMode, selectionCount = selection.selectionIds.size,
+                selectionBusy = selection.selectionBusy || forwardBusy, selectionError = selection.selectionError,
+                canCopy = selectionCanCopy, canSave = selectionCanSave,
+                searching = search.searching, searchQuery = search.searchQuery, searchFilter = search.searchFilter,
+                searchSenders = if (chat.isSecret) emptyList() else searchSenders,
+                topicStrip = topicStrip,
+                showNowPlaying = topPanels == ChatTopPanelLayout.Current && showChatPlayer
+            ),
+            onSelectionClose = selection::exitSelection,
+            onSelectionMore = singleActionTarget?.let { id -> { selection.exitSelection(); actionAnchorBounds = bubbleRect(id); messageActions.open(id) } },
+            onSelectionForward = {
                 val ids = forwardIdsForSelection(messages, selection.selectionIds)
                 if (ids.isNotEmpty()) {
                     selection.frozenForwardSelection = ids.toLongArray()
                     forwardAsCopy = false; selection.selectionForwardOpen = true; selection.selectionError = null
                 }
             },
-            onDelete = { selection.requestSelectionDelete(selectedMessages) },
-            onCopy = { selection.copySelection(selectedMessages) },
-            onSave = { selection.saveSelection(selectedMessages) }
-        ) else if (search.searching) ChatSearchBar(
-            query = search.searchQuery,
-            onQueryChange = { search.searchQuery = it },
-            filter = search.searchFilter,
-            senders = if (chat.isSecret) emptyList() else searchSenders,
-            onFilterChange = { search.searchFilter = it },
-            onClose = { search.closeSearch() }
-        ) else ChatTopBar(
-            chat, info, lastSeenStyle, onBack, { scrollPosition.visitContinues = true; onChatInfo() }, search::openSearch,
-            observeFile, onDownloadFile, forumTopicTitle,
-            observeCustomEmoji = conversation::observeCustomEmoji,
-            forumTopic = forumTopic,
-            profileTransition = profileTransition,
-            hasUnread = (if (forumTopicId > 0L) topicUnreadCount else chat.unreadCount) > 0,
+            onSelectionDelete = { selection.requestSelectionDelete(selectedMessages) },
+            onSelectionCopy = { selection.copySelection(selectedMessages) },
+            onSelectionSave = { selection.saveSelection(selectedMessages) },
+            onSearchQueryChange = { search.searchQuery = it },
+            onSearchFilterChange = { search.searchFilter = it },
+            onSearchClose = { search.closeSearch() },
+            onBack = onBack,
+            onChatInfo = { scrollPosition.visitContinues = true; onChatInfo() },
+            onSearch = search::openSearch,
+            onDownloadFile = onDownloadFile,
             onSelectMessages = { selection.enterSelection() },
             onMarkUnread = {
                 scope.launch {
@@ -1763,23 +1576,10 @@ fun ChatScreen(
             onChatSettings = { chatSettingsOpen = true },
             onStatistics = onStatistics,
             onExport = { exportOpen = true },
-            secretChat = secretChat,
-            pinnedBelow = pinInHeader && pinnedChrome.previewShown,
-            showBack = !windowLayout.twoPane || forumTopicId > 0L || forumAllMessages,
-            compact = compactChrome,
-            pinnedCount = pinnedChrome.messages.count,
             onPinnedHeaderMeasured = { pinnedChrome.liveHeader = it },
             onOpenPinned = pinnedChrome::openList,
-            forumNavigationMode = forumNavigationMode,
-            onForumNavigationMode = onForumNavigationMode,
-            forumAllMessages = forumAllMessages
+            onForumNavigationMode = onForumNavigationMode
         )
-        // The forum's Tabs strip sits under the header. Search and selection own that band while they are open.
-        if (!selection.selectionMode && !search.searching && topicStrip != null) topicStrip()
-        // Keep playback accessible below the chat header, not between messages and the composer.
-        // The input/IME and reply controls should remain adjacent to the message list.
-        // In the split layout the player already lives under the list on the left, so the chat has no strip of its own.
-        if (topPanels == ChatTopPanelLayout.Current && showChatPlayer) NowPlayingBar(compact = true)
         // The target picker lives above the message list so the action bar can close before selection.
         val translationTargetMessage = translationPickerId?.let { id -> messages.firstOrNull { it.id == id } }
         if (translationTargetMessage != null && TranslationPolicy.canTranslate(chat.isSecret, translationTargetMessage.text.isNotBlank())) {
@@ -1902,16 +1702,7 @@ fun ChatScreen(
         // Non-inline wrappers keep these large blocks out of ChatScreen's own bytecode (JVM 64 KB method limit).
             },
             floatingContent = {
-                when (topPanels) {
-                    ChatTopPanelLayout.Current -> if (!pinInHeader) pinnedBarSlot()
-                    ChatTopPanelLayout.Separate -> {
-                        if (showChatPlayer) Box(Modifier.fillMaxWidth().chatTopPanelSpacing()) {
-                            NowPlayingBar(floatingDock = true, compact = true)
-                        }
-                        pinnedBarSlot()
-                    }
-                    ChatTopPanelLayout.Combined -> ChatTopPanelCapsule(showChatPlayer, pinnedBarSlot)
-                }
+                ChatTopChromeFloating(topPanels, pinInHeader, showChatPlayer, pinnedBarSlot)
             }
         )
         }
@@ -2095,269 +1886,46 @@ fun ChatScreen(
                 onClose = { search.closeSearch() }
             )
         }
-        // Keep presence above the entire composer, including any staged attachment tray.
-        // Never place it between attachment previews and the caption/keyboard.
-        key(chat.id) {
-            AnimatedTypingRow(if (!deleting && !search.searching && !selection.selectionMode) typingNames else emptyList())
-        }
-        val replyTarget = replyId?.let { id -> messages.firstOrNull { it.id == id } }
-        if (deleting && actionMessage != null) {
-            ChatMessageDeletePrompt(actionMessage, messageActions, conversation, scope, onDeleted = ::closeActions)
-        } else if (editMessage != null) {
-            EditBanner(editMessage.text.ifBlank { editMessage.summary() }, editMessage.media != null, editText.codePointCount(0, editText.length), editLimit, editError, onClose = ::closeEdit)
-        }
-        // The reply strip lives inside the field container, above the text, as one composer unit.
-        val replyHeader: (@Composable () -> Unit)? = if (replyId == null) null else ({
-            val senderLabel = stringResource(R.string.chat_reply_label) + " · " + (replyTarget?.senderName?.ifBlank { if (replyTarget.isOutgoing) stringResource(R.string.chat_you) else chat.title } ?: stringResource(R.string.chat_message))
-            val previewText = quoteState.textFor(replyId)?.let { "«$it»" } ?: replyTarget?.summary() ?: stringResource(R.string.chat_message_unavailable)
-            ChatReplyHeaderStrip(senderLabel, previewText, chatGlass, sending, ::clearReply)
-        })
-        val editing = editMessage != null
-        val fieldText = if (editing) editText else draft
-        val fieldEntities = if (editing) editEntities else draftEntities
-        // While the send request is in flight, Composer Launch owns the visual copy. The draft stays in state and is
-        // restored if the send fails; hiding it here prevents two simultaneous copies of the same text.
-        val displayedFieldText = if (hidingComposerForLaunch && !editing) "" else fieldText
-        val displayedFieldEntities = if (hidingComposerForLaunch && !editing) emptyList() else fieldEntities
-        val fieldLimit = when { editing -> editLimit; attachments.active && attachments.extra == null -> limits.caption; else -> limits.text }
-        val overLimit = fieldText.codePointCount(0, fieldText.length) > fieldLimit
-        val busy = sending || inlineSending || editBusy || attachments.sending || textQueueWriting
-        val canSend = !busy && when {
-            editing -> fieldText != editMessage?.text && (editMessage?.media != null || fieldText.isNotBlank())
-            attachments.active -> attachments.canSend
-            else -> fieldText.isNotBlank()
-        }
-        val sendLabel = if (editing) stringResource(R.string.common_save) else stringResource(R.string.common_send)
-        val sendState = if (busy) stringResource(R.string.chat_sending_description) else null
-        val recordingActive = videoNote.active || audioNote.active
-        val recordingLocked = if (recordingMode == ComposerRecordingMode.Voice) audioNote.locked else videoNote.locked
-        val recordingCanceling = if (recordingMode == ComposerRecordingMode.Voice) audioNote.canceling else videoNote.canceling
-        val showRecord = recordingActive || (!editing && !attachments.active && fieldText.isBlank())
-        // Exactly one bottom inset owner, including modes without a composer (search, selection, deletion).
-        val showBottomComposer = !deleting && !search.searching && !selection.selectionMode
-        // Chats the user cannot write to get no composer, only a plain notice, as in Telegram.
-        if (showBottomComposer && !canPostHere) ReadOnlyChatBar(
-            when {
-                secretChatClosed -> stringResource(R.string.secret_chat_closed_composer)
-                // The feed needs a reply or a writable General topic; a chat without posting rights keeps the plain notice.
-                feedSendTarget == ForumFeedSendTarget.Unavailable && chat.canPost -> stringResource(R.string.forum_all_messages_hint)
-                else -> stringResource(R.string.chat_read_only)
-            }
+        ChatComposerSection(
+            state = ChatComposerSectionState(
+                chat = chat, info = info, history = history, messages = messages,
+                conversation = conversation, accountId = accountId, forumTopicId = forumTopicId,
+                sendForumTopicId = sendForumTopicId, feedSendTarget = feedSendTarget,
+                observeFile = observeFile, onDownloadFile = onDownloadFile, allowViewOnce = allowViewOnce,
+                replyId = replyId, replyFocusRequest = replyFocusRequest, draft = draft, draftEntities = draftEntities,
+                quoteState = quoteState, editMessage = editMessage, editText = editText, editEntities = editEntities,
+                editLimit = editLimit, editError = editError, editBusy = editBusy,
+                hidingComposerForLaunch = hidingComposerForLaunch, sending = sending, inlineSending = inlineSending,
+                textQueueWriting = textQueueWriting, attachments = attachments, limits = limits,
+                secretChatClosed = secretChatClosed, canPostHere = canPostHere,
+                stickerPanelOpen = stickerPanelOpen, stickerPanelKeyboardHeight = stickerPanelKeyboardHeight,
+                botCommandMenu = botCommandMenu, botKeyboard = botKeyboard, typingNames = typingNames,
+                deleting = deleting, searching = search.searching, selectionMode = selection.selectionMode,
+                actionMessage = actionMessage, messageActions = messageActions, scope = scope,
+                composerCursor = composerCursor, composerLaunch = composerLaunch, composerSend = composerSend,
+                sendGuard = sendGuard, delayed = delayed, audioNote = audioNote, videoNote = videoNote,
+                recordingSettings = recordingSettings, recordingMode = recordingMode,
+            ),
+            setError = { error = it },
+            setInlineSending = { inlineSending = it },
+            setBotCommandMenuOpen = { botCommandMenuOpen = it },
+            setStickerPanelOpen = { stickerPanelOpen = it },
+            setStickerPanelKeyboardHeight = { stickerPanelKeyboardHeight = it },
+            onReplyFocusRequest = { replyFocusRequest++ },
+            setSendOptionsOpen = { sendOptionsOpen = it },
+            setPendingSticker = { pendingSticker = it },
+            setEditText = { editText = it },
+            setEditEntities = { editEntities = it },
+            typedDraft = { typedDraft(it) },
+            updateDraft = { transform -> updateDraft(transform) },
+            clearReply = { clearReply() },
+            closeEdit = { closeEdit() },
+            onSubmitEdit = { submitEdit() },
+            startRecording = { startRecording() },
+            requestBotWebApp = { url, botUserId, messageId, source, buttonText -> requestBotWebApp(url, botUserId, messageId, source, buttonText) },
+            editComposerText = { edit -> editComposerText(edit) },
+            closeActions = { closeActions() },
         )
-        if (showBottomComposer && canPostHere) ChatScreenColumn(Modifier.fillMaxWidth().then(
-            // Signature keeps the composer on the canvas behind one hairline; the field itself is the only filled plane.
-            if (chatGlass || floatingComposer) Modifier
-            else if (design.components.composer == ComposerVariant.Signature) Modifier.signatureChrome(palette.screen, palette.divider, HairlineEdge.Top)
-            else Modifier.background(palette.surface)
-        ).chatBottomInsets(WindowInsets.safeDrawing)) {
-        // A bot with no outgoing message in its whole history gets an explicit /start action, independent of inline mode or Mini Apps.
-        if (info?.kind == ProfileKind.Bot && !editing && !recordingActive && !attachments.active &&
-            !history.isLoading && !history.hasOlderMessages && history.messages.none { it.isOutgoing }
-        ) BotStartBar(
-            conversation = conversation,
-            chatId = chat.id,
-            forumTopicId = sendForumTopicId,
-            onError = { error = it.userMessage(context, R.string.chat_bot_start_failed) }
-        )
-        if (!recordingActive && !editing && !attachments.active) BotInlineResultsPanel(
-            chatId = chat.id,
-            text = draft,
-            active = !sending && !hidingComposerForLaunch,
-            replyToMessageId = replyId,
-            forumTopicId = sendForumTopicId,
-            conversation = conversation,
-            observeFile = observeFile,
-            onDownloadFile = onDownloadFile,
-            onOpenWebApp = ::requestBotWebApp,
-            onSendingChange = { busy ->
-                inlineSending = busy
-                // The attachment picker would replace the panel whose coroutine is waiting for TDLib.
-                if (busy) attachments.menuOpen = false
-            },
-            onSent = { sentText ->
-                updateDraft { if (it.text == sentText) it.copy(text = "", entities = emptyList()) else it }
-                if (replyId != null) clearReply()
-            }
-        )
-        delayed.Strip(
-            composerEmpty = draft.isEmpty() && replyId == null,
-            onRestoreDraft = { restored, restoredQuote ->
-                quoteState.restore(restored.replyToMessageId, restoredQuote)
-                updateDraft { restored }
-            }
-        )
-        val embeddedAttachments = !editing && attachments.active && !attachments.menuOpen && !stickerPanelOpen
-        AttachmentComposerContainer(embeddedAttachments) {
-        if (!editing && !stickerPanelOpen) {
-            AttachmentPanel(
-                state = attachments,
-                observeFile = observeFile,
-                onDownloadFile = onDownloadFile,
-                allowViewOnce = allowViewOnce,
-                embedded = embeddedAttachments
-            )
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = if (embeddedAttachments) 2.dp else 10.dp, vertical = if (compactChrome || embeddedAttachments) 4.dp else 8.dp), verticalAlignment = Alignment.Bottom) {
-            if (!recordingActive) {
-                if (!editing) {
-                    botCommandMenu?.takeIf { it.commands.isNotEmpty() }?.let {
-                        BotCommandButton(enabled = !sending && !inlineSending && !attachments.active) { botCommandMenuOpen = true }
-                    }
-                    AttachmentButton(attachments, enabled = !sending && !inlineSending, embedded = embeddedAttachments)
-                    Spacer(Modifier.width(8.dp))
-                } else Spacer(Modifier.width(8.dp))
-            }
-            if (audioNote.active) AudioNoteRecordingDock(audioNote, Modifier.weight(1f), onCancel = audioNote::discardLocked)
-            else if (videoNote.active) VideoNoteRecordingDock(videoNote, Modifier.weight(1f), onCancel = videoNote::discardLocked)
-            else Column(Modifier.weight(1f)) {
-                FormattingTextField(displayedFieldText, displayedFieldEntities,
-                onChange = { if (!hidingComposerForLaunch) { if (stickerPanelOpen) stickerPanelOpen = false; if (editing) editText = it else typedDraft(it) } },
-                onEntitiesChange = { if (!hidingComposerForLaunch) { if (editing) editEntities = it else updateDraft { state -> state.copy(entities = it) } } },
-                placeholder = if (hidingComposerForLaunch) "" else if (attachments.active && attachments.extra == null) stringResource(R.string.chat_caption_placeholder) else botKeyboard?.placeholder?.takeIf { it.isNotBlank() } ?: stringResource(R.string.chat_message),
-                locked = busy || hidingComposerForLaunch, isError = false,
-                modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused && stickerPanelOpen) stickerPanelOpen = false }.onGloballyPositioned { composerLaunch.fieldBounds = it.boundsInWindow() },
-                focusRequest = replyFocusRequest, cursor = composerCursor,
-                // One entry to Emoji / Stickers / GIF, inside the input and before Record/Send.
-                header = if (editing) null else replyHeader,
-                embedded = embeddedAttachments,
-                trailingAction = if (!editing && !attachments.active) {
-                    {
-                        StickerPanelEntryButton(
-                            open = stickerPanelOpen,
-                            enabled = !busy && !attachments.active,
-                            onClick = {
-                                if (stickerPanelOpen) {
-                                    stickerPanelOpen = false
-                                    replyFocusRequest++
-                                } else if (!busy && !attachments.active) {
-                                    attachments.menuOpen = false
-                                    val keyboardHeight = imeInsets.getBottom(imeDensity)
-                                    if (keyboardHeight > 0) {
-                                        val replacementHeight = chatKeyboardReplacementHeight(keyboardHeight, bottomSystemInsets.getBottom(imeDensity))
-                                        stickerPanelKeyboardHeight = with(imeDensity) { replacementHeight.toDp().value }
-                                    }
-                                    stickerPanelOpen = true
-                                }
-                            }
-                        )
-                    }
-                } else null)
-            }
-            Spacer(Modifier.width(8.dp))
-            // Keep the same pointer-input node mounted while recording. Removing the button here
-            // cancels its gesture coroutine immediately after onStart changes active to true.
-            if (recordingActive && recordingLocked) Box(
-                Modifier.size(ComposerButtonSize)
-                    .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button) {
-                        if (recordingMode == ComposerRecordingMode.Voice) audioNote.finishLocked() else videoNote.sendLocked()
-                    }
-                    .semantics { contentDescription = context.getString(R.string.recorder_send) },
-                contentAlignment = Alignment.Center
-            ) {
-                SendControlFace(busy = busy, canSend = true, editing = false)
-            }
-            else if (showRecord) RecordingControlButton(
-                mode = recordingMode, active = recordingActive, canceling = recordingCanceling, enabled = !sending && !busy,
-                onTap = { if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice) },
-                onStart = { if (!recordingActive) startRecording() },
-                // Accessibility activation starts hands-free and locks synchronously.
-                // If permission is missing or the camera refuses to start, lock() is a no-op.
-                // The user can grant access and activate the control again.
-                onAccessibleStart = {
-                    if (!recordingActive) {
-                        startRecording()
-                        if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock()
-                    }
-                },
-                onCanceling = { if (recordingMode == ComposerRecordingMode.Voice) audioNote.onDrag(it) else videoNote.onDrag(it) },
-                onLock = { if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock() },
-                onRelease = { if (recordingMode == ComposerRecordingMode.Voice) audioNote.release(it) else videoNote.release(it) }
-            )
-            else Box(Modifier.size(ComposerButtonSize)
-                // A tap must not move focus off the text field, or the keyboard closes.
-                .focusProperties { canFocus = false }
-                .combinedClickable(
-                    enabled = canSend,
-                    onClickLabel = sendLabel,
-                    role = Role.Button,
-                    onLongClickLabel = if (!editing && !attachments.viewOnce) stringResource(R.string.chat_send_options) else null,
-                    onLongClick = if (editing || attachments.viewOnce) null else { { sendOptionsOpen = true } }
-                ) {
-                    if (editing) {
-                        scope.launch {
-                            val target = editMessage ?: return@launch
-                            editBusy = true; editError = null
-                            try {
-                                val result = conversation.editMessage(target.chatId, target.id, editText, editEntities)
-                                if (result.isSuccess) closeEdit() else editError = result.exceptionOrNull()?.userMessage(context, R.string.err_chat_edit_failed)
-                            } finally { editBusy = false }
-                        }
-                    } else {
-                        sendGuard.run { sendCurrentDraft(MessageSendOptions()) }
-                    }
-                }
-                .semantics {
-                    contentDescription = sendLabel
-                    sendState?.let { stateDescription = it }
-                },
-                contentAlignment = Alignment.Center) {
-                SendControlFace(busy = busy, canSend = canSend, editing = editing)
-            }
-        }
-        // The counter is outside the control row: showing it must not shift the buttons below the field.
-        if (!recordingActive && !editing && attachments.active && attachments.extra == null) {
-            val count = attachmentCaptionLength(draft)
-            if (showCaptionCounter(count, limits.caption)) {
-                Text(
-                    "$count / ${limits.caption}",
-                    color = if (count > limits.caption) palette.danger else palette.textSecondary,
-                    fontSize = 11.sp,
-                    modifier = Modifier.align(Alignment.End).padding(end = 18.dp, bottom = 2.dp)
-                )
-            }
-        }
-        if (!recordingActive && overLimit) Text(
-            stringResource(R.string.chat_truncated_notice, fieldLimit),
-            color = palette.warningText, fontSize = 12.sp,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
-        )
-        }
-        if (!recordingActive && !editing && !attachments.active && !stickerPanelOpen) BotReplyKeyboard(chat.id, botKeyboard, conversation, sendGuard, ::requestBotWebApp)
-            ChatComposerStickerPanel(
-                open = !recordingActive && !editing && !attachments.active && stickerPanelOpen,
-                accountId = accountId,
-                panelTopicId = forumTopicId,
-                keyboardHeightHint = stickerPanelKeyboardHeight.dp,
-                attachments = attachments,
-                conversation = conversation,
-                observeFile = observeFile,
-                onDownloadFile = onDownloadFile,
-                chatId = chat.id,
-                replyId = replyId,
-                forumTopicId = sendForumTopicId,
-                scope = scope,
-                onReplyConsumed = { sentReplyId ->
-                    if (sentReplyId != null) {
-                        updateDraft { current ->
-                            if (current.replyToMessageId == sentReplyId) current.copy(replyToMessageId = null) else current
-                        }
-                    }
-                },
-                onStickerOptions = { sticker ->
-                    pendingSticker = sticker
-                    sendOptionsOpen = true
-                },
-                onSendError = { message -> error = message },
-                onInsertEmoji = { emoji -> editComposerText { text, selection -> insertAtSelection(text, selection, emoji) } },
-                onInsertCustomEmoji = { emoji ->
-                    editComposerText { text, selection -> insertCustomEmojiAtSelection(text, selection, emoji) }
-                },
-                savedMessages = chat.isSavedMessages,
-                onDeleteBackward = { editComposerText(::deleteBeforeSelection) },
-                onCloseStickerPanel = { stickerPanelOpen = false }
-            )
-        }
-        if (!showBottomComposer) Spacer(Modifier.fillMaxWidth().chatBottomInsets(WindowInsets.safeDrawing))
         })
     }
     ChatComposerLaunchOverlay(composerLaunch, chat.id)
@@ -2626,7 +2194,7 @@ fun ChatScreen(
         queueStorageFailureText = queueStorageFailureText,
         sendOptionsOpen = sendOptionsOpen,
         onDismissSendOptions = { sendOptionsOpen = false },
-        onSendCurrentDraft = ::sendCurrentDraft,
+        onSendCurrentDraft = composerSend::sendCurrentDraft,
         scheduledMessagesOpen = scheduledMessagesOpen,
         onDismissScheduledMessages = { scheduledMessagesOpen = false },
         onRequestReplyFocus = { replyFocusRequest++ },
@@ -2726,16 +2294,6 @@ internal fun ChatScreenColumn(modifier: Modifier, content: @Composable ColumnSco
 @Composable
 internal fun ChatScreenOverlays(content: @Composable () -> Unit) {
     content()
-}
-
-@Composable
-private fun ReadOnlyChatBar(message: String) {
-    val palette = beyGramPalette()
-    ChatFloatingBarHost {
-        Box(Modifier.fillMaxWidth().chatBottomInsets(WindowInsets.safeDrawing).padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.Center) {
-            Text(message, color = palette.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
-        }
-    }
 }
 
 /**

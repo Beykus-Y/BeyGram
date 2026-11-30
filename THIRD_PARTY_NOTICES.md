@@ -24,3 +24,8 @@ Upstream sources: [libmihomo-android v0.3.11](https://github.com/oviron/libmihom
 AndroidX/Jetpack Compose, Kotlin, coroutines and the Android Gradle tooling are resolved through Gradle. Their versions and repositories are declared in `gradle/libs.versions.toml`, the Gradle build scripts and the wrapper configuration; they retain their respective upstream licenses.
 
 These notices describe third-party components only. BeyGram's own application code is licensed under GPL-3.0; see [LICENSE](LICENSE).
+
+## Кандидаты набора Unicode emoji (не включены)
+
+Набор emoji пока не добавлен в приложение. Кандидаты и их лицензии описаны в [docs/emoji-set-adr.md](docs/emoji-set-adr.md):
+Twemoji (код MIT, графика CC BY 4.0), Noto Color Emoji (шрифт OFL-1.1), Fluent Emoji (MIT), OpenMoji (графика CC BY-SA 4.0, код LGPL-3.0), Blobmoji (архив). Ассеты в репозитории отсутствуют.

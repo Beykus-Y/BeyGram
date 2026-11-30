@@ -41,6 +41,23 @@ class GiftCatalogAndShowcaseTest {
     )
 
     @Test
+    fun sortProfileShowcaseGiftsKeepsSixForeignGiftsWithBlankIds() {
+        val gifts = (0 until 8).map { index ->
+            received("", pinned = false).copy(uiKey = "o::c:0#$index")
+        }
+
+        assertEquals(6, sortProfileShowcaseGifts(gifts, limit = 6).size)
+    }
+
+    @Test
+    fun togglePinnedGiftIdsIgnoresBlankIds() {
+        val gifts = listOf(received("", pinned = true), received("b", pinned = true))
+
+        assertEquals(listOf("b"), togglePinnedGiftIds(gifts, ""))
+        assertEquals(listOf("a", "b"), togglePinnedGiftIds(gifts, "a", maxPinned = 6))
+    }
+
+    @Test
     fun filterGiftCatalogMatchesCategoryAndQuery() {
         val items = listOf(
             catalogItem(1L, title = "Plush Pepe", stars = 500L, resaleCount = 10),

@@ -1132,4 +1132,8 @@
     <string name="updates_group_auto_check">Automatische Prüfung</string>
     <string name="updates_auto_check_title">Automatisch nach Updates suchen</string>
     <string name="updates_auto_check_detail">Beim Start, bei der Rückkehr in die App und etwa alle 30 Minuten. Die manuelle Prüfung funktioniert immer.</string>
+    <string name="speech_waiting_for_focus">Audio ist belegt (z. B. durch einen Anruf). Die Sprachnachricht wird fortgesetzt, sobald er frei ist</string>
+    <string name="speech_notification_channel">Sprachwiedergabe</string>
+    <string name="speech_notification_title">Nachrichtenwiedergabe</string>
+    <string name="speech_notification_text">Die Nachricht wird im Hintergrund abgespielt</string>
 </resources>

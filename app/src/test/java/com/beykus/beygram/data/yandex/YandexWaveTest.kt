@@ -275,4 +275,82 @@ class YandexWaveTest {
         assertEquals("1:a1" to null, session.trackOf("ym:1"))
         assertNull(session.originOf("ym:1")?.sessionId)
     }
+
+    @Test
+    fun givenTracksAreBoundedAndKeepTheNewest() = runTest {
+        val total = YandexWave.MAX_GIVEN + 100
+        val tracks = (1..total).map { track(it.toString()) }
+        val session = YandexWaveSession(
+            seeds = listOf(YandexWave.MY_WAVE_SEED),
+            start = { _, _ -> ProviderResult.Success(YandexWaveBatch("s1", "b1", tracks, unknownSession = false, terminated = false)) },
+            next = { _, _ -> batch() },
+        )
+        assertEquals(total, (session.first() as ProviderResult.Success).value.size)
+        val given = session.givenIds()
+        assertEquals(YandexWave.MAX_GIVEN, given.size)
+        assertEquals("101:a101", given.first())
+        assertEquals("$total:a$total", given.last())
+    }
+
+    @Test
+    fun newestGivenTrackIsStillDedupedButEvictedOldestIsAllowedAgain() = runTest {
+        val total = YandexWave.MAX_GIVEN + 1
+        val tracks = (1..total).map { track(it.toString()) }
+        val session = YandexWaveSession(
+            seeds = listOf(YandexWave.MY_WAVE_SEED),
+            start = { _, _ -> ProviderResult.Success(YandexWaveBatch("s1", "b1", tracks, unknownSession = false, terminated = false)) },
+            // The newest given track must be dropped as a repeat; the evicted oldest (#1) is accepted again.
+            next = { _, _ -> batch(total.toString(), "1") },
+        )
+        session.first()
+        assertEquals(listOf("1"), session.more().map { it.trackId })
+    }
+
+    @Test
+    fun originsAreBoundedAndKeepTheNewestTracks() = runTest {
+        val total = YandexWave.MAX_ORIGINS + 50
+        val tracks = (1..total).map { track(it.toString()) }
+        val session = YandexWaveSession(
+            seeds = listOf(YandexWave.MY_WAVE_SEED),
+            start = { _, _ -> ProviderResult.Success(YandexWaveBatch("s1", "b1", tracks, unknownSession = false, terminated = false)) },
+            next = { _, _ -> batch() },
+        )
+        session.first()
+        assertEquals(YandexWave.MAX_ORIGINS, session.origins().size)
+        assertNull(session.originOf("ym:50"))
+        assertEquals("s1", session.originOf("ym:51")?.sessionId)
+        assertEquals("$total:a$total", session.originOf("ym:$total")?.queueId)
+    }
+
+    @Test
+    fun originOfTrackIdFindsTracksWithAndWithoutAlbum() = runTest {
+        val session = YandexWaveSession(
+            seeds = listOf(YandexWave.MY_WAVE_SEED),
+            start = { _, _ ->
+                ProviderResult.Success(
+                    YandexWaveBatch("s1", "b1", listOf(track("5", null), track("6", "9")), unknownSession = false, terminated = false)
+                )
+            },
+            next = { _, _ -> batch() },
+        )
+        session.first()
+        assertEquals("5", session.originOfTrackId("5")?.queueId)
+        assertEquals("6:9", session.originOfTrackId("6")?.queueId)
+        assertNull(session.originOfTrackId("7"))
+    }
+
+    @Test
+    fun initialOriginsAreTrimmedToTheNewest() = runTest {
+        val total = YandexWave.MAX_ORIGINS + 5
+        val initial = (1..total).associate { "ym:$it" to WaveTrackOrigin("$it", "s0", "b0") }
+        val session = YandexWaveSession(
+            seeds = listOf(YandexWave.MY_WAVE_SEED),
+            start = { _, _ -> batch() },
+            next = { _, _ -> batch() },
+            initialOrigins = initial,
+        )
+        assertEquals(YandexWave.MAX_ORIGINS, session.origins().size)
+        assertNull(session.originOf("ym:5"))
+        assertEquals("$total", session.originOf("ym:$total")?.queueId)
+    }
 }

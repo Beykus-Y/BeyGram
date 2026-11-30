@@ -592,7 +592,12 @@ data class ReceivedGiftItem(
     val collectible: GiftCollectibleDetails? = null,
     val isPinned: Boolean = false,
     val canBeUpgraded: Boolean = false,
-    val canBeTransferred: Boolean = false
+    val canBeTransferred: Boolean = false,
+    /**
+     * Stable list/composition key. [id] is the real receivedGiftId and stays empty for gifts that
+     * another user received (TDLib exposes it only to the recipient), so it cannot identify a row.
+     */
+    val uiKey: String = id
 )
 
 data class GiftCollectionItem(
@@ -643,7 +648,16 @@ fun validateGiftText(raw: String, maxLength: Int): GiftTextValidation =
  * each received gift id must appear only once, keeping the first copy.
  */
 fun mergeReceivedGifts(current: List<ReceivedGiftItem>, next: List<ReceivedGiftItem>): List<ReceivedGiftItem> =
-    (current + next).distinctBy { it.id }
+    dedupeReceivedGifts(current + next)
+
+/**
+ * Drops repeated gifts by their real [ReceivedGiftItem.id], keeping the first occurrence and the order.
+ * Gifts with a blank id (other users' gifts) are never merged: they are distinct by page position.
+ */
+fun dedupeReceivedGifts(gifts: List<ReceivedGiftItem>): List<ReceivedGiftItem> {
+    val seen = HashSet<String>()
+    return gifts.filter { gift -> gift.id.isBlank() || seen.add(gift.id) }
+}
 
 /**
  * A cursor that comes back unchanged means the list is complete; requesting it again would

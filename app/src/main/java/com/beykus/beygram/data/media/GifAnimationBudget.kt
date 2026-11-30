@@ -98,7 +98,12 @@ internal class GifAnimationBudget(
                         instance?.updateMaxConcurrent(maxConcurrentGifAnimations(tier))
                     }
                     GifAnimationBudget(maxConcurrent = maxConcurrentGifAnimations(tiers.tier))
-                        .also { instance = it }
+                        .also { budget ->
+                            instance = budget
+                            // A battery-saver change that landed before `instance` was published reached no budget:
+                            // re-apply the current tier once so the cap cannot stay stale.
+                            budget.updateMaxConcurrent(maxConcurrentGifAnimations(tiers.tier))
+                        }
                 }
             }
         }

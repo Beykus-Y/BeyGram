@@ -145,6 +145,8 @@ data class PlaybackState(
     val failed: Boolean = false,
     /** The queue lost the network and continues from the same position as soon as it returns. */
     val waitingForNetwork: Boolean = false,
+    /** Голосовое: пользователь нажал Play, но аудиофокус не выдан. Плеер ждёт, пока фокус освободится. */
+    val waitingForFocus: Boolean = false,
     /** The queue plays through BG Mix, which has no shuffle, repeat or speed; those buttons hand the queue to the regular player. */
     val bgMixActive: Boolean = false,
     /**
