@@ -45,6 +45,19 @@ internal object YandexWave {
     /** How many of the last given tracks are sent back, so the service does not repeat them. */
     const val QUEUE_HINT = 50
 
+    /**
+     * How many given tracks the session remembers for de-duplication. A listener plays about one track per three
+     * minutes, so 1000 tracks is roughly two days of one endless wave; a much older repeat may come back, which is
+     * acceptable. Only the in-memory set is bounded: the request still sends the last [QUEUE_HINT] tracks.
+     */
+    const val MAX_GIVEN = 1000
+
+    /**
+     * How many tracks keep their session and batch for feedback and Previous. 400 tracks is about 20 hours of listening.
+     * A like or skip on an older track finds no origin and is dropped; such a track is far outside the Previous window.
+     */
+    const val MAX_ORIGINS = 400
+
     /** How many empty or failed batches in a row end the attempt; the player asks again later. */
     const val MAX_EMPTY_BATCHES = 2
 
@@ -121,11 +134,24 @@ internal class YandexWaveSession(
     private val lock = Mutex()
     private var sessionId: String? = null
 
-    /** Tracks the session gave, as `id:albumId`, oldest first. Also used to drop repeats. */
+    /**
+     * Tracks the session gave, as `id:albumId`, oldest first, bounded by [YandexWave.MAX_GIVEN]. Also used to drop
+     * repeats. It is also the monitor that guards [byKey].
+     */
     private val given = LinkedHashSet<String>(initialGiven)
 
-    /** Per player key: the track, the session that gave it and its batch, for feedback. */
-    private val byKey = java.util.concurrent.ConcurrentHashMap<String, WaveTrackOrigin>(initialOrigins)
+    /**
+     * Per player key: the track, the session that gave it and its batch, for feedback. Insertion order, oldest first,
+     * bounded by [YandexWave.MAX_ORIGINS]. Guarded by the monitor of [given].
+     */
+    private val byKey = LinkedHashMap<String, WaveTrackOrigin>(initialOrigins)
+
+    init {
+        synchronized(given) {
+            trimGiven()
+            trimOrigins()
+        }
+    }
 
     /**
      * The session feedback goes to: the session currently serving the queue. Null while no session is open (a wave
@@ -136,17 +162,26 @@ internal class YandexWaveSession(
         private set
 
     /** The radio's `id:albumId` and batch of a player key, or null when this session did not give that track. */
-    fun trackOf(key: String): Pair<String, String?>? = byKey[key]?.let { it.queueId to it.batchId }
+    fun trackOf(key: String): Pair<String, String?>? = synchronized(given) {
+        byKey[key]?.let { it.queueId to it.batchId }
+    }
 
     /** The session and batch a player key came from, or null when this wave did not give that track. */
-    fun originOf(key: String): WaveTrackOrigin? = byKey[key]
+    fun originOf(key: String): WaveTrackOrigin? = synchronized(given) { byKey[key] }
 
-    /** The session and batch of a track id the wave gave, for like events. */
-    fun originOfTrackId(trackId: String): WaveTrackOrigin? =
-        byKey.values.firstOrNull { it.queueId == trackId || it.queueId.startsWith("$trackId:") }
+    /**
+     * The session and batch of a track id the wave gave, for like events. Scans at most [YandexWave.MAX_ORIGINS]
+     * entries; the newest match wins, since a track can come back in a later batch.
+     */
+    fun originOfTrackId(trackId: String): WaveTrackOrigin? = synchronized(given) {
+        byKey.values.lastOrNull { it.queueId == trackId || it.queueId.startsWith("$trackId:") }
+    }
 
-    /** The tracks given so far with their sessions and batches, for the next session of the same radio. */
-    fun origins(): Map<String, WaveTrackOrigin> = byKey.toMap()
+    /**
+     * The tracks given so far with their sessions and batches, oldest first, at most [YandexWave.MAX_ORIGINS]. For the
+     * next session of the same radio.
+     */
+    fun origins(): Map<String, WaveTrackOrigin> = synchronized(given) { byKey.toMap() }
 
     /** Opens the session. The tracks of the first batch, or the failure the UI shows. */
     suspend fun first(): ProviderResult<List<ProviderTrack>> = lock.withLock {
@@ -207,19 +242,44 @@ internal class YandexWaveSession(
     /** Marks a track restored from a saved wave as given and known, so its feedback has a key. */
     fun seed(track: ProviderTrack) {
         val id = queueId(track)
-        synchronized(given) { given.add(id) }
-        // The session that gave it ended with the previous process, so nothing may be reported to a new one on its behalf.
-        byKey[track.key] = WaveTrackOrigin(id, sessionId = null, batchId = null)
+        synchronized(given) {
+            given.add(id)
+            trimGiven()
+            // The session that gave it ended with the previous process, so nothing may be reported to a new one on its behalf.
+            remember(track.key, WaveTrackOrigin(id, sessionId = null, batchId = null))
+        }
     }
 
     /** Keeps the tracks the session has not given before, and remembers them with the session and batch that gave them. */
     private fun accept(tracks: List<ProviderTrack>, batchId: String?, sessionId: String?): List<ProviderTrack> =
         tracks.filter { track ->
             val id = queueId(track)
-            synchronized(given) { given.add(id) }.also { fresh ->
-                if (fresh) byKey[track.key] = WaveTrackOrigin(id, sessionId, batchId)
+            synchronized(given) {
+                val fresh = given.add(id)
+                if (fresh) {
+                    trimGiven()
+                    remember(track.key, WaveTrackOrigin(id, sessionId, batchId))
+                }
+                fresh
             }
         }
+
+    /** Drops the oldest given tracks beyond [YandexWave.MAX_GIVEN]. Call only while holding the monitor of [given]. */
+    private fun trimGiven() {
+        while (given.size > YandexWave.MAX_GIVEN) given.remove(given.first())
+    }
+
+    /** Stores the origin of a player key as the newest entry. Call only while holding the monitor of [given]. */
+    private fun remember(key: String, origin: WaveTrackOrigin) {
+        byKey.remove(key)
+        byKey[key] = origin
+        trimOrigins()
+    }
+
+    /** Drops the oldest origins beyond [YandexWave.MAX_ORIGINS]. Call only while holding the monitor of [given]. */
+    private fun trimOrigins() {
+        while (byKey.size > YandexWave.MAX_ORIGINS) byKey.remove(byKey.keys.first())
+    }
 
     companion object {
         /** A track as the radio requests name it: `id:albumId`, or the bare id when the track has no album. */
