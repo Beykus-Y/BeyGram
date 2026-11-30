@@ -32,6 +32,20 @@ class YandexWaveCatalogTest {
     }
 
     @Test
+    fun jsonNullIsAbsentNotTheWordNull() {
+        val root = JSONObject(
+            """{"result":{"serializedSeed":null,
+                "settingRestrictions":{"mood":{"name":null,"possibleValues":[
+                  {"id":null,"name":"skipped"},
+                  {"id":"calm","name":null,"seed":null}]}}}}""",
+        )
+        val catalog = parseWaveCatalog(root)!!
+        assertNull(catalog.serializedSeed)
+        assertEquals("mood", catalog.groups.single().title)
+        assertEquals(listOf(YandexWaveSettingValue("calm", "calm", null)), catalog.groups.single().values)
+    }
+
+    @Test
     fun missingRestrictionsIsNull() {
         assertNull(parseWaveCatalog(JSONObject("""{"result":{"serializedSeed":"x"}}""")))
     }
