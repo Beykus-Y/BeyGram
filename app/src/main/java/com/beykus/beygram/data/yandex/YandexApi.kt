@@ -132,6 +132,10 @@ internal open class YandexApi(
             ProviderAlbumTracks(album, tracks.map { if (it.albumId == null) it.copy(albumId = album.id) else it })
         }
 
+    /** The radio settings groups the server offers. Read-only; the answer is parsed defensively (see [parseWaveCatalog]). */
+    fun waveSettings(token: String): ProviderResult<YandexWaveCatalog> =
+        call(token, "/rotor/wave/settings") { root -> parseWaveCatalog(root) }
+
     /**
      * Starts a radio session («Моя волна» for [YandexWave.MY_WAVE_SEED]). [queue] lists tracks already heard, as
      * `id:albumId`, so a replacement session does not repeat them.
