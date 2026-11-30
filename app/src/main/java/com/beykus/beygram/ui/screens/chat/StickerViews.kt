@@ -182,7 +182,8 @@ private fun LottieSticker(
 
 /**
  * Пользовательский эмодзи как стикер: TGS играет анимацией, WebP показывается картинкой. Другие форматы и стикер, которого ещё
- * нет на устройстве, показывают [fallback], обычно текст эмодзи. WebM не рисуется, поэтому его не скачиваем.
+ * нет на устройстве, показывают [fallback], обычно текст эмодзи. WebM показывает статичную миниатюру TDLib, а сам видеофайл
+ * не скачивает и не рисует.
  */
 internal data class EmojiAnimationPolicy(
     val paused: Boolean = false,
@@ -225,6 +226,7 @@ internal fun CustomEmojiImage(
         (size.roundToPx() * 2).coerceIn(48, 256)
     }
     val modifier = Modifier.size(size).then(autoplay.modifier)
+    val posterFileId = webmEmojiPosterFileId(emoji)
     when {
         path != null && emoji.mimeType == TGS_MIME -> SharedTgsEmoji(
             path = path,
@@ -235,7 +237,43 @@ internal fun CustomEmojiImage(
             fallback = fallback
         )
         path != null && emoji.mimeType == WEBP_MIME -> LocalMediaImage(path, modifier, fit = true, maxDimension = maxDimensionPx, animate = playing)
+        posterFileId != null -> CustomEmojiPoster(posterFileId, modifier, maxDimensionPx, observeFile, downloadFile, fallback)
         else -> fallback()
+    }
+}
+
+/**
+ * The file drawn in place of a WebM custom emoji: its TDLib thumbnail. Null for every other format, and for WebM without a
+ * thumbnail, which then shows the [CustomEmojiImage] fallback. The WebM video itself is never downloaded.
+ */
+internal fun webmEmojiPosterFileId(emoji: CustomEmoji): Int? =
+    if (emoji.mimeType == WEBM_MIME) emoji.thumbnailFileId else null
+
+/**
+ * A static WebM emoji poster. It downloads with the same custom emoji auto-download policy as other stickers. Until the
+ * thumbnail is on the device, [fallback] (the Unicode glyph) stands in; once it is shown it is not swapped back.
+ */
+@Composable
+private fun CustomEmojiPoster(
+    thumbnailFileId: Int,
+    modifier: Modifier,
+    maxDimensionPx: Int,
+    observeFile: (Int) -> StateFlow<MediaFileState>,
+    downloadFile: (Int) -> Unit,
+    fallback: @Composable () -> Unit
+) {
+    val thumbnail by remember(thumbnailFileId) { observeFile(thumbnailFileId) }.collectAsStateWithLifecycle()
+    val thumbnailPath = thumbnail.localPath
+    if (thumbnailPath == null) {
+        CustomEmojiAutoDownload(
+            fileId = thumbnailFileId,
+            fileSize = thumbnail.size,
+            isDownloading = thumbnail.isDownloading,
+            downloadFile = downloadFile
+        )
+        fallback()
+    } else {
+        LocalMediaImage(thumbnailPath, modifier, fit = true, maxDimension = maxDimensionPx, animate = false)
     }
 }
 

@@ -131,6 +131,10 @@ internal class TdCustomEmojis(
     }
 }
 
+/** TDLib's static thumbnail of a custom emoji, as a WebP or JPEG the image decoder reads; null when there is none. */
+private fun posterFileId(sticker: TdApi.Sticker): Int? =
+    sticker.thumbnail?.takeIf { it.format is TdApi.ThumbnailFormatWebp || it.format is TdApi.ThumbnailFormatJpeg }?.file?.id
+
 private suspend fun lookupCustomEmojisBatch(requests: TdRequests, customEmojiIds: LongArray): Map<Long, CustomEmojiAnswer> {
     if (customEmojiIds.isEmpty()) return emptyMap()
     val stickers = runCatching { requests(TdApi.GetCustomEmojiStickers(customEmojiIds)) }.getOrNull()?.stickers
@@ -150,7 +154,9 @@ private suspend fun lookupCustomEmojisBatch(requests: TdRequests, customEmojiIds
     for (id in customEmojiIds) {
         val sticker = byId[id]
         result[id] = if (sticker != null) {
-            CustomEmojiAnswer.Found(CustomEmoji(id, sticker.sticker.id, sticker.emoji, stickerMimeType(sticker.format)))
+            CustomEmojiAnswer.Found(
+                CustomEmoji(id, sticker.sticker.id, sticker.emoji, stickerMimeType(sticker.format), posterFileId(sticker))
+            )
         } else {
             CustomEmojiAnswer.Missing
         }
