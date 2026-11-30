@@ -68,6 +68,15 @@ internal open class YandexApi(
             (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it)?.idOf("id") }
         }
 
+    /**
+     * Artists, albums and playlists matching [text] in one search. Read-only. The query value (`type=all`) and the
+     * section names are not yet checked against the live API: an unknown layout gives empty sections, not an error.
+     */
+    fun searchSections(token: String, uid: String, text: String, limit: Int): ProviderResult<YandexSearchSections> {
+        val query = "text=${encode(text)}&type=all&page=0&nocorrect=false"
+        return call(token, "/search", query) { root -> parseSearchSections(root, uid, limit) }
+    }
+
     /** One artist's page: popular tracks, albums and similar artists. Read-only; the path and fields are not verified. */
     fun artistPage(token: String, artistId: String, limit: Int): ProviderResult<YandexArtistPage> =
         call(token, "/artists/${encode(artistId)}/brief-info") { root -> parseArtistPage(root, limit) }
