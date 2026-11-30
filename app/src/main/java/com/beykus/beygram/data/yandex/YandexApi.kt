@@ -196,26 +196,26 @@ internal open class YandexApi(
 
     fun parsePlaylist(item: JSONObject, uid: String): ProviderPlaylist? {
         val kind = item.idOf("kind") ?: return null
-        val title = item.optString("title").takeIf { it.isNotBlank() } ?: return null
+        val title = item.optionalString("title") ?: return null
         val owner = item.optJSONObject("owner")
         val ownerUid = owner?.idOf("uid") ?: item.idOf("uid")
         return ProviderPlaylist(
             kind = kind,
             title = title,
             trackCount = item.optInt("trackCount", 0),
-            coverUrl = coverUrl(item.optJSONObject("cover")?.optString("uri")?.takeIf { it.isNotBlank() } ?: item.optString("ogImage")),
+            coverUrl = coverUrl(item.optJSONObject("cover")?.optionalString("uri") ?: item.optionalString("ogImage")),
             isOwn = ownerUid == uid,
             ownerUid = ownerUid,
-            ownerName = owner?.optString("name")?.takeIf { it.isNotBlank() } ?: owner?.optString("login")?.takeIf { it.isNotBlank() },
-            uuid = item.optString("playlistUuid").takeIf { it.isNotBlank() },
+            ownerName = owner?.optionalString("name") ?: owner?.optionalString("login"),
+            uuid = item.optionalString("playlistUuid"),
         )
     }
 
     fun parseAlbum(o: JSONObject): ProviderAlbum? {
         val id = o.idOf("id") ?: return null
-        val title = o.optString("title").takeIf { it.isNotBlank() } ?: return null
+        val title = o.optionalString("title") ?: return null
         val artists = o.optJSONArray("artists")?.let { array ->
-            (0 until array.length()).mapNotNull { array.optJSONObject(it)?.optString("name")?.takeIf(String::isNotBlank) }
+            (0 until array.length()).mapNotNull { array.optJSONObject(it)?.optionalString("name") }
         }.orEmpty()
         return ProviderAlbum(
             id = id,
@@ -223,7 +223,7 @@ internal open class YandexApi(
             artists = artists,
             year = o.optInt("year", 0).takeIf { it > 0 },
             trackCount = o.optInt("trackCount", 0),
-            coverUrl = coverUrl(o.optString("coverUri")),
+            coverUrl = coverUrl(o.optionalString("coverUri")),
         )
     }
 
@@ -286,19 +286,19 @@ internal open class YandexApi(
 
     fun parseTrack(o: JSONObject): ProviderTrack? {
         val id = o.idOf("id") ?: return null
-        val title = o.optString("title").takeIf { it.isNotBlank() } ?: return null
+        val title = o.optionalString("title") ?: return null
         val artistObjects = o.optJSONArray("artists")?.let { array ->
             (0 until array.length()).mapNotNull { array.optJSONObject(it) }
         }.orEmpty()
-        val artists = artistObjects.mapNotNull { it.optString("name").takeIf(String::isNotBlank) }
+        val artists = artistObjects.mapNotNull { it.optionalString("name") }
         val artistRefs = artistObjects.mapNotNull { obj ->
-            val name = obj.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val name = obj.optionalString("name") ?: return@mapNotNull null
             obj.idOf("id")?.let { ProviderArtistRef(it, name) }
         }
         val firstAlbum = o.optJSONArray("albums")?.optJSONObject(0)
-        val album = firstAlbum?.optString("title")?.takeIf { it.isNotBlank() }
-        val videoUri = o.optString("backgroundVideoUri")
-            .takeIf { it.startsWith("https://", ignoreCase = true) }
+        val album = firstAlbum?.optionalString("title")
+        val videoUri = o.optionalString("backgroundVideoUri")
+            ?.takeIf { it.startsWith("https://", ignoreCase = true) }
         val videoId = o.idOf("backgroundVideoId")
         return ProviderTrack(
             trackId = id,
@@ -306,7 +306,7 @@ internal open class YandexApi(
             artists = artists,
             albumTitle = album,
             durationMs = o.optLong("durationMs", 0L),
-            coverUrl = coverUrl(o.optString("coverUri")),
+            coverUrl = coverUrl(o.optionalString("coverUri")),
             isAvailable = o.optBoolean("available", true),
             liked = null,
             artistRefs = artistRefs,
