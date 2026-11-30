@@ -80,6 +80,7 @@ import com.beykus.beygram.ui.design.styledShape
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.IconButton
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderAlbum
+import com.beykus.beygram.ui.screens.music.LocalOpenProviderArtist
 import com.beykus.beygram.ui.screens.music.MusicSearchMessage
 import com.beykus.beygram.ui.screens.music.MusicSearchSection
 import com.beykus.beygram.ui.screens.music.MusicSearchSkeletonRows
@@ -126,6 +127,7 @@ class YandexMusicHost : ProviderMusicHost {
     /** DEV only: artists, albums and playlists for the query. Null while loading or when the channel is not DEV. */
     private var searchSections by mutableStateOf<YandexSearchSections?>(null)
     private var searchSectionsFailed by mutableStateOf(false)
+    private var searchSectionsLoading by mutableStateOf(false)
 
     /** Starts a search for [text] unless the same one is already running or finished. */
     private var searchUid: String? = null
@@ -139,20 +141,26 @@ class YandexMusicHost : ProviderMusicHost {
         searchFailure = null
         searchSections = null
         searchSectionsFailed = false
+        searchSectionsLoading = false
         searchLoading = text.isNotEmpty()
         if (text.isEmpty()) return
         searchJob = scope.launch {
             delay(SEARCH_DEBOUNCE_MS)
+            // The sections load beside the tracks and do not hold the track list's loading state.
+            if (withSections) {
+                val yandex = provider as? YandexMusicProvider
+                searchSectionsLoading = true
+                launch {
+                    when (val sections = withContext(Dispatchers.IO) { yandex?.searchSections(text, SEARCH_SECTION_LIMIT) }) {
+                        is ProviderResult.Success -> searchSections = sections.value
+                        is ProviderResult.Failure, null -> searchSectionsFailed = true
+                    }
+                    searchSectionsLoading = false
+                }
+            }
             when (val result = withContext(Dispatchers.IO) { provider.search(text) }) {
                 is ProviderResult.Success -> searchTracks = result.value
                 is ProviderResult.Failure -> searchFailure = result.failure
-            }
-            if (withSections) {
-                val yandex = provider as? YandexMusicProvider
-                when (val sections = withContext(Dispatchers.IO) { yandex?.searchSections(text, SEARCH_SECTION_LIMIT) }) {
-                    is ProviderResult.Success -> searchSections = sections.value
-                    is ProviderResult.Failure, null -> searchSectionsFailed = true
-                }
             }
             searchLoading = false
         }
@@ -165,6 +173,7 @@ class YandexMusicHost : ProviderMusicHost {
         searchFailure = null
         searchSections = null
         searchSectionsFailed = false
+        searchSectionsLoading = false
         searchLoading = false
     }
 
@@ -355,6 +364,8 @@ class YandexMusicHost : ProviderMusicHost {
 
     override fun albumRef(albumId: String): String = YandexCollectionRef.album(albumId)
 
+    override fun artistRef(artistId: String): String = YandexArtistRef.artist(artistId)
+
     /**
      * Playlists opened from a link, by their screen reference. The screen's header and menu use them when the library
      * tab has not loaded the playlist yet. A few links are opened per session, so the map is cleared past 64 entries.
@@ -372,6 +383,10 @@ class YandexMusicHost : ProviderMusicHost {
     override fun CollectionScreen(ref: String, onBack: () -> Unit, onOpenCollection: (String) -> Unit) {
         val context = LocalContext.current
         val provider = remember(context) { MusicProviders.yandex(context) }
+        YandexArtistRef.parseId(ref)?.let { artistId ->
+            YandexArtistScreen(artistId = artistId, provider = provider, onBack = onBack, onOpenCollection = onOpenCollection)
+            return
+        }
         val parsed = remember(ref) { YandexCollectionRef.parse(ref) }
         val linkedPlaylist = remember(ref) { linkedPlaylists[ref] }
         if (parsed == null) {
@@ -839,6 +854,7 @@ class YandexMusicHost : ProviderMusicHost {
         val signedIn = uid != null
         val text = query.trim()
         val openAlbum = LocalOpenProviderAlbum.current
+        val openArtist = LocalOpenProviderArtist.current
         val shareSource = LocalPlaybackRepositorySource.current
         val chooserTitle = stringResource(R.string.music_provider_share_link)
         var pendingShare by remember(text, uid) { mutableStateOf<PendingProviderLinkShare?>(null) }
@@ -881,19 +897,38 @@ class YandexMusicHost : ProviderMusicHost {
                 )
             }
             if (devSections) {
-                searchSections?.let { SearchSectionsList(it) }
-                if (searchSectionsFailed) MusicSearchMessage(stringResource(R.string.yandex_error_generic))
+                searchSections?.let { SearchSectionsList(it, onOpenArtist = openArtist) }
+                // A failed track search shows its own message; the sections do not repeat it.
+                if (searchSectionsFailed && searchFailure == null) {
+                    MusicSearchMessage(stringResource(R.string.yandex_search_sections_error))
+                }
             }
         }
         pendingShare?.let { ShareProviderLinkDialog(it, onClose = { pendingShare = null }) }
     }
 
+    /** One artist hit of a search section: tapping it opens the artist page when the host can open one. */
+    @Composable
+    private fun ArtistHitRow(name: String, onClick: (() -> Unit)?) {
+        Text(
+            name,
+            color = beyGramPalette().textPrimary,
+            fontSize = 14.sp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+    }
+
     /** Artists, albums and playlists of a search, as plain names under their section titles (DEV). */
     @Composable
-    private fun SearchSectionsList(sections: YandexSearchSections) {
+    private fun SearchSectionsList(sections: YandexSearchSections, onOpenArtist: ((String) -> Unit)?) {
         if (sections.artists.isNotEmpty()) {
             MusicSearchMessage(stringResource(R.string.yandex_search_section_artists))
-            sections.artists.forEach { MusicSearchMessage(it.name) }
+            sections.artists.forEach { artist ->
+                ArtistHitRow(artist.name, onClick = onOpenArtist?.let { open -> { open(artist.id) } })
+            }
         }
         if (sections.albums.isNotEmpty()) {
             MusicSearchMessage(stringResource(R.string.yandex_search_section_albums))

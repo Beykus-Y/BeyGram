@@ -77,6 +77,9 @@ interface ProviderMusicHost {
     /** Reference of the album screen of [albumId], for opening it from the player. */
     fun albumRef(albumId: String): String
 
+    /** Reference of the artist page of [artistId], for opening it from a search result. */
+    fun artistRef(artistId: String): String
+
     /** Reference of the screen of [playlist], for opening it from a link. */
     fun playlistRef(playlist: ProviderPlaylist): String
 }
