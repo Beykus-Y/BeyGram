@@ -119,8 +119,17 @@ data class ReactionOption(val emoji: String, val customEmojiId: Long = 0L, val i
 /** The glyph used for a paid reaction when a text fallback is needed; the chips draw a real star icon instead. */
 const val PAID_REACTION_EMOJI = "⭐"
 
-/** A custom emoji sticker: its file, the sticker's [mimeType] as for other stickers, and the standard [emoji] it stands for. */
-data class CustomEmoji(val customEmojiId: Long, val fileId: Int, val emoji: String, val mimeType: String)
+/**
+ * A custom emoji sticker: its file, the sticker's [mimeType] as for other stickers, and the standard [emoji] it stands for.
+ * [thumbnailFileId] is TDLib's static thumbnail, shown in place of a WebM emoji; null when TDLib sent none.
+ */
+data class CustomEmoji(
+    val customEmojiId: Long,
+    val fileId: Int,
+    val emoji: String,
+    val mimeType: String,
+    val thumbnailFileId: Int? = null
+)
 
 /** The message that carries an album's reactions: the first one that has any, otherwise the latest. A single message is its own. */
 fun reactionMessage(album: List<ChatMessage>): ChatMessage {
