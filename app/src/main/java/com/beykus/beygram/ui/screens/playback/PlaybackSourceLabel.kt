@@ -46,18 +46,30 @@ internal data class PlaybackSourceLabel(
  * The chat [origin] names, read from the selected account's repository, never a different Telegram login. Null while the
  * chat is not known, and for an origin of another account, which is not looked up here.
  */
+/**
+ * The chat identity the source name depends on. The origin also carries a message id, which changes with every new track
+ * from the same chat, so the name is keyed by account and chat only.
+ */
+internal data class OriginChatKey(val accountId: String, val chatId: Long)
+
+internal fun PlaybackOrigin.chatKey(): OriginChatKey = OriginChatKey(accountId = accountId, chatId = chatId)
+
 @Composable
 internal fun rememberOriginChat(origin: PlaybackOrigin?): ChatPreview? {
     val selected = LocalPlaybackRepositorySource.current
-    var preview by remember(origin, selected) { mutableStateOf<ChatPreview?>(null) }
-    LaunchedEffect(origin, selected) {
-        preview = null
-        val current = origin ?: return@LaunchedEffect
-        val scoped = selected?.takeIf { it.accountId == current.accountId } ?: return@LaunchedEffect
-        val repository = scoped.repository
-        val flow = repository.observeChat(current.chatId)
+    val key = origin?.chatKey()
+    val scoped = selected?.takeIf { key != null && it.accountId == key.accountId }
+    val repository = scoped?.repository
+    // The initial value is read synchronously, so a track from a known chat keeps its name on the first frame.
+    var preview by remember(key, selected) {
+        mutableStateOf(if (repository != null && key != null) repository.observeChat(key.chatId).value else null)
+    }
+    LaunchedEffect(key, selected) {
+        val chatId = key?.chatId ?: return@LaunchedEffect
+        val source = repository ?: return@LaunchedEffect
+        val flow = source.observeChat(chatId)
         preview = flow.value
-        if (preview == null) repository.loadChat(current.chatId)
+        if (preview == null) source.loadChat(chatId)
         flow.collect { preview = it }
     }
     return preview
