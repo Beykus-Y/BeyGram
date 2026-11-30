@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -103,6 +104,54 @@ class SpeechFocusTest {
         assertNull(field("resumeSpeechOnFocus").get(engine))
     }
 
+    /**
+     * Play during a call: the focus is refused and queued, and the speech reports "no activity" right after it, as
+     * [SpeechPlayback.toggle] does. The queued request must survive that, so the message resumes when the call ends.
+     */
+    @Test
+    fun queuedFocusSurvivesWaitingSpeechAndResumesOnGain() {
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        setSpeech(PlaybackState(item = voice, intentPlaying = false, waitingForFocus = true))
+        field("speechAction").set(engine, CoexistenceAction.PlayVoice)
+        engine.updateRecording(context, owner, null)
+        assertTrue(field("focusQueued").getBoolean(engine))
+        assertFalse(field("focusGranted").getBoolean(engine))
+
+        field("speechAction").set(engine, null)
+        engine.updateRecording(context, owner, null)
+        assertNotNull(field("actionFocus").get(engine))
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, field("focusGain").getInt(engine))
+
+        change(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(field("focusGranted").getBoolean(engine))
+        assertFalse(field("focusQueued").getBoolean(engine))
+    }
+
+    /** A waiting message that is stopped releases its queued request, and the service is no longer wanted. */
+    @Test
+    fun stoppedWaitingSpeechReleasesQueuedFocus() {
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        setSpeech(PlaybackState(item = voice, intentPlaying = false, waitingForFocus = true))
+        field("speechAction").set(engine, CoexistenceAction.PlayVoice)
+        engine.updateRecording(context, owner, null)
+        assertTrue(field("focusQueued").getBoolean(engine))
+
+        setSpeech(PlaybackState())
+        field("speechAction").set(engine, null)
+        engine.updateRecording(context, owner, null)
+        assertNull(field("actionFocus").get(engine))
+        assertEquals(0, field("focusGain").getInt(engine))
+        assertFalse(field("focusQueued").getBoolean(engine))
+    }
+
+    private fun setSpeech(value: PlaybackState) {
+        val speech = field("speech").get(engine)
+        @Suppress("UNCHECKED_CAST")
+        val current = speech.javaClass.getDeclaredField("current").apply { isAccessible = true }
+            .get(speech) as MutableStateFlow<PlaybackState>
+        current.value = value
+    }
+
     /** Puts the speech into the playing state and lets the engine request focus for it, as [SpeechPlayback] would. */
     private fun startSpeech() {
         val speech = field("speech").get(engine)
@@ -124,6 +173,7 @@ class SpeechFocusTest {
         engine.stopAll()
         field("focusSuspended").setBoolean(engine, false)
         field("focusGranted").setBoolean(engine, false)
+        field("focusQueued").setBoolean(engine, false)
         field("focusGain").setInt(engine, 0)
         field("musicWantsFocus").setBoolean(engine, false)
         field("resumeMusicOnFocus").setBoolean(engine, false)

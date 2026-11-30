@@ -105,8 +105,9 @@ internal class SpeechPlayback(
         if (autoplay) {
             if (canPlay()) target.play() else {
                 // Without focus the message waits for it; the engine resumes it when the focus comes back.
-                onActivityChanged(null)
+                // The flag goes first: the engine reads it when the activity changes, and it keeps the focus request alive.
                 current.value = current.value.copy(waitingForFocus = true)
+                onActivityChanged(null)
             }
         }
         ticker = scope.launch {
@@ -137,8 +138,8 @@ internal class SpeechPlayback(
                 reopened.play()
                 current.value = current.value.copy(waitingForFocus = false)
             } else {
-                onActivityChanged(null)
                 current.value = current.value.copy(waitingForFocus = true)
+                onActivityChanged(null)
             }
             publish(reopened)
             scheduleIdleRelease()
@@ -157,8 +158,8 @@ internal class SpeechPlayback(
             target.play()
             current.value = current.value.copy(waitingForFocus = false)
         } else {
-            onActivityChanged(null)
             current.value = current.value.copy(waitingForFocus = true)
+            onActivityChanged(null)
         }
         publish(target)
         return true
@@ -185,6 +186,7 @@ internal class SpeechPlayback(
     fun pause() {
         val target = player ?: return
         target.pause()
+        current.value = current.value.copy(waitingForFocus = false)
         publish(target)
         onActivityChanged(null)
         scheduleIdleRelease()

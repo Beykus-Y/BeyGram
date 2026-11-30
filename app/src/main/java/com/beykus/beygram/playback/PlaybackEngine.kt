@@ -524,6 +524,8 @@ object PlaybackEngine {
     private var actionFocus: AudioFocusRequest? = null
     private var focusGain = 0
     private var focusGranted = false
+    /** The current request was answered DELAYED: the system grants it later, with a GAIN callback. */
+    private var focusQueued = false
     private var musicWantsFocus = false
     private var focusSuspended = false
     private var resumeMusicOnFocus = false
@@ -2047,6 +2049,14 @@ object PlaybackEngine {
         }
     }
 
+    /**
+     * Speech needs the focus while it plays or while it waits for one. The waiting state must count: when the call
+     * refuses the focus, the speech callback reports "no activity" right after it, and the queued request would
+     * otherwise be abandoned before the call ends.
+     */
+    private val speechNeedsFocus: Boolean
+        get() = speechAction != null || speechState.value.waitingForFocus
+
     private fun reconcileFocus(
         mode: ExternalAudioInterference = (recordingOwners.values + listOfNotNull(speechAction))
             .maxOfOrNull { AudioCoexistenceSettings.state.value.policy(it).external }
@@ -2059,20 +2069,23 @@ object PlaybackEngine {
             mode == ExternalAudioInterference.Pause -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
             mode == ExternalAudioInterference.Duck -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
             // Speech always asks for focus, even when the other audio is set to Continue: a call or an alarm then
-            // pauses it (see onAudioFocusChanged). The other app's audio may duck under it.
-            speechAction != null -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            // pauses it (see onAudioFocusChanged). The other app's audio may duck under it. A message that waits for
+            // the focus keeps asking too, so the request queued during a call is not dropped (see speechNeedsFocus).
+            speechNeedsFocus -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
             else -> 0
         }
         if (focusSuspended) {
             if (resumeMusicOnFocus || resumeSpeechOnFocus != null || gain != 0) return false
             focusSuspended = false
         }
-        if (gain == focusGain && (gain == 0 || focusGranted)) return true
+        // A queued request of this gain stays registered until its callback arrives.
+        if (gain == focusGain && (gain == 0 || focusGranted || focusQueued)) return focusGranted || gain == 0
         val generation = ++actionFocusGeneration
         actionFocus?.let(audio::abandonAudioFocusRequest)
         actionFocus = null
         focusGain = gain
         focusGranted = false
+        focusQueued = false
         systemFocusGain = 1f
         applyMusicGain()
         applySpeechGain()
@@ -2091,11 +2104,13 @@ object PlaybackEngine {
                 if (generation == actionFocusGeneration) onAudioFocusChanged(change)
             }, android.os.Handler(android.os.Looper.getMainLooper()))
             // Speech asks to be queued while a call holds the focus; the GAIN callback then resumes it.
-            .setAcceptsDelayedFocusGain(speechAction != null && !musicWantsFocus)
+            .setAcceptsDelayedFocusGain(speechNeedsFocus && !musicWantsFocus)
             .build()
         val result = audio.requestAudioFocus(request)
         focusGranted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        // A delayed request stays registered so that its callback arrives; it is abandoned with the next reconcile.
+        focusQueued = result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
+        // A delayed request stays registered so that its callback arrives. It is abandoned once speech no longer needs
+        // the focus (stop, pause) or the gain changes, see the early return above.
         if (focusGranted || result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) actionFocus = request
         return focusGranted
     }
@@ -2104,6 +2119,7 @@ object PlaybackEngine {
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 focusGranted = true
+                focusQueued = false
                 focusSuspended = false
                 systemFocusGain = 1f
                 applyMusicGain()
@@ -2148,6 +2164,7 @@ object PlaybackEngine {
                     }
                     actionFocus = null
                     focusGain = 0
+                    focusQueued = false
                     focusSuspended = false
                 }
             }
