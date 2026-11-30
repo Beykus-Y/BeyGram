@@ -70,6 +70,12 @@ internal class YandexWaveCatalogCache(private val maxAccounts: Int = MAX_ACCOUNT
         entries.remove(uid)
     }
 
+    /** Forgets every account, for a sign-out or an account change. */
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+
     companion object {
         const val MAX_ACCOUNTS = 4
     }
