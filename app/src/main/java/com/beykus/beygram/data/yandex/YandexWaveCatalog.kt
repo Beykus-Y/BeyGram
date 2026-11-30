@@ -19,6 +19,10 @@ internal data class YandexWaveCatalog(val groups: List<YandexWaveSettingGroup>, 
  * `serializedSeed`); they are not yet checked against the live API, so the parser only keeps what it can read fully.
  * A group without usable values is skipped, and a missing `settingRestrictions` object gives null (ServiceChanged).
  */
+/** A non-blank string field, or null when the field is absent, JSON null, or blank (optString would give "null"). */
+private fun JSONObject.textOrNull(key: String): String? =
+    if (has(key) && !isNull(key)) optString(key).takeIf { it.isNotBlank() } else null
+
 internal fun parseWaveCatalog(root: JSONObject): YandexWaveCatalog? {
     val result = root.result()
     val restrictions = result.optJSONObject("settingRestrictions") ?: return null
@@ -27,20 +31,20 @@ internal fun parseWaveCatalog(root: JSONObject): YandexWaveCatalog? {
         val possible = group.optJSONArray("possibleValues") ?: return@mapNotNull null
         val values = (0 until possible.length()).mapNotNull { index ->
             val value = possible.optJSONObject(index) ?: return@mapNotNull null
-            val id = value.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val id = value.textOrNull("id") ?: return@mapNotNull null
             YandexWaveSettingValue(
                 id = id,
-                title = value.optString("name").takeIf { it.isNotBlank() } ?: id,
-                seed = value.optString("seed").takeIf { it.isNotBlank() },
+                title = value.textOrNull("name") ?: id,
+                seed = value.textOrNull("seed"),
             )
         }
         if (values.isEmpty()) {
             null
         } else {
-            YandexWaveSettingGroup(id = key, title = group.optString("name").takeIf { it.isNotBlank() } ?: key, values = values)
+            YandexWaveSettingGroup(id = key, title = group.textOrNull("name") ?: key, values = values)
         }
     }.toList()
-    return YandexWaveCatalog(groups = groups, serializedSeed = result.optString("serializedSeed").takeIf { it.isNotBlank() })
+    return YandexWaveCatalog(groups = groups, serializedSeed = result.textOrNull("serializedSeed"))
 }
 
 /**
