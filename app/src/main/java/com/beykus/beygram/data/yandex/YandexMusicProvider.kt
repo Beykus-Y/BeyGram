@@ -87,6 +87,7 @@ internal class YandexMusicProvider(
     private fun bumpGeneration() {
         generation += 1
         canvasDiagnostics = null
+        waveCatalogCache.clear()
         synchronized(lyricsLock) { lyricsCache.clear() }
     }
 
@@ -376,6 +377,8 @@ internal class YandexMusicProvider(
      * Keyed by account generation and emptied whenever the generation changes; at most [LYRICS_CACHE_LIMIT] entries.
      */
     private val lyricsLock = Any()
+    /** The last good radio settings catalog per account; see [waveSettingsCatalog]. */
+    private val waveCatalogCache = YandexWaveCatalogCache()
     private val lyricsCache = object : LinkedHashMap<String, Pair<Long, ProviderResult<ProviderLyrics>>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, ProviderResult<ProviderLyrics>>>?): Boolean =
             size > LYRICS_CACHE_LIMIT
@@ -460,6 +463,20 @@ internal class YandexMusicProvider(
 
     suspend fun waveFeedback(generation: Long, sessionId: String, event: YandexWaveEvent, batchId: String?): ProviderResult<Unit> =
         withSessionGen(generation) { s, _ -> api.waveFeedback(s.accessToken, sessionId, event, batchId) }
+
+    /**
+     * The server's radio settings groups for the signed-in account (read-only). A good answer is kept per account in
+     * [waveCatalogCache]; a failure changes nothing. Nothing reads the cache yet, so the sheet is unchanged.
+     */
+    suspend fun waveSettingsCatalog(): ProviderResult<YandexWaveCatalog> = withSessionGen { s, _ ->
+        when (val catalog = api.waveSettings(s.accessToken)) {
+            is ProviderResult.Failure -> catalog
+            is ProviderResult.Success -> {
+                waveCatalogCache.put(s.uid, catalog.value)
+                catalog
+            }
+        }
+    }
 
     // Session handling --------------------------------------------------------------------------------------------
 

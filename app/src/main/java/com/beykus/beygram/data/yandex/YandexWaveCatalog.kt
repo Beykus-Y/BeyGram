@@ -47,6 +47,10 @@ internal fun parseWaveCatalog(root: JSONObject): YandexWaveCatalog? {
     return YandexWaveCatalog(groups = groups, serializedSeed = result.textOrNull("serializedSeed"))
 }
 
+/** The seeds of the chosen server values (group id to value id), in group order. A value without a seed adds nothing. */
+internal fun YandexWaveCatalog.seedsFor(choice: Map<String, String>): List<String> =
+    groups.mapNotNull { group -> choice[group.id]?.let { id -> group.values.firstOrNull { it.id == id }?.seed } }
+
 /**
  * The last good catalog per account, bounded to [maxAccounts] entries (least recently used goes first). Keyed by the
  * account uid, so one account never reads another's groups. In memory only: a restart fetches again.
@@ -68,6 +72,12 @@ internal class YandexWaveCatalogCache(private val maxAccounts: Int = MAX_ACCOUNT
     @Synchronized
     fun remove(uid: String) {
         entries.remove(uid)
+    }
+
+    /** Forgets every account, for a sign-out or an account change. */
+    @Synchronized
+    fun clear() {
+        entries.clear()
     }
 
     companion object {

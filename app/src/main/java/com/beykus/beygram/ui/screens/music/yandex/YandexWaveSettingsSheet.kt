@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.yandex.YandexWave
+import com.beykus.beygram.data.yandex.YandexWaveSettingGroup
 import com.beykus.beygram.data.yandex.YandexWaveSettings
 import com.beykus.beygram.ui.components.BeyGramSheet
 import com.beykus.beygram.ui.components.beyGramPalette
@@ -77,11 +78,15 @@ internal fun waveSummary(context: Context, settings: YandexWaveSettings): String
 @Composable
 internal fun YandexWaveSettingsSheet(
     initial: YandexWaveSettings,
-    onListen: (YandexWaveSettings) -> Unit,
+    /** Server groups from the cached catalog (DEV only). Empty keeps the sheet as it was. */
+    serverGroups: List<YandexWaveSettingGroup> = emptyList(),
+    serverChoice: Map<String, String> = emptyMap(),
+    onListen: (YandexWaveSettings, Map<String, String>) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = beyGramPalette()
     var draft by remember(initial) { mutableStateOf(initial) }
+    var choice by remember(serverChoice) { mutableStateOf(serverChoice) }
     BeyGramSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
@@ -121,12 +126,24 @@ internal fun YandexWaveSettingsSheet(
                     }
                 }
             }
+            serverGroups.forEach { group ->
+                SettingGroup(group.title) {
+                    group.values.forEach { value ->
+                        SettingChip(value.title, selected = choice[group.id] == value.id) {
+                            choice = if (choice[group.id] == value.id) choice - group.id else choice + (group.id to value.id)
+                        }
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { draft = YandexWaveSettings.DEFAULTS }) {
+                TextButton(onClick = {
+                    draft = YandexWaveSettings.DEFAULTS
+                    choice = emptyMap()
+                }) {
                     Text(stringResource(R.string.yandex_wave_settings_reset), color = palette.textSecondary)
                 }
                 Spacer(Modifier.weight(1f))
-                Button(onClick = { onListen(draft) }) { Text(stringResource(R.string.yandex_wave_settings_listen)) }
+                Button(onClick = { onListen(draft, choice) }) { Text(stringResource(R.string.yandex_wave_settings_listen)) }
             }
         }
     }

@@ -62,9 +62,14 @@ import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderTracks
+import com.beykus.beygram.BuildConfig
+import com.beykus.beygram.data.update.UpdateChannel
+import com.beykus.beygram.data.update.updateChannelFor
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexWave
+import com.beykus.beygram.data.yandex.YandexWaveCatalog
 import com.beykus.beygram.data.yandex.YandexWaveSettings
+import com.beykus.beygram.data.yandex.seedsFor
 import com.beykus.beygram.data.yandex.YandexWaveSettingsStore
 import com.beykus.beygram.data.yandex.YandexWaveLauncher
 import com.beykus.beygram.data.yandex.YandexWaveFeedback
@@ -262,6 +267,11 @@ class YandexMusicHost : ProviderMusicHost {
     /** The «Моя волна» settings of the signed-in account; read on sign-in, saved on «Слушать». */
     private var waveSettings by mutableStateOf(YandexWaveSettings.DEFAULTS)
     private var waveSettingsOpen by mutableStateOf(false)
+    /** The cached server groups of the account, shown on DEV only; cleared with the account. Session-only, not saved. */
+    private var serverCatalog by mutableStateOf<YandexWaveCatalog?>(null)
+    /** Chosen server values (group id to value id) and the seeds they add; not saved yet. */
+    private var serverChoice by mutableStateOf<Map<String, String>>(emptyMap())
+    private var waveServerSeeds by mutableStateOf<List<String>>(emptyList())
     private var waveFailure by mutableStateOf<MusicProviderFailure?>(null)
 
     /**
@@ -277,7 +287,7 @@ class YandexMusicHost : ProviderMusicHost {
         YandexWaveLauncher.start(
             context = context,
             provider = yandex,
-            seeds = waveSettings.seeds(YandexWave.MY_WAVE_SEED),
+            seeds = waveSettings.seeds(YandexWave.MY_WAVE_SEED) + waveServerSeeds,
             subtitle = context.getString(R.string.yandex_wave_source_personal),
             startTrack = null,
             isCurrent = { mine == selectionGeneration },
@@ -411,7 +421,21 @@ class YandexMusicHost : ProviderMusicHost {
             val waveActive = PlaybackEngine.activeRadio?.title == waveTitle && playback.item != null
             Column(Modifier.fillMaxWidth()) {
             val uid = (provider.state.value as? MusicProviderState.SignedIn)?.account?.uid.orEmpty()
-            LaunchedEffect(uid) { waveSettings = YandexWaveSettingsStore.load(context, uid) }
+            LaunchedEffect(uid) {
+                waveSettings = YandexWaveSettingsStore.load(context, uid)
+                serverCatalog = null
+                serverChoice = emptyMap()
+                waveServerSeeds = emptyList()
+            }
+            // DEV only, and read-only: the server's settings groups are fetched when the sheet opens and cached per account.
+            // Nothing shows them yet, so the sheet and the seeds are unchanged.
+            val devChannel = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
+            LaunchedEffect(waveSettingsOpen, uid) {
+                if (waveSettingsOpen && devChannel) {
+                    val catalog = (provider as? YandexMusicProvider)?.waveSettingsCatalog()
+                    if (catalog is ProviderResult.Success) serverCatalog = catalog.value
+                }
+            }
             WaveTile(
                 starting = waveStarting,
                 summary = waveSummary(context, waveSettings),
@@ -428,22 +452,30 @@ class YandexMusicHost : ProviderMusicHost {
             }
             if (waveSettingsOpen) YandexWaveSettingsSheet(
                 initial = waveSettings,
-                onListen = { chosen ->
+                serverGroups = if (devChannel) serverCatalog?.groups.orEmpty() else emptyList(),
+                serverChoice = serverChoice,
+                onListen = { chosen, choice ->
                     waveSettingsOpen = false
+                    val extra = serverCatalog?.seedsFor(choice).orEmpty()
+                    val seeds = chosen.seeds(YandexWave.MY_WAVE_SEED) + extra
                     if (waveActive) {
                         // The playing track keeps playing; the upcoming ones change. On failure nothing is saved.
                         YandexWaveLauncher.changeSeeds(
                             context = context,
-                            seeds = chosen.seeds(YandexWave.MY_WAVE_SEED),
+                            seeds = seeds,
                             subtitle = waveSummary(context, chosen),
                         ) { changed ->
                             if (changed) {
                                 waveSettings = chosen
+                                serverChoice = choice
+                                waveServerSeeds = extra
                                 YandexWaveSettingsStore.save(context, uid, chosen)
                             }
                         }
                     } else {
                         waveSettings = chosen
+                        serverChoice = choice
+                        waveServerSeeds = extra
                         YandexWaveSettingsStore.save(context, uid, chosen)
                         if (onPlay != null) startWave(context, provider)
                     }
