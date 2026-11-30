@@ -1,0 +1,55 @@
+package com.beykus.beygram.data.yandex
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** Synthetic answers only: the field layout is from the epic plan and is not yet checked against the live API. */
+class YandexWaveCatalogTest {
+
+    private val sample = JSONObject(
+        """{"result":{"serializedSeed":"activity:work",
+            "settingRestrictions":{
+              "activity":{"name":"Занятие","possibleValues":[{"id":"work","name":"Работа","seed":"activity:work"},{"id":"","name":"no id"}]},
+              "empty":{"name":"Пусто","possibleValues":[]},
+              "broken":"not an object",
+              "mood":{"possibleValues":[{"id":"calm"}]}
+            }}}""",
+    )
+
+    @Test
+    fun parsesUsableGroupsAndSkipsBrokenOnes() {
+        val catalog = parseWaveCatalog(sample)!!
+        assertEquals("activity:work", catalog.serializedSeed)
+        assertEquals(listOf("activity", "mood"), catalog.groups.map { it.id })
+        val activity = catalog.groups[0]
+        assertEquals("Занятие", activity.title)
+        assertEquals(listOf(YandexWaveSettingValue("work", "Работа", "activity:work")), activity.values)
+        // A group without a name falls back to its key; a value without a name falls back to its id.
+        assertEquals("mood", catalog.groups[1].title)
+        assertEquals(YandexWaveSettingValue("calm", "calm", null), catalog.groups[1].values[0])
+    }
+
+    @Test
+    fun missingRestrictionsIsNull() {
+        assertNull(parseWaveCatalog(JSONObject("""{"result":{"serializedSeed":"x"}}""")))
+    }
+
+    @Test
+    fun cacheIsolatesAccountsAndEvictsLeastRecentlyUsed() {
+        val cache = YandexWaveCatalogCache(maxAccounts = 2)
+        val a = YandexWaveCatalog(emptyList(), "a")
+        val b = YandexWaveCatalog(emptyList(), "b")
+        val c = YandexWaveCatalog(emptyList(), "c")
+        cache.put("1", a)
+        cache.put("2", b)
+        assertEquals(a, cache.get("1")) // touch 1, so 2 becomes the eldest
+        cache.put("3", c)
+        assertNull(cache.get("2"))
+        assertEquals(a, cache.get("1"))
+        assertEquals(c, cache.get("3"))
+        cache.remove("1")
+        assertNull(cache.get("1"))
+    }
+}
