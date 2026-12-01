@@ -43,7 +43,6 @@ object EnhancedLrcParser {
             if (words.isNotEmpty()) anyWordTimings = true
             RichLyricLine(
                 startMs = startMs,
-                endMs = words.lastOrNull()?.endMs,
                 text = cleanText,
                 isInstrumental = cleanText.isBlank(),
                 words = words,
@@ -95,7 +94,9 @@ object EnhancedLrcParser {
             while (startIdx < endIdx && cleanText[startIdx].isWhitespace()) startIdx++
             while (endIdx > startIdx && cleanText[endIdx - 1].isWhitespace()) endIdx--
             if (startIdx >= endIdx) continue
-            val nextStartMs = rawSegments.getOrNull(i + 1)?.first ?: maxOf(startMs, lineStartMs)
+            val finalCue = tags.last().takeIf { it.range.last == content.lastIndex }
+                ?.let(::toMillis)?.let { (it - offsetMs).coerceAtLeast(0L) }
+            val nextStartMs = rawSegments.getOrNull(i + 1)?.first ?: finalCue ?: maxOf(startMs, lineStartMs)
             val endMs = maxOf(startMs, nextStartMs)
             LyricWord.validated(
                 lineText = cleanText,
