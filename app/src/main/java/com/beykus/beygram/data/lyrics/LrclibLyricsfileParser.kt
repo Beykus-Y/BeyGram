@@ -51,7 +51,7 @@ internal object LrclibLyricsfileParser {
         }
         val rows = root["lines"] as? List<*> ?: return null
         if (rows.size > MAX_LINES) return null
-        val lines = rows.mapNotNull { parseLine(it, lastAllowedMs) }.sortedBy { it.startMs }
+        val lines = rows.map { parseLine(it, lastAllowedMs) ?: return null }.sortedBy { it.startMs }
         if (lines.isEmpty()) return null
         return TimedLyrics(title, artist, metadata["album"] as? String, duration, lines)
     }
