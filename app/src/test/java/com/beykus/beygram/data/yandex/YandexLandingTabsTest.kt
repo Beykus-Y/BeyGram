@@ -67,4 +67,19 @@ class YandexLandingTabsTest {
         assertEquals(0, tabs.selectedIndex)
         assertEquals(emptyList<YandexLandingTab>(), tabs.tabs)
     }
+
+    @Test
+    fun skeletonCarriesTabsOnlyOnTabsBlocks() {
+        val api = YandexApi(YandexHttp())
+        val root = JSONObject(
+            """{"result":{"blocks":[
+                {"id":"T","type":"TABS","data":{"selected_tab_index":0,"tabs":[{"id":"a","title":"A","blocks":[{"id":"x","type":"NEW_RELEASES"}]}]}},
+                {"id":"P","type":"CHART_TRACKS","data":{"title":"Chart"}}
+            ]}}""",
+        )
+        val blocks = api.parseLandingSkeleton(root, limit = 10).blocks
+        assertEquals(1, blocks[0].tabs!!.tabs.size)
+        assertEquals("x", blocks[0].tabs!!.tabs[0].blocks[0].id)
+        assertNull(blocks[1].tabs)
+    }
 }

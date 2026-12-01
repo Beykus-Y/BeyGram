@@ -1160,4 +1160,5 @@
     <string name="profile_hours_zone">Time zone: %1$s</string>
     <string name="profile_hours_closed">Closed</string>
     <string name="profile_hours_all_day">Open 24 hours</string>
+    <string name="yandex_landing_tab_fallback">Tab %1$d</string>
 </resources>

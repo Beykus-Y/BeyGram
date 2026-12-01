@@ -1,11 +1,14 @@
 package com.beykus.beygram.ui.screens.music.yandex
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -13,6 +16,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -21,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
@@ -28,6 +33,7 @@ import com.beykus.beygram.data.music.provider.MusicProvider
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.yandex.YandexLandingSkeleton
+import com.beykus.beygram.data.yandex.YandexLandingBlock
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.shareYandexSubscriptionDiagnostics
 import com.beykus.beygram.ui.components.beyGramPalette
@@ -77,6 +83,7 @@ internal fun YandexLandingScreen(
     var skeleton by remember(landingId) { mutableStateOf<YandexLandingSkeleton?>(null) }
     var failure by remember(landingId) { mutableStateOf<MusicProviderFailure?>(null) }
     var diagnosticsError by remember(landingId) { mutableStateOf<String?>(null) }
+    val selectedTabs = remember(landingId) { mutableStateMapOf<String, Int>() }
 
     LaunchedEffect(landingId, provider, attempt) {
         val yandex = provider as? YandexMusicProvider
@@ -100,6 +107,7 @@ internal fun YandexLandingScreen(
     }
 
     val current = skeleton
+    val rows = skeleton?.let { landingRows(it.blocks, selectedTabs, context.getString(R.string.yandex_landing_block_untitled)) { n -> context.getString(R.string.yandex_landing_tab_fallback, n) } }.orEmpty()
     val failed = failure
     // Counts and the failure name only: no ids, tokens or account data reach the share.
     val summary = "Landing page: failure ${failed?.name ?: "none"}, blocks ${current?.blocks?.size ?: 0}"
@@ -146,17 +154,95 @@ internal fun YandexLandingScreen(
                     item(key = "empty") { MusicEmptyText(stringResource(R.string.yandex_landing_empty)) }
                 }
                 current != null -> {
-                    itemsIndexed(current.blocks, key = { index, block -> "$index-${block.id}" }) { _, block ->
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Text(
-                                block.title ?: stringResource(R.string.yandex_landing_block_untitled),
-                                color = palette.textPrimary,
-                                fontSize = 15.sp,
+                    items(rows, key = { row -> row.key }) { row ->
+                        when (row) {
+                            is LandingRow.Title -> LandingBlockTitle(row.title)
+                            is LandingRow.Tabs -> LandingTabStrip(
+                                titles = row.titles,
+                                selected = row.selected,
+                                onSelect = { selectedTabs[row.blockId] = it },
                             )
                         }
                     }
                 }
                 else -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun LandingBlockTitle(title: String) {
+    val palette = beyGramPalette()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(title, color = palette.textPrimary, fontSize = 15.sp)
+    }
+}
+
+/** The tab titles of a TABS block as a horizontal row; the selected one is emphasised. Tapping a title selects it. */
+@Composable
+private fun LandingTabStrip(titles: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val palette = beyGramPalette()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        titles.forEachIndexed { index, title ->
+            val isSelected = index == selected
+            TextButton(onClick = { onSelect(index) }) {
+                Text(
+                    title,
+                    color = if (isSelected) palette.textPrimary else palette.textSecondary,
+                    fontSize = 14.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+/** One row of the landing list: a block title, or the tab strip of a TABS block. */
+private sealed interface LandingRow {
+    val key: String
+
+    data class Title(override val key: String, val title: String) : LandingRow
+
+    data class Tabs(
+        override val key: String,
+        val blockId: String,
+        val titles: List<String>,
+        val selected: Int,
+    ) : LandingRow
+}
+
+/**
+ * The rows of a landing page: each plain block is a title row; a TABS block is a tab strip followed by the blocks of its
+ * selected tab. [selectedTabs] holds the tab the person picked per block; without a pick the server's index is used.
+ */
+private fun landingRows(
+    blocks: List<YandexLandingBlock>,
+    selectedTabs: Map<String, Int>,
+    untitled: String,
+    tabFallback: (Int) -> String,
+): List<LandingRow> = buildList {
+    blocks.forEachIndexed { index, block ->
+        val tabs = block.tabs
+        if (tabs == null) {
+            add(LandingRow.Title("$index-${block.id}", block.title ?: untitled))
+        } else {
+            val selected = selectedTabs[block.id] ?: tabs.selectedIndex
+            add(
+                LandingRow.Tabs(
+                    key = "$index-${block.id}-tabs",
+                    blockId = block.id,
+                    titles = tabs.tabs.mapIndexed { i, tab -> tab.title ?: tabFallback(i + 1) },
+                    selected = selected,
+                ),
+            )
+            tabs.tabs.getOrNull(selected)?.blocks.orEmpty().forEachIndexed { blockIndex, inner ->
+                add(LandingRow.Title("$index-$selected-$blockIndex-${inner.id}", inner.title ?: untitled))
             }
         }
     }

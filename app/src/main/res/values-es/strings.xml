@@ -1160,4 +1160,5 @@
     <string name="profile_hours_zone">Zona horaria: %1$s</string>
     <string name="profile_hours_closed">Cerrado</string>
     <string name="profile_hours_all_day">Abierto 24 horas</string>
+    <string name="yandex_landing_tab_fallback">Pestaña %1$d</string>
 </resources>
