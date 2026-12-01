@@ -17,6 +17,8 @@ class YandexPlaysBodyTest {
         context = "search",
         trackLengthSeconds = 200.0,
         changeReason = "finish",
+        addTracksToPlayerTime = "000000000001-1764590096",
+        reportedAtMs = 1_764_590_159_289L,
     )
 
     @Test
@@ -31,6 +33,7 @@ class YandexPlaysBodyTest {
         assertEquals("678", first.getString("albumId"))
         assertEquals("2025-12-01T11:54:56.789Z", first.getString("startTimestamp"))
         assertEquals("2025-12-01T11:55:59.289Z", first.getString("timestamp"))
+        assertEquals("000000000001-1764590096", first.getString("addTracksToPlayerTime"))
         assertEquals(62.5, first.getDouble("totalPlayedSeconds"), 0.0)
         assertEquals(62.5, first.getDouble("endPositionSeconds"), 0.0)
         assertEquals(200.0, first.getDouble("trackLengthSeconds"), 0.0)
@@ -47,8 +50,15 @@ class YandexPlaysBodyTest {
         assertFalse(json.has("albumId"))
         assertFalse(json.has("changeReason"))
         assertFalse(json.has("contextItem"))
+        assertFalse(json.has("playlistId"))
         assertFalse(json.has("radioSessionId"))
         assertFalse(json.has("batchId"))
+    }
+
+    @Test
+    fun playlistContextCarriesItsPlaylistId() {
+        val json = playsBody(listOf(event.copy(context = "playlist", playlistId = "42:1003"))).getJSONArray("plays").getJSONObject(0)
+        assertEquals("42:1003", json.getString("playlistId"))
     }
 
     @Test
@@ -57,5 +67,20 @@ class YandexPlaysBodyTest {
         assertTrue(pause.getBoolean("pause"))
         assertFalse(pause.has("changeReason"))
         assertTrue(pause.getString("timestamp").matches(Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z""")))
+    }
+
+    @Test
+    fun dropsEventsTheServerWouldNotAcceptInsteadOfSendingThemEmpty() {
+        val plays = playsBody(
+            listOf(
+                event.copy(from = ""),
+                event.copy(playId = " "),
+                event.copy(addTracksToPlayerTime = null),
+                event.copy(reportedAtMs = null),
+                event.copy(playId = "kept"),
+            ),
+        ).getJSONArray("plays")
+        assertEquals(1, plays.length())
+        assertEquals("kept", plays.getJSONObject(0).getString("playId"))
     }
 }

@@ -23,6 +23,12 @@ internal data class YandexPlayEvent(
     val changeReason: String? = null,
     val radioSessionId: String? = null,
     val batchId: String? = null,
+    /** `"<uid>:<kind>"` for a playlist context, null otherwise. */
+    val playlistId: String? = null,
+    /** `"<12 digits>-<unix seconds>"`, as the desktop client sends it. Required by the server: an event without it is not sent. */
+    val addTracksToPlayerTime: String? = null,
+    /** The moment of this report, epoch milliseconds. Required: an event without it is not sent. */
+    val reportedAtMs: Long? = null,
 )
 
 /**
@@ -63,6 +69,9 @@ internal class YandexPlaysQueue(private val capacity: Int = MAX_QUEUED) {
     companion object {
         const val MAX_QUEUED = 200
 
-        private fun keyOf(event: YandexPlayEvent): String = "${event.trackId}|${event.startedAtMs}"
+        // A pause, an in-progress and a finish report of one listen share the track and the start, so the key keeps
+        // the play id and the kind of report too.
+        private fun keyOf(event: YandexPlayEvent): String =
+            "${event.trackId}|${event.startedAtMs}|${event.playId}|${event.pause}|${event.changeReason}"
     }
 }
