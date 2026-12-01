@@ -94,6 +94,17 @@ class LrcLibLyricsSourceTest {
     }
 
     @Test
+    fun albumMismatchStillFallsBackToTheLineSyncedRecord() = runBlocking {
+        val source = LrcLibLyricsSource(
+            isExternalLookupEnabled = { true },
+            http = LrcLibHttpClient { _, _ -> LrcLibHttpResponse(200, terminalRecord().toString()) },
+        )
+        val result = source.fetch(terminalTrack("LILDRUGHILL", album = "LILDRUGHILL Videos")) as LyricsFetchResult.Found
+        assertEquals("test line", result.document.lines.single().text)
+        assertEquals(LyricsSyncMode.LineSynced, result.document.syncMode)
+    }
+
+    @Test
     fun noisyAlbumFieldsFallBackToABroadQuery() = runBlocking {
         val source = LrcLibLyricsSource(
             isExternalLookupEnabled = { true },
