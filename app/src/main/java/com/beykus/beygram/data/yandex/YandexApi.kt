@@ -363,10 +363,6 @@ internal open class YandexApi(
     private data class DownloadOption(val bitrateKbps: Int, val url: String, val direct: Boolean)
 
     /**
-     * One authenticated JSON call. [map] receives the whole response object and returns null when the shape is
-     * not what the app expects. A non-2xx status maps to a failure; a network or parse error never throws.
-     */
-    /**
      * Sends listening events to `POST /plays?clientNow=`. Success needs the answer's `result` to be "ok": a 200 with
      * anything else is not taken as proof that the service recorded the plays. Shape from the cross-checked contract
      * (#1287 comment 7309295938, §7); not yet a live answer.
@@ -376,6 +372,10 @@ internal open class YandexApi(
             Unit.takeIf { root.optString("result") == "ok" }
         }
 
+    /**
+     * One authenticated JSON call. [map] receives the whole response object and returns null when the shape is
+     * not what the app expects. A non-2xx status maps to a failure; a network or parse error never throws.
+     */
     private fun <T> call(
         token: String,
         path: String,
