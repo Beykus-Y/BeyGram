@@ -8,6 +8,7 @@ internal class CameraSessionOwner {
         private set
 
     private var release: (() -> Unit)? = null
+    val hasBinding: Boolean get() = release != null
 
     @MainThread
     fun <T> bind(unbind: () -> Unit, open: () -> T): T {

@@ -19,7 +19,7 @@ Recreate the baseline from the exact commit and submodule SHA in a separate work
 
 ## Legacy protection
 
-PR 1 keeps the recording path in these files unchanged. Paths start at `app/src/main/java/com/beykus/beygram/`.
+PR 1 preserves the recording algorithm, processing and delivery in these files. The legacy recorder exposes read-only ownership and uses an external admission wrapper. The diagnostic scheduler shares the same admission policy. Paths start at `app/src/main/java/com/beykus/beygram/`.
 
 - `ui/screens/chat/VideoNoteRecorder.kt`, `VideoNote.kt`, `VideoNoteExportCenter.kt`, `VideoNotePreview.kt`
 - `data/media/VideoNoteProcessor.kt`, `VideoNoteCameraSurvey.kt`, `VideoNoteFpsDecision.kt`, `VideoFrameRatePolicy.kt`, `VideoMessageSettingsStore.kt`
@@ -36,3 +36,20 @@ No physical camera tests were run for the baseline build in this workspace. Reco
 3. Record an ordinary video with and without mic permission. Check that the take stops on background and that returning to the cameraview offers a working preview. Check that another camera action after closing succeeds.
 4. For legacy video notes, repeat #234 (actual FPS), #237 (480/640 crop at 1×), #319 (torch and screen brightness restoration), and #1228 (46-second take, recovery preview, retry and actual receive). Include ordinary video note hold/cancel/lock/send and #1376 music policy. Compare RAW and final PTS, geometry and frame samples using the existing diagnostics. A successful TDLib enqueue and confirmed send should be reported separately.
 5. For physical A/B, use the same Dev app ID and signing key. Any authorized update uses `adb install -r` and session verification following AGENTS.md. Stop on a signature/version conflict. Instrumentation is restricted to an emulator or a separate application ID.
+
+
+## Camera Core follow-up
+
+The attachment camera evaluates each lens with a complete Preview + capture SessionConfig.
+Try the requested lens first, then the alternate lens. An explicit unsupported answer is skipped.
+An unavailable query can use the existing SDR Preview + one output setup and gets one bind attempt.
+The lease is shared by attachment capture, the legacy recording entry point and active diagnostics.
+If the camera is occupied, the other entry point reports an unavailable camera. Active diagnostics retain ownership through their cleanup.
+
+Attachment preview is ready when its own COMPATIBLE PreviewView reports STREAMING. The
+`BGCamera` event `attachment_first_frame_ms` measures the time from the open or rebind request
+to that state. It contains mode, facing and elapsed time. The checks use a synthetic lifecycle
+regression for a late Start, rapid Pause/Resume before Finalize and rejected overlapping owners.
+On a physical validation run, repeat these transitions with a real video take and verify that the
+next camera use can open only after the previous recording finalizes. Check the preview after
+navigation from a chat and after closing an active diagnostic run.

@@ -54,6 +54,7 @@ import com.beykus.beygram.data.media.VideoNoteCameraSurvey
 import com.beykus.beygram.data.media.VideoNoteReportRedactor
 import com.beykus.beygram.data.media.VideoNoteFpsCheck
 import com.beykus.beygram.data.media.VideoNoteHighSpeedProbe
+import com.beykus.beygram.data.media.camera.cameraUseArbiter
 import com.beykus.beygram.data.media.VideoNoteSyntheticSource
 import com.beykus.beygram.data.media.ProbeScope
 import com.beykus.beygram.domain.repository.TelegramRepository
@@ -128,8 +129,12 @@ fun VideoMessageSettingsScreen(store: VideoMessageSettingsStore, repository: Tel
     var showFpsCheck by rememberSaveable { mutableStateOf(false) }
     var fpsCheckScope by rememberSaveable { mutableStateOf(ProbeScope.FRONT) }
     var lossFps by rememberSaveable { mutableStateOf(VideoNoteSyntheticSource.FPS_30) }
+    var fullRunActive by remember { mutableStateOf(false) }
+    var fullRunStarted by remember { mutableStateOf(false) }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) VideoNoteFpsCheck.start(context, fpsCheckScope, store.settings.value)
+        if (!granted || !VideoNoteFpsCheck.start(context, fpsCheckScope, store.settings.value)) {
+            fullRunActive = false
+        }
     }
     val lossDiagnostics = remember(repository, accountId) { VideoNoteLossDiagnostics.getInstance(context.applicationContext, repository, accountId) }
     val lossState by lossDiagnostics.state.collectAsStateWithLifecycle()
@@ -178,20 +183,24 @@ fun VideoMessageSettingsScreen(store: VideoMessageSettingsStore, repository: Tel
     }
     val runHighSpeed: () -> Unit = {
         if (!highSpeedBusy) {
-            highSpeedBusy = true
             showHighSpeed = true
-            scope.launch {
-                highSpeedReport = try { VideoNoteHighSpeedProbe.run(AppLocale.context(context.applicationContext)) }
-                catch (failure: Exception) { context.getString(R.string.camera_report_failed, failure.javaClass.simpleName) }
-                finally { highSpeedBusy = false }
+            val lease = cameraUseArbiter.tryAcquire()
+            if (lease == null) {
+                highSpeedReport = context.getString(R.string.camera_error_open)
+            } else {
+                highSpeedBusy = true
+                val probe = scope.launch {
+                    highSpeedReport = try { VideoNoteHighSpeedProbe.run(AppLocale.context(context.applicationContext)) }
+                    catch (failure: Exception) { context.getString(R.string.camera_report_failed, failure.javaClass.simpleName) }
+                    finally { highSpeedBusy = false }
+                }
+                probe.invokeOnCompletion { ContextCompat.getMainExecutor(context).execute { lease.release() } }
             }
         }
     }
     val highSpeedPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) runHighSpeed()
     }
-    var fullRunActive by remember { mutableStateOf(false) }
-    var fullRunStarted by remember { mutableStateOf(false) }
     suspend fun surveyReport(): String {
         cameraSurveyBusy = true
         return try {
@@ -498,7 +507,7 @@ fun VideoMessageSettingsScreen(store: VideoMessageSettingsStore, repository: Tel
                         fullRunStarted = false
                         showFpsCheck = true
                         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                            VideoNoteFpsCheck.start(context, fpsCheckScope, settings)
+                            if (!VideoNoteFpsCheck.start(context, fpsCheckScope, settings)) fullRunActive = false
                         } else {
                             AppLockManager.get(context).expectExternalActivity()
                             cameraPermission.launch(Manifest.permission.CAMERA)

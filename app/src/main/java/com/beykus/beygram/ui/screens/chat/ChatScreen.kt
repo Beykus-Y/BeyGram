@@ -820,7 +820,9 @@ fun ChatScreen(
         } else if (!VIDEO_NOTE_RECORDING_ENABLED) {
             error = context.getString(R.string.recorder_video_note_unavailable)
         } else if (videoNoteAllowed(context)) {
-            videoNote.press()
+            if (attachments.cameraOpen || !VideoNoteCameraEntry.press(videoNote)) {
+                error = context.getString(R.string.camera_error_open)
+            }
         } else {
             AppLockManager.get(context).expectExternalActivity()
             videoPermissions.launch(videoNotePermissions)

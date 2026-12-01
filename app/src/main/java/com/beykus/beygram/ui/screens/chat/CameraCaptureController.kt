@@ -4,9 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import androidx.camera.core.SessionConfig
-import androidx.camera.core.UseCase
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -33,6 +33,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Observer
 import com.beykus.beygram.R
 import com.beykus.beygram.data.media.CameraCaptureMode
 import com.beykus.beygram.data.media.CameraTakeOutcome
@@ -41,7 +42,14 @@ import com.beykus.beygram.data.media.cameraRemainingSeconds
 import com.beykus.beygram.data.media.cameraTakeOutcome
 import com.beykus.beygram.data.media.cameraVideoLimitSeconds
 import com.beykus.beygram.data.media.cameraZoomTarget
+import com.beykus.beygram.data.media.camera.CameraCapabilities
 import com.beykus.beygram.data.media.camera.CameraSessionOwner
+import com.beykus.beygram.data.media.camera.CameraSessionSupport
+import com.beykus.beygram.data.media.camera.CameraUseArbiter
+import com.beykus.beygram.data.media.camera.CameraVideoTake
+import com.beykus.beygram.data.media.camera.CameraVideoTakeSlot
+import com.beykus.beygram.data.media.camera.cameraUseArbiter
+import com.beykus.beygram.data.media.camera.selectCameraSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -65,10 +73,10 @@ internal class CameraCaptureController(
     private val onVideo: (file: File, hasAudio: Boolean) -> Unit,
     private val onError: (String) -> Unit
 ) : DefaultLifecycleObserver {
-    val previewView = PreviewView(context).apply {
-        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-        scaleType = PreviewView.ScaleType.FILL_CENTER
-    }
+    var previewView by mutableStateOf(newPreviewView())
+        private set
+    private var previewObserver: Observer<PreviewView.StreamState>? = null
+    private var requestedAtNs = 0L
 
     var ready by mutableStateOf(false)
         private set
@@ -106,16 +114,15 @@ internal class CameraCaptureController(
     private var videoCapture: VideoCapture<Recorder>? = null
     private var started = false
     private var disposed = false
+    private var closing = false
+    private var lease: CameraUseArbiter.Lease? = null
     private var photoBusy = false
     private var clockJob: Job? = null
     private var countdownJob: Job? = null
     private var activeRecording: Recording? = null
-    private var takeFile: File? = null
-    private var takeHasAudio = false
-    private var takeStopRequested = false
-    private var takeDiscard = false
+    private val videoTakes = CameraVideoTakeSlot()
+    private val activeTake get() = videoTakes.active
     private var takeStartedAt = 0L
-    private var startingTake: File? = null
     private var boundMode: CameraCaptureMode? = null
     private val lifecycleObserver = this
 
@@ -127,6 +134,7 @@ internal class CameraCaptureController(
     fun start() {
         if (started || disposed) return
         started = true
+        requestedAtNs = SystemClock.elapsedRealtimeNanos()
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             if (disposed) return@addListener
@@ -215,60 +223,63 @@ internal class CameraCaptureController(
     }
 
     fun close() {
-        cancelCountdown()
-        if (recording || startingRecording) {
-            takeDiscard = true
-            takeStopRequested = true
-            runCatching { activeRecording?.stop() }
-        }
+        closing = true
+        suspendCapture()
     }
 
     fun dispose() {
         if (disposed) return
         disposed = true
-        cancelCountdown()
-        clockJob?.cancel()
-        clockJob = null
-        takeDiscard = true
-        takeStopRequested = true
-        runCatching { activeRecording?.stop() }
-        activeRecording = null
-        camcorderTorchOff()
-        closeBinding()
+        close()
         lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
     }
 
-    override fun onPause(owner: LifecycleOwner) {
+    override fun onPause(owner: LifecycleOwner) = suspendCapture()
+
+    override fun onResume(owner: LifecycleOwner) {
+        if (started) bindCurrentMode()
+    }
+
+    private fun suspendCapture() {
         cancelCountdown()
-        if (recording || startingRecording) {
-            // Leaving the app must not keep a camera and a microphone recording in the background.
-            takeDiscard = true
-            takeStopRequested = true
-            runCatching { activeRecording?.stop() }
-        }
+        stopRecording(discard = true)
         camcorderTorchOff()
-        // The hardware torch is off while paused; do not keep the toggle lit on resume.
         if (mode == CameraCaptureMode.Video) flashEnabled = false
         closeBinding()
     }
 
-    override fun onResume(owner: LifecycleOwner) {
-        if (!started || disposed) return
-        bindCurrentMode()
+    private fun forgetPreviewObserver() {
+        previewObserver?.let { previewView.previewStreamState.removeObserver(it) }
+        previewObserver = null
     }
 
     private fun closeBinding() {
         ready = false
         photoBusy = false
         boundMode = null
+        forgetPreviewObserver()
         camera = null
         imageCapture = null
         videoCapture = null
-        runCatching { session.close() }
+        val detached = runCatching { session.close() }.isSuccess
+        if (!detached) Log.w("BGCamera", "attachment_unbind_failed")
+        releaseIfSafe()
+    }
+
+    private fun releaseIfSafe() {
+        if (activeTake != null) return
+        val held = lease ?: return
+        if (!session.hasBinding) {
+            lease = null
+            held.release()
+        } else if (closing) {
+            held.retainUntilClean { session.close() }
+        }
     }
 
     private fun bindCurrentMode() {
-        if (disposed || !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (closing || disposed || activeTake != null ||
+            !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         val cameraProvider = provider ?: return
         if (!granted(Manifest.permission.CAMERA)) {
             closeBinding()
@@ -276,80 +287,119 @@ internal class CameraCaptureController(
             return
         }
         if (boundMode == mode && camera != null) return
+        if (lease == null) {
+            lease = cameraUseArbiter.tryAcquire()
+            if (lease == null) {
+                onError(context.getString(R.string.camera_error_open))
+                return
+            }
+        }
         ready = false
         photoBusy = false
-        camera = null
-        imageCapture = null
-        videoCapture = null
-        runCatching {
-            val requested = if (frontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-            val selector = if (cameraProvider.hasCamera(requested)) {
-                requested
-            } else {
-                // Rear cameras are optional in the manifest: fall back to the other lens once instead
-                // of recursing on the same unavailable selector.
-                val alternateFront = !frontCamera
-                val alternate = if (alternateFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-                check(cameraProvider.hasCamera(alternate)) { "No usable camera" }
-                frontCamera = alternateFront
-                alternate
-            }
-            val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
-            val previewUseCase = Preview.Builder()
-                .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
-                .setTargetRotation(rotation)
-                .build()
-                .also { it.setSurfaceProvider(previewView.surfaceProvider) }
-            val useCase: UseCase = when (mode) {
-                CameraCaptureMode.Photo -> ImageCapture.Builder()
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                    .setFlashMode(if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
-                    .setTargetRotation(rotation)
-                    .build()
-                CameraCaptureMode.Video -> {
-                    val recorder = Recorder.Builder()
-                        .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)))
-                        // Matches the Balanced preset, so a normal camera take is sent without a second encode.
-                        .setTargetVideoEncodingBitRate(2_500_000)
-                        .build()
-                    VideoCapture.Builder(recorder)
-                        .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
-                        .setTargetRotation(rotation)
-                        .build()
+        forgetPreviewObserver()
+        val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
+        val requestAt = requestedAtNs.takeIf { it > 0 } ?: SystemClock.elapsedRealtimeNanos()
+        requestedAtNs = 0
+        try {
+            val pairing = selectCameraSession(
+                candidates = sequenceOf(frontCamera, !frontCamera).map { createCandidate(it, rotation) },
+                supported = { candidate ->
+                    CameraCapabilities.sessionSupport(candidate.config) {
+                        cameraProvider.getCameraInfo(candidate.selector)
+                    }
+                },
+                allowUnknown = { true } // Only the existing SDR Preview + one output pair is constructed here.
+            ) { candidate, support ->
+                try {
+                    val bound = bindCandidate(cameraProvider, candidate, support)
+                    candidate to bound
+                } catch (_: IllegalArgumentException) {
+                    null
                 }
-            }
-            val config = SessionConfig(previewUseCase, useCase)
-            // Older devices may lack a meaningful session query. Allow the same conservative
-            // Preview + one capture use case that BeyGram already binds on such devices.
-            val supported = runCatching {
-                cameraProvider.getCameraInfo(selector).isSessionConfigSupported(config)
-            }.getOrDefault(false)
-            val bound = if (supported) {
-                session.bind(unbind = { cameraProvider.unbind(config) }) {
-                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, config)
-                }
-            } else {
-                session.bind(unbind = { cameraProvider.unbind(previewUseCase, useCase) }) {
-                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, useCase)
-                }
-            }
-            imageCapture = useCase as? ImageCapture
-            @Suppress("UNCHECKED_CAST")
-            val recorderCapture = useCase as? VideoCapture<Recorder>
-            videoCapture = recorderCapture
+            } ?: error("No compatible camera session")
+            val (candidate, bound) = pairing
+            frontCamera = candidate.front
+            imageCapture = candidate.photo
+            videoCapture = candidate.video
             boundMode = mode
             camera = bound
-            flashAvailable = runCatching { bound.cameraInfo.hasFlashUnit() }.getOrDefault(false)
+            flashAvailable = bound.cameraInfo.hasFlashUnit()
             zoomRatio = 1f
             runCatching { bound.cameraControl.setZoomRatio(1f) }
-            if (mode == CameraCaptureMode.Video && flashEnabled) {
-                runCatching { bound.cameraControl.enableTorch(true) }
-            }
-            ready = true
-        }.onFailure {
+            watchPreview(candidate.view, requestAt)
+        } catch (_: Exception) {
             closeBinding()
             onError(context.getString(R.string.camera_error_open))
         }
+    }
+
+    private class Candidate(
+        val front: Boolean,
+        val selector: CameraSelector,
+        val view: PreviewView,
+        val preview: Preview,
+        val photo: ImageCapture?,
+        val video: VideoCapture<Recorder>?
+    ) {
+        val output = photo ?: checkNotNull(video)
+        val config = SessionConfig(preview, output)
+    }
+
+    private fun newPreviewView() = PreviewView(context).apply {
+        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        scaleType = PreviewView.ScaleType.FILL_CENTER
+    }
+
+    private fun createCandidate(front: Boolean, rotation: Int): Candidate {
+        val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        val view = newPreviewView()
+        val preview = Preview.Builder()
+            .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
+            .setTargetRotation(rotation)
+            .build().also { it.setSurfaceProvider(view.surfaceProvider) }
+        val photo = if (mode == CameraCaptureMode.Photo) {
+            ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .setFlashMode(if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
+                .setTargetRotation(rotation).build()
+        } else null
+        val video = if (mode == CameraCaptureMode.Video) {
+            val recorder = Recorder.Builder()
+                .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)))
+                .setTargetVideoEncodingBitRate(2_500_000)
+                .build()
+            VideoCapture.Builder(recorder).setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
+                .setTargetRotation(rotation).build()
+        } else null
+        return Candidate(front, selector, view, preview, photo, video)
+    }
+
+    private fun bindCandidate(
+        provider: ProcessCameraProvider, candidate: Candidate, support: CameraSessionSupport
+    ): Camera = if (support == CameraSessionSupport.Supported) {
+        session.bind(unbind = { provider.unbind(candidate.config) }) {
+            provider.bindToLifecycle(lifecycleOwner, candidate.selector, candidate.config)
+        }
+    } else {
+        session.bind(unbind = { provider.unbind(candidate.preview, candidate.output) }) {
+            provider.bindToLifecycle(lifecycleOwner, candidate.selector, candidate.preview, candidate.output)
+        }
+    }
+
+    private fun watchPreview(view: PreviewView, requestAtNs: Long) {
+        previewView = view
+        val generation = session.generation
+        var measured = false
+        val observer = Observer<PreviewView.StreamState> { state ->
+            if (closing || generation != session.generation || previewView !== view) return@Observer
+            ready = state == PreviewView.StreamState.STREAMING
+            if (ready && !measured) {
+                measured = true
+                val elapsed = (SystemClock.elapsedRealtimeNanos() - requestAtNs) / 1_000_000L
+                Log.i("BGCamera", "attachment_first_frame_ms=$elapsed mode=$mode front=$frontCamera")
+            }
+        }
+        previewObserver = observer
+        view.previewStreamState.observe(lifecycleOwner, observer)
     }
 
     private fun startCountdown() {
@@ -401,51 +451,46 @@ internal class CameraCaptureController(
     }
 
     private fun startRecording() {
-        if (recording || startingRecording || disposed) return
+        if (activeTake != null || disposed || closing || !ready) return
         val capture = videoCapture ?: return
-        val file = newCaptureFile(CameraCaptureMode.Video)
-        takeFile = file
-        startingTake = file
-        takeHasAudio = granted(Manifest.permission.RECORD_AUDIO)
-        takeStopRequested = false
-        takeDiscard = false
+        val take = CameraVideoTake(newCaptureFile(CameraCaptureMode.Video), granted(Manifest.permission.RECORD_AUDIO))
+        check(videoTakes.start(take))
         startingRecording = true
         elapsedMs = 0L
         try {
-            var pending = capture.output.prepareRecording(context, FileOutputOptions.Builder(file).build())
-            if (takeHasAudio) pending = pending.withAudioEnabled()
-            activeRecording = pending.start(executor) { event -> onVideoEvent(file, event) }
-        } catch (failure: Exception) {
+            var pending = capture.output.prepareRecording(context, FileOutputOptions.Builder(take.file).build())
+            if (take.hasAudio) pending = pending.withAudioEnabled()
+            activeRecording = pending.start(executor) { event -> onVideoEvent(take, event) }
+        } catch (_: Exception) {
             startingRecording = false
-            startingTake = null
-            takeFile = null
-            file.delete()
+            videoTakes.finish(take)
+            take.file.delete()
             onError(context.getString(R.string.camera_error_record))
         }
     }
 
-    private fun stopRecording() {
-        if (takeStopRequested) return
-        if (!recording && !startingRecording) return
-        takeStopRequested = true
+    private fun stopRecording(discard: Boolean = false) {
+        val take = activeTake ?: return
+        if (!take.requestStop(discard)) return
         clockJob?.cancel()
         clockJob = null
-        // Keep both busy flags until Finalize: stopping before Start must not reopen the shutter.
-        // `recording` stays true after Start, `startingRecording` stays true before it.
-        runCatching { activeRecording?.stop() }
-            .onFailure { onError(context.getString(R.string.camera_error_record)) }
+        runCatching { activeRecording?.stop() }.onFailure {
+            if (!closing) onError(context.getString(R.string.camera_error_record))
+        }
     }
 
-    private fun onVideoEvent(file: File, event: VideoRecordEvent) {
-        if (startingTake !== file && takeFile !== file) return
-        if (event is VideoRecordEvent.Start) {
-            startingRecording = false
-            recording = true
-            takeStartedAt = SystemClock.elapsedRealtime()
-            startClock()
-            return
+    private fun onVideoEvent(take: CameraVideoTake, event: VideoRecordEvent) {
+        if (activeTake !== take) return
+        when (event) {
+            is VideoRecordEvent.Start -> if (take.markStarted()) {
+                startingRecording = false
+                recording = true
+                takeStartedAt = SystemClock.elapsedRealtime()
+                startClock()
+            }
+            is VideoRecordEvent.Finalize -> finishVideo(take, event)
+            else -> Unit
         }
-        if (event is VideoRecordEvent.Finalize) finishVideo(file, event)
     }
 
     private fun startClock() {
@@ -464,25 +509,24 @@ internal class CameraCaptureController(
         }
     }
 
-    private fun finishVideo(file: File, event: VideoRecordEvent.Finalize) {
-        val wasCurrent = takeFile === file || startingTake === file
-        if (!wasCurrent) return
+    private fun finishVideo(take: CameraVideoTake, event: VideoRecordEvent.Finalize) {
+        if (!videoTakes.finish(take)) return
         val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
-        val outcome = cameraTakeOutcome(event.error, takeDiscard, durationMs, takeStopRequested)
         clockJob?.cancel()
         clockJob = null
         activeRecording = null
-        takeFile = null
-        startingTake = null
         recording = false
         startingRecording = false
         elapsedMs = 0L
-        if (disposed) {
+        val file = take.file
+        if (take.discarded || closing) {
             file.delete()
+            if (camera == null) releaseIfSafe()
+            if (!closing) bindCurrentMode()
             return
         }
-        when (outcome) {
-            CameraTakeOutcome.Send -> onVideo(file, takeHasAudio)
+        when (cameraTakeOutcome(event.error, false, durationMs, take.stopping)) {
+            CameraTakeOutcome.Send -> onVideo(file, take.hasAudio)
             CameraTakeOutcome.Discarded -> file.delete()
             CameraTakeOutcome.TooShort -> {
                 file.delete()

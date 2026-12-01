@@ -2,7 +2,10 @@ package com.beykus.beygram.data.media
 
 import android.content.Context
 import android.os.Build
+import androidx.annotation.MainThread
+import androidx.core.content.ContextCompat
 import com.beykus.beygram.R
+import com.beykus.beygram.data.media.camera.cameraUseArbiter
 import com.beykus.beygram.data.settings.AppLocale
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -35,13 +38,21 @@ internal object VideoNoteFpsCheck {
     private val _state = MutableStateFlow(VideoNoteFpsCheckState())
     val state: StateFlow<VideoNoteFpsCheckState> = _state.asStateFlow()
 
+    @MainThread
     @Synchronized
     fun start(context: Context, scopeOfLenses: ProbeScope, settings: VideoMessageSettings): Boolean {
         if (job?.isActive == true) return false
+        val lease = cameraUseArbiter.tryAcquire()
+        if (lease == null) {
+            _state.value = VideoNoteFpsCheckState(report = context.getString(R.string.camera_error_open))
+            return false
+        }
         // Reports follow the in-app language, which the application context lacks below API 33.
         val app = AppLocale.context(context.applicationContext)
         _state.value = VideoNoteFpsCheckState(running = true)
-        job = scope.launch { run(app, scopeOfLenses, settings) }
+        val run = scope.launch { run(app, scopeOfLenses, settings) }
+        job = run
+        run.invokeOnCompletion { ContextCompat.getMainExecutor(app).execute { lease.release() } }
         return true
     }
 
