@@ -39,10 +39,13 @@ import com.beykus.beygram.data.media.CameraCaptureMode
 import com.beykus.beygram.data.media.CameraTakeOutcome
 import com.beykus.beygram.data.media.cameraCaptureFileName
 import com.beykus.beygram.data.media.cameraRemainingSeconds
-import com.beykus.beygram.data.media.cameraTakeOutcome
 import com.beykus.beygram.data.media.cameraVideoLimitSeconds
 import com.beykus.beygram.data.media.cameraZoomTarget
+import com.beykus.beygram.data.media.camera.CAMERA_VIDEO_FREE_RESERVE_BYTES
 import com.beykus.beygram.data.media.camera.CameraCapabilities
+import com.beykus.beygram.data.media.camera.CameraVideoBudget
+import com.beykus.beygram.data.media.camera.cameraRecordedVideoOutcome
+import com.beykus.beygram.data.media.camera.estimateCameraVideoBudget
 import com.beykus.beygram.data.media.camera.CameraSessionOwner
 import com.beykus.beygram.data.media.camera.CameraSessionSupport
 import com.beykus.beygram.data.media.camera.CameraUseArbiter
@@ -95,6 +98,8 @@ internal class CameraCaptureController(
     var timerSeconds by mutableIntStateOf(0)
         private set
     var videoLimitSeconds by mutableIntStateOf(60)
+        private set
+    var videoBudget by mutableStateOf<CameraVideoBudget?>(null)
         private set
     /** Countdown before a photo; 0 while idle. */
     var countdown by mutableIntStateOf(0)
@@ -365,7 +370,8 @@ internal class CameraCaptureController(
         val video = if (mode == CameraCaptureMode.Video) {
             val recorder = Recorder.Builder()
                 .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)))
-                .setTargetVideoEncodingBitRate(2_500_000)
+                .setTargetVideoEncodingBitRate(VIDEO_BITRATE)
+                .setRequiredFreeStorageBytes(CAMERA_VIDEO_FREE_RESERVE_BYTES)
                 .build()
             VideoCapture.Builder(recorder).setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
                 .setTargetRotation(rotation).build()
@@ -450,15 +456,35 @@ internal class CameraCaptureController(
         })
     }
 
+    fun refreshVideoBudget(hasAudio: Boolean = granted(Manifest.permission.RECORD_AUDIO)) {
+        if (mode == CameraCaptureMode.Video && activeTake == null) {
+            videoBudget = estimateCameraVideoBudget(videoLimitSeconds, VIDEO_BITRATE, hasAudio, context.cacheDir.usableSpace)
+        }
+    }
+
     private fun startRecording() {
         if (activeTake != null || disposed || closing || !ready) return
         val capture = videoCapture ?: return
-        val take = CameraVideoTake(newCaptureFile(CameraCaptureMode.Video), granted(Manifest.permission.RECORD_AUDIO))
+        val previous = videoBudget
+        val hasAudio = granted(Manifest.permission.RECORD_AUDIO)
+        refreshVideoBudget(hasAudio)
+        val budget = checkNotNull(videoBudget)
+        if (!budget.canStart) {
+            onError(context.getString(R.string.camera_video_storage_low))
+            return
+        }
+        // Give the preview a chance to show a lower estimate after the disk state changes.
+        if (budget.estimatedSeconds < (previous?.estimatedSeconds ?: videoLimitSeconds)) return
+        val take = CameraVideoTake(newCaptureFile(CameraCaptureMode.Video), hasAudio)
         check(videoTakes.start(take))
         startingRecording = true
         elapsedMs = 0L
         try {
-            var pending = capture.output.prepareRecording(context, FileOutputOptions.Builder(take.file).build())
+            val options = FileOutputOptions.Builder(take.file)
+                .setFileSizeLimit(budget.fileSizeLimitBytes)
+                .setDurationLimitMillis(videoLimitSeconds * 1000L - AUTO_STOP_HEADROOM_MS)
+                .build()
+            var pending = capture.output.prepareRecording(context, options)
             if (take.hasAudio) pending = pending.withAudioEnabled()
             activeRecording = pending.start(executor) { event -> onVideoEvent(take, event) }
         } catch (_: Exception) {
@@ -525,7 +551,9 @@ internal class CameraCaptureController(
             if (!closing) bindCurrentMode()
             return
         }
-        when (cameraTakeOutcome(event.error, false, durationMs, take.stopping)) {
+        val atOutputLimit = event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED ||
+            event.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED
+        when (cameraRecordedVideoOutcome(event.error, atOutputLimit, durationMs, take.stopping, file.length())) {
             CameraTakeOutcome.Send -> onVideo(file, take.hasAudio)
             CameraTakeOutcome.Discarded -> file.delete()
             CameraTakeOutcome.TooShort -> {
@@ -562,6 +590,7 @@ internal class CameraCaptureController(
     }
 
     companion object {
+        private const val VIDEO_BITRATE = 2_500_000
         private const val CAPTURE_DIRECTORY = "media-capture"
         /** Leave room for CameraX finalization and the importer's ceil(duration) before the hard cap. */
         private const val AUTO_STOP_HEADROOM_MS = 1_000L

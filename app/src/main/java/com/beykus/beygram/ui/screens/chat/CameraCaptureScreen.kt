@@ -126,6 +126,9 @@ internal fun CameraCaptureScreen(
     LaunchedEffect(cameraGranted, controller) {
         if (cameraGranted) controller.start()
     }
+    LaunchedEffect(controller, controller.mode, controller.videoLimitSeconds, audioGranted) {
+        controller.refreshVideoBudget(audioGranted)
+    }
     DisposableEffect(controller) {
         onDispose { controller.dispose() }
     }
@@ -255,6 +258,7 @@ private fun CameraChrome(
             }
             if (!controller.recording && !controller.startingRecording && controller.mode == CameraCaptureMode.Video) {
                 CameraDurationChips(controller)
+                CameraVideoStorageEstimate(controller.videoBudget?.estimatedSeconds, controller.videoLimitSeconds)
                 Spacer(Modifier.height(8.dp))
             }
             if (!controller.recording && !controller.startingRecording) {
@@ -296,6 +300,18 @@ private fun CameraChrome(
             }
         }
     }
+}
+
+@Composable
+internal fun CameraVideoStorageEstimate(estimatedSeconds: Int?, requestedSeconds: Int) {
+    if (estimatedSeconds == null || estimatedSeconds >= requestedSeconds) return
+    Text(
+        stringResource(R.string.camera_video_storage_estimate, duration(estimatedSeconds)),
+        color = Color.White,
+        fontSize = 12.sp,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(top = 4.dp)
+    )
 }
 
 @Composable
