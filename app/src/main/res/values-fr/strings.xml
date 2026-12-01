@@ -1162,4 +1162,7 @@
     <string name="speech_notification_channel">Lecture vocale</string>
     <string name="speech_notification_title">Lecture du message</string>
     <string name="speech_notification_text">Le message continue de se lire en arrière-plan</string>
+    <string name="bg_kinetic_title">BG Kinetic</string>
+    <string name="bg_kinetic_experiment_desc">Rendre BG Kinetic disponible dans les réglages d\&apos;affichage des paroles.</string>
+    <string name="bg_kinetic_standard">Paroles standard</string>
 </resources>

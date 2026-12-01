@@ -1136,4 +1136,7 @@
     <string name="speech_notification_channel">Reproducción de voz</string>
     <string name="speech_notification_title">Reproducción de mensaje</string>
     <string name="speech_notification_text">El mensaje sigue reproduciéndose en segundo plano</string>
+    <string name="bg_kinetic_title">BG Kinetic</string>
+    <string name="bg_kinetic_experiment_desc">Mostrar BG Kinetic en los ajustes de visualización de letras.</string>
+    <string name="bg_kinetic_standard">Letra estándar</string>
 </resources>

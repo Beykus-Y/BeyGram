@@ -1,0 +1,116 @@
+package com.beykus.beygram.ui.screens.playback
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
+import com.beykus.beygram.domain.lyrics.RichLyricLine
+import java.text.Bidi
+
+internal enum class KineticComposition { Hero, Stack, Zigzag, Tower, Arc }
+
+internal data class KineticCue(val text: String, val startMs: Long?, val endMs: Long?)
+
+internal data class KineticGlyphs(
+    val cue: KineticCue,
+    val layout: TextLayoutResult,
+    val origin: Offset,
+)
+
+internal data class KineticScene(val index: Int, val glyphs: List<KineticGlyphs>)
+
+/** Keep shaping in a full line when source segments divide a word or run right-to-left. */
+internal fun kineticCues(line: RichLyricLine): List<KineticCue> {
+    val whole = listOf(KineticCue(line.text, line.startMs, line.endMs))
+    if (line.words.size !in 2..12 || Bidi.requiresBidi(line.text.toCharArray(), 0, line.text.length)) return whole
+    val cues = ArrayList<KineticCue>(line.words.size)
+    var cursor = 0
+    for (word in line.words) {
+        val start = word.startCharIndex
+        val end = word.endCharIndexExclusive
+        if (start < cursor || end <= start || end > line.text.length) return whole
+        if (line.text.substring(cursor, start).any { !it.isWhitespace() }) return whole
+        if (start > 0 && !line.text[start - 1].isWhitespace() && !line.text[start].isWhitespace()) return whole
+        val text = line.text.substring(start, end).trim()
+        if (text.isEmpty()) return whole
+        cues += KineticCue(text, word.startMs, word.endMs)
+        cursor = end
+    }
+    return if (line.text.substring(cursor).isBlank()) cues else whole
+}
+
+internal fun kineticComposition(seed: Int, cueCount: Int): KineticComposition {
+    if (cueCount <= 1) return KineticComposition.Hero
+    return KineticComposition.entries[Math.floorMod(seed, KineticComposition.entries.size)]
+}
+
+/** Packs measured glyph rectangles into separate rows. Every row has a disjoint vertical slot. */
+internal fun kineticPositions(
+    composition: KineticComposition,
+    metrics: List<IntSize>,
+    viewport: IntSize,
+    gap: Float,
+): List<Offset>? {
+    if (metrics.isEmpty()) return null
+    val indices = metrics.indices.toList()
+    val rows = when (composition) {
+        KineticComposition.Hero -> listOf(indices.take(1)) + indices.drop(1).chunked(2)
+        KineticComposition.Stack -> indices.chunked(2)
+        KineticComposition.Zigzag -> indices.chunked(2)
+        KineticComposition.Tower -> indices.chunked(1)
+        KineticComposition.Arc -> indices.chunked(3)
+    }
+    val arcDepth = if (composition == KineticComposition.Arc) gap else 0f
+    val widths = rows.map { row -> row.sumOf { metrics[it].width } + gap * (row.size - 1) }
+    val heights = rows.map { row -> row.maxOf { metrics[it].height } + arcDepth }
+    val totalHeight = heights.sum() + gap * (rows.size - 1)
+    if (widths.any { it > viewport.width } || totalHeight > viewport.height) return null
+
+    val result = ArrayList<Offset>(metrics.size)
+    var top = (viewport.height - totalHeight) / 2f
+    for ((rowIndex, row) in rows.withIndex()) {
+        val spare = (viewport.width - widths[rowIndex]) / 2f
+        val shift = when (composition) {
+            KineticComposition.Zigzag -> minOf(gap * 1.8f, spare)
+            KineticComposition.Tower -> minOf(gap * 0.9f, spare)
+            else -> 0f
+        }
+        var x = spare + if (rowIndex % 2 == 0) -shift else shift
+        for ((column, index) in row.withIndex()) {
+            val shapeOffset = if (row.size == 3 && column != 1) arcDepth else 0f
+            val y = top + (heights[rowIndex] - arcDepth - metrics[index].height) / 2f + shapeOffset
+            result += Offset(x, y)
+            x += metrics[index].width + gap
+        }
+        top += heights[rowIndex] + gap
+    }
+    return result
+}
+
+internal fun measureKineticScene(
+    measurer: TextMeasurer,
+    index: Int,
+    line: RichLyricLine,
+    seed: Int,
+    viewport: IntSize,
+    style: TextStyle,
+    gap: Float,
+): KineticScene? {
+    val cues = kineticCues(line)
+    val composition = kineticComposition(seed, cues.size)
+    val layouts = cues.mapIndexed { tokenIndex, cue ->
+        val hero = cues.size == 1 || composition == KineticComposition.Hero && tokenIndex == 0
+        val sizedStyle = style.copy(
+            fontSize = style.fontSize * if (hero) 1.28f else 1f,
+            fontWeight = if (hero) FontWeight.Black else FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
+        measurer.measure(AnnotatedString(cue.text), style = sizedStyle, maxLines = 1, softWrap = false)
+    }
+    val positions = kineticPositions(composition, layouts.map { it.size }, viewport, gap) ?: return null
+    return KineticScene(index, cues.indices.map { KineticGlyphs(cues[it], layouts[it], positions[it]) })
+}
