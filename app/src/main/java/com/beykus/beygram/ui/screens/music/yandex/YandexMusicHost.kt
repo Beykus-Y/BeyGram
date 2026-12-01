@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
@@ -72,14 +71,7 @@ import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.data.update.UpdateChannel
 import com.beykus.beygram.data.update.updateChannelFor
-import com.beykus.beygram.data.yandex.DebugListenOutcome
-import com.beykus.beygram.data.yandex.YANDEX_PLAYS_PROBE_FROM
-import com.beykus.beygram.data.yandex.YandexDebugListenGate
 import com.beykus.beygram.data.yandex.YandexMusicProvider
-import com.beykus.beygram.data.yandex.yandexDebugListenEvent
-import com.beykus.beygram.data.yandex.yandexDeviceHeaderFor
-import com.beykus.beygram.data.yandex.yandexPlaysProbeAllowed
-import com.beykus.beygram.data.yandex.DEBUG_LISTEN_MIN_MS
 import com.beykus.beygram.data.yandex.YandexSearchSections
 import com.beykus.beygram.data.yandex.YandexWave
 import com.beykus.beygram.data.yandex.YandexWaveCatalog
@@ -123,7 +115,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.withContext
 
 private val WaveCardHeight = 168.dp
@@ -537,8 +528,6 @@ class YandexMusicHost : ProviderMusicHost {
             item(key = "yandex-landing-dev") {
                 LandingEntryRow(onClick = { onOpenCollection?.invoke(YandexLandingRef.landing(YandexLandingRef.MAIN)) })
             }
-            // TEMPORARY DEV debug row (sends one real listen). Removed in a follow-up once the server's answer is checked.
-            item(key = "yandex-debug-listen-dev") { DebugListenRow(provider) }
         }
         val failure = libraryFailure
         if (failure != null && !libraryLoading) item(key = "yandex-failure") {
@@ -953,78 +942,6 @@ class YandexMusicHost : ProviderMusicHost {
             }
         }
         pendingShare?.let { ShareProviderLinkDialog(it, onClose = { pendingShare = null }) }
-    }
-
-    /**
-     * TEMPORARY, DEV only: sends one real listen of the Yandex track that is playing, once per listen, and shows the
-     * server's HTTP status and redacted body. Removed in a follow-up.
-     */
-    @Composable
-    private fun DebugListenRow(provider: MusicProvider) {
-        val palette = beyGramPalette()
-        val context = LocalContext.current
-        val scope = rememberCoroutineScope()
-        val playback by PlaybackEngine.state.collectAsStateWithLifecycle()
-        var sending by remember { mutableStateOf(false) }
-        var outcome by remember { mutableStateOf<DebugListenOutcome?>(null) }
-        Column(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter).padding(bottom = 10.dp)) {
-            MusicQuickTile(
-                icon = Icons.Rounded.BugReport,
-                title = stringResource(R.string.yandex_debug_listen_button),
-                count = null,
-                onClick = {
-                    if (!sending) {
-                        val item = playback.item
-                        val yandex = provider as? YandexMusicProvider
-                        val track = item?.takeIf { ProviderTracks.isProviderKey(it.key) }?.let { ProviderTracks.byKey(it.key) }
-                        when {
-                            yandex == null -> outcome = DebugListenOutcome.Unavailable
-                            !yandexPlaysProbeAllowed(BuildConfig.APPLICATION_ID) -> outcome = DebugListenOutcome.Unavailable
-                            item == null || track == null -> outcome = DebugListenOutcome.NoYandexTrack
-                            playback.positionMs < DEBUG_LISTEN_MIN_MS -> outcome = DebugListenOutcome.TooShort
-                            !YandexDebugListenGate.claim(item.occurrenceId + "|" + track.trackId) -> outcome = DebugListenOutcome.AlreadySent
-                            else -> {
-                                sending = true
-                                outcome = null
-                                val nowMs = System.currentTimeMillis()
-                                val played = playback.positionMs / 1_000.0
-                                val length = playback.durationMs / 1_000.0
-                                val from = item.launchContext?.fromField() ?: YANDEX_PLAYS_PROBE_FROM
-                                scope.launch {
-                                    val result = withContext(Dispatchers.IO) {
-                                        val header = yandexDeviceHeaderFor(context)
-                                        val event = yandexDebugListenEvent(track.trackId, played, length, from, nowMs)
-                                        yandex.playsReport(listOf(event), nowMs, header)
-                                    }
-                                    outcome = when (result) {
-                                        is ProviderResult.Failure -> DebugListenOutcome.Unavailable
-                                        is ProviderResult.Success -> result.value
-                                            ?.let { DebugListenOutcome.Answer(it.code, it.body) }
-                                            ?: DebugListenOutcome.Network
-                                    }
-                                    sending = false
-                                }
-                            }
-                        }
-                    }
-                },
-            )
-            val text: String? = when {
-                sending -> stringResource(R.string.yandex_debug_listen_sending)
-                else -> when (val shown = outcome) {
-                    null -> null
-                    DebugListenOutcome.NoYandexTrack -> stringResource(R.string.yandex_debug_listen_no_track)
-                    DebugListenOutcome.TooShort -> stringResource(R.string.yandex_debug_listen_too_short)
-                    DebugListenOutcome.AlreadySent -> stringResource(R.string.yandex_debug_listen_already)
-                    DebugListenOutcome.Unavailable -> stringResource(R.string.yandex_debug_listen_unavailable)
-                    DebugListenOutcome.Network -> stringResource(R.string.yandex_debug_listen_network)
-                    is DebugListenOutcome.Answer -> stringResource(R.string.yandex_debug_listen_answer, shown.code, shown.body)
-                }
-            }
-            text?.let {
-                Text(it, color = palette.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            }
-        }
     }
 
     /** DEV entry to the root landing page, as a quick-access tile. */

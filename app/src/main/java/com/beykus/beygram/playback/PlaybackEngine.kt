@@ -38,6 +38,7 @@ import com.beykus.beygram.data.settings.AutoDownloadSettingsStore
 import com.beykus.beygram.domain.model.AutoDownloadRequest
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MediaKind
+import com.beykus.beygram.data.yandex.WAVE_LAUNCH
 import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.media.bgmix.BgMixAudible
 import com.beykus.beygram.media.bgmix.BgMixNative
@@ -1033,10 +1034,10 @@ object PlaybackEngine {
             accountId = LEGACY_PLAYBACK_ACCOUNT_ID,
             observeFile = { fileId -> MutableStateFlow(MediaFileState(id = fileId)) },
             download = {},
-            loadMore = { loadMore().filter { it.isAvailable }.map(::providerPlaybackItem) },
+            loadMore = { loadMore().filter { it.isAvailable }.map { providerPlaybackItem(it, WAVE_LAUNCH) } },
             radio = radio,
         )
-        playable.forEach { track -> enqueue(context, providerPlaybackItem(track), source = null, atEnd = true) }
+        playable.forEach { track -> enqueue(context, providerPlaybackItem(track, WAVE_LAUNCH), source = null, atEnd = true) }
     }
 
     /**
@@ -1065,7 +1066,7 @@ object PlaybackEngine {
                 // Source rows carry no TDLib file, so these are never asked for.
                 observeFile = { fileId -> MutableStateFlow(MediaFileState(id = fileId)) },
                 download = {},
-                loadMore = { load().filter { it.isAvailable }.map(::providerPlaybackItem) },
+                loadMore = { load().filter { it.isAvailable }.map { providerPlaybackItem(it, launchContext) } },
                 radio = radio
             )
         }
@@ -1089,10 +1090,10 @@ object PlaybackEngine {
             accountId = LEGACY_PLAYBACK_ACCOUNT_ID,
             observeFile = { fileId -> MutableStateFlow(MediaFileState(id = fileId)) },
             download = {},
-            loadMore = { loadMore().filter { it.isAvailable }.map(::providerPlaybackItem) },
+            loadMore = { loadMore().filter { it.isAvailable }.map { providerPlaybackItem(it, WAVE_LAUNCH) } },
             radio = radio,
         )
-        val queue = queueForPlayback(listOf(providerPlaybackItem(track)), 0)
+        val queue = queueForPlayback(listOf(providerPlaybackItem(track, WAVE_LAUNCH)), 0)
         // Shown paused without preparing the player: a prepared player would request the file at once. Play starts it for real.
         val appContext = context.applicationContext
         restoredRadioStart = { startQueue(appContext, queue, source, startPositionMs = positionMs, startFraction = 0f, autoPlay = true) }
