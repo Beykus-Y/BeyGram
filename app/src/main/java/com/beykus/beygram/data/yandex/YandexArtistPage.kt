@@ -50,7 +50,7 @@ internal fun YandexApi.parseArtistPage(root: JSONObject, limit: Int): YandexArti
         ?.optLong("lastMonthListeners")?.takeIf { it > 0 }
     return YandexArtistPage(
         listeners = listeners,
-        bio = artist.optJSONObject("description")?.optionalText("text"),
+        bio = artist.optJSONObject("description")?.optionalString("text")?.takeIf { it.isNotBlank() },
         id = id,
         name = name,
         coverUrl = coverUrl(artist.optJSONObject("cover")?.optionalString("uri")),
