@@ -19,13 +19,14 @@ dependencyResolutionManagement {
     repositories {
         google()
         // CI only: Google's mirror of Maven Central, tried before repo1.maven.org, which answers GitHub runners with
-        // HTTP 429. Route Robolectric and its Bouncy Castle dependencies through the same Maven Central mirror.
+        // HTTP 429. Route Robolectric, Bouncy Castle and Roborazzi through the existing Maven Central mirror.
         System.getenv("BEYGRAM_MAVEN_CENTRAL_MIRROR")?.takeIf { it.isNotBlank() }?.let { mirror ->
             maven {
                 setUrl(mirror)
                 content {
                     includeGroup("org.robolectric")
                     includeGroup("org.bouncycastle")
+                    includeGroup("io.github.takahirom.roborazzi")
                 }
             }
         }
