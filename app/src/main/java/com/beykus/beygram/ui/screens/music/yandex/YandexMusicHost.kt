@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
@@ -968,7 +969,7 @@ class YandexMusicHost : ProviderMusicHost {
         var outcome by remember { mutableStateOf<DebugListenOutcome?>(null) }
         Column(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter).padding(bottom = 10.dp)) {
             MusicQuickTile(
-                icon = Icons.Rounded.Explore,
+                icon = Icons.Rounded.BugReport,
                 title = stringResource(R.string.yandex_debug_listen_button),
                 count = null,
                 onClick = {

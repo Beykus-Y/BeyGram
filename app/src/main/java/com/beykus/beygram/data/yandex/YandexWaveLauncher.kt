@@ -8,6 +8,7 @@ import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.playback.PlaybackEngine
+import com.beykus.beygram.playback.PlaybackLaunchContext
 import com.beykus.beygram.playback.PlaybackRadio
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -136,7 +137,7 @@ internal object YandexWaveLauncher {
                         }
                         active = router
                         activeRadio = radio
-                        ProviderArtwork.playTracks(app, leading, 0, { router.more() }, radio, keepPositionMs)
+                        ProviderArtwork.playTracks(app, leading, 0, { router.more() }, radio, keepPositionMs, WAVE_LAUNCH)
                         YandexWaveResume.attach(app, generation, { router.current }, radio, seeds, subtitle)
                         // After the queue started, so the tracker sees the radio as the player's queue.
                         YandexWaveFeedback.start(provider, generation, { router.current }, radio)
@@ -147,3 +148,9 @@ internal object YandexWaveLauncher {
         }
     }
 }
+
+/**
+ * Where a «Моя волна» started from the landing page is reported from. HYPOTHESIS until a live report confirms it: the value
+ * follows the web and desktop clients (`radio-mobile-wave_landing_screen-my_wave-radio-default`). Other seeds use it too.
+ */
+internal val WAVE_LAUNCH = PlaybackLaunchContext(page = "wave_landing_screen", card = "my_wave", launch = "radio-default", radio = true)
