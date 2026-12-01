@@ -43,7 +43,7 @@ internal fun yandexPlaysProbeEvent(trackId: String, nowMs: Long, random: Random 
 /**
  * The device header for this install. uuid and device_id are the stored Yandex device id (the one sign-in sends), and the
  * device fields come from this device. display_size is the diagonal in inches, one decimal, as the official client shows
- * it; clid is 0 until its value is known (#1287 comment 7319143840).
+ * it; clid is the Play build's store id (#1287 comment 7319504492).
  */
 internal fun yandexDeviceHeaderFor(context: Context): String {
     val metrics = context.resources.displayMetrics
