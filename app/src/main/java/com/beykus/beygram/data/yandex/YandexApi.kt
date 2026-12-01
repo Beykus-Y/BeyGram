@@ -110,6 +110,27 @@ internal open class YandexApi(
     fun landingSkeleton(token: String, landingId: String, limit: Int): ProviderResult<YandexLandingSkeleton> =
         call(token, "/landing/skeleton/${encode(landingId)}") { root -> parseLandingSkeleton(root, limit) }
 
+    /**
+     * One page of a collection block (`/landing/block/{id}/entities`, pages counted from 0). The page-size parameter is
+     * kebab-case (`page-size`), as the contract names it. Pagination is client-side: an empty page is the end.
+     */
+    fun collectionEntities(
+        token: String,
+        uid: String,
+        blockId: String,
+        page: Int,
+        pageSize: Int,
+    ): ProviderResult<YandexCollectionBlock> =
+        call(
+            token,
+            "/landing/block/${encode(blockId)}/entities",
+            query = "page=$page&page-size=$pageSize",
+        ) { root -> parseCollectionEntities(root, uid, pageSize) }
+
+    /** The new-releases block (`newReleases` array), read the same way as the other landing blocks. */
+    fun newReleases(token: String, blockId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
+        call(token, "/landing/block/${encode(blockId)}") { root -> parseNewReleases(root, limit) }
+
     fun tracksByIds(token: String, ids: List<String>): ProviderResult<List<ProviderTrack>> {
         val result = mutableListOf<ProviderTrack>()
         for (chunk in ids.chunked(YandexConfig.TRACK_CHUNK)) {
