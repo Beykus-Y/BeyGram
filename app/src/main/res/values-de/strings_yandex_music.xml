@@ -74,4 +74,5 @@
     <string name="yandex_landing_diagnostics">Diagnose teilen</string>
     <string name="yandex_landing_block_untitled">Ohne Titel</string>
     <string name="yandex_landing_empty">Noch nichts auf der Startseite.</string>
+    <string name="yandex_artist_show_less">Weniger anzeigen</string>
 </resources>
