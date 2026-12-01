@@ -48,11 +48,13 @@ class YandexListenTrackerTest {
         val queue = YandexPlaysQueue()
         val t = tracker(queue)
         t.onState(item("a"), "42", playing = true, positionMs = 0, durationMs = 200_000)
-        t.onState(item("a"), "42", playing = false, positionMs = 60_000, durationMs = 200_000)
-        assertTrue(t.onState(item("b"), "43", playing = true, positionMs = 0, durationMs = 100_000) == false)
+        for (p in 1..60) t.onState(item("a"), "42", playing = true, positionMs = p * 1_000L, durationMs = 200_000)
+        t.onState(item("a"), "42", playing = false, positionMs = 90_000, durationMs = 200_000)
+        assertTrue(t.onState(item("b"), "43", playing = true, positionMs = 0, durationMs = 100_000))
         val event = queue.take(10).single()
         assertEquals("42", event.trackId)
         assertNull(event.changeReason)
         assertEquals(60.0, event.playedSeconds, 0.001)
+        assertEquals(90.0, event.endPositionSeconds, 0.001)
     }
 }
