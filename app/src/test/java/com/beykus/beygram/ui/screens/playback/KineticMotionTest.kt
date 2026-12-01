@@ -94,5 +94,15 @@ class KineticMotionTest {
             assertTrue(abs(drift.x) <= 0.0121f)
             assertTrue(abs(drift.y) <= 0.0081f)
         }
+
+        assertFalse(kineticMotionActive(KineticMotionOptions()))
+        assertFalse(kineticMotionActive(KineticMotionOptions(style = LyricsMotionStyle.Calm)))
+        assertTrue(kineticMotionActive(KineticMotionOptions(style = LyricsMotionStyle.Smooth)))
+        assertTrue(kineticMotionActive(KineticMotionOptions(style = LyricsMotionStyle.Dynamic)))
+        assertFalse(
+            kineticMotionActive(
+                KineticMotionOptions(style = LyricsMotionStyle.Dynamic, reducedMotion = true),
+            ),
+        )
     }
 }

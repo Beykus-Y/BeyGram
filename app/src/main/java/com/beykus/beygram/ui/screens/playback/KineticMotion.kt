@@ -76,6 +76,9 @@ internal fun kineticEntrance(atMs: Long, startMs: Long, durationMs: Long): Float
 
 internal data class KineticEmphasis(val alpha: Float, val scale: Float, val rotation: Float)
 
+internal fun kineticMotionActive(motion: KineticMotionOptions): Boolean =
+    !motion.reducedMotion && motion.style != LyricsMotionStyle.Calm
+
 /** Whole-line blocks enter more visibly; segmented words keep the rest of the phrase readable. */
 internal fun kineticEmphasis(entry: Float, energetic: Boolean, wholeLine: Boolean, index: Int): KineticEmphasis {
     val startScale = if (wholeLine) 0.86f else 0.94f
@@ -105,7 +108,7 @@ internal fun DrawScope.drawKineticScene(
     foreground: Color,
     accent: Color,
 ) {
-    val animated = !motion.reducedMotion && motion.style != LyricsMotionStyle.Calm
+    val animated = kineticMotionActive(motion)
     val accentIndex = scene.glyphs.indexOfLast { it.cue.hasStartedAt(atMs) }
     if (!animated) {
         for (index in scene.glyphs.indices) {
