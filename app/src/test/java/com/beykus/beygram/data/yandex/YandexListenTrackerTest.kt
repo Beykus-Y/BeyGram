@@ -57,4 +57,22 @@ class YandexListenTrackerTest {
         assertEquals(60.0, event.playedSeconds, 0.001)
         assertEquals(90.0, event.endPositionSeconds, 0.001)
     }
+
+    @Test
+    fun repeatOneIsTwoListensOfTheSameOccurrence() {
+        val queue = YandexPlaysQueue()
+        val t = tracker(queue)
+        t.onState(item("a"), "42", playing = true, positionMs = 0, durationMs = 20_000)
+        for (p in 1..20) t.onState(item("a"), "42", playing = true, positionMs = p * 1_000L, durationMs = 20_000)
+        // Repeat: the position goes back to the start, still the same occurrence.
+        t.onState(item("a"), "42", playing = true, positionMs = 0, durationMs = 20_000)
+        for (p in 1..20) t.onState(item("a"), "42", playing = true, positionMs = p * 1_000L, durationMs = 20_000)
+        assertTrue(t.end())
+        val events = queue.take(10)
+        assertEquals(2, events.size)
+        assertEquals(events[0].trackId, events[1].trackId)
+        assertTrue(events[0].playId != events[1].playId)
+        assertEquals(listOf("finish", "finish"), events.map { it.changeReason })
+        assertEquals(20.0, events[1].playedSeconds, 0.001)
+    }
 }
