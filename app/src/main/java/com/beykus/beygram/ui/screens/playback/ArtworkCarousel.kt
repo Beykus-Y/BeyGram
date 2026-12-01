@@ -34,6 +34,10 @@ internal data class PendingSwipeCommit(
     val incomingProviderCover: String?,
 )
 
+/** Compare a single coherent engine or UI snapshot, not the track key or a neighbour. */
+internal fun PendingSwipeCommit.matchesOccurrence(occurrenceId: String?, queueIndex: Int): Boolean =
+    occurrenceId == incomingItem.occurrenceId && queueIndex == targetIndex
+
 /** What the artwork carousel draws in one frame. */
 internal enum class CarouselFrameMode {
     /** The incoming card is held in the centre until [PlaybackEngine] publishes the same occurrence. */
@@ -65,8 +69,7 @@ internal fun resolveCarouselFrame(
     gestureOffset: Float,
 ): CarouselFrame {
     if (pending == null) return CarouselFrame(CarouselFrameMode.Gesture, gestureOffset)
-    val confirmed = playerOccurrenceId == pending.incomingItem.occurrenceId &&
-        playerQueueIndex == pending.targetIndex
+    val confirmed = pending.matchesOccurrence(playerOccurrenceId, playerQueueIndex)
     return if (confirmed) {
         CarouselFrame(CarouselFrameMode.Settled, 0f)
     } else {
