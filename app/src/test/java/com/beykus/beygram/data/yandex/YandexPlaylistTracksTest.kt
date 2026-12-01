@@ -3,6 +3,7 @@ package com.beykus.beygram.data.yandex
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -11,12 +12,22 @@ class YandexPlaylistTracksTest {
     @Test
     fun insertOpCarriesIndexAndTracksWithAlbumWhenKnown() {
         val op = playlistInsertOp(0, listOf(YandexPlaylistTrack("12", "3"), YandexPlaylistTrack("45", null)))
-        assertTrue(op.similar(JSONObject("""{"op":"insert","at":0,"tracks":[{"id":"12","albumId":"3"},{"id":"45"}]}""")))
+        assertEquals("insert", op.getString("op"))
+        assertEquals(0, op.getInt("at"))
+        val tracks = op.getJSONArray("tracks")
+        assertEquals(2, tracks.length())
+        assertEquals("12", tracks.getJSONObject(0).getString("id"))
+        assertEquals("3", tracks.getJSONObject(0).getString("albumId"))
+        assertEquals("45", tracks.getJSONObject(1).getString("id"))
+        assertFalse(tracks.getJSONObject(1).has("albumId"))
     }
 
     @Test
     fun deleteOpIsFromInclusiveToExclusive() {
-        assertTrue(playlistDeleteOp(5, 6).similar(JSONObject("""{"op":"delete","from":5,"to":6}""")))
+        val op = playlistDeleteOp(5, 6)
+        assertEquals("delete", op.getString("op"))
+        assertEquals(5, op.getInt("from"))
+        assertEquals(6, op.getInt("to"))
     }
 
     @Test
@@ -54,5 +65,10 @@ class YandexPlaylistTracksTest {
     fun otherErrorsMapToTheirFailure() {
         val outcome = classifyChangeAnswer(401, "")
         assertTrue(outcome is YandexChangeOutcome.Failed && outcome.failure == MusicProviderFailure.SessionExpired)
+    }
+
+    @Test
+    fun theHeaderParserReadsAJsonObjectOnly() {
+        assertEquals(YandexPlaylistHeader("7", 2L), parsePlaylistHeader(JSONObject("""{"result":{"kind":7,"revision":2}}""")))
     }
 }
