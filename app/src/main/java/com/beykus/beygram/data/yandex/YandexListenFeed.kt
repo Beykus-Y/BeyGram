@@ -55,7 +55,7 @@ internal class YandexListenTracker(
     fun onState(item: PlaybackItem?, trackId: String?, playing: Boolean, positionMs: Long, durationMs: Long): Boolean {
         if (item == null || trackId == null) return end()
         var reported = false
-        if (current?.occurrenceId != item.occurrenceId) {
+        if (current?.occurrenceId != item.occurrenceId || repeatedFromTheStart(current, positionMs)) {
             reported = end()
             val now = clock()
             current = Listen(
@@ -76,6 +76,16 @@ internal class YandexListenTracker(
         listen.lastPositionMs = positionMs
         return reported
     }
+
+    /**
+     * Repeat-one plays the same occurrence again: the position goes from the end back to the start. That is a new listen,
+     * so the finished one is reported and the repeat is counted from zero.
+     */
+    private fun repeatedFromTheStart(listen: Listen?, positionMs: Long): Boolean =
+        listen != null &&
+            listen.lengthMs > 0L &&
+            listen.lastPositionMs >= listen.lengthMs - 1_000L &&
+            positionMs < YANDEX_LISTEN_MAX_STEP_MS
 
     /** Ends the listen in progress. It is queued only when it was long enough. Returns true when queued. */
     fun end(): Boolean {
