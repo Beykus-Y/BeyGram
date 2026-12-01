@@ -75,4 +75,6 @@
     <string name="yandex_landing_block_untitled">Sans titre</string>
     <string name="yandex_landing_empty">Rien sur la page d\'accueil pour l\'instant.</string>
     <string name="yandex_artist_show_less">Afficher moins</string>
+    <string name="yandex_collection_error">Impossible de charger cette sélection.</string>
+    <string name="yandex_collection_empty">Rien dans cette sélection pour l\'instant.</string>
 </resources>

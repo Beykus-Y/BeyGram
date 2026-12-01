@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.music.yandex
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,9 +64,9 @@ internal object YandexLandingRef {
 private const val LANDING_LIMIT = 100
 
 /**
- * A landing page (DEV): its title and the titles of its blocks, in the server's order. Block items are not loaded yet, so
- * a block is a row without a tap. A failed load shows a neutral message, retry and a diagnostics share with counts and the
- * failure name only.
+ * A landing page (DEV): its title and the titles of its blocks, in the server's order. A block with a landing source
+ * address opens its first page of items; a failed load shows a neutral message, retry and a diagnostics share with counts
+ * and the failure name only.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,6 +85,7 @@ internal fun YandexLandingScreen(
     var failure by remember(landingId) { mutableStateOf<MusicProviderFailure?>(null) }
     var diagnosticsError by remember(landingId) { mutableStateOf<String?>(null) }
     val selectedTabs = remember(landingId) { mutableStateMapOf<String, Int>() }
+    var openBlock by remember(landingId) { mutableStateOf<YandexLandingBlock?>(null) }
 
     LaunchedEffect(landingId, provider, attempt) {
         val yandex = provider as? YandexMusicProvider
@@ -106,6 +108,10 @@ internal fun YandexLandingScreen(
         loading = false
     }
 
+    openBlock?.let { block ->
+        YandexCollectionBlockScreen(block = block, provider = provider, onBack = { openBlock = null })
+        return
+    }
     val current = skeleton
     val rows = skeleton?.let { landingRows(it.blocks, selectedTabs, context.getString(R.string.yandex_landing_block_untitled)) { n -> context.getString(R.string.yandex_landing_tab_fallback, n) } }.orEmpty()
     val failed = failure
@@ -156,7 +162,10 @@ internal fun YandexLandingScreen(
                 current != null -> {
                     items(rows, key = { row -> row.key }) { row ->
                         when (row) {
-                            is LandingRow.Title -> LandingBlockTitle(row.title)
+                            is LandingRow.Title -> LandingBlockTitle(
+                                title = row.title,
+                                onClick = row.block.collectionSource()?.let { { openBlock = row.block } },
+                            )
                             is LandingRow.Tabs -> LandingTabStrip(
                                 titles = row.titles,
                                 selected = row.selected,
@@ -172,9 +181,14 @@ internal fun YandexLandingScreen(
 }
 
 @Composable
-private fun LandingBlockTitle(title: String) {
+private fun LandingBlockTitle(title: String, onClick: (() -> Unit)?) {
     val palette = beyGramPalette()
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
         Text(title, color = palette.textPrimary, fontSize = 15.sp)
     }
 }
@@ -207,7 +221,7 @@ private fun LandingTabStrip(titles: List<String>, selected: Int, onSelect: (Int)
 private sealed interface LandingRow {
     val key: String
 
-    data class Title(override val key: String, val title: String) : LandingRow
+    data class Title(override val key: String, val title: String, val block: YandexLandingBlock) : LandingRow
 
     data class Tabs(
         override val key: String,
@@ -230,7 +244,7 @@ private fun landingRows(
     blocks.forEachIndexed { index, block ->
         val tabs = block.tabs
         if (tabs == null) {
-            add(LandingRow.Title("$index-${block.id}", block.title ?: untitled))
+            add(LandingRow.Title("$index-${block.id}", block.title ?: untitled, block))
         } else {
             val selected = selectedTabs[block.id] ?: tabs.selectedIndex
             add(
@@ -242,7 +256,7 @@ private fun landingRows(
                 ),
             )
             tabs.tabs.getOrNull(selected)?.blocks.orEmpty().forEachIndexed { blockIndex, inner ->
-                add(LandingRow.Title("$index-$selected-$blockIndex-${inner.id}", inner.title ?: untitled))
+                add(LandingRow.Title("$index-$selected-$blockIndex-${inner.id}", inner.title ?: untitled, inner))
             }
         }
     }

@@ -75,4 +75,6 @@
     <string name="yandex_landing_block_untitled">Ohne Titel</string>
     <string name="yandex_landing_empty">Noch nichts auf der Startseite.</string>
     <string name="yandex_artist_show_less">Weniger anzeigen</string>
+    <string name="yandex_collection_error">Die Sammlung konnte nicht geladen werden.</string>
+    <string name="yandex_collection_empty">Noch nichts in dieser Sammlung.</string>
 </resources>

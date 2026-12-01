@@ -329,9 +329,9 @@ internal class YandexMusicProvider(
     suspend fun landingSkeleton(landingId: String, limit: Int): ProviderResult<YandexLandingSkeleton> =
         withSession { s -> api.landingSkeleton(s.accessToken, landingId, limit) }
 
-    /** One page of a collection block (DEV). Read-only; the account comes from the session. */
-    suspend fun collectionEntities(blockId: String, page: Int, pageSize: Int): ProviderResult<YandexCollectionBlock> =
-        withSession { s -> api.collectionEntities(s.accessToken, s.uid, blockId, page, pageSize) }
+    /** One page of a collection block by its source uri (DEV). Read-only; the account comes from the session. */
+    suspend fun collectionEntities(sourceUri: String, page: Int, pageSize: Int): ProviderResult<YandexCollectionBlock> =
+        withSession { s -> api.collectionEntities(s.accessToken, s.uid, sourceUri, page, pageSize) }
 
     /** The wheel for the given wave seeds (DEV). Read-only; the account comes from the session. */
     suspend fun wheel(seeds: List<String>): ProviderResult<YandexWheel> =
