@@ -16,7 +16,7 @@ class YandexDeviceHeaderTest {
             dpi = 420,
         )
         assertEquals(
-            "os=Android; os_version=15; manufacturer=Google; model=Pixel 8; clid=google-play; " +
+            "os=Android; os_version=15; manufacturer=Google; model=Pixel 8; clid=0; " +
                 "uuid=0f8e7d6c-5b4a-4321-9abc-def012345678; display_size=6.1; dpi=420; " +
                 "device_id=0f8e7d6c-5b4a-4321-9abc-def012345678",
             header,
