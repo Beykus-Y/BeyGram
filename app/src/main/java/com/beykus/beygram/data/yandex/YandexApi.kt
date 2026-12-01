@@ -147,8 +147,13 @@ internal open class YandexApi(
         playlistValueWrite(token, uid, kind, "visibility", visibility)
 
     /** Deletes a playlist. Success is any 2xx answer. */
-    fun deletePlaylist(token: String, uid: String, kind: String): ProviderResult<Unit> =
-        callStatus(token, "/users/$uid/playlists/$kind/delete", emptyMap())
+    fun deletePlaylist(token: String, uid: String, kind: String): ProviderResult<Unit> = try {
+        val response = http.post(YandexConfig.API_BASE + "/users/$uid/playlists/$kind/delete", emptyMap(), token)
+        if (response.code in 200..299) ProviderResult.Success(Unit)
+        else ProviderResult.Failure(YandexAuth.failureForCode(response.code))
+    } catch (e: IOException) {
+        ProviderResult.Failure(MusicProviderFailure.Network)
+    }
 
     private fun playlistValueWrite(token: String, uid: String, kind: String, field: String, value: String): ProviderResult<YandexPlaylistHeader> =
         call(token, "/users/$uid/playlists/$kind/$field", form = mapOf("value" to value)) { root -> parsePlaylistHeader(root) }
