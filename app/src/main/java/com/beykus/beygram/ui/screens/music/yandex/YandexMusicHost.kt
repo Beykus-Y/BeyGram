@@ -383,6 +383,10 @@ class YandexMusicHost : ProviderMusicHost {
     override fun CollectionScreen(ref: String, onBack: () -> Unit, onOpenCollection: (String) -> Unit) {
         val context = LocalContext.current
         val provider = remember(context) { MusicProviders.yandex(context) }
+        YandexLandingRef.parseId(ref)?.let { landingId ->
+            YandexLandingScreen(landingId = landingId, provider = provider, onBack = onBack)
+            return
+        }
         YandexArtistRef.parseId(ref)?.let { artistId ->
             YandexArtistScreen(artistId = artistId, provider = provider, onBack = onBack, onOpenCollection = onOpenCollection)
             return
@@ -441,6 +445,12 @@ class YandexMusicHost : ProviderMusicHost {
         item(key = "yandex-top") { Spacer(Modifier.height(8.dp)) }
         if (!account.hasSubscription) item(key = "yandex-no-subscription") {
             NoticeCard(stringResource(R.string.yandex_library_no_subscription))
+        }
+        // DEV only: the root landing page, read-only. It is the only entry to the landing screen for now.
+        if (account.hasSubscription && updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta) {
+            item(key = "yandex-landing-dev") {
+                LandingEntryRow(onClick = { onOpenCollection?.invoke(YandexLandingRef.landing(YandexLandingRef.MAIN)) })
+            }
         }
         if (account.hasSubscription) item(key = "yandex-wave") {
             val context = LocalContext.current
@@ -905,6 +915,20 @@ class YandexMusicHost : ProviderMusicHost {
             }
         }
         pendingShare?.let { ShareProviderLinkDialog(it, onClose = { pendingShare = null }) }
+    }
+
+    /** DEV entry to the root landing page. */
+    @Composable
+    private fun LandingEntryRow(onClick: () -> Unit) {
+        Text(
+            stringResource(R.string.yandex_landing_entry),
+            color = beyGramPalette().textPrimary,
+            fontSize = 15.sp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
     }
 
     /** One artist hit of a search section: tapping it opens the artist page when the host can open one. */
