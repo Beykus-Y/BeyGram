@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.view.Surface
+import androidx.camera.core.SessionConfig
+import androidx.camera.core.UseCase
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -29,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.beykus.beygram.R
 import com.beykus.beygram.data.media.CameraCaptureMode
@@ -38,6 +41,7 @@ import com.beykus.beygram.data.media.cameraRemainingSeconds
 import com.beykus.beygram.data.media.cameraTakeOutcome
 import com.beykus.beygram.data.media.cameraVideoLimitSeconds
 import com.beykus.beygram.data.media.cameraZoomTarget
+import com.beykus.beygram.data.media.camera.CameraSessionOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -96,6 +100,7 @@ internal class CameraCaptureController(
 
     private val executor = ContextCompat.getMainExecutor(context)
     private var provider: ProcessCameraProvider? = null
+    private val session = CameraSessionOwner()
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
@@ -205,7 +210,7 @@ internal class CameraCaptureController(
             cancelCountdown()
             return
         }
-        if (photoBusy) return
+        if (photoBusy || !ready) return
         if (timerSeconds > 0) startCountdown() else takePhoto()
     }
 
@@ -229,11 +234,7 @@ internal class CameraCaptureController(
         runCatching { activeRecording?.stop() }
         activeRecording = null
         camcorderTorchOff()
-        runCatching { provider?.unbindAll() }
-        camera = null
-        imageCapture = null
-        videoCapture = null
-        ready = false
+        closeBinding()
         lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
     }
 
@@ -248,25 +249,39 @@ internal class CameraCaptureController(
         camcorderTorchOff()
         // The hardware torch is off while paused; do not keep the toggle lit on resume.
         if (mode == CameraCaptureMode.Video) flashEnabled = false
-        ready = false
+        closeBinding()
     }
 
     override fun onResume(owner: LifecycleOwner) {
         if (!started || disposed) return
-        // CameraX reopens the bound use cases itself; only rebind when nothing is bound.
-        if (camera != null) ready = true else bindCurrentMode()
+        bindCurrentMode()
+    }
+
+    private fun closeBinding() {
+        ready = false
+        photoBusy = false
+        boundMode = null
+        camera = null
+        imageCapture = null
+        videoCapture = null
+        runCatching { session.close() }
     }
 
     private fun bindCurrentMode() {
+        if (disposed || !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         val cameraProvider = provider ?: return
+        if (!granted(Manifest.permission.CAMERA)) {
+            closeBinding()
+            onError(context.getString(R.string.camera_permission_denied))
+            return
+        }
         if (boundMode == mode && camera != null) return
-        boundMode = mode
         ready = false
+        photoBusy = false
         camera = null
         imageCapture = null
         videoCapture = null
         runCatching {
-            cameraProvider.unbindAll()
             val requested = if (frontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
             val selector = if (cameraProvider.hasCamera(requested)) {
                 requested
@@ -275,11 +290,7 @@ internal class CameraCaptureController(
                 // of recursing on the same unavailable selector.
                 val alternateFront = !frontCamera
                 val alternate = if (alternateFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-                if (!cameraProvider.hasCamera(alternate)) {
-                    ready = false
-                    onError(context.getString(R.string.camera_error_open))
-                    return
-                }
+                check(cameraProvider.hasCamera(alternate)) { "No usable camera" }
                 frontCamera = alternateFront
                 alternate
             }
@@ -289,13 +300,12 @@ internal class CameraCaptureController(
                 .setTargetRotation(rotation)
                 .build()
                 .also { it.setSurfaceProvider(previewView.surfaceProvider) }
-            val useCase: androidx.camera.core.UseCase = when (mode) {
+            val useCase: UseCase = when (mode) {
                 CameraCaptureMode.Photo -> ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .setFlashMode(if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
                     .setTargetRotation(rotation)
                     .build()
-                    .also { imageCapture = it }
                 CameraCaptureMode.Video -> {
                     val recorder = Recorder.Builder()
                         .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)))
@@ -306,10 +316,28 @@ internal class CameraCaptureController(
                         .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
                         .setTargetRotation(rotation)
                         .build()
-                        .also { videoCapture = it }
                 }
             }
-            val bound = cameraProvider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, useCase)
+            val config = SessionConfig(previewUseCase, useCase)
+            // Older devices may lack a meaningful session query. Allow the same conservative
+            // Preview + one capture use case that BeyGram already binds on such devices.
+            val supported = runCatching {
+                cameraProvider.getCameraInfo(selector).isSessionConfigSupported(config)
+            }.getOrDefault(false)
+            val bound = if (supported) {
+                session.bind(unbind = { cameraProvider.unbind(config) }) {
+                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, config)
+                }
+            } else {
+                session.bind(unbind = { cameraProvider.unbind(previewUseCase, useCase) }) {
+                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, previewUseCase, useCase)
+                }
+            }
+            imageCapture = useCase as? ImageCapture
+            @Suppress("UNCHECKED_CAST")
+            val recorderCapture = useCase as? VideoCapture<Recorder>
+            videoCapture = recorderCapture
+            boundMode = mode
             camera = bound
             flashAvailable = runCatching { bound.cameraInfo.hasFlashUnit() }.getOrDefault(false)
             zoomRatio = 1f
@@ -319,8 +347,7 @@ internal class CameraCaptureController(
             }
             ready = true
         }.onFailure {
-            ready = false
-            boundMode = null
+            closeBinding()
             onError(context.getString(R.string.camera_error_open))
         }
     }
@@ -347,15 +374,16 @@ internal class CameraCaptureController(
         if (photoBusy || disposed) return
         val capture = imageCapture ?: return
         val file = newCaptureFile(CameraCaptureMode.Photo)
+        val generation = session.generation
         photoBusy = true
         val options = ImageCapture.OutputFileOptions.Builder(file).build()
         capture.takePicture(options, executor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                photoBusy = false
-                if (disposed) {
+                if (disposed || session.generation != generation) {
                     file.delete()
                     return
                 }
+                photoBusy = false
                 if (file.isFile && file.length() > 0L) onPhoto(file)
                 else {
                     file.delete()
@@ -364,9 +392,10 @@ internal class CameraCaptureController(
             }
 
             override fun onError(exception: ImageCaptureException) {
-                photoBusy = false
                 file.delete()
-                if (!disposed) onError(context.getString(R.string.camera_error_capture))
+                if (disposed || session.generation != generation) return
+                photoBusy = false
+                onError(context.getString(R.string.camera_error_capture))
             }
         })
     }
