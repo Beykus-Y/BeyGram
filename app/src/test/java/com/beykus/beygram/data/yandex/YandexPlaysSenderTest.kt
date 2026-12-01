@@ -3,6 +3,7 @@ package com.beykus.beygram.data.yandex
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
 import com.beykus.beygram.data.music.provider.ProviderResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class YandexPlaysSenderTest {
@@ -64,5 +65,37 @@ class YandexPlaysSenderTest {
         val sender = YandexPlaysSender(YandexPlaysQueue()) { calls++; ok }
         assertEquals(0, sender.drain())
         assertEquals(0, calls)
+    }
+
+    @Test
+    fun rejectedBatchIsDroppedNotRetried() {
+        val queue = YandexPlaysQueue()
+        (1..2).forEach { queue.offer(event("$it", it.toLong())) }
+        val rejected = ProviderResult.Failure(MusicProviderFailure.Unknown)
+        var calls = 0
+        val sender = YandexPlaysSender(queue) { calls++; rejected }
+
+        assertEquals(0, sender.drain())
+        assertEquals(0, queue.size())
+        sender.drain()
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun retryableBatchIsDroppedAfterMaxAttempts() {
+        val queue = YandexPlaysQueue()
+        queue.offer(event("1", 1L))
+        var calls = 0
+        val sender = YandexPlaysSender(queue) { calls++; failed }
+
+        repeat(YandexPlaysSender.MAX_ATTEMPTS + 2) { sender.drain() }
+        assertEquals(YandexPlaysSender.MAX_ATTEMPTS, calls)
+        assertEquals(0, queue.size())
+    }
+
+    @Test
+    fun sendIsOffByDefaultInEveryChannel() {
+        assertFalse(YANDEX_PLAYS_SEND_ENABLED)
+        assertFalse(yandexPlaysSendAllowed("com.beykus.beygram"))
     }
 }

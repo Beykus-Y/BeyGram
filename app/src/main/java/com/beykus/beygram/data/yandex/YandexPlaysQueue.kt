@@ -71,7 +71,7 @@ internal class YandexPlaysQueue(private val capacity: Int = MAX_QUEUED) {
 
         // A pause, an in-progress and a finish report of one listen share the track and the start, so the key keeps
         // the play id and the kind of report too.
-        private fun keyOf(event: YandexPlayEvent): String =
+        internal fun keyOf(event: YandexPlayEvent): String =
             "${event.trackId}|${event.startedAtMs}|${event.playId}|${event.pause}|${event.changeReason}"
     }
 }
