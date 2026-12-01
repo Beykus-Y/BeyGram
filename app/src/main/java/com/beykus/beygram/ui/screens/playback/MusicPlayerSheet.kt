@@ -1027,9 +1027,11 @@ private fun PlayerArtwork(
         }
         // Once the engine confirms, keep the target visible until this effect is restarted by the UI
         // acknowledgement. Also observe supersession so an external skip cannot leave the hold stuck.
-        while (commit.matchesOccurrence(PlaybackEngine.state.value.item?.occurrenceId, PlaybackEngine.state.value.queueIndex)) {
-            PlaybackEngine.state.first { state ->
-                !commit.matchesOccurrence(state.item?.occurrenceId, state.queueIndex)
+        while (true) {
+            val state = PlaybackEngine.state.value
+            if (!commit.matchesOccurrence(state.item?.occurrenceId, state.queueIndex)) break
+            PlaybackEngine.state.first { current ->
+                !commit.matchesOccurrence(current.item?.occurrenceId, current.queueIndex)
             }
         }
         if (pendingCommit !== commit) return@LaunchedEffect
