@@ -1139,4 +1139,11 @@
     <string name="bg_kinetic_title">BG Kinetic</string>
     <string name="bg_kinetic_experiment_desc">BG Kinetic in den Anzeigeeinstellungen für Songtexte verfügbar machen.</string>
     <string name="bg_kinetic_standard">Standardansicht</string>
+    <string name="bg_kinetic_camera">Kamera</string>
+    <string name="bg_kinetic_music">Musikreaktion</string>
+    <string name="bg_kinetic_reduce_motion">Bewegung reduzieren</string>
+    <string name="bg_kinetic_power_saver">Energiesparmodus</string>
+    <string name="bg_kinetic_diagnostics">BG Kinetic-Diagnose</string>
+    <string name="bg_kinetic_frame_rate">Bildrate</string>
+    <string name="bg_kinetic_fps">%1$d FPS</string>
 </resources>
