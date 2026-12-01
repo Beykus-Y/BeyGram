@@ -75,4 +75,6 @@
     <string name="yandex_landing_block_untitled">Без названия</string>
     <string name="yandex_landing_empty">На главной пока ничего нет.</string>
     <string name="yandex_artist_show_less">Свернуть</string>
+    <string name="yandex_collection_error">Не удалось загрузить подборку.</string>
+    <string name="yandex_collection_empty">В подборке пока ничего нет.</string>
 </resources>

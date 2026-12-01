@@ -329,24 +329,9 @@ internal class YandexMusicProvider(
     suspend fun landingSkeleton(landingId: String, limit: Int): ProviderResult<YandexLandingSkeleton> =
         withSession { s -> api.landingSkeleton(s.accessToken, landingId, limit) }
 
-    /** One page of a collection block (DEV). Read-only; the account comes from the session. */
-    suspend fun collectionEntities(blockId: String, page: Int, pageSize: Int): ProviderResult<YandexCollectionBlock> =
-        withSession { s -> api.collectionEntities(s.accessToken, s.uid, blockId, page, pageSize) }
-
-    /** DEV debug: one `/plays` request, returning its status and redacted body. Null result means the network failed. */
-    suspend fun playsReport(events: List<YandexPlayEvent>, clientNowMs: Long, deviceHeader: String): ProviderResult<YandexPlaysReport?> =
-        withSession { s -> ProviderResult.Success(api.playsReport(s.accessToken, events, clientNowMs, deviceHeader)) }
-
-    /** One artist's page for the artist screen (DEV). Read-only; the answer is read defensively. */
-    suspend fun artistPage(artistId: String, limit: Int): ProviderResult<YandexArtistPage> =
-        withSession { s -> api.artistPage(s.accessToken, artistId, limit) }
-
-    override suspend fun likedTracks(): ProviderResult<List<ProviderTrack>> = withSession { s ->
-        when (val ids = api.likedTrackIds(s.accessToken, s.uid)) {
-            is ProviderResult.Failure -> ids
-            is ProviderResult.Success -> api.tracksByIds(s.accessToken, ids.value).map { tracks ->
-                tracks.map { it.copy(liked = true) }
-            }
+    /** One page of a collection block by its source uri (DEV). Read-only; the account comes from the session. */
+    suspend fun collectionEntities(sourceUri: String, page: Int, pageSize: Int): ProviderResult<YandexCollectionBlock> =
+        withSession { s -> api.collectionEntities(s.accessToken, s.uid, sourceUri, page, pageSize) }
         }
     }
 

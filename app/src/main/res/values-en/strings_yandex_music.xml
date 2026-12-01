@@ -75,4 +75,6 @@
     <string name="yandex_landing_block_untitled">Untitled</string>
     <string name="yandex_landing_empty">Nothing on the home page yet.</string>
     <string name="yandex_artist_show_less">Show less</string>
+    <string name="yandex_collection_error">Could not load this collection.</string>
+    <string name="yandex_collection_empty">Nothing in this collection yet.</string>
 </resources>

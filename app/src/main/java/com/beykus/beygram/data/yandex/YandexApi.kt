@@ -111,21 +111,22 @@ internal open class YandexApi(
         call(token, "/landing/skeleton/${encode(landingId)}") { root -> parseLandingSkeleton(root, limit) }
 
     /**
-     * One page of a collection block (`/landing/block/{id}/entities`, pages counted from 0). The page-size parameter is
-     * kebab-case (`page-size`), as the contract names it. Pagination is client-side: an empty page is the end.
+     * One page of a collection block, read from the block's `source.uri` exactly as the skeleton gives it (the contract
+     * forbids building the path from the block id). `page` counts from 0; the page-size parameter is kebab-case. An empty
+     * page is the end. The query is added after any query the uri already has.
      */
     fun collectionEntities(
         token: String,
         uid: String,
-        blockId: String,
+        sourceUri: String,
         page: Int,
         pageSize: Int,
-    ): ProviderResult<YandexCollectionBlock> =
-        call(
-            token,
-            "/landing/block/${encode(blockId)}/entities",
-            query = "page=$page&page-size=$pageSize",
-        ) { root -> parseCollectionEntities(root, uid, pageSize) }
+    ): ProviderResult<YandexCollectionBlock> {
+        val path = sourceUri.substringBefore('?')
+        val existing = sourceUri.substringAfter('?', "")
+        val query = listOf(existing, "page=$page", "page-size=$pageSize").filter { it.isNotBlank() }.joinToString("&")
+        return call(token, path, query = query) { root -> parseCollectionEntities(root, uid, pageSize) }
+    }
 
     /** The new-releases block (`newReleases` array), read the same way as the other landing blocks. */
     fun newReleases(token: String, blockId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
