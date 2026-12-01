@@ -63,10 +63,15 @@ internal open class YandexApi(
 
     /** Liked track ids, newest first as the service returns them. */
     fun likedTrackIds(token: String, uid: String): ProviderResult<List<String>> =
-        call(token, "/users/$uid/likes/tracks") { root ->
-            val tracks = root.result().optJSONObject("library")?.optJSONArray("tracks") ?: JSONArray()
-            (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it)?.idOf("id") }
-        }
+        call(token, "/users/$uid/likes/tracks") { root -> parseLibraryTrackIds(root) }
+
+    /**
+     * Ids of the tracks the user has disliked, from `GET /users/{uid}/dislikes/tracks` (`result.library.tracks[].id`).
+     * Read-only and not yet shown anywhere. Shape cross-checked against other clients (#1287 comment 7309295938, §6.3);
+     * not yet a live answer.
+     */
+    fun dislikedTrackIds(token: String, uid: String): ProviderResult<List<String>> =
+        call(token, "/users/$uid/dislikes/tracks") { root -> parseLibraryTrackIds(root) }
 
     /**
      * Tracks and sections (artists, albums, playlists) in one `type=all` search, so one request is spent per query. The
