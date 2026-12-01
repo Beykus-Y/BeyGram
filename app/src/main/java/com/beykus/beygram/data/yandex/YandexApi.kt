@@ -130,21 +130,6 @@ internal open class YandexApi(
     }
 
     /**
-     * Applies [ops] to a playlist's tracks, counted from the snapshot that [revision] names (#1287 comment 7319143840).
-     * A stale revision answers 412: that is [YandexChangeOutcome.RevisionConflict], and the caller must reread the
-     * playlist and count again. It must not retry the same indexes blindly.
-     */
-    fun changePlaylist(token: String, uid: String, kind: String, revision: Long, ops: List<JSONObject>): YandexChangeOutcome {
-        val url = YandexConfig.API_BASE + "/users/$uid/playlists/$kind/change-relative?revision=$revision"
-        return try {
-            val response = http.post(url, mapOf("diff" to playlistDiff(ops).toString()), token)
-            classifyChangeAnswer(response.code, response.body)
-        } catch (e: IOException) {
-            YandexChangeOutcome.Failed(MusicProviderFailure.Network)
-        }
-    }
-
-    /**
      * Creates a playlist. [visibility] is `private` or `public`. The answer is the playlist header: its `kind` and
      * `revision` are what the next writes need (#1287 comment 7319143840).
      */
@@ -177,6 +162,21 @@ internal open class YandexApi(
 
     private fun playlistValueWrite(token: String, uid: String, kind: String, field: String, value: String): ProviderResult<YandexPlaylistHeader> =
         call(token, "/users/$uid/playlists/$kind/$field", form = mapOf("value" to value)) { root -> parsePlaylistHeader(root) }
+
+    /**
+     * Applies [ops] to a playlist's tracks, counted from the snapshot that [revision] names (#1287 comment 7319143840).
+     * A stale revision answers 412: that is [YandexChangeOutcome.RevisionConflict], and the caller must reread the
+     * playlist and count again. It must not retry the same indexes blindly.
+     */
+    fun changePlaylist(token: String, uid: String, kind: String, revision: Long, ops: List<JSONObject>): YandexChangeOutcome {
+        val url = YandexConfig.API_BASE + "/users/$uid/playlists/$kind/change-relative?revision=$revision"
+        return try {
+            val response = http.post(url, mapOf("diff" to playlistDiff(ops).toString()), token)
+            classifyChangeAnswer(response.code, response.body)
+        } catch (e: IOException) {
+            YandexChangeOutcome.Failed(MusicProviderFailure.Network)
+        }
+    }
 
     /**
      * Dislikes a track (or undoes it). The id is `trackId:albumId` when the album is known, as the other clients send it.

@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Pause
@@ -27,6 +30,7 @@ import com.beykus.beygram.playback.PlaybackEngine
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
@@ -40,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.beykus.beygram.ui.screens.music.WaveBackdrop
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -76,7 +82,6 @@ import com.beykus.beygram.data.yandex.YandexWaveLauncher
 import com.beykus.beygram.data.yandex.YandexWaveFeedback
 import com.beykus.beygram.data.yandex.YandexWaveResume
 import com.beykus.beygram.ui.components.beyGramPalette
-import com.beykus.beygram.ui.design.styledShape
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.IconButton
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderAlbum
@@ -805,34 +810,62 @@ class YandexMusicHost : ProviderMusicHost {
         )
     }
 
+    /** A round tinted badge with an icon, at the start of a notice card. */
+    @Composable
+    private fun IconBadge(icon: ImageVector, tint: Color = beyGramPalette().accentInk) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(beyGramPalette().accentSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        }
+    }
+
     /** A plain note at the top of the tab, such as the missing subscription. */
     @Composable
     private fun NoticeCard(text: String) {
         val palette = beyGramPalette()
-        Text(
-            text,
-            color = palette.textSecondary,
-            fontSize = 14.sp,
-            modifier = Modifier.fillMaxWidth()
-                .padding(horizontal = MusicScreenGutter, vertical = 4.dp)
+        Row(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = MusicScreenGutter, vertical = 6.dp)
                 .musicCard()
-                .padding(14.dp)
-        )
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconBadge(Icons.Rounded.Info)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text,
+                color = palette.textSecondary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 
     /** What went wrong, with a retry button. The snapshot below, if any, stays on screen. */
     @Composable
     private fun FailureCard(text: String, onRetry: () -> Unit) {
         val palette = beyGramPalette()
-        Column(
+        Row(
             Modifier.fillMaxWidth()
-                .padding(horizontal = MusicScreenGutter, vertical = 4.dp)
+                .padding(horizontal = MusicScreenGutter, vertical = 6.dp)
                 .musicCard()
-                .padding(14.dp)
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text, color = palette.textPrimary, fontSize = 14.sp)
-            Spacer(Modifier.height(10.dp))
-            Button(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
+            IconBadge(Icons.Rounded.ErrorOutline, tint = palette.danger)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text,
+                color = palette.textPrimary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            FilledTonalButton(onClick = onRetry, modifier = Modifier.heightIn(min = 40.dp)) {
                 Text(stringResource(R.string.yandex_library_retry))
             }
         }
@@ -962,25 +995,30 @@ class YandexMusicHost : ProviderMusicHost {
         val palette = beyGramPalette()
         Column(
             Modifier.fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .clip(styledShape(16.dp))
-                .background(palette.surface2)
+                .padding(horizontal = MusicScreenGutter, vertical = 6.dp)
+                .musicCard()
                 .padding(16.dp)
         ) {
-            Text(
-                stringResource(R.string.yandex_library_signin_title),
-                color = palette.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp
-            )
-            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(Icons.Rounded.LibraryMusic)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    stringResource(R.string.yandex_library_signin_title),
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
             Text(
                 stringResource(R.string.yandex_library_signin_text),
                 color = palette.textSecondary,
-                fontSize = 14.sp
+                fontSize = 14.sp,
+                lineHeight = 20.sp
             )
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = onSignIn, modifier = Modifier.heightIn(min = 48.dp)) {
+            Spacer(Modifier.height(14.dp))
+            Button(onClick = onSignIn, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.yandex_library_signin_action))
             }
         }
