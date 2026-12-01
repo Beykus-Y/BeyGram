@@ -337,10 +337,6 @@ internal class YandexMusicProvider(
     suspend fun wheel(seeds: List<String>): ProviderResult<YandexWheel> =
         withSession { s -> api.wheel(s.accessToken, seeds) }
 
-    /** The wheel for the given wave seeds (DEV). Read-only; the account comes from the session. */
-    suspend fun wheel(seeds: List<String>): ProviderResult<YandexWheel> =
-        withSession { s -> api.wheel(s.accessToken, seeds) }
-
     /** DEV debug: one `/plays` request, returning its status and redacted body. Null result means the network failed. */
     suspend fun playsReport(events: List<YandexPlayEvent>, clientNowMs: Long, deviceHeader: String): ProviderResult<YandexPlaysReport?> =
         withSession { s -> ProviderResult.Success(api.playsReport(s.accessToken, events, clientNowMs, deviceHeader)) }
