@@ -10,8 +10,11 @@ import com.beykus.beygram.playback.PlaybackOrigin
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.IOException
 
@@ -31,6 +34,82 @@ class LrcLibLyricsSourceTest {
         ),
         protectedChat = protectedChat,
     )
+
+    private fun terminalTrack(artist: String, album: String = "All Babies Fly") = TrackIdentity.fromPlaybackItem(
+        PlaybackItem(
+            key = "tg|acc1|chat:10:message:21|Audio|31",
+            kind = MediaKind.Audio,
+            path = "",
+            title = "Терминал",
+            trackTitle = "Терминал",
+            performer = artist,
+            album = album,
+            durationSeconds = 161,
+            origin = PlaybackOrigin(10L, 21L, "acc1"),
+        ),
+        protectedChat = false,
+    )
+
+    private fun terminalRecord(): JSONObject {
+        val lyricsfile = """
+            version: '1.0'
+            metadata:
+              title: Терминал
+              artist: LILDRUGHILL, ROCKET
+              album: All Babies Fly
+              duration_ms: 161000
+              instrumental: false
+            lines:
+              - text: test line
+                start_ms: 10000
+                end_ms: 12000
+                words:
+                  - text: test
+                    start_ms: 10000
+                  - text: ' line'
+                    start_ms: 11000
+        """.trimIndent()
+        return JSONObject()
+            .put("trackName", "Терминал")
+            .put("artistName", "LILDRUGHILL, ROCKET")
+            .put("albumName", "All Babies Fly")
+            .put("duration", 161.0)
+            .put("instrumental", false)
+            .put("hasWordSync", true)
+            .put("lyricsfile", lyricsfile)
+            .put("syncedLyrics", "[00:10.00]test line")
+            .put("plainLyrics", "test line")
+    }
+
+    @Test
+    fun multiArtistRecordKeepsWordSyncWhenOnlyThePrimaryArtistIsKnown() = runBlocking {
+        val source = LrcLibLyricsSource(
+            isExternalLookupEnabled = { true },
+            http = LrcLibHttpClient { _, _ -> LrcLibHttpResponse(200, terminalRecord().toString()) },
+        )
+        val result = source.fetch(terminalTrack("LILDRUGHILL")) as LyricsFetchResult.Found
+        assertEquals(LyricsSyncMode.WordSynced, result.document.syncMode)
+        assertEquals("test line", result.document.lines.single().text)
+        assertTrue(result.document.lines.single().words.isNotEmpty())
+    }
+
+    @Test
+    fun noisyAlbumFieldsFallBackToABroadQuery() = runBlocking {
+        val source = LrcLibLyricsSource(
+            isExternalLookupEnabled = { true },
+            http = LrcLibHttpClient { url, _ ->
+                when {
+                    url.contains("/api/get?") -> LrcLibHttpResponse(404, "")
+                    url.contains("album_name=") -> LrcLibHttpResponse(200, "[]")
+                    url.contains("artist_name=") -> LrcLibHttpResponse(200, "[]")
+                    url.contains("q=") -> LrcLibHttpResponse(200, JSONArray().put(terminalRecord()).toString())
+                    else -> LrcLibHttpResponse(200, "[]")
+                }
+            },
+        )
+        val result = source.fetch(terminalTrack("LILDRUGHILL", album = "Wrong Album")) as LyricsFetchResult.Found
+        assertEquals("test line", result.document.lines.single().text)
+    }
 
     @Test
     fun fetchesSyncedLyricsFromGetEndpointAndSendsUserAgent() = runBlocking {
