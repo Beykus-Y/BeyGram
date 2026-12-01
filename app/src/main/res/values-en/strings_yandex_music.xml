@@ -69,4 +69,9 @@
     <string name="yandex_search_sections_error">Could not load the results.</string>
     <string name="yandex_artist_about">About</string>
     <string name="yandex_artist_listeners">Monthly listeners: %1$s</string>
+    <string name="yandex_landing_entry">Home</string>
+    <string name="yandex_landing_error">Could not load the home page.</string>
+    <string name="yandex_landing_diagnostics">Share diagnostics</string>
+    <string name="yandex_landing_block_untitled">Untitled</string>
+    <string name="yandex_landing_empty">Nothing on the home page yet.</string>
 </resources>
