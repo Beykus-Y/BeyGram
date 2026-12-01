@@ -81,6 +81,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.IconButton
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderAlbum
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderArtist
+import com.beykus.beygram.ui.screens.music.LocalOpenProviderPlaylist
 import com.beykus.beygram.ui.screens.music.MusicSearchMessage
 import com.beykus.beygram.ui.screens.music.MusicSearchSection
 import com.beykus.beygram.ui.screens.music.MusicSearchSkeletonRows
@@ -865,6 +866,7 @@ class YandexMusicHost : ProviderMusicHost {
         val text = query.trim()
         val openAlbum = LocalOpenProviderAlbum.current
         val openArtist = LocalOpenProviderArtist.current
+        val openPlaylist = LocalOpenProviderPlaylist.current
         val shareSource = LocalPlaybackRepositorySource.current
         val chooserTitle = stringResource(R.string.music_provider_share_link)
         var pendingShare by remember(text, uid) { mutableStateOf<PendingProviderLinkShare?>(null) }
@@ -891,6 +893,7 @@ class YandexMusicHost : ProviderMusicHost {
             onMore = if (limit != null && found != null && found.size > limit) onMore else null,
             carded = limit != null
         ) {
+            if (devSections) searchSections?.let { YandexSearchArtistsRow(it.artists, onOpenArtist = openArtist) }
             if (searchLoading) MusicSearchSkeletonRows()
             searchFailure?.let { MusicSearchMessage(stringResource(failureText(it))) }
             if (found != null && found.isEmpty()) MusicSearchMessage(stringResource(R.string.yandex_search_empty))
@@ -907,7 +910,10 @@ class YandexMusicHost : ProviderMusicHost {
                 )
             }
             if (devSections) {
-                searchSections?.let { SearchSectionsList(it, onOpenArtist = openArtist) }
+                searchSections?.let { sections ->
+                    YandexSearchAlbumsRow(sections.albums, onOpenAlbum = openAlbum)
+                    YandexSearchPlaylistsRow(sections.playlists, onOpenPlaylist = openPlaylist)
+                }
                 // A failed track search shows its own message; the sections do not repeat it.
                 if (searchSectionsFailed && searchFailure == null) {
                     MusicSearchMessage(stringResource(R.string.yandex_search_sections_error))
@@ -929,39 +935,6 @@ class YandexMusicHost : ProviderMusicHost {
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         )
-    }
-
-    /** One artist hit of a search section: tapping it opens the artist page when the host can open one. */
-    @Composable
-    private fun ArtistHitRow(name: String, onClick: (() -> Unit)?) {
-        Text(
-            name,
-            color = beyGramPalette().textPrimary,
-            fontSize = 14.sp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-        )
-    }
-
-    /** Artists, albums and playlists of a search, as plain names under their section titles (DEV). */
-    @Composable
-    private fun SearchSectionsList(sections: YandexSearchSections, onOpenArtist: ((String) -> Unit)?) {
-        if (sections.artists.isNotEmpty()) {
-            MusicSearchMessage(stringResource(R.string.yandex_search_section_artists))
-            sections.artists.forEach { artist ->
-                ArtistHitRow(artist.name, onClick = onOpenArtist?.let { open -> { open(artist.id) } })
-            }
-        }
-        if (sections.albums.isNotEmpty()) {
-            MusicSearchMessage(stringResource(R.string.yandex_search_section_albums))
-            sections.albums.forEach { MusicSearchMessage(it.title) }
-        }
-        if (sections.playlists.isNotEmpty()) {
-            MusicSearchMessage(stringResource(R.string.yandex_search_section_playlists))
-            sections.playlists.forEach { MusicSearchMessage(it.title) }
-        }
     }
 
     /** A search result with the track menu: play next, like, its album and its link. */

@@ -6,6 +6,7 @@ import java.io.RandomAccessFile
 import android.util.LruCache
 import androidx.compose.animation.Crossfade
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -41,7 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private const val MAX_COVER_SIZE = 512
+private const val MAX_COVER_SIZE = MAX_DECODED_COVER_SIDE / 2
 private const val MAX_EMBEDDED_BYTES = 8 * 1024 * 1024
 internal const val ARTWORK_FADE_MS = 220
 
@@ -67,17 +68,22 @@ private object ArtworkCache {
  * between two surfaces of the same track — swipe preview → current card, mini player → full player.
  */
 internal object ArtworkPeek {
-    private val cache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
-    }
-    private val tracks = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
-    }
-    @Synchronized fun get(key: String): Bitmap? = cache.get(key)
-    @Synchronized fun getTrack(trackKey: String): Bitmap? = tracks.get(trackKey)
-    @Synchronized fun put(key: String, bitmap: Bitmap, trackKey: String? = null) {
+    // A decoded cover weighs up to 4 MiB, so the old fixed 4 MiB / 8 MiB caches held one / two covers: warming the
+    // previous track evicted the next one before the swipe reached it. The budget follows the heap and keeps at least
+    // current + both neighbours.
+    private val budget = artworkPeekBudget(Runtime.getRuntime().maxMemory())
+    private val cache = WeightedLru<Bitmap>(budget, ARTWORK_PEEK_MIN_ENTRIES) { it.allocationByteCount.toLong() }
+    private val tracks = WeightedLru<Bitmap>(budget, ARTWORK_PEEK_MIN_ENTRIES) { it.allocationByteCount.toLong() }
+    fun get(key: String): Bitmap? = cache.get(key)
+    fun getTrack(trackKey: String): Bitmap? = tracks.get(trackKey)
+    fun put(key: String, bitmap: Bitmap, trackKey: String? = null) {
         cache.put(key, bitmap)
         if (trackKey != null) tracks.put(trackKey, bitmap)
+    }
+
+    /** Records [bitmap] as the cover on screen for [trackKey], unless it already is. */
+    fun showing(trackKey: String, bitmap: Bitmap) {
+        if (tracks.get(trackKey) !== bitmap) tracks.put(trackKey, bitmap)
     }
 }
 
@@ -253,6 +259,9 @@ internal fun TrackArtwork(
     val displayKey = artworkRequestKey(artworkPath, audioPath)
     val state = remember(visualScope) { TrackArtworkState() }
     val cached = remember(displayKey, trackKey) { state.cached(displayKey, trackKey) }
+    // A cover drawn from the request cache is published for the occurrence at once, so the next surface of this track
+    // (preview → commit → current card) finds it even when this surface leaves before its own decode finishes.
+    if (cached != null && trackKey != null) SideEffect { ArtworkPeek.showing(trackKey, cached) }
     val image by produceState<ArtworkImage>(
         initialValue = ArtworkImage(displayKey, cached),
         key1 = artworkPath,
