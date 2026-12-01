@@ -66,6 +66,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -120,10 +121,13 @@ import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import com.beykus.beygram.domain.lyrics.SyncedLyrics
 import com.beykus.beygram.domain.music.TrackIdentity
+import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
 import com.beykus.beygram.media.bgbeat.BgBeatManager
 import com.beykus.beygram.media.bgbeat.BgBeatUiState
 import com.beykus.beygram.playback.PlaybackEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.beykus.beygram.ui.components.BeyGramSheet
 import com.beykus.beygram.ui.components.rememberBeyGramSheetState
 import com.beykus.beygram.ui.components.TextButton
@@ -683,7 +687,13 @@ private fun LyricsContentV2(
                     val beatState by manager.uiState.collectAsStateWithLifecycle()
                     val data = (beatState as? BgBeatUiState.Ready)
                         ?.takeIf { it.itemKey == trackKey && it.accountId == accountId }
-                    remember(data) { data?.let { KineticBeatSignal(it.analysis) } }
+                    val analysis = data?.analysis
+                    val prepared by produceState<Pair<BgBeatAnalysis, KineticBeatSignal>?>(null, analysis) {
+                        value = analysis?.let { source ->
+                            withContext(Dispatchers.Default) { source to KineticBeatSignal(source) }
+                        }
+                    }
+                    prepared?.takeIf { it.first === analysis }?.second
                 } else {
                     null
                 }
