@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.playback
 import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
 import com.beykus.beygram.media.bgbeat.BgBeatBeat
 import com.beykus.beygram.media.bgbeat.BgBeatStatus
+import com.beykus.beygram.media.bgbeat.BgBeatPhraseLoudness
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,6 +45,24 @@ class KineticMotionTest {
         val synthetic = KineticBeatSignal(analysis.copy(analyzed = false))
         assertFalse(synthetic.fast)
         assertEquals(0f, synthetic.pulseAt(1_000), 0.0001f)
+    }
+
+    @Test
+    fun onlyExistingPhraseEnergyShapesIntensityBetweenSamples() {
+        val analysis = BgBeatAnalysis(
+            status = BgBeatStatus.OK,
+            analyzed = true,
+            phraseLoudness = listOf(
+                BgBeatPhraseLoudness(1.0, 0.2f),
+                BgBeatPhraseLoudness(2.0, 0.8f),
+                BgBeatPhraseLoudness(3.0, -1f),
+            ),
+        )
+        val signal = KineticBeatSignal(analysis)
+        assertEquals(0f, signal.energyAt(999), 0.0001f)
+        assertEquals(0.5f, signal.energyAt(1_500), 0.0001f)
+        assertEquals(0f, signal.energyAt(10_000), 0.0001f)
+        assertEquals(0f, KineticBeatSignal(analysis.copy(analyzed = false)).energyAt(1_500), 0.0001f)
     }
 
     @Test

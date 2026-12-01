@@ -35,7 +35,29 @@ internal class KineticBeatSignal(analysis: BgBeatAnalysis) {
     private val strengths = FloatArray(trusted.size) {
         trusted[it].strength.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 0f
     }
+    private val loudness = if (analysis.analyzed) {
+        analysis.phraseLoudness.filter { it.time.isFinite() && it.time >= 0.0 && it.value in 0f..1f }
+            .sortedBy { it.time }
+    } else {
+        emptyList()
+    }
+    private val energyTimes = LongArray(loudness.size) { (loudness[it].time * 1_000.0).toLong() }
+    private val energyValues = FloatArray(loudness.size) { loudness[it].value }
     val fast: Boolean = analysis.analyzed && analysis.tempoStable && analysis.bpmConfidence >= 0.65f && analysis.bpm >= 125.0
+
+    fun energyAt(positionMs: Long): Float {
+        val lookup = energyTimes.binarySearch(positionMs)
+        if (lookup >= 0) return energyValues[lookup]
+        val next = -lookup - 1
+        val prev = next - 1
+        if (prev < 0) return 0f
+        val age = positionMs - energyTimes[prev]
+        if (age >= 8_000L) return 0f
+        val current = energyValues[prev]
+        val span = if (next < energyTimes.size) energyTimes[next] - energyTimes[prev] else Long.MAX_VALUE
+        if (span > 8_000L) return current * (1f - age / 8_000f)
+        return current + (energyValues[next] - current) * (age / span.toFloat())
+    }
 
     fun pulseAt(positionMs: Long): Float {
         val lookup = beatTimes.binarySearch(positionMs)
@@ -69,16 +91,17 @@ internal fun DrawScope.drawKineticScene(
         return
     }
     val pulse = beatSignal?.pulseAt(atMs) ?: 0f
+    val energy = beatSignal?.energyAt(atMs) ?: 0f
     val energetic = motion.style == LyricsMotionStyle.Dynamic || beatSignal?.fast == true
     val focused = scene.glyphs.lastOrNull { it.cue.isVocalAt(atMs) }
+    val focusProgress = focused?.cue?.startMs?.let { kineticEntrance(atMs, it, 190L) } ?: 0f
     val cameraPan = if (motion.followCamera && focused != null) {
-        val start = focused.cue.startMs ?: atMs
-        val pan = (center - focused.center) * (0.18f * kineticEntrance(atMs, start, 190L))
+        val pan = (center - focused.center) * (0.18f * focusProgress)
         Offset(pan.x.coerceIn(-size.width * .035f, size.width * .035f), pan.y.coerceIn(-size.height * .035f, size.height * .035f))
     } else {
         Offset.Zero
     }
-    val cameraZoom = if (motion.followCamera) 0.92f + 0.04f * pulse else 1f
+    val cameraZoom = if (motion.followCamera) 0.90f + 0.06f * focusProgress + 0.025f * pulse else 1f
     withTransform({
         if (cameraZoom != 1f) scale(cameraZoom, cameraZoom, center)
         if (cameraPan != Offset.Zero) translate(cameraPan.x, cameraPan.y)
@@ -90,8 +113,10 @@ internal fun DrawScope.drawKineticScene(
             val start = cue.startMs ?: atMs
             val entry = kineticEntrance(atMs, start, if (energetic) 110L else 220L)
             val rotation = if (energetic && index % 2 == 0) (1f - entry) * -6f else (1f - entry) * 3f
-            val glyphScale = minOf(0.94f + 0.06f * entry, safeRotationScale(glyph, rotation))
-            val alpha = 0.62f + 0.38f * entry
+            val musicalLift = if (vocal) 0.018f * pulse + 0.012f * energy else 0f
+            val glyphScale = minOf(0.94f + 0.06f * entry + musicalLift, safeRotationScale(glyph, rotation))
+            val fade = if (cue.endMs != null && vocal) ((cue.endMs - atMs) / 140f).coerceIn(0f, 1f) else 1f
+            val alpha = (0.62f + 0.38f * entry) * (0.9f + 0.1f * fade)
             withTransform({
                 if (rotation != 0f) rotate(rotation, glyph.center)
                 if (glyphScale != 1f) scale(glyphScale, glyphScale, glyph.center)
