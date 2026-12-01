@@ -148,7 +148,9 @@ android {
     productFlavors {
         create("dev") {
             dimension = "environment"
-            applicationIdSuffix = ".dev"
+            // The camera bench must never target an installed Dev/Prod session.
+            val isolatedCameraPoc = providers.gradleProperty("beygramCameraPoc").orNull == "true"
+            applicationIdSuffix = if (isolatedCameraPoc) ".camera.poc" else ".dev"
             versionNameSuffix = "-dev"
             // DEV beta builds add the CI run number to the stable code: each published DEV build
             // installs over the previous one and stays above Stable. Local builds keep the stable code.
@@ -157,7 +159,7 @@ android {
                 ((project.findProperty("devBuildNumber") as String?)?.toIntOrNull() ?: -1).toString())
             // Dev and Stable are often installed side by side. Loopback ports are shared by every app on the
             // device, so each variant needs its own listener port (issue #75).
-            buildConfigField("int", "MIHOMO_PROXY_PORT", "17892")
+            buildConfigField("int", "MIHOMO_PROXY_PORT", if (isolatedCameraPoc) "17898" else "17892")
         }
         create("prod") {
             dimension = "environment"
