@@ -207,6 +207,8 @@ internal class VideoNoteRecorder(
     /** Persistent-запись не отвязывается от VideoCapture при перепривязке камеры. Если устройство её не умеет, переключение скрывается. */
     private var persistentSupported = true
     private var take: VideoTake? = null
+    // Read-only ownership boundary for the caller. A released gesture can still own the recorder until Finalize.
+    internal val cameraInUse: Boolean get() = active || take != null
     private var timer: Job? = null
     private var startedAt = 0L
     private var maxDurationMs = NORMAL_MAX_DURATION_MS
@@ -974,7 +976,8 @@ internal fun rememberVideoNoteRecorder(
     val currentOnError by rememberUpdatedState(onError)
     val currentOnCoexistence by rememberUpdatedState(onCoexistence)
     val recorder = remember(owner, settings, processingScope) {
-        VideoNoteRecorder(context, owner, processingScope, { settings.settings.value },
+        lateinit var instance: VideoNoteRecorder
+        instance = VideoNoteRecorder(context, owner, processingScope, { settings.settings.value },
             currentDestination = {
                 VideoNoteDestination(currentChatId, currentTopicId, currentAccountId, currentReplyToMessageId)
             },
@@ -982,9 +985,13 @@ internal fun rememberVideoNoteRecorder(
                 VideoNoteExportCenter.enqueue(context.applicationContext, destination.chatId, raw, takeSettings, sessionName, previewFirst, destination.topicId, destination.accountId, destination.replyToMessageId)
             },
             onError = { currentOnError(it) },
-            onCoexistence = { currentOnCoexistence(it) })
+            onCoexistence = { action ->
+                currentOnCoexistence(action)
+                if (action == null) VideoNoteCameraEntry.afterFocusReleased(instance)
+            })
+        instance
     }
-    DisposableEffect(recorder) { onDispose { recorder.dispose() } }
+    DisposableEffect(recorder) { onDispose { VideoNoteCameraEntry.dispose(recorder) } }
     return recorder
 }
 

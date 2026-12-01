@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -148,7 +149,10 @@ internal fun CameraCaptureScreen(
                     )
                 }
             ) {
-                AndroidView(factory = { controller.previewView }, modifier = Modifier.fillMaxSize())
+                val preview = controller.previewView
+                key(preview) {
+                    AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+                }
             }
             CameraChrome(
                 controller = controller,
