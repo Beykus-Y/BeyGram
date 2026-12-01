@@ -19,6 +19,13 @@ object LyricsMatcher {
         "acoustic",
         "sped up",
         "slowed",
+        "remaster",
+        "remastered",
+        "radio edit",
+        "extended",
+        "explicit",
+        "clean version",
+        "demo",
     )
 
     private val COMBINING_MARKS = Regex("\\p{InCombiningDiacriticalMarks}+")
@@ -39,6 +46,20 @@ object LyricsMatcher {
         return VERSION_TAGS.filterTo(LinkedHashSet()) { tag ->
             Regex("(?<![\\p{L}\\p{N}])${Regex.escape(tag)}(?![\\p{L}\\p{N}])").containsMatchIn(lowered)
         }
+    }
+
+    /** Additional evidence required before precise timing can supersede this recording's LRC. */
+    fun isSameTimedRecording(
+        query: ExternalQueryMetadata,
+        title: String,
+        artist: String,
+        album: String?,
+    ): Boolean {
+        if (hasConflictingVersion(query.title, title)) return false
+        if (normalize(query.title) != normalize(title) || normalize(query.artist) != normalize(artist)) return false
+        val queryAlbum = query.album?.let(::normalize).orEmpty()
+        val candidateAlbum = album?.let(::normalize).orEmpty()
+        return queryAlbum.isEmpty() || candidateAlbum.isEmpty() || queryAlbum == candidateAlbum
     }
 
     fun hasConflictingVersion(queryTitle: String, candidateTitle: String): Boolean {

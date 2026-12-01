@@ -108,7 +108,7 @@ class LyricsRepository(
 
         val eligibleSources = sources.filter { source ->
             isSourceEnabled(source.id, settings) &&
-                (!source.isExternalNetwork || (settings.externalLookupEnabled && identity.privacy.allowsExternalMetadataLookup)) &&
+                (!source.isExternalNetwork || (settings.externalLookupEnabled && identity.allowsExternalLyrics)) &&
                 source.supports(identity)
         }
 
@@ -298,10 +298,13 @@ class LyricsRepository(
     ): Boolean {
         if (!isSourceEnabled(doc.attribution.sourceId, settings)) return false
         if (doc.attribution.isExternalLookup) {
-            return settings.externalLookupEnabled && identity.privacy.allowsExternalMetadataLookup
+            return settings.externalLookupEnabled && identity.allowsExternalLyrics
         }
         return true
     }
+
+    private val TrackIdentity.allowsExternalLyrics: Boolean
+        get() = privacy.allowsExternalMetadataLookup && !privacy.isRestrictedCatalog
 
     private fun fallbackUnavailableReason(
         identity: TrackIdentity,
@@ -311,7 +314,7 @@ class LyricsRepository(
     ): LyricsUnavailableReasonV2 = when {
         sawAuth -> LyricsUnavailableReasonV2.NotSignedIn
         sawRetryable -> LyricsUnavailableReasonV2.Failed
-        identity.audioSource != TrackAudioSource.YandexMusic && !identity.privacy.allowsExternalMetadataLookup ->
+        identity.audioSource != TrackAudioSource.YandexMusic && !identity.allowsExternalLyrics ->
             LyricsUnavailableReasonV2.RestrictedPrivacy
         identity.audioSource != TrackAudioSource.YandexMusic && !settings.externalLookupEnabled ->
             LyricsUnavailableReasonV2.ExternalLookupDisabled
@@ -343,13 +346,13 @@ class LyricsRepository(
         } else {
             identity.playbackKey
         }
-        return "${identity.accountId}|$trackPart|v${LyricsDocument.CURRENT_FORMAT_VERSION}"
+        return "${identity.accountId}|$trackPart|${identity.durationMs}|${identity.isrc.orEmpty()}|lyrics3-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
     }
 
     private fun negativeCacheKey(identity: TrackIdentity, settings: LyricsSourceSettings): String =
         "${cacheKey(identity)}|neg|ext=${settings.externalLookupEnabled}" +
             "|emb=${settings.embeddedTagsEnabled}|ym=${settings.yandexEnabled}|lrc=${settings.lrcLibEnabled}" +
-            "|file=${!identity.localFilePath.isNullOrBlank()}|priv=${identity.privacy.allowsExternalMetadataLookup}"
+            "|file=${!identity.localFilePath.isNullOrBlank()}|priv=${identity.allowsExternalLyrics}"
 
     private data class RankedDoc(val document: LyricsDocument, val score: Float)
 
