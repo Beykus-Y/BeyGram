@@ -1,14 +1,34 @@
 package com.beykus.beygram.data.yandex
 
 /**
- * One listening event for the history endpoint. The endpoint and its fields are not yet checked against the live API
- * (see docs/yandex-listening-history.md), so nothing sends these events in this change.
+ * One listening event for the `/plays` endpoint. The fields follow the cross-checked contract (#1287 comment 7309295938,
+ * §7.2); the endpoint itself is not sent to yet, so nothing in this change reaches the service. Seconds are doubles,
+ * times are epoch milliseconds, and [changeReason] is null for a pause report.
  */
 internal data class YandexPlayEvent(
     val trackId: String,
     val albumId: String?,
     val startedAtMs: Long,
     val playedSeconds: Double,
+    val playId: String = "",
+    val from: String = "",
+    val context: String = "other",
+    val contextItem: String? = null,
+    val endPositionSeconds: Double = playedSeconds,
+    val trackLengthSeconds: Double = 0.0,
+    val startPositionSeconds: Double = 0.0,
+    val seek: Boolean = false,
+    val pause: Boolean = false,
+    val isRepeated: Boolean = false,
+    val changeReason: String? = null,
+    val radioSessionId: String? = null,
+    val batchId: String? = null,
+    /** `"<uid>:<kind>"` for a playlist context, null otherwise. */
+    val playlistId: String? = null,
+    /** `"<12 digits>-<unix seconds>"`, as the desktop client sends it. Required by the server: an event without it is not sent. */
+    val addTracksToPlayerTime: String? = null,
+    /** The moment of this report, epoch milliseconds. Required: an event without it is not sent. */
+    val reportedAtMs: Long? = null,
 )
 
 /**
@@ -49,6 +69,9 @@ internal class YandexPlaysQueue(private val capacity: Int = MAX_QUEUED) {
     companion object {
         const val MAX_QUEUED = 200
 
-        private fun keyOf(event: YandexPlayEvent): String = "${event.trackId}|${event.startedAtMs}"
+        // A pause, an in-progress and a finish report of one listen share the track and the start, so the key keeps
+        // the play id and the kind of report too.
+        private fun keyOf(event: YandexPlayEvent): String =
+            "${event.trackId}|${event.startedAtMs}|${event.playId}|${event.pause}|${event.changeReason}"
     }
 }
