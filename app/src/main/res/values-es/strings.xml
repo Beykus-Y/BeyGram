@@ -1154,4 +1154,10 @@
     <string name="yandex_debug_listen_unavailable">Inicia sesión en Yandex Music primero.</string>
     <string name="yandex_debug_listen_network">Error de red. No se guardó nada.</string>
     <string name="yandex_debug_listen_answer">HTTP %1$d\n%2$s</string>
+    <string name="profile_username_also">También</string>
+    <string name="profile_username_collectible">Nombre de usuario coleccionable</string>
+    <string name="profile_hours_title">Horario de apertura</string>
+    <string name="profile_hours_zone">Zona horaria: %1$s</string>
+    <string name="profile_hours_closed">Cerrado</string>
+    <string name="profile_hours_all_day">Abierto 24 horas</string>
 </resources>

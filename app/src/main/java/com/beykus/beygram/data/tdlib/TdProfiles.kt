@@ -606,6 +606,12 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
             phone = user.phoneNumber.orEmpty(), bio = full?.bio?.text.orEmpty(), status = status(user),
             birthday = full?.birthdate?.let { ProfileBirthday(it.day, it.month, it.year.takeIf { year -> year > 0 }) },
             address = full?.businessInfo?.location?.address.orEmpty(),
+            collectibleUsernames = user.usernames?.collectibleUsernames.orEmpty().toList(),
+            businessHours = full?.businessInfo?.openingHours?.let { hours ->
+                ProfileBusinessHours(hours.timeZoneId.orEmpty(), hours.openingHours.orEmpty().map {
+                    ProfileBusinessInterval(it.startMinute, it.endMinute)
+                })
+            },
             commonGroupCount = full?.groupInCommonCount?.takeIf { it > 0 && user.id != myId },
             personalChatId = full?.personalChatId?.toLong() ?: 0L,
             personalChatTitle = full?.personalChatId?.let { chats[it]?.title }.orEmpty(),
@@ -654,7 +660,8 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
                     bio = full?.description.orEmpty(), memberCount = full?.memberCount?.takeIf { it > 0 } ?: group?.memberCount,
                     administratorCount = full?.administratorCount?.takeIf { it > 0 }, inviteLink = full?.inviteLink?.inviteLink.orEmpty(),
                     canListMembers = full?.canGetMembers == true, canViewStatistics = full?.canGetStatistics == true,
-                    usernames = group?.usernames?.activeUsernames.orEmpty().toList(), isVerified = group?.verificationStatus?.isVerified == true,
+                    usernames = group?.usernames?.activeUsernames.orEmpty().toList(),
+                    collectibleUsernames = group?.usernames?.collectibleUsernames.orEmpty().toList(), isVerified = group?.verificationStatus?.isVerified == true,
                     groupAdmin = group?.status?.toGroupAdminRights(kind))
             }
             else -> base

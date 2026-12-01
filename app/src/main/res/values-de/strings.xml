@@ -1154,4 +1154,10 @@
     <string name="yandex_debug_listen_unavailable">Melde dich zuerst bei Yandex Music an.</string>
     <string name="yandex_debug_listen_network">Netzwerkfehler. Nichts wurde gespeichert.</string>
     <string name="yandex_debug_listen_answer">HTTP %1$d\n%2$s</string>
+    <string name="profile_username_also">Auch</string>
+    <string name="profile_username_collectible">Sammler-Benutzername</string>
+    <string name="profile_hours_title">Öffnungszeiten</string>
+    <string name="profile_hours_zone">Zeitzone: %1$s</string>
+    <string name="profile_hours_closed">Geschlossen</string>
+    <string name="profile_hours_all_day">24 Stunden geöffnet</string>
 </resources>

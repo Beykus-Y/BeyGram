@@ -1154,4 +1154,10 @@
     <string name="yandex_debug_listen_unavailable">Sign in to Yandex Music first.</string>
     <string name="yandex_debug_listen_network">Network error. Nothing was recorded.</string>
     <string name="yandex_debug_listen_answer">HTTP %1$d\n%2$s</string>
+    <string name="profile_username_also">Also</string>
+    <string name="profile_username_collectible">Collectible username</string>
+    <string name="profile_hours_title">Opening hours</string>
+    <string name="profile_hours_zone">Time zone: %1$s</string>
+    <string name="profile_hours_closed">Closed</string>
+    <string name="profile_hours_all_day">Open 24 hours</string>
 </resources>
