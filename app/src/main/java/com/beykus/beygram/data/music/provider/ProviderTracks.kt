@@ -206,7 +206,7 @@ object ProviderTracks {
         undoJob = scope.launch {
             delay(UNDO_WINDOW_MS)
             if (_pendingDislike.value?.trackId == track.trackId) _pendingDislike.value = null
-            withContext(Dispatchers.IO) { MusicProviders.yandex(app)?.setDisliked(track.trackId, true) }
+            withContext(Dispatchers.IO) { MusicProviders.yandex(app)?.setDisliked(track.trackId, true, track.albumId) }
         }
     }
 

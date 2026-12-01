@@ -124,12 +124,16 @@ internal open class YandexApi(
     }
 
     /**
-     * Dislikes a track (or undoes it). Endpoint and form are not yet checked on the live API: a failure only means the
-     * service did not learn about it, and the radio keeps playing.
+     * Dislikes a track (or undoes it). The id is `trackId:albumId` when the album is known, as the other clients send it.
+     * Success needs the answer's `result.revision`: a 200 without it is a failure, not proof of the change. Shape cross-
+     * checked against other clients (#1287 comment 7309295938, §6); not yet a live answer.
      */
-    fun setDisliked(token: String, uid: String, trackId: String, disliked: Boolean): ProviderResult<Unit> {
+    fun setDisliked(token: String, uid: String, trackId: String, disliked: Boolean, albumId: String? = null): ProviderResult<Unit> {
         val action = if (disliked) "add-multiple" else "remove"
-        return call(token, "/users/$uid/dislikes/tracks/$action", form = mapOf("track-ids" to trackId)) { Unit }
+        val id = if (albumId.isNullOrBlank()) trackId else "$trackId:$albumId"
+        return call(token, "/users/$uid/dislikes/tracks/$action", form = mapOf("track-ids" to id)) { root ->
+            Unit.takeIf { root.result().has("revision") }
+        }
     }
 
     fun playlists(token: String, uid: String): ProviderResult<List<ProviderPlaylist>> =
