@@ -51,6 +51,7 @@ import com.beykus.beygram.data.music.provider.MusicProvider
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
 import com.beykus.beygram.data.music.provider.ProviderAlbum
 import com.beykus.beygram.data.music.provider.ProviderArtwork
+import com.beykus.beygram.playback.PlaybackLaunchContext
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.yandex.YandexArtistPage
 import com.beykus.beygram.data.yandex.YandexMusicProvider
@@ -86,6 +87,8 @@ internal object YandexArtistRef {
 }
 
 private const val ARTIST_LIMIT = 20
+/** Where a track started from the artist page is reported from (`mobile-artist-track-default`). */
+private val ARTIST_LAUNCH = PlaybackLaunchContext(page = "artist", card = "track")
 private const val ALBUM_LIMIT = 200
 
 /** The popular tracks shown before «Show all». */
@@ -234,11 +237,11 @@ internal fun YandexArtistScreen(
                                 enabled = current.popularTracks.any { it.isAvailable },
                                 onPlay = {
                                     val start = current.popularTracks.indexOfFirst { it.isAvailable }
-                                    if (start >= 0) ProviderArtwork.playTracks(context, current.popularTracks, start)
+                                    if (start >= 0) ProviderArtwork.playTracks(context, current.popularTracks, start, ARTIST_LAUNCH)
                                 },
                                 onShuffle = {
                                     val playable = current.popularTracks.filter { it.isAvailable }
-                                    if (playable.isNotEmpty()) ProviderArtwork.playTracks(context, playable.shuffled(), 0)
+                                    if (playable.isNotEmpty()) ProviderArtwork.playTracks(context, playable.shuffled(), 0, ARTIST_LAUNCH)
                                 },
                             )
                         }
@@ -266,7 +269,7 @@ internal fun YandexArtistScreen(
                                     ProviderTrackRow(
                                         track = track,
                                         onClick = if (track.isAvailable) {
-                                            { ProviderArtwork.playTracks(context, current.popularTracks, index) }
+                                            { ProviderArtwork.playTracks(context, current.popularTracks, index, ARTIST_LAUNCH) }
                                         } else {
                                             null
                                         },

@@ -3,6 +3,7 @@ package com.beykus.beygram.data.music.provider
 import android.content.Context
 import java.io.File
 import com.beykus.beygram.playback.PlaybackEngine
+import com.beykus.beygram.playback.PlaybackLaunchContext
 import com.beykus.beygram.playback.PlaybackRadio
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +27,12 @@ object ProviderArtwork {
     private var watching = false
 
     /** Plays source [tracks] from [startIndex], as [PlaybackEngine.playYandexTracks] does, with covers in the player. */
-    fun playTracks(context: Context, tracks: List<ProviderTrack>, startIndex: Int) = playTracks(context, tracks, startIndex, null)
+    fun playTracks(
+        context: Context,
+        tracks: List<ProviderTrack>,
+        startIndex: Int,
+        launchContext: PlaybackLaunchContext? = null,
+    ) = playTracks(context, tracks, startIndex, null, launchContext = launchContext)
 
     /**
      * Same, with an endless queue: [loadMore] returns the next tracks (empty when there are none yet). Loaded tracks
@@ -39,11 +45,12 @@ object ProviderArtwork {
         loadMore: (suspend () -> List<ProviderTrack>)?,
         radio: PlaybackRadio? = null,
         keepPositionMs: Long? = null,
+        launchContext: PlaybackLaunchContext? = null,
     ) {
         remember(tracks)
         watch(context)
         val remembering = loadMore?.let { load -> suspend { load().also { remember(it) } } }
-        PlaybackEngine.playYandexTracks(context, tracks, startIndex, remembering, radio, keepPositionMs)
+        PlaybackEngine.playYandexTracks(context, tracks, startIndex, remembering, radio, keepPositionMs, launchContext)
     }
 
     private fun remember(tracks: List<ProviderTrack>) = ProviderTracks.remember(tracks)
