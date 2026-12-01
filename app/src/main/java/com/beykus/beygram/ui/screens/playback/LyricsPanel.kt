@@ -65,6 +65,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -98,6 +99,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.R
 import com.beykus.beygram.data.lyrics.AppLyricsRepository
 import com.beykus.beygram.data.lyrics.LyricsSettingsStore
@@ -118,6 +120,8 @@ import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import com.beykus.beygram.domain.lyrics.SyncedLyrics
 import com.beykus.beygram.domain.music.TrackIdentity
+import com.beykus.beygram.media.bgbeat.BgBeatManager
+import com.beykus.beygram.media.bgbeat.BgBeatUiState
 import com.beykus.beygram.playback.PlaybackEngine
 import kotlinx.coroutines.launch
 import com.beykus.beygram.ui.components.BeyGramSheet
@@ -229,7 +233,6 @@ internal fun LyricsPanel(
     var selectedLineForSheet by remember { mutableStateOf<String?>(null) }
 
     val fallbackDurationMs = player.item.durationSeconds.coerceAtLeast(0) * 1000L
-    val lyricsPosition = positionMsOverride ?: rememberLyricsPosition(player)
 
     val seekHandler: (Long) -> Unit = onSeekToMs ?: { targetMs ->
         val duration = PlaybackEngine.state.value.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
@@ -266,6 +269,19 @@ internal fun LyricsPanel(
         }
     }
 
+    val kinetic = styleConfig.kineticAvailable && styleConfig.kineticSelected
+    val reducedMotion by rememberMotionInstant(MotionToken.MicroFeedback)
+    val motion = styleConfig.kinetic.copy(
+        style = styleConfig.motion,
+        reducedMotion = styleConfig.kinetic.reducedMotion || reducedMotion,
+    )
+    val ready = v2State as? LyricsLoadState.Ready
+    val needsPosition = legacyState is YandexLyricsState.Ready || (ready != null && ready.document.syncMode != LyricsSyncMode.Plain)
+    val lyricsPosition = positionMsOverride ?: if (needsPosition) {
+        rememberLyricsPosition(player, targetFps = if (kinetic) motion.frameRate else 60)
+    } else {
+        remember { mutableLongStateOf(-1L) }
+    }
     val backFocus = remember { FocusRequester() }
     val ioScope = rememberCoroutineScope()
     LaunchedEffect(Unit) { runCatching { backFocus.requestFocus() } }
@@ -303,6 +319,8 @@ internal fun LyricsPanel(
             } else {
                 LyricsContentV2(
                     trackKey = player.item.key,
+                    accountId = player.item.accountId,
+                    motion = motion,
                     state = v2State,
                     positionMs = lyricsPosition,
                     playing = player.playing,
@@ -600,6 +618,8 @@ private fun LyricsUnavailableReason.messageRes(): Int = when (this) {
 @Composable
 private fun LyricsContentV2(
     trackKey: String,
+    accountId: String,
+    motion: KineticMotionOptions,
     state: LyricsLoadState,
     positionMs: State<Long>,
     playing: Boolean,
@@ -657,7 +677,17 @@ private fun LyricsContentV2(
         }
         is LyricsLoadState.Ready -> {
             if (style.kineticAvailable && style.kineticSelected && state.document.syncMode != LyricsSyncMode.Plain) {
-                BgKineticStage(trackKey, state.document, positionMs, style.size, modifier)
+                val beat = if (motion.reactToMusic && !motion.reducedMotion && !motion.powerSaver) {
+                    val context = LocalContext.current
+                    val manager = remember(context) { BgBeatManager.getInstance(context) }
+                    val beatState by manager.uiState.collectAsStateWithLifecycle()
+                    val data = (beatState as? BgBeatUiState.Ready)
+                        ?.takeIf { it.itemKey == trackKey && it.accountId == accountId }
+                    remember(data) { data?.let { KineticBeatSignal(it.analysis) } }
+                } else {
+                    null
+                }
+                BgKineticStage(trackKey, state.document, positionMs, style.size, modifier, motion, beat)
             } else {
                 ReadyLyricsV2(
                     trackKey = trackKey,
@@ -1452,6 +1482,36 @@ private fun LyricsStyleSheet(
                         selected = config.kineticSelected,
                         onClick = { onUpdate { it.copy(kineticSelected = true) } }
                     )
+                }
+            }
+
+            if (config.kineticAvailable && config.kineticSelected) {
+                val options = config.kinetic
+                LyricsOptionSection(stringResource(R.string.bg_kinetic_title)) {
+                    LyricsStyleChip(stringResource(R.string.bg_kinetic_camera), options.followCamera) {
+                        onUpdate { it.copy(kinetic = options.copy(followCamera = !options.followCamera)) }
+                    }
+                    LyricsStyleChip(stringResource(R.string.bg_kinetic_music), options.reactToMusic) {
+                        onUpdate { it.copy(kinetic = options.copy(reactToMusic = !options.reactToMusic)) }
+                    }
+                    LyricsStyleChip(stringResource(R.string.bg_kinetic_reduce_motion), options.reducedMotion) {
+                        onUpdate { it.copy(kinetic = options.copy(reducedMotion = !options.reducedMotion)) }
+                    }
+                    LyricsStyleChip(stringResource(R.string.bg_kinetic_power_saver), options.powerSaver) {
+                        onUpdate { it.copy(kinetic = options.copy(powerSaver = !options.powerSaver)) }
+                    }
+                    if (BuildConfig.DEBUG) {
+                        LyricsStyleChip(stringResource(R.string.bg_kinetic_diagnostics), options.diagnostics) {
+                            onUpdate { it.copy(kinetic = options.copy(diagnostics = !options.diagnostics)) }
+                        }
+                    }
+                }
+                LyricsOptionSection(stringResource(R.string.bg_kinetic_frame_rate)) {
+                    for (fps in listOf(30, 60)) {
+                        LyricsStyleChip(stringResource(R.string.bg_kinetic_fps, fps), options.targetFps == fps) {
+                            onUpdate { it.copy(kinetic = options.copy(targetFps = fps, powerSaver = false)) }
+                        }
+                    }
                 }
             }
 

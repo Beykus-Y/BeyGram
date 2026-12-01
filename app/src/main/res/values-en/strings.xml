@@ -1139,4 +1139,11 @@
     <string name="bg_kinetic_title">BG Kinetic</string>
     <string name="bg_kinetic_experiment_desc">Make BG Kinetic available in lyrics display settings.</string>
     <string name="bg_kinetic_standard">Standard lyrics</string>
+    <string name="bg_kinetic_camera">Camera</string>
+    <string name="bg_kinetic_music">Music response</string>
+    <string name="bg_kinetic_reduce_motion">Reduce motion</string>
+    <string name="bg_kinetic_power_saver">Power saver</string>
+    <string name="bg_kinetic_diagnostics">BG Kinetic diagnostics</string>
+    <string name="bg_kinetic_frame_rate">Frame rate</string>
+    <string name="bg_kinetic_fps">%1$d FPS</string>
 </resources>

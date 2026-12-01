@@ -1,5 +1,7 @@
 package com.beykus.beygram.ui.screens.playback
 
+import android.os.Trace
+import android.util.Log
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -7,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -22,13 +25,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.lyrics.LyricsDocument
 import com.beykus.beygram.domain.lyrics.LyricsTimeline
@@ -43,11 +46,19 @@ internal fun BgKineticStage(
     position: State<Long>,
     textSize: LyricsTextSize,
     modifier: Modifier = Modifier,
+    motion: KineticMotionOptions = KineticMotionOptions(),
+    beatSignal: KineticBeatSignal? = null,
 ) {
     val timeline = remember(document) { LyricsTimeline(document) }
     val index by remember(timeline, position) { derivedStateOf { timeline.activeLineAt(position.value) } }
     val line = document.lines.getOrNull(index)?.takeUnless { it.isInstrumental || it.text.isBlank() }
     val palette = beyGramPalette()
+    val tracing = BuildConfig.DEBUG && motion.diagnostics
+    if (tracing) {
+        LaunchedEffect(document, index) {
+            Log.d("BgKinetic", "cue source=${document.attribution.sourceId} mode=${document.syncMode} line=$index positionMs=${position.value}")
+        }
+    }
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(cacheSize = 32)
     val worker = remember { Dispatchers.Default.limitedParallelism(1) }
@@ -97,13 +108,11 @@ internal fun BgKineticStage(
         )
         if (current != null && line != null) {
             Canvas(Modifier.fillMaxSize().testTag("bg-kinetic-canvas").semantics { text = AnnotatedString(line.text) }) {
-                val at = position.value
-                for (glyph in current.glyphs) {
-                    val start = glyph.cue.startMs
-                    val end = glyph.cue.endMs
-                    val isVocal = start != null && end != null && at >= start && at < end
-                    val color = if (current.glyphs.size > 1 && isVocal) palette.accent else palette.textPrimary
-                    drawText(glyph.layout, color = color, topLeft = glyph.origin)
+                if (tracing) Trace.beginSection("BG Kinetic draw")
+                try {
+                    drawKineticScene(current, position.value, motion, beatSignal, palette.textPrimary, palette.accent)
+                } finally {
+                    if (tracing) Trace.endSection()
                 }
             }
         } else if (line != null) {

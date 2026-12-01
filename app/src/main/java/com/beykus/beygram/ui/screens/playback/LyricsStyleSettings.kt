@@ -24,6 +24,7 @@ internal data class LyricsStyleConfig(
     val alignment: LyricsAlignment = LyricsAlignment.Start,
     val kineticAvailable: Boolean = false,
     val kineticSelected: Boolean = false,
+    val kinetic: KineticMotionOptions = KineticMotionOptions(),
 )
 
 /**
@@ -65,6 +66,12 @@ internal object LyricsStyleStore {
             .putString(KEY_ALIGNMENT, next.alignment.name)
             .putBoolean(KEY_KINETIC_AVAILABLE, next.kineticAvailable)
             .putBoolean(KEY_KINETIC_SELECTED, next.kineticSelected)
+            .putBoolean("kinetic_camera", next.kinetic.followCamera)
+            .putBoolean("kinetic_music", next.kinetic.reactToMusic)
+            .putBoolean("kinetic_reduce_motion", next.kinetic.reducedMotion)
+            .putInt("kinetic_fps", next.kinetic.targetFps)
+            .putBoolean("kinetic_power_saver", next.kinetic.powerSaver)
+            .putBoolean("kinetic_diagnostics", next.kinetic.diagnostics)
             .apply()
     }
 
@@ -89,6 +96,14 @@ internal object LyricsStyleStore {
                 visual, motion, size, alignment,
                 kineticAvailable = prefs.getBoolean(KEY_KINETIC_AVAILABLE, false),
                 kineticSelected = prefs.getBoolean(KEY_KINETIC_SELECTED, false),
+                kinetic = KineticMotionOptions(
+                    followCamera = prefs.getBoolean("kinetic_camera", false),
+                    reactToMusic = prefs.getBoolean("kinetic_music", false),
+                    reducedMotion = prefs.getBoolean("kinetic_reduce_motion", false),
+                    targetFps = if (prefs.getInt("kinetic_fps", 60) == 30) 30 else 60,
+                    powerSaver = prefs.getBoolean("kinetic_power_saver", false),
+                    diagnostics = prefs.getBoolean("kinetic_diagnostics", false),
+                ),
             )
             loaded = true
         }
