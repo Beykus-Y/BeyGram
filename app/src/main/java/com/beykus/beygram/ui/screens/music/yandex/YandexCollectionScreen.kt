@@ -48,6 +48,7 @@ import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexWave
 import com.beykus.beygram.data.yandex.YandexWaveLauncher
 import com.beykus.beygram.playback.PlaybackEngine
+import com.beykus.beygram.playback.PlaybackLaunchContext
 import com.beykus.beygram.playback.YandexTrackResolver
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
@@ -295,7 +296,7 @@ internal fun YandexCollectionScreen(
         extendJob = null
         val ids = likedIds
         if (ref != YandexCollectionRef.Liked || provider == null || ids == null || ids.size <= tracks.size) {
-            startList(context, tracks, index, shuffle)
+            startList(context, tracks, index, shuffle, collectionLaunchContext(ref))
             return
         }
         retireStaleLikedPreload(provider, ids)
@@ -304,7 +305,7 @@ internal fun YandexCollectionScreen(
         val loaded = tracks
         if (shuffle) {
             playJob = scope.launch {
-                startList(context, preload.tracks.await() ?: loaded, 0, true)
+                startList(context, preload.tracks.await() ?: loaded, 0, true, collectionLaunchContext(ref))
             }
             return
         }
@@ -323,7 +324,7 @@ internal fun YandexCollectionScreen(
                 headKeys = headKeys,
                 queued = queued,
                 startNow = {
-                    if (startList(context, loaded, index, false)) {
+                    if (startList(context, loaded, index, false, collectionLaunchContext(ref))) {
                         PlaybackEngine.state.value.queue.map { it.key } to PlaybackEngine.queueGeneration
                     } else {
                         emptyList<String>() to 0L
@@ -585,14 +586,31 @@ private suspend fun collectAllLiked(provider: MusicProvider, ids: List<String>):
 }
 
 /** Starts [list] at [index], or shuffled when [shuffle] is set. Returns false when no track of it can play. */
-private fun startList(context: android.content.Context, list: List<ProviderTrack>, index: Int, shuffle: Boolean): Boolean {
+private fun startList(
+    context: android.content.Context,
+    list: List<ProviderTrack>,
+    index: Int,
+    shuffle: Boolean,
+    launch: PlaybackLaunchContext?,
+): Boolean {
     val playable = list.filter { it.isAvailable }
     if (playable.isEmpty()) return false
     if (shuffle) {
-        ProviderArtwork.playTracks(context, playable.shuffled(), 0)
+        ProviderArtwork.playTracks(context, playable.shuffled(), 0, launch)
     } else {
-        ProviderArtwork.playTracks(context, list, index)
+        ProviderArtwork.playTracks(context, list, index, launch)
     }
     return true
+}
+
+/**
+ * Where a track started from this collection is reported from (`from`). Liked tracks have no page name confirmed yet, so
+ * they send none. A playlist with no owner uid is the user's own.
+ */
+private fun collectionLaunchContext(ref: YandexCollectionRef): PlaybackLaunchContext? = when (ref) {
+    YandexCollectionRef.Liked -> null
+    is YandexCollectionRef.Album -> PlaybackLaunchContext(page = "album", card = "track")
+    is YandexCollectionRef.Playlist ->
+        PlaybackLaunchContext(page = if (ref.ownerUid == null) "own_playlists" else "user_playlists", card = "track")
 }
 
