@@ -14,13 +14,16 @@ Within one draw the renderer:
 
 1. Finds the accent cue with one indexed pass.
 2. Optionally computes the camera pan/zoom from cached glyph rectangles.
-3. Draws each pre-measured `TextLayoutResult` with a translate/rotate/scale transform.
+3. Adds the bounded position-derived drift.
+4. Draws each pre-measured `TextLayoutResult` with a translate/rotate/scale transform.
 
 The frame path no longer creates an `IndexedValue` per glyph or two `Offset` centers per glyph:
 both loops use an index, the draw-scope center is read once, and each glyph center is read once
 per frame. Glyph geometry, text layout and the four-scene LRU are prepared on a serial
 `Dispatchers.Default` worker. The LRU itself stays on the composition thread. Measurement for the
-next line is prefetched.
+next line is prefetched. A line that does not fit as separate words is re-measured as one wrapped
+block with a bounded font reduction on the same worker; these attempts happen only when a scene is
+prepared, never on a frame.
 
 ## Lifecycle and allocation bounds
 

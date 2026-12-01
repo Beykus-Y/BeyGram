@@ -92,5 +92,13 @@ class KineticLayoutTest {
             ),
             kineticCues(cjk),
         )
+        val tooMany = line.copy(
+            text = (1..13).joinToString(" ") { "w$it" },
+            words = (1..13).map { index ->
+                val start = (index - 1) * 3
+                LyricWord(index * 100L, index * 100L + 90L, start, start + 2)
+            },
+        )
+        assertEquals(listOf(KineticCue(tooMany.text, 1_000, 2_500)), kineticCues(tooMany))
     }
 }

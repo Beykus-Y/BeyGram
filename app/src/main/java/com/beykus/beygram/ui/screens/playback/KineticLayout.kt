@@ -7,6 +7,8 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import java.text.Bidi
@@ -21,7 +23,13 @@ internal data class KineticGlyphs(
     val origin: Offset,
 )
 
-internal data class KineticScene(val index: Int, val glyphs: List<KineticGlyphs>)
+internal data class KineticScene(
+    val index: Int,
+    val glyphs: List<KineticGlyphs>,
+    val seed: Int = 0,
+    val wholeLine: Boolean = false,
+    val layoutNote: String = "segmented",
+)
 
 /** Keep shaping in a full line when source segments divide a word or run right-to-left. */
 internal fun kineticCues(line: RichLyricLine): List<KineticCue> {
@@ -139,17 +147,127 @@ internal fun measureKineticScene(
     section: KineticSection = KineticSection.Verse,
     refrainAware: Boolean = false,
 ): KineticScene? {
+    if (viewport.width <= 0 || viewport.height <= 0 || line.text.isBlank()) return null
     val cues = kineticCues(line)
+    if (cues.size > 1) {
+        for (attempt in SEGMENTED_ATTEMPTS) {
+            measureSegmented(measurer, index, cues, seed, viewport, style, gap, section, refrainAware, attempt)
+                ?.let { return it }
+        }
+    }
+    return measureWholeLine(measurer, index, line, seed, viewport, style, gap)
+}
+
+private fun measureSegmented(
+    measurer: TextMeasurer,
+    index: Int,
+    cues: List<KineticCue>,
+    seed: Int,
+    viewport: IntSize,
+    style: TextStyle,
+    gap: Float,
+    section: KineticSection,
+    refrainAware: Boolean,
+    attempt: SegmentedAttempt,
+): KineticScene? {
     val composition = kineticComposition(seed, cues.size, section, refrainAware)
     val layouts = cues.mapIndexed { tokenIndex, cue ->
-        val hero = cues.size == 1 || composition == KineticComposition.Hero && tokenIndex == 0
+        val hero = composition == KineticComposition.Hero && tokenIndex == 0
         val sizedStyle = style.copy(
-            fontSize = style.fontSize * if (hero) 1.28f else 1f,
+            fontSize = style.fontSize * attempt.scale * if (hero) 1.28f else 1f,
             fontWeight = if (hero) FontWeight.Black else FontWeight.Bold,
             textAlign = TextAlign.Center,
         )
         measurer.measure(AnnotatedString(cue.text), style = sizedStyle, maxLines = 1, softWrap = false)
     }
     val positions = kineticPositions(composition, layouts.map { it.size }, viewport, gap) ?: return null
-    return KineticScene(index, cues.indices.map { KineticGlyphs(cues[it], layouts[it], positions[it]) })
+    return KineticScene(
+        index = index,
+        glyphs = cues.indices.map { KineticGlyphs(cues[it], layouts[it], positions[it]) },
+        seed = seed,
+        wholeLine = false,
+        layoutNote = "segmented-${composition.name.lowercase()}-${attempt.label}",
+    )
 }
+
+/**
+ * A line without usable word boundaries, or one whose segmented layout does not fit, is measured as one
+ * readable block. Wrapping and a bounded font reduction keep it on the Canvas and animated at line timing;
+ * no word cue is invented for it.
+ */
+private fun measureWholeLine(
+    measurer: TextMeasurer,
+    index: Int,
+    line: RichLyricLine,
+    seed: Int,
+    viewport: IntSize,
+    style: TextStyle,
+    gap: Float,
+): KineticScene? {
+    val maxWidth = viewport.width.coerceAtLeast(1)
+    for (attempt in WHOLE_LINE_ATTEMPTS) {
+        val sizedStyle = style.copy(
+            fontSize = style.fontSize * attempt.scale,
+            fontWeight = FontWeight.Black,
+            textAlign = TextAlign.Center,
+        )
+        val layout = measurer.measure(
+            text = AnnotatedString(line.text),
+            style = sizedStyle,
+            overflow = TextOverflow.Visible,
+            softWrap = attempt.softWrap,
+            maxLines = attempt.maxLines,
+            constraints = Constraints(maxWidth = maxWidth),
+        )
+        if (layout.hasVisualOverflow) continue
+        if (layout.size.width > viewport.width || layout.size.height > viewport.height) continue
+        val positions = kineticPositions(KineticComposition.Hero, listOf(layout.size), viewport, gap) ?: continue
+        return KineticScene(
+            index = index,
+            glyphs = listOf(
+                KineticGlyphs(
+                    cue = KineticCue(line.text, line.startMs, line.endMs),
+                    layout = layout,
+                    origin = positions.single(),
+                ),
+            ),
+            seed = seed,
+            wholeLine = true,
+            layoutNote = "whole-line-${attempt.label}",
+        )
+    }
+    return null
+}
+
+private data class SegmentedAttempt(val scale: Float, val label: String)
+
+private data class WholeLineAttempt(
+    val scale: Float,
+    val maxLines: Int,
+    val softWrap: Boolean,
+    val label: String,
+)
+
+private val SEGMENTED_ATTEMPTS = listOf(
+    SegmentedAttempt(1f, "full"),
+    SegmentedAttempt(0.9f, "compact"),
+)
+
+private val WHOLE_LINE_ATTEMPTS = listOf(
+    WholeLineAttempt(1.28f, 1, false, "hero"),
+    WholeLineAttempt(1.08f, 2, true, "wrap2"),
+    WholeLineAttempt(0.98f, 3, true, "wrap3"),
+    WholeLineAttempt(0.88f, 4, true, "wrap4"),
+    WholeLineAttempt(0.78f, 5, true, "wrap5"),
+    WholeLineAttempt(0.78f, 7, true, "wrap7"),
+    WholeLineAttempt(0.78f, 9, true, "wrap9"),
+    WholeLineAttempt(0.72f, 7, true, "small7"),
+    WholeLineAttempt(0.72f, 9, true, "small9"),
+    WholeLineAttempt(0.66f, 8, true, "tiny8"),
+    WholeLineAttempt(0.66f, 10, true, "tiny10"),
+    WholeLineAttempt(0.58f, 8, true, "min8"),
+    WholeLineAttempt(0.58f, 10, true, "min10"),
+    WholeLineAttempt(0.50f, 9, true, "floor9"),
+    WholeLineAttempt(0.50f, 10, true, "floor10"),
+    WholeLineAttempt(0.45f, 10, true, "last10"),
+)

@@ -6,8 +6,10 @@ import com.beykus.beygram.media.bgbeat.BgBeatStatus
 import com.beykus.beygram.media.bgbeat.BgBeatPhraseLoudness
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 class KineticMotionTest {
     @Test
@@ -71,5 +73,26 @@ class KineticMotionTest {
         assertEquals(30, KineticMotionOptions(targetFps = 30).frameRate)
         assertEquals(30, KineticMotionOptions(reducedMotion = true).frameRate)
         assertEquals(30, KineticMotionOptions(powerSaver = true).frameRate)
+    }
+
+    @Test
+    fun wholeLineEntranceIsVisibleAndTheDriftIsDeterministicAndBounded() {
+        val start = kineticEmphasis(0f, energetic = false, wholeLine = true, index = 0)
+        val end = kineticEmphasis(1f, energetic = false, wholeLine = true, index = 0)
+        assertTrue(end.alpha - start.alpha >= 0.5f)
+        assertTrue(end.scale - start.scale >= 0.1f)
+        assertEquals(1f, end.alpha, 0.0001f)
+        assertEquals(1f, end.scale, 0.0001f)
+        val segmented = kineticEmphasis(0f, energetic = false, wholeLine = false, index = 1)
+        assertTrue(segmented.alpha > start.alpha)
+        assertTrue(segmented.scale > start.scale)
+
+        assertNotEquals(kineticDrift(0), kineticDrift(5_000))
+        assertEquals(kineticDrift(7_123), kineticDrift(7_123))
+        for (atMs in listOf(0L, 1_000L, 7_123L, 60_000L, 600_000L)) {
+            val drift = kineticDrift(atMs)
+            assertTrue(abs(drift.x) <= 0.0121f)
+            assertTrue(abs(drift.y) <= 0.0081f)
+        }
     }
 }

@@ -74,6 +74,29 @@ internal fun kineticEntrance(atMs: Long, startMs: Long, durationMs: Long): Float
     return 1f - (1f - fraction) * (1f - fraction)
 }
 
+internal data class KineticEmphasis(val alpha: Float, val scale: Float, val rotation: Float)
+
+/** Whole-line blocks enter more visibly; segmented words keep the rest of the phrase readable. */
+internal fun kineticEmphasis(entry: Float, energetic: Boolean, wholeLine: Boolean, index: Int): KineticEmphasis {
+    val startScale = if (wholeLine) 0.86f else 0.94f
+    val startAlpha = if (wholeLine) 0.20f else 0.55f
+    val rotation = if (energetic && index % 2 == 0) (1f - entry) * -5f else (1f - entry) * 3.5f
+    return KineticEmphasis(
+        alpha = startAlpha + (1f - startAlpha) * entry,
+        scale = startScale + (1f - startScale) * entry,
+        rotation = rotation,
+    )
+}
+
+/** A slow, position-derived drift keeps long lines alive without inventing a second clock. */
+internal fun kineticDrift(atMs: Long): Offset {
+    val seconds = atMs.coerceAtLeast(0L) / 1_000.0
+    return Offset(
+        (sin(seconds * 0.55) * 0.012).toFloat(),
+        (sin(seconds * 0.37 + 1.2) * 0.008).toFloat(),
+    )
+}
+
 internal fun DrawScope.drawKineticScene(
     scene: KineticScene,
     atMs: Long,
@@ -96,6 +119,7 @@ internal fun DrawScope.drawKineticScene(
     val energy = beatSignal?.energyAt(atMs) ?: 0f
     val energetic = motion.style == LyricsMotionStyle.Dynamic || beatSignal?.fast == true
     val sceneCenter = center
+    val drift = kineticDrift(atMs)
     val cameraPan: Offset
     val cameraZoom: Float
     if (motion.followCamera) {
@@ -125,9 +149,10 @@ internal fun DrawScope.drawKineticScene(
         cameraPan = Offset.Zero
         cameraZoom = 1f
     }
+    val totalPan = cameraPan + Offset(drift.x * size.width, drift.y * size.height)
     withTransform({
         if (cameraZoom != 1f) scale(cameraZoom, cameraZoom, sceneCenter)
-        if (cameraPan != Offset.Zero) translate(cameraPan.x, cameraPan.y)
+        if (totalPan != Offset.Zero) translate(totalPan.x, totalPan.y)
     }) {
         for (index in scene.glyphs.indices) {
             val glyph = scene.glyphs[index]
@@ -135,15 +160,23 @@ internal fun DrawScope.drawKineticScene(
             val vocal = cue.isVocalAt(atMs)
             val color = if (index == accentIndex) accent else foreground
             val start = cue.startMs ?: atMs
-            val entry = kineticEntrance(atMs, start, if (energetic) 110L else 220L)
-            val rotation = if (energetic && index % 2 == 0) (1f - entry) * -6f else (1f - entry) * 3f
+            val entry = kineticEntrance(
+                atMs,
+                start,
+                when {
+                    scene.wholeLine -> 320L
+                    energetic -> 110L
+                    else -> 220L
+                },
+            )
+            val emphasis = kineticEmphasis(entry, energetic, scene.wholeLine, index)
             val musicalLift = if (vocal) 0.018f * pulse + 0.012f * energy else 0f
-            val glyphScale = minOf(0.94f + 0.06f * entry + musicalLift, safeRotationScale(glyph, rotation))
+            val glyphScale = minOf(emphasis.scale + musicalLift, safeRotationScale(glyph, emphasis.rotation))
             val fade = if (cue.endMs != null && vocal) ((cue.endMs - atMs) / 140f).coerceIn(0f, 1f) else 1f
-            val alpha = (0.62f + 0.38f * entry) * (0.9f + 0.1f * fade)
+            val alpha = emphasis.alpha * (0.9f + 0.1f * fade)
             val glyphCenter = glyph.center
             withTransform({
-                if (rotation != 0f) rotate(rotation, glyphCenter)
+                if (emphasis.rotation != 0f) rotate(emphasis.rotation, glyphCenter)
                 if (glyphScale != 1f) scale(glyphScale, glyphScale, glyphCenter)
             }) {
                 drawText(glyph.layout, color = color, topLeft = glyph.origin, alpha = alpha)

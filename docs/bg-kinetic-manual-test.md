@@ -13,6 +13,7 @@ sync failures and a logcat excerpt with the `BgKinetic` tag for diagnostics.
 - [ ] Turn Camera and Music response on, then off.
 - [ ] Test 60 FPS, then 30 FPS, then power saver.
 - [ ] Enable system reduce-motion / remove animations and repeat the emphasis check.
+- [ ] With debug diagnostics on, a long line logs `state=ready` and a `layout=whole-line-*` attempt; `state=unfit` means the static fallback was used.
 
 ## Word timing
 
@@ -21,12 +22,16 @@ English, Russian and CJK.
 
 - [ ] The accented word changes at the vocal start, not at the start of the line.
 - [ ] The accent stays on the last sung word through a short gap and does not jump ahead.
+- [ ] A long line-only phrase is still animated as one readable block, not replaced by static text.
+- [ ] A long line with more than 12 word segments is animated at line timing without fake word cues.
+- [ ] A one- or two-word line and a long line both show visible motion in Smooth; Dynamic is stronger.
 - [ ] A line-only source shows the whole line without a fake per-word accent.
 - [ ] A plain-text source stays in the ordinary reader.
 - [ ] Switching sources does not lose the current position or flash an old line.
 - [ ] A wrong-duration version of the same title does not silently use another record's word timing.
 - [ ] Cyrillic and Japanese/Chinese text is readable and does not lose characters.
 - [ ] A right-to-left line falls back to a whole-line layout and remains readable.
+- [ ] On Compact, Normal and Large text the long-line fallback stays inside the safe area.
 
 ## Choreography and camera
 

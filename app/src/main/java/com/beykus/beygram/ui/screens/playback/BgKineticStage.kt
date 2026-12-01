@@ -39,6 +39,18 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private sealed interface KineticStageState {
+    data object Loading : KineticStageState
+    data class Ready(val scene: KineticScene) : KineticStageState
+    data object Unfit : KineticStageState
+}
+
+private fun KineticStageState.label(): String = when (this) {
+    KineticStageState.Loading -> "loading"
+    is KineticStageState.Ready -> "ready"
+    KineticStageState.Unfit -> "unfit"
+}
+
 @Composable
 internal fun BgKineticStage(
     trackKey: String,
@@ -56,15 +68,6 @@ internal fun BgKineticStage(
     val section = sections.sectionAt(index)
     val palette = beyGramPalette()
     val tracing = BuildConfig.DEBUG && motion.diagnostics
-    if (tracing) {
-        LaunchedEffect(document, index, section) {
-            Log.d(
-                "BgKinetic",
-                "cue source=${document.attribution.sourceId} mode=${document.syncMode} section=$section " +
-                    "refrainConfidence=${sections.confidence} line=$index positionMs=${position.value}",
-            )
-        }
-    }
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(cacheSize = 32)
     val worker = remember { Dispatchers.Default.limitedParallelism(1) }
@@ -81,16 +84,16 @@ internal fun BgKineticStage(
     ) {
         val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - with(density) { 28.dp.roundToPx() }).coerceAtLeast(0))
         val cache = remember(document, viewport, style, measurer, gap) {
-            object : LinkedHashMap<Int, KineticScene?>(5, .75f, true) {
-                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, KineticScene?>?): Boolean = size > 4
+            object : LinkedHashMap<Int, KineticStageState>(5, .75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, KineticStageState>?): Boolean = size > 4
             }
         }
         // The cache is read and written only on the composition thread; measurement alone runs on the worker.
         fun cueAt(target: Int) = document.lines.getOrNull(target)
             ?.takeUnless { it.isInstrumental || it.text.isBlank() }
-        fun measure(target: Int): KineticScene? {
-            val cue = cueAt(target) ?: return null
-            return measureKineticScene(
+        fun measure(target: Int): KineticStageState {
+            val cue = cueAt(target) ?: return KineticStageState.Unfit
+            val scene = measureKineticScene(
                 measurer,
                 target,
                 cue,
@@ -101,10 +104,17 @@ internal fun BgKineticStage(
                 sections.sectionAt(target),
                 sections.hasRefrain,
             )
+            return if (scene == null) KineticStageState.Unfit else KineticStageState.Ready(scene)
         }
-        val scene by produceState<KineticScene?>(initialValue = cache[index], trackKey, document, index, cache) {
+        val stageState by produceState<KineticStageState>(
+            initialValue = cache[index] ?: KineticStageState.Loading,
+            trackKey,
+            document,
+            index,
+            cache,
+        ) {
             if (cueAt(index) == null || viewport.width <= 0 || viewport.height <= 0) {
-                value = null
+                value = KineticStageState.Unfit
                 return@produceState
             }
             value = cache[index] ?: withContext(worker) { measure(index) }.also { cache[index] = it }
@@ -113,7 +123,20 @@ internal fun BgKineticStage(
                 cache[next] = withContext(worker) { measure(next) }
             }
         }
-        val current = scene?.takeIf { it.index == index }
+        val current = (stageState as? KineticStageState.Ready)?.scene?.takeIf { it.index == index }
+        if (tracing) {
+            LaunchedEffect(document, index, section, stageState) {
+                val scene = (stageState as? KineticStageState.Ready)?.scene
+                Log.d(
+                    "BgKinetic",
+                    "cue source=${document.attribution.sourceId} mode=${document.syncMode} section=$section " +
+                        "refrainConfidence=${sections.confidence} line=$index state=${stageState.label()} " +
+                        "wholeLine=${scene?.wholeLine} glyphs=${scene?.glyphs?.size} seed=${scene?.seed} " +
+                        "layout=${scene?.layoutNote ?: "none"} " +
+                        "viewport=${viewport.width}x${viewport.height} motion=${motion} positionMs=${position.value}",
+                )
+            }
+        }
         val copyright = document.attribution.copyrightHolder
         Text(
             text = if (copyright.isNullOrBlank()) {
@@ -134,7 +157,7 @@ internal fun BgKineticStage(
                     if (tracing) Trace.endSection()
                 }
             }
-        } else if (line != null) {
+        } else if (line != null && stageState == KineticStageState.Unfit) {
             Text(
                 text = line.text,
                 style = style,
