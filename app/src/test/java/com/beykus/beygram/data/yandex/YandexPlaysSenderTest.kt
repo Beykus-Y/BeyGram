@@ -4,6 +4,7 @@ import com.beykus.beygram.data.music.provider.MusicProviderFailure
 import com.beykus.beygram.data.music.provider.ProviderResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class YandexPlaysSenderTest {
@@ -94,8 +95,8 @@ class YandexPlaysSenderTest {
     }
 
     @Test
-    fun sendIsOffByDefaultInEveryChannel() {
-        assertFalse(YANDEX_PLAYS_SEND_ENABLED)
+    fun sendIsOnlyAllowedBySwitchAndDevChannel() {
+        assertTrue(YANDEX_PLAYS_SEND_ENABLED)
         assertFalse(yandexPlaysSendAllowed("com.beykus.beygram"))
     }
 }

@@ -83,32 +83,37 @@ class LrcLibLyricsSource(
         }
 
         coroutineContext.ensureActive()
-        val searchUrl = buildSearchUrl(query)
-        val searchResponse = try {
-            http.get(searchUrl, userAgent)
-        } catch (_: IOException) {
-            return@withContext LyricsFetchResult.Unavailable(retryable = true)
-        }
-        if (searchResponse.code == 429 || searchResponse.code >= 500) {
-            return@withContext LyricsFetchResult.Unavailable(
-                retryable = true,
-                retryAfterMs = retryAfterMsFor(searchResponse),
-            )
-        }
-        if (searchResponse.code !in 200..299) {
-            return@withContext LyricsFetchResult.NotFound
-        }
-        val array = runCatching { JSONArray(searchResponse.body) }.getOrNull()
-            ?: return@withContext LyricsFetchResult.NotFound
-        var best: Pair<LyricsDocument, Float>? = null
-        for (i in 0 until array.length()) {
-            val obj = array.optJSONObject(i) ?: continue
-            val candidate = parseRecord(obj, query) ?: continue
-            if (best == null || candidate.second > best.second) {
-                best = candidate
+        val searchUrls = buildList {
+            add(buildSearchUrl(query))
+            if (query.album != null) add(buildSearchUrl(query.copy(album = null)))
+            add(buildBroadSearchUrl(query))
+        }.distinct()
+        for (searchUrl in searchUrls) {
+            coroutineContext.ensureActive()
+            val searchResponse = try {
+                http.get(searchUrl, userAgent)
+            } catch (_: IOException) {
+                return@withContext LyricsFetchResult.Unavailable(retryable = true)
             }
+            if (searchResponse.code == 429 || searchResponse.code >= 500) {
+                return@withContext LyricsFetchResult.Unavailable(
+                    retryable = true,
+                    retryAfterMs = retryAfterMsFor(searchResponse),
+                )
+            }
+            if (searchResponse.code !in 200..299) continue
+            val array = runCatching { JSONArray(searchResponse.body) }.getOrNull() ?: continue
+            var best: Pair<LyricsDocument, Float>? = null
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val candidate = parseRecord(obj, query) ?: continue
+                if (best == null || candidate.second > best.second) {
+                    best = candidate
+                }
+            }
+            best?.let { return@withContext LyricsFetchResult.Found(it.first, it.second) }
         }
-        best?.let { LyricsFetchResult.Found(it.first, it.second) } ?: LyricsFetchResult.NotFound
+        LyricsFetchResult.NotFound
     }
 
     private fun parseRecord(obj: JSONObject, query: ExternalQueryMetadata): Pair<LyricsDocument, Float>? {
@@ -134,7 +139,7 @@ class LrcLibLyricsSource(
             LyricsMatcher.isSameTimedRecording(query, title, artist, album)
         if (!instrumental && verifiedRecording) {
             val rich = (obj.opt("lyricsfile") as? String)
-                ?.let { LrclibLyricsfileParser.parse(it, durationMs) }
+                ?.let { runCatching { LrclibLyricsfileParser.parse(it, durationMs) }.getOrNull() }
             if (rich != null && rich.lines.any { it.text.isNotBlank() } &&
                 LyricsMatcher.isSameTimedRecording(query, rich.title, rich.artist, rich.album) &&
                 (rich.durationMs == null || kotlin.math.abs(rich.durationMs - durationMs) <= 2_000L)
@@ -145,13 +150,15 @@ class LrcLibLyricsSource(
                     LyricsSyncMode.LineSynced
                 }
                 val score = LyricsMatcher.scoreCandidate(query, title, artist, durationMs, mode, album)
-                    ?: return null
-                return LyricsDocument(
-                    syncMode = mode,
-                    lines = rich.lines,
-                    plainText = plainRaw,
-                    attribution = attribution,
-                ) to score
+                if (score != null) {
+                    return LyricsDocument(
+                        syncMode = mode,
+                        lines = rich.lines,
+                        plainText = plainRaw,
+                        attribution = attribution,
+                    ) to score
+                }
+                // A rejected rich result must not hide a valid line-synced or plain fallback.
             }
         }
 
@@ -212,6 +219,11 @@ class LrcLibLyricsSource(
         append(BASE_URL).append("/api/search?track_name=").append(encode(query.title))
         if (query.artist.isNotBlank()) append("&artist_name=").append(encode(query.artist))
         query.album?.let { append("&album_name=").append(encode(it)) }
+    }
+
+    /** Last-resort query for catalogs whose artist field joins several performers or has noisy punctuation. */
+    private fun buildBroadSearchUrl(query: ExternalQueryMetadata): String = buildString {
+        append(BASE_URL).append("/api/search?q=").append(encode("${query.title} ${query.artist}".trim()))
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")

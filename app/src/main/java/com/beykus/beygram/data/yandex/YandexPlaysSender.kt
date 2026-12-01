@@ -6,10 +6,10 @@ import com.beykus.beygram.data.update.UpdateChannel
 import com.beykus.beygram.data.update.updateChannelFor
 
 /**
- * Master switch for sending `/plays`. Off until the request identity is checked against the live service: the contract
- * (#1287 comment 7309295938, §7.3 and §9) conflicts on the client and device headers, so nothing is sent by default.
+ * Master switch for sending `/plays`, DEV only (see [yandexPlaysSendAllowed]). On since the live check: the DEV debug row
+ * got HTTP 200 for the current request identity (#1287 comment, 2026-12-01).
  */
-internal const val YANDEX_PLAYS_SEND_ENABLED = false
+internal const val YANDEX_PLAYS_SEND_ENABLED = true
 
 /** True only in the DEV channel and only once [YANDEX_PLAYS_SEND_ENABLED] is switched on. */
 internal fun yandexPlaysSendAllowed(packageName: String): Boolean =

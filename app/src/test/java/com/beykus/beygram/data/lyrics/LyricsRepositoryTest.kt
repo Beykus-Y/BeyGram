@@ -122,6 +122,40 @@ class LyricsRepositoryTest {
     }
 
     @Test
+    fun legacyPositiveCacheSurvivesTheLyrics31KeyUpgrade() = runBlocking {
+        val clock = 1_000_000L
+        val calls = AtomicInteger(0)
+        val source = object : LyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                calls.incrementAndGet()
+                return LyricsFetchResult.NotFound
+            }
+        }
+        val track = publicTelegramTrack()
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val disk = LyricsDiskCache(tempFolder.root)
+        val repo = LyricsRepository(listOf(source), diskCache = disk, now = { clock })
+        disk.put(
+            cacheKey = repo.legacyCacheKey(track),
+            document = doc(LyricsSourceId.LrcLib, LyricsSyncMode.LineSynced, "Old text", true),
+            ttlMs = 7L * 24 * 60 * 60_000L,
+            nowMs = clock,
+        )
+
+        val ready = repo.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
+        assertEquals("Old text", ready.document.lines.single().text)
+        assertEquals(0, calls.get())
+
+        val afterRestart = LyricsRepository(listOf(source), diskCache = LyricsDiskCache(tempFolder.root), now = { clock })
+        val promoted = afterRestart.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
+        assertEquals("Old text", promoted.document.lines.single().text)
+        assertEquals(0, calls.get())
+    }
+
+    @Test
     fun cachesHitsToDiskRespectsTtlNegativeCacheAndAccountIsolation() = runBlocking {
         var clock = 1_000_000L
         val calls = AtomicInteger(0)

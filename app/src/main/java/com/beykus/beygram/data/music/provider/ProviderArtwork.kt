@@ -2,6 +2,7 @@ package com.beykus.beygram.data.music.provider
 
 import android.content.Context
 import java.io.File
+import com.beykus.beygram.data.yandex.YandexListenFeed
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.playback.PlaybackLaunchContext
 import com.beykus.beygram.playback.PlaybackRadio
@@ -66,6 +67,8 @@ object ProviderArtwork {
             watching = true
         }
         val app = context.applicationContext
+        // Automatic listening reports for Yandex tracks (DEV only, switch-gated); starts once per process.
+        YandexListenFeed.start(app)
         scope.launch {
             PlaybackEngine.state
                 .map { state -> state.item?.let { item -> item.key to item.artworkPath } }
