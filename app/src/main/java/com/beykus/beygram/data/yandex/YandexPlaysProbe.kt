@@ -71,3 +71,69 @@ internal fun probePlays(api: YandexApi, token: String, trackId: String, deviceHe
 
 private const val PROBE_PLAYED_SECONDS = 30.0
 private const val PROBE_PLAYED_MS = 30_000L
+
+/** The answer of one `/plays` request as the DEV debug button shows it: the status and the redacted body. */
+internal data class YandexPlaysReport(val code: Int, val body: String)
+
+/** The most body characters the debug line shows. */
+internal const val PLAYS_REPORT_BODY_LIMIT = 600
+
+/** Removes the token from a server body and caps its length, so the debug line shows the answer and no sign-in data. */
+internal fun redactPlaysBody(body: String, token: String): String {
+    val masked = if (token.isEmpty()) body else body.replace(token, "[redacted]")
+    return if (masked.length <= PLAYS_REPORT_BODY_LIMIT) masked else masked.take(PLAYS_REPORT_BODY_LIMIT) + "…"
+}
+
+/** The shortest listen the debug button sends: the same 30 seconds the official client counts as a listen. */
+internal const val DEBUG_LISTEN_MIN_MS = 30_000L
+
+/**
+ * One real listen for the DEV debug button: the track and the seconds actually played. It is a "finish" report only when
+ * the track played to its end; otherwise its change reason is null, as a pause report has.
+ */
+internal fun yandexDebugListenEvent(
+    trackId: String,
+    playedSeconds: Double,
+    lengthSeconds: Double,
+    from: String,
+    nowMs: Long,
+    random: Random = Random.Default,
+): YandexPlayEvent {
+    val finished = lengthSeconds > 0.0 && playedSeconds >= lengthSeconds - 1.0
+    return YandexPlayEvent(
+        trackId = trackId,
+        albumId = null,
+        startedAtMs = nowMs - (playedSeconds * 1_000.0).toLong(),
+        playedSeconds = playedSeconds,
+        playId = UUID.randomUUID().toString(),
+        from = from,
+        context = "other",
+        endPositionSeconds = playedSeconds,
+        trackLengthSeconds = lengthSeconds,
+        startPositionSeconds = 0.0,
+        changeReason = if (finished) "finish" else null,
+        reportedAtMs = nowMs,
+        addTracksToPlayerTime = newAddTracksToPlayerTime(nowMs / 1_000L, random),
+    )
+}
+
+/**
+ * Lets each listen be sent at most once by the DEV debug button. Keyed by the playback occurrence, so a second tap on the
+ * same listen sends nothing. Lives as long as the process.
+ */
+internal object YandexDebugListenGate {
+    private val sent = HashSet<String>()
+
+    @Synchronized
+    fun claim(listenKey: String): Boolean = sent.add(listenKey)
+}
+
+/** What the debug button shows after a tap. [Answer] carries the server's status and redacted body. */
+internal sealed interface DebugListenOutcome {
+    object NoYandexTrack : DebugListenOutcome
+    object TooShort : DebugListenOutcome
+    object AlreadySent : DebugListenOutcome
+    object Unavailable : DebugListenOutcome
+    object Network : DebugListenOutcome
+    data class Answer(val code: Int, val body: String) : DebugListenOutcome
+}

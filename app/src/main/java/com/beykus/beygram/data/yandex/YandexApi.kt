@@ -469,6 +469,18 @@ internal open class YandexApi(
             null
         }
 
+    /**
+     * The status and the body of one `/plays` request, for the DEV debug button. The body has the token removed and is
+     * capped (see [redactPlaysBody]). Null when the network failed.
+     */
+    fun playsReport(token: String, events: List<YandexPlayEvent>, clientNowMs: Long, deviceHeader: String): YandexPlaysReport? =
+        try {
+            val response = sendPlays(token, events, formatUtcMillis(clientNowMs), deviceHeader)
+            YandexPlaysReport(response.code, redactPlaysBody(response.body, token))
+        } catch (e: IOException) {
+            null
+        }
+
     private fun sendPlays(token: String, events: List<YandexPlayEvent>, now: String, deviceHeader: String): YandexResponse {
         val url = YandexConfig.API_BASE + "/plays?client-now=" + encode(now)
         val headers = mapOf(
