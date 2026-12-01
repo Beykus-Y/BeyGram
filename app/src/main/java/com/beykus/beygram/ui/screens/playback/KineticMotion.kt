@@ -76,20 +76,29 @@ internal fun kineticEntrance(atMs: Long, startMs: Long, durationMs: Long): Float
 
 internal data class KineticEmphasis(val alpha: Float, val scale: Float, val rotation: Float)
 
-internal fun kineticMotionActive(motion: KineticMotionOptions): Boolean =
-    !motion.reducedMotion && motion.style != LyricsMotionStyle.Calm
-
-/** Whole-line blocks enter more visibly; segmented words keep the rest of the phrase readable. */
-internal fun kineticEmphasis(entry: Float, energetic: Boolean, wholeLine: Boolean, index: Int): KineticEmphasis {
+private fun writeKineticEmphasis(
+    entry: Float,
+    energetic: Boolean,
+    wholeLine: Boolean,
+    index: Int,
+    out: FloatArray,
+) {
     val startScale = if (wholeLine) 0.86f else 0.94f
     val startAlpha = if (wholeLine) 0.20f else 0.55f
-    val rotation = if (energetic && index % 2 == 0) (1f - entry) * -5f else (1f - entry) * 3.5f
-    return KineticEmphasis(
-        alpha = startAlpha + (1f - startAlpha) * entry,
-        scale = startScale + (1f - startScale) * entry,
-        rotation = rotation,
-    )
+    out[0] = startAlpha + (1f - startAlpha) * entry
+    out[1] = startScale + (1f - startScale) * entry
+    out[2] = if (energetic && index % 2 == 0) (1f - entry) * -5f else (1f - entry) * 3.5f
 }
+
+/** Pure form used by tests; the draw path writes into a reused array instead. */
+internal fun kineticEmphasis(entry: Float, energetic: Boolean, wholeLine: Boolean, index: Int): KineticEmphasis {
+    val out = FloatArray(3)
+    writeKineticEmphasis(entry, energetic, wholeLine, index, out)
+    return KineticEmphasis(out[0], out[1], out[2])
+}
+
+internal fun kineticMotionActive(motion: KineticMotionOptions): Boolean =
+    !motion.reducedMotion && motion.style != LyricsMotionStyle.Calm
 
 /** A slow, position-derived drift keeps long lines alive without inventing a second clock. */
 internal fun kineticDrift(atMs: Long): Offset {
@@ -153,6 +162,7 @@ internal fun DrawScope.drawKineticScene(
         cameraZoom = 1f
     }
     val totalPan = cameraPan + Offset(drift.x * size.width, drift.y * size.height)
+    val emphasis = FloatArray(3)
     withTransform({
         if (cameraZoom != 1f) scale(cameraZoom, cameraZoom, sceneCenter)
         if (totalPan != Offset.Zero) translate(totalPan.x, totalPan.y)
@@ -172,14 +182,14 @@ internal fun DrawScope.drawKineticScene(
                     else -> 220L
                 },
             )
-            val emphasis = kineticEmphasis(entry, energetic, scene.wholeLine, index)
+            writeKineticEmphasis(entry, energetic, scene.wholeLine, index, emphasis)
             val musicalLift = if (vocal) 0.018f * pulse + 0.012f * energy else 0f
-            val glyphScale = minOf(emphasis.scale + musicalLift, safeRotationScale(glyph, emphasis.rotation))
+            val glyphScale = minOf(emphasis[1] + musicalLift, safeRotationScale(glyph, emphasis[2]))
             val fade = if (cue.endMs != null && vocal) ((cue.endMs - atMs) / 140f).coerceIn(0f, 1f) else 1f
-            val alpha = emphasis.alpha * (0.9f + 0.1f * fade)
+            val alpha = emphasis[0] * (0.9f + 0.1f * fade)
             val glyphCenter = glyph.center
             withTransform({
-                if (emphasis.rotation != 0f) rotate(emphasis.rotation, glyphCenter)
+                if (emphasis[2] != 0f) rotate(emphasis[2], glyphCenter)
                 if (glyphScale != 1f) scale(glyphScale, glyphScale, glyphCenter)
             }) {
                 drawText(glyph.layout, color = color, topLeft = glyph.origin, alpha = alpha)
@@ -187,9 +197,6 @@ internal fun DrawScope.drawKineticScene(
         }
     }
 }
-
-private val KineticGlyphs.center: Offset
-    get() = origin + Offset(layout.size.width / 2f, layout.size.height / 2f)
 
 private fun KineticCue.isVocalAt(positionMs: Long): Boolean =
     startMs != null && endMs != null && positionMs >= startMs && positionMs < endMs

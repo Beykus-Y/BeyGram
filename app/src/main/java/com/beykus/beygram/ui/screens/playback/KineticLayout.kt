@@ -21,7 +21,10 @@ internal data class KineticGlyphs(
     val cue: KineticCue,
     val layout: TextLayoutResult,
     val origin: Offset,
-)
+) {
+    /** Cached so the draw path does not allocate a new Offset per glyph per frame. */
+    val center: Offset = origin + Offset(layout.size.width / 2f, layout.size.height / 2f)
+}
 
 internal data class KineticScene(
     val index: Int,
