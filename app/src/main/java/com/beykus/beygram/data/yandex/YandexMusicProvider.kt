@@ -325,6 +325,10 @@ internal class YandexMusicProvider(
     suspend fun artistAlbums(artistId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
         withSession { s -> api.artistAlbums(s.accessToken, artistId, limit) }
 
+    /** A landing page skeleton (DEV): its title and blocks. Read-only; the account comes from the session. */
+    suspend fun landingSkeleton(landingId: String, limit: Int): ProviderResult<YandexLandingSkeleton> =
+        withSession { s -> api.landingSkeleton(s.accessToken, landingId, limit) }
+
     /** One artist's page for the artist screen (DEV). Read-only; the answer is read defensively. */
     suspend fun artistPage(artistId: String, limit: Int): ProviderResult<YandexArtistPage> =
         withSession { s -> api.artistPage(s.accessToken, artistId, limit) }
