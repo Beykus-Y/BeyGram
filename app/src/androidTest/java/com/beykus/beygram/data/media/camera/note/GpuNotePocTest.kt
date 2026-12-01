@@ -17,7 +17,8 @@ import java.util.UUID
 class GpuNotePocTest {
     @Test
     fun syntheticGpuClipHasAvcAacAndNoImageOutsideTheCircle() {
-        val context = InstrumentationRegistry.getInstrumentation().context
+        // Instrumentation runs under the target UID, which owns this private cache.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         val output = File(context.cacheDir, "gpu-note-" + UUID.randomUUID() + ".mp4")
         try {
             GpuNotePoc.recordSyntheticClip(output, frameCount = 36)
