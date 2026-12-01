@@ -39,7 +39,7 @@ class EmbeddedTagsLyricsSource : LyricsSource {
         val rawLyrics = runCatching { extractFromFile(file) }.getOrNull()?.trim()
         if (rawLyrics.isNullOrEmpty()) return@withContext LyricsFetchResult.NotFound
 
-        val (syncMode, parsedLines) = EnhancedLrcParser.parse(rawLyrics)
+        val (syncMode, parsedLines) = KaraokeTagParser.parse(rawLyrics) ?: EnhancedLrcParser.parse(rawLyrics)
         val attribution = LyricsAttribution(
             sourceId = LyricsSourceId.EmbeddedTags,
             sourceDisplayName = "Embedded tags",

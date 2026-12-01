@@ -346,7 +346,7 @@ class LyricsRepository(
         } else {
             identity.playbackKey
         }
-        return "${identity.accountId}|$trackPart|${identity.durationMs}|${identity.isrc.orEmpty()}|lyrics3-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
+        return "${identity.accountId}|$trackPart|${identity.durationMs}|${identity.isrc.orEmpty()}|local=${identity.localFilePath != null}|lyrics3.1-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
     }
 
     private fun negativeCacheKey(identity: TrackIdentity, settings: LyricsSourceSettings): String =
