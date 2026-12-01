@@ -83,9 +83,10 @@ internal fun DrawScope.drawKineticScene(
     accent: Color,
 ) {
     val animated = !motion.reducedMotion && motion.style != LyricsMotionStyle.Calm
+    val accentIndex = scene.glyphs.indexOfLast { it.cue.hasStartedAt(atMs) }
     if (!animated) {
-        for (glyph in scene.glyphs) {
-            val color = if (scene.glyphs.size > 1 && glyph.cue.isVocalAt(atMs)) accent else foreground
+        for ((index, glyph) in scene.glyphs.withIndex()) {
+            val color = if (index == accentIndex) accent else foreground
             drawText(glyph.layout, color = color, topLeft = glyph.origin)
         }
         return
@@ -93,15 +94,32 @@ internal fun DrawScope.drawKineticScene(
     val pulse = beatSignal?.pulseAt(atMs) ?: 0f
     val energy = beatSignal?.energyAt(atMs) ?: 0f
     val energetic = motion.style == LyricsMotionStyle.Dynamic || beatSignal?.fast == true
-    val focused = scene.glyphs.lastOrNull { it.cue.isVocalAt(atMs) }
-    val focusProgress = focused?.cue?.startMs?.let { kineticEntrance(atMs, it, 190L) } ?: 0f
-    val cameraPan = if (motion.followCamera && focused != null) {
-        val pan = (center - focused.center) * (0.18f * focusProgress)
+    val lineEntry = scene.glyphs.firstOrNull()?.cue?.startMs
+        ?.let { kineticEntrance(atMs, it, 420L) } ?: 0f
+    // Blend from the previous word to the current one so the camera never jumps between cues.
+    val lead = scene.glyphs.getOrNull(accentIndex)
+    val trail = scene.glyphs.getOrNull(accentIndex - 1)
+    val leadProgress = lead?.cue?.startMs?.let { kineticEntrance(atMs, it, 260L) } ?: 0f
+    val from = trail?.center ?: center
+    val focus = if (lead != null) {
+        Offset(
+            from.x + (lead.center.x - from.x) * leadProgress,
+            from.y + (lead.center.y - from.y) * leadProgress,
+        )
+    } else {
+        center
+    }
+    val cameraPan = if (motion.followCamera) {
+        val pan = (center - focus) * 0.15f
         Offset(pan.x.coerceIn(-size.width * .035f, size.width * .035f), pan.y.coerceIn(-size.height * .035f, size.height * .035f))
     } else {
         Offset.Zero
     }
-    val cameraZoom = if (motion.followCamera) 0.90f + 0.06f * focusProgress + 0.025f * pulse else 1f
+    val cameraZoom = if (motion.followCamera) {
+        (0.94f + 0.05f * lineEntry + 0.012f * pulse).coerceAtMost(1f)
+    } else {
+        1f
+    }
     withTransform({
         if (cameraZoom != 1f) scale(cameraZoom, cameraZoom, center)
         if (cameraPan != Offset.Zero) translate(cameraPan.x, cameraPan.y)
@@ -109,7 +127,7 @@ internal fun DrawScope.drawKineticScene(
         for ((index, glyph) in scene.glyphs.withIndex()) {
             val cue = glyph.cue
             val vocal = cue.isVocalAt(atMs)
-            val color = if (scene.glyphs.size > 1 && vocal) accent else foreground
+            val color = if (index == accentIndex) accent else foreground
             val start = cue.startMs ?: atMs
             val entry = kineticEntrance(atMs, start, if (energetic) 110L else 220L)
             val rotation = if (energetic && index % 2 == 0) (1f - entry) * -6f else (1f - entry) * 3f
@@ -132,6 +150,10 @@ private val KineticGlyphs.center: Offset
 
 private fun KineticCue.isVocalAt(positionMs: Long): Boolean =
     startMs != null && endMs != null && positionMs >= startMs && positionMs < endMs
+
+/** The emphasis stays on the last started cue through short gaps between sung words. */
+private fun KineticCue.hasStartedAt(positionMs: Long): Boolean =
+    startMs != null && positionMs >= startMs
 
 /** Keep the turned glyph within the rectangle reserved by the layout. */
 private fun safeRotationScale(glyph: KineticGlyphs, degrees: Float): Float {

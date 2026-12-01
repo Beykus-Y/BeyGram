@@ -1283,12 +1283,10 @@ private fun LyricRow(
             )
         }
         val words = richLine?.words.orEmpty()
-        if (isActive && !reduced && words.isNotEmpty() && positionMs != null) {
+        // Word emphasis is timing information, not decoration: reduced motion and Calm keep it.
+        if (isActive && words.isNotEmpty() && positionMs != null) {
             val activeWord by remember(words, positionMs) {
-                derivedStateOf {
-                    val pos = positionMs.value
-                    words.indexOfLast { pos >= it.startMs && pos < it.endMs }
-                }
+                derivedStateOf { activeWordIndex(words, positionMs.value) }
             }
             val dimColor = palette.textPrimary.copy(alpha = 0.55f)
             val accentColor = palette.accent

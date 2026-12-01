@@ -79,20 +79,31 @@ internal fun BgKineticStage(
                 override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, KineticScene?>?): Boolean = size > 4
             }
         }
-        val scene by produceState<KineticScene?>(null, trackKey, document, index, cache) {
-            value = null
-            if (line == null || viewport.width <= 0 || viewport.height <= 0) return@produceState
-            fun measure(target: Int): KineticScene? {
-                if (cache.containsKey(target)) return cache[target]
-                val cue = document.lines.getOrNull(target)?.takeUnless { it.isInstrumental || it.text.isBlank() }
-                val measured = cue?.let {
-                    measureKineticScene(measurer, target, it, 31 * trackKey.hashCode() + target, viewport, style, gap)
-                }
-                cache[target] = measured
-                return measured
+        // The cache is read and written only on the composition thread; measurement alone runs on the worker.
+        fun cueAt(target: Int) = document.lines.getOrNull(target)
+            ?.takeUnless { it.isInstrumental || it.text.isBlank() }
+        fun measure(target: Int): KineticScene? {
+            val cue = cueAt(target) ?: return null
+            return measureKineticScene(
+                measurer,
+                target,
+                cue,
+                31 * trackKey.hashCode() + target,
+                viewport,
+                style,
+                gap,
+            )
+        }
+        val scene by produceState<KineticScene?>(initialValue = cache[index], trackKey, document, index, cache) {
+            if (cueAt(index) == null || viewport.width <= 0 || viewport.height <= 0) {
+                value = null
+                return@produceState
             }
-            value = withContext(worker) { measure(index) }
-            withContext(worker) { measure(index + 1) }
+            value = cache[index] ?: withContext(worker) { measure(index) }.also { cache[index] = it }
+            val next = index + 1
+            if (!cache.containsKey(next) && cueAt(next) != null) {
+                cache[next] = withContext(worker) { measure(next) }
+            }
         }
         val current = scene?.takeIf { it.index == index }
         val copyright = document.attribution.copyrightHolder

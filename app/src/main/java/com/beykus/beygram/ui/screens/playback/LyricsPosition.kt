@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.beykus.beygram.domain.lyrics.LyricWord
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.playback.PlaybackState
 import kotlinx.coroutines.flow.collectLatest
@@ -17,6 +18,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 private const val NO_POSITION = -1L
+
+/**
+ * The last word whose real source timing has already started. Keeping it through a short gap avoids
+ * dropping the emphasis between sung words and never runs ahead of the source cue.
+ */
+internal fun activeWordIndex(words: List<LyricWord>, positionMs: Long): Int =
+    words.indexOfLast { positionMs >= it.startMs }
 
 /**
  * Samples the current Media3 item directly while visible and playing. BG Mix publishes the native

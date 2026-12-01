@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.playback
 
+import com.beykus.beygram.domain.lyrics.LyricWord
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.playback.PlaybackState
@@ -42,5 +43,19 @@ class LyricsPositionTest {
         )) {
             assertEquals(LyricsPlaybackSignal(-1), playing.lyricsSignal(mismatched))
         }
+    }
+
+    @Test
+    fun wordHighlightKeepsTheLastStartedCueThroughShortGaps() {
+        val words = listOf(
+            LyricWord(1_000, 1_400, 0, 4),
+            LyricWord(1_800, 2_100, 5, 8),
+        )
+        assertEquals(-1, activeWordIndex(words, 999))
+        assertEquals(0, activeWordIndex(words, 1_000))
+        assertEquals(0, activeWordIndex(words, 1_500))
+        assertEquals(1, activeWordIndex(words, 1_800))
+        assertEquals(1, activeWordIndex(words, 2_500))
+        assertEquals(-1, activeWordIndex(emptyList(), 1_000))
     }
 }
