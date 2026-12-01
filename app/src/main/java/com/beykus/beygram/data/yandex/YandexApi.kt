@@ -183,6 +183,21 @@ internal open class YandexApi(
     }
 
     /**
+     * Applies [ops] to a playlist's tracks, counted from the snapshot that [revision] names (#1287 comment 7319143840).
+     * A stale revision answers 412: that is [YandexChangeOutcome.RevisionConflict], and the caller must reread the
+     * playlist and count again. It must not retry the same indexes blindly.
+     */
+    fun changePlaylist(token: String, uid: String, kind: String, revision: Long, ops: List<JSONObject>): YandexChangeOutcome {
+        val url = YandexConfig.API_BASE + "/users/$uid/playlists/$kind/change-relative?revision=$revision"
+        return try {
+            val response = http.post(url, mapOf("diff" to playlistDiff(ops).toString()), token)
+            classifyChangeAnswer(response.code, response.body)
+        } catch (e: IOException) {
+            YandexChangeOutcome.Failed(MusicProviderFailure.Network)
+        }
+    }
+
+    /**
      * Dislikes a track (or undoes it). The id is `trackId:albumId` when the album is known, as the other clients send it.
      * Success needs the answer's `result.revision`: a 200 without it is a failure, not proof of the change. Shape cross-
      * checked against other clients (#1287 comment 7309295938, §6); not yet a live answer.
