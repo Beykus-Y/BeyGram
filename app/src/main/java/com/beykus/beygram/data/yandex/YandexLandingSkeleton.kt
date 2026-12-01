@@ -14,6 +14,8 @@ internal data class YandexLandingBlock(
     val id: String,
     val title: String?,
     val sourceUri: String? = null,
+    /** The block's `data.show_policy` (`SHOW_AND_LOAD` or `LOAD_AND_SHOW`), kept as sent; null when absent. */
+    val showPolicy: String? = null,
 )
 
 /** A landing page skeleton: its title and blocks in server order, each kept as the server sent it. */
@@ -29,15 +31,23 @@ internal fun YandexApi.parseLandingSkeleton(root: JSONObject, limit: Int): Yande
     val result = root.result()
     val array = result.optJSONArray("blocks") ?: JSONArray()
     val blocks = (0 until array.length()).mapNotNull { index ->
-        val item = array.optJSONObject(index) ?: return@mapNotNull null
-        val id = item.optionalString("id") ?: return@mapNotNull null
-        val data = item.optJSONObject("data")
-        YandexLandingBlock(
-            type = item.optionalString("type") ?: "unknown",
-            id = id,
-            title = data?.optionalString("title"),
-            sourceUri = data?.optJSONObject("source")?.optionalString("uri"),
-        )
+        landingBlockOf(array.optJSONObject(index) ?: return@mapNotNull null)
     }.take(limit.coerceAtLeast(0))
     return YandexLandingSkeleton(title = result.optionalString("title"), blocks = blocks)
+}
+
+/**
+ * One block as the server sent it, or null when it has no id. Shared by the flat skeleton and by the blocks inside a
+ * `TABS` block, so both read `type`, `data.title`, `data.source.uri` and `data.show_policy` the same way.
+ */
+internal fun landingBlockOf(item: JSONObject): YandexLandingBlock? {
+    val id = item.optionalString("id") ?: return null
+    val data = item.optJSONObject("data")
+    return YandexLandingBlock(
+        type = item.optionalString("type") ?: "unknown",
+        id = id,
+        title = data?.optionalString("title"),
+        sourceUri = data?.optJSONObject("source")?.optionalString("uri"),
+        showPolicy = data?.optionalString("show_policy"),
+    )
 }
