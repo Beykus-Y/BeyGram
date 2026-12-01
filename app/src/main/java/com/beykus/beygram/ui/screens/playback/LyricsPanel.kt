@@ -245,7 +245,7 @@ internal fun LyricsPanel(
     val sourceSettingsFlow = remember(context) { LyricsSettingsStore.flow(context) }
     val sourceSettings by sourceSettingsFlow.collectAsStateWithLifecycle()
     val originChat = if (fetchLyrics == null) rememberOriginChat(player.item.origin) else null
-    val trackIdentity = remember(player.item.key, originChat?.hasProtectedContent, fallbackDurationMs) {
+    val trackIdentity = remember(player.item, originChat?.hasProtectedContent, fallbackDurationMs) {
         TrackIdentity.fromPlaybackItem(
             item = player.item,
             protectedChat = originChat?.hasProtectedContent,
