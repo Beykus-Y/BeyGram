@@ -48,7 +48,7 @@ class LrcLibLyricsSource(
     override val isExternalNetwork: Boolean = true
 
     override fun supports(identity: TrackIdentity): Boolean =
-        ExternalMetadataPolicy.checkExternalLookup(
+        !identity.privacy.isRestrictedCatalog && ExternalMetadataPolicy.checkExternalLookup(
             identity = identity,
             isMusic = true,
             externalLookupOptIn = isExternalLookupEnabled(),
@@ -127,6 +127,34 @@ class LrcLibLyricsSource(
             isExternalLookup = true,
         )
 
+        // Match both the catalog record and embedded track metadata before using precise cues.
+        val durationSeconds = query.durationSeconds
+        if (!instrumental && durationSeconds != null && query.artist.isNotBlank() &&
+            durationMs > 0L && kotlin.math.abs(durationMs - durationSeconds * 1_000L) <= 2_000L
+        ) {
+            val rich = (obj.opt("lyricsfile") as? String)
+                ?.let { LrclibLyricsfileParser.parse(it, durationMs) }
+            if (rich != null && rich.lines.any { it.text.isNotBlank() } &&
+                LyricsMatcher.isSameTimedRecording(query, title, artist, album) &&
+                LyricsMatcher.isSameTimedRecording(query, rich.title, rich.artist, rich.album) &&
+                (rich.durationMs == null || kotlin.math.abs(rich.durationMs - durationMs) <= 2_000L)
+            ) {
+                val mode = if (rich.lines.any { it.words.isNotEmpty() }) {
+                    LyricsSyncMode.WordSynced
+                } else {
+                    LyricsSyncMode.LineSynced
+                }
+                val score = LyricsMatcher.scoreCandidate(query, title, artist, durationMs, mode, album)
+                    ?: return null
+                return LyricsDocument(
+                    syncMode = mode,
+                    lines = rich.lines,
+                    plainText = plainRaw,
+                    attribution = attribution,
+                ) to score
+            }
+        }
+
         if (syncedRaw != null) {
             val (mode, lines) = EnhancedLrcParser.parse(syncedRaw)
             if (mode != LyricsSyncMode.Plain && lines.isNotEmpty()) {
@@ -187,7 +215,8 @@ class LrcLibLyricsSource(
 
     companion object {
         private fun retryAfterMsFor(response: LrcLibHttpResponse): Long =
-            (response.retryAfterSeconds?.takeIf { it > 0L }?.times(1_000L) ?: DEFAULT_RETRY_AFTER_MS)
+            (response.retryAfterSeconds?.takeIf { it > 0L }
+                ?.coerceAtMost(MAX_RETRY_AFTER_MS / 1_000L)?.times(1_000L) ?: DEFAULT_RETRY_AFTER_MS)
                 .coerceIn(MIN_RETRY_AFTER_MS, MAX_RETRY_AFTER_MS)
 
         private const val BASE_URL = "https://lrclib.net"
@@ -218,6 +247,7 @@ class LrcLibLyricsSource(
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
+                instanceFollowRedirects = false
                 setRequestProperty("User-Agent", userAgent)
                 setRequestProperty("Accept", "application/json")
             }
