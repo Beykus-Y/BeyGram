@@ -383,15 +383,36 @@ internal open class YandexApi(
             "X-Yandex-Music-Device" to deviceHeader,
         )
         return try {
-            val response = http.postJson(
-                url, playsBody(events).toString(), token,
-                headers = headers, clientHeader = YandexConfig.PLAYS_CLIENT_HEADER,
-            )
-            if (response.code in 200..299) ProviderResult.Success(Unit)
-            else ProviderResult.Failure(YandexAuth.failureForCode(response.code))
+            val code = sendPlays(token, events, now, deviceHeader).code
+            if (code in 200..299) ProviderResult.Success(Unit)
+            else ProviderResult.Failure(YandexAuth.failureForCode(code))
         } catch (e: IOException) {
             ProviderResult.Failure(MusicProviderFailure.Network)
         }
+    }
+
+    /**
+     * The HTTP status of one `/plays` request, or null when the network failed. For the DEV probe, which shows the answer
+     * and no body. Sent exactly as [plays] sends it.
+     */
+    fun playsStatus(token: String, events: List<YandexPlayEvent>, clientNowMs: Long, deviceHeader: String): Int? =
+        try {
+            sendPlays(token, events, formatUtcMillis(clientNowMs), deviceHeader).code
+        } catch (e: IOException) {
+            null
+        }
+
+    private fun sendPlays(token: String, events: List<YandexPlayEvent>, now: String, deviceHeader: String): YandexResponse {
+        val url = YandexConfig.API_BASE + "/plays?client-now=" + encode(now)
+        val headers = mapOf(
+            "X-Yandex-Music-Client-Now" to now,
+            "X-Request-Id" to UUID.randomUUID().toString(),
+            "X-Yandex-Music-Device" to deviceHeader,
+        )
+        return http.postJson(
+            url, playsBody(events).toString(), token,
+            headers = headers, clientHeader = YandexConfig.PLAYS_CLIENT_HEADER,
+        )
     }
 
     /**
