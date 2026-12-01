@@ -1013,7 +1013,7 @@ private fun ReadyLyrics(
                 if (hasIntroPause) {
                     item(key = "intro-pause") {
                         InstrumentalDotsRow(
-                            active = latest == -1,
+                            active = active == -1,
                             playing = playing,
                             centered = style.alignment == LyricsAlignment.Center,
                             reducedMotion = microMotion.isInstant || style.motion == LyricsMotionStyle.Calm
