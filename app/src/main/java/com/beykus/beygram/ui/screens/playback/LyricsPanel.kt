@@ -113,6 +113,7 @@ import com.beykus.beygram.domain.lyrics.LyricsDocument
 import com.beykus.beygram.domain.lyrics.LyricsLoadState
 import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsSyncMode
+import com.beykus.beygram.domain.lyrics.LyricsTimeline
 import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import com.beykus.beygram.domain.lyrics.SyncedLyrics
@@ -228,13 +229,7 @@ internal fun LyricsPanel(
     var selectedLineForSheet by remember { mutableStateOf<String?>(null) }
 
     val fallbackDurationMs = player.item.durationSeconds.coerceAtLeast(0) * 1000L
-    val smoothPosition: State<Long> = if (positionMsOverride != null) {
-        positionMsOverride
-    } else {
-        val pos = rememberPlaybackPositionUi()
-        val duration = pos.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
-        rememberSmoothPositionMs(pos.positionMs, duration, player.playing, player.speed)
-    }
+    val lyricsPosition = positionMsOverride ?: rememberLyricsPosition(player)
 
     val seekHandler: (Long) -> Unit = onSeekToMs ?: { targetMs ->
         val duration = PlaybackEngine.state.value.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
@@ -261,7 +256,7 @@ internal fun LyricsPanel(
         null
     }
 
-    var v2State by remember(player.item.key) { mutableStateOf<LyricsLoadState>(LyricsLoadState.Loading) }
+    var v2State by remember(trackIdentity, sourceSettings) { mutableStateOf<LyricsLoadState>(LyricsLoadState.Loading) }
     if (fetchLyrics == null) {
         LaunchedEffect(trackIdentity, sourceSettings, retryNonce) {
             v2State = LyricsLoadState.Loading
@@ -290,7 +285,7 @@ internal fun LyricsPanel(
                 LyricsContent(
                     trackKey = player.item.key,
                     state = legacyState,
-                    positionMs = smoothPosition,
+                    positionMs = lyricsPosition,
                     playing = player.playing,
                     style = styleConfig,
                     onSeekToMs = seekHandler,
@@ -309,7 +304,7 @@ internal fun LyricsPanel(
                 LyricsContentV2(
                     trackKey = player.item.key,
                     state = v2State,
-                    positionMs = smoothPosition,
+                    positionMs = lyricsPosition,
                     playing = player.playing,
                     style = styleConfig,
                     onSeekToMs = seekHandler,
@@ -693,8 +688,12 @@ private fun ReadyLyricsV2(
     val hasIntroPause = remember(document, isTimed) {
         isTimed && (document.lines.firstOrNull()?.startMs ?: 0L) >= 2_500L
     }
-    val active by remember(document, isTimed) {
-        derivedStateOf { if (!isTimed) -1 else document.activeLineIndex(positionMs.value) }
+    val timeline = remember(document) { LyricsTimeline(document) }
+    val latest by remember(document, positionMs) {
+        derivedStateOf { document.activeLineIndex(positionMs.value) }
+    }
+    val active by remember(timeline, positionMs) {
+        derivedStateOf { timeline.activeLineAt(positionMs.value, latest) }
     }
     val listMotionInstant = rememberMotionInstant(MotionToken.ListReorder)
     val microMotion = rememberMotionSpec(MotionToken.MicroFeedback)
@@ -797,7 +796,7 @@ private fun ReadyLyricsV2(
                 if (hasIntroPause) {
                     item(key = "intro-pause") {
                         InstrumentalDotsRow(
-                            active = active == -1,
+                            active = latest == -1,
                             playing = playing,
                             centered = style.alignment == LyricsAlignment.Center,
                             reducedMotion = microMotion.isInstant || style.motion == LyricsMotionStyle.Calm
@@ -808,7 +807,11 @@ private fun ReadyLyricsV2(
                     items = document.lines,
                     key = { index, line -> "$index:${line.startMs ?: -1L}" }
                 ) { index, line ->
-                    val phase = lyricLinePhase(index, active)
+                    val phase = when {
+                        index == active -> LyricLinePhase.Active
+                        index <= latest -> LyricLinePhase.Past
+                        else -> LyricLinePhase.Upcoming
+                    }
                     val lineStartMs = line.startMs ?: 0L
                     if (line.isInstrumental || line.text.isEmpty()) {
                         InstrumentalDotsRow(
@@ -1010,7 +1013,7 @@ private fun ReadyLyrics(
                 if (hasIntroPause) {
                     item(key = "intro-pause") {
                         InstrumentalDotsRow(
-                            active = active == -1,
+                            active = latest == -1,
                             playing = playing,
                             centered = style.alignment == LyricsAlignment.Center,
                             reducedMotion = microMotion.isInstant || style.motion == LyricsMotionStyle.Calm
@@ -1235,19 +1238,15 @@ private fun LyricRow(
         }
         val words = richLine?.words.orEmpty()
         if (isActive && !reduced && words.isNotEmpty() && positionMs != null) {
-            val highlightedWordCount by remember(words, positionMs) {
+            val activeWord by remember(words, positionMs) {
                 derivedStateOf {
                     val pos = positionMs.value
-                    var count = 0
-                    for (w in words) {
-                        if (pos >= w.startMs) count++ else break
-                    }
-                    count
+                    words.indexOfLast { pos >= it.startMs && pos < it.endMs }
                 }
             }
             val dimColor = palette.textPrimary.copy(alpha = 0.55f)
             val accentColor = palette.accent
-            val annotated = remember(text, words, highlightedWordCount, accentColor, dimColor) {
+            val annotated = remember(text, words, activeWord, accentColor, dimColor) {
                 buildAnnotatedString {
                     var cursor = 0
                     for ((index, w) in words.withIndex()) {
@@ -1256,7 +1255,7 @@ private fun LyricRow(
                                 append(text.substring(cursor, w.startCharIndex))
                             }
                         }
-                        val wordColor = if (index < highlightedWordCount) accentColor else dimColor
+                        val wordColor = if (index == activeWord) accentColor else dimColor
                         withStyle(SpanStyle(color = wordColor)) {
                             append(text.substring(w.startCharIndex, w.endCharIndexExclusive))
                         }
