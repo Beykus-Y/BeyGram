@@ -69,4 +69,9 @@
     <string name="yandex_search_sections_error">Не удалось загрузить результаты.</string>
     <string name="yandex_artist_about">Об исполнителе</string>
     <string name="yandex_artist_listeners">Слушателей за месяц: %1$s</string>
+    <string name="yandex_landing_entry">Главная</string>
+    <string name="yandex_landing_error">Не удалось загрузить главную страницу.</string>
+    <string name="yandex_landing_diagnostics">Поделиться диагностикой</string>
+    <string name="yandex_landing_block_untitled">Без названия</string>
+    <string name="yandex_landing_empty">На главной пока ничего нет.</string>
 </resources>
