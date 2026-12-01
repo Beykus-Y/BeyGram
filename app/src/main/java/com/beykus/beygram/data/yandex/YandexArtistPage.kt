@@ -7,8 +7,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * One artist's page: the artist, popular tracks, albums and similar artists. The request path and the fields are not
- * yet checked against the live API («не проверено»), so every section is read defensively.
+ * One artist's page: the artist, popular tracks, albums and similar artists. [listeners] is `stats.lastMonthListeners`
+ * and [bio] is `artist.description.text`. The shape is cross-checked against other clients (#1287 comment 7309295938,
+ * §4); not yet a live answer, so every section is read defensively.
  */
 internal data class YandexArtistPage(
     val id: String,
@@ -17,6 +18,8 @@ internal data class YandexArtistPage(
     val popularTracks: List<ProviderTrack>,
     val albums: List<ProviderAlbum>,
     val similarArtists: List<ProviderArtistRef>,
+    val listeners: Long? = null,
+    val bio: String? = null,
 )
 
 /**
@@ -42,7 +45,12 @@ internal fun YandexApi.parseArtistPage(root: JSONObject, limit: Int): YandexArti
         val similarName = item.optionalString("name") ?: return@mapNotNull null
         ProviderArtistRef(similarId, similarName)
     }.take(cap)
+    val stats = result.optJSONObject("stats")
+    val listeners = stats?.takeIf { it.has("lastMonthListeners") && !it.isNull("lastMonthListeners") }
+        ?.optLong("lastMonthListeners")?.takeIf { it > 0 }
     return YandexArtistPage(
+        listeners = listeners,
+        bio = artist.optJSONObject("description")?.optionalString("text")?.takeIf { it.isNotBlank() },
         id = id,
         name = name,
         coverUrl = coverUrl(artist.optJSONObject("cover")?.optionalString("uri")),
