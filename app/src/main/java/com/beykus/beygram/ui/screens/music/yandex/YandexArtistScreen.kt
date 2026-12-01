@@ -1,13 +1,25 @@
 package com.beykus.beygram.ui.screens.music.yandex
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -19,10 +31,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,12 +58,18 @@ import com.beykus.beygram.data.yandex.shareYandexSubscriptionDiagnostics
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.glassScreenBackground
+import com.beykus.beygram.ui.screens.music.MusicCardColumn
+import com.beykus.beygram.ui.screens.music.MusicCollectionActions
 import com.beykus.beygram.ui.screens.music.MusicCollectionTopBar
+import com.beykus.beygram.ui.screens.music.MusicCoverCard
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
 import com.beykus.beygram.ui.screens.music.MusicGroupHeading
-import com.beykus.beygram.ui.screens.music.MusicLoadingRow
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
+import com.beykus.beygram.ui.screens.music.MusicScreenGutter
 import com.beykus.beygram.ui.screens.music.ProviderTrackRow
+import com.beykus.beygram.ui.screens.music.musicCard
+import com.beykus.beygram.ui.screens.music.rememberProviderCover
+import com.beykus.beygram.ui.screens.playback.TrackArtwork
 import java.text.NumberFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -61,6 +87,9 @@ internal object YandexArtistRef {
 
 private const val ARTIST_LIMIT = 20
 private const val ALBUM_LIMIT = 200
+
+/** The popular tracks shown before «Show all». */
+private const val POPULAR_PREVIEW = 5
 
 /**
  * The artist page (DEV): popular tracks, albums and similar artists. An album opens its collection screen, a similar
@@ -86,6 +115,8 @@ internal fun YandexArtistScreen(
     var diagnosticsError by remember(artistId) { mutableStateOf<String?>(null) }
     // The full studio list, once it loads; the page's popular slice of albums stays when it does not.
     var fullAlbums by remember(artistId) { mutableStateOf<List<ProviderAlbum>?>(null) }
+    var showAllPopular by remember(artistId) { mutableStateOf(false) }
+    var bioExpanded by remember(artistId) { mutableStateOf(false) }
 
     LaunchedEffect(artistId, provider, attempt) {
         val yandex = provider as? YandexMusicProvider
@@ -132,7 +163,7 @@ internal fun YandexArtistScreen(
     ) { innerPadding ->
         LazyColumn(Modifier.fillMaxSize().padding(innerPadding)) {
             when {
-                loading -> item(key = "loading") { MusicLoadingRow() }
+                loading -> item(key = "loading") { ArtistPageSkeleton() }
                 failed != null -> {
                     item(key = "failure") {
                         MusicRetryRow(
@@ -159,76 +190,152 @@ internal fun YandexArtistScreen(
                     }
                 }
                 current != null -> {
-                    if (current.listeners != null || current.bio != null) {
-                        item(key = "about") {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                                current.listeners?.let {
-                                    Text(
-                                        stringResource(R.string.yandex_artist_listeners, NumberFormat.getInstance().format(it)),
-                                        color = palette.textSecondary,
-                                        fontSize = 13.sp,
-                                    )
-                                }
-                                current.bio?.let { bio ->
-                                    Text(
-                                        stringResource(R.string.yandex_artist_about),
-                                        color = palette.textPrimary,
-                                        fontSize = 15.sp,
-                                        modifier = Modifier.padding(top = 8.dp),
-                                    )
-                                    Text(
-                                        bio,
-                                        color = palette.textSecondary,
-                                        fontSize = 14.sp,
-                                        maxLines = 4,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 4.dp),
+                    item(key = "header") {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .padding(horizontal = MusicScreenGutter)
+                                .padding(top = 12.dp, bottom = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            TrackArtwork(
+                                artworkPath = rememberProviderCover(current.coverUrl),
+                                audioPath = null,
+                                modifier = Modifier.size(144.dp),
+                                background = palette.accentSoft,
+                                tint = palette.accentInk,
+                                symbolSize = 48.dp,
+                                cornerRadius = 72.dp,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                current.name,
+                                color = palette.textPrimary,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            current.listeners?.let { listeners ->
+                                Text(
+                                    stringResource(R.string.yandex_artist_listeners, NumberFormat.getInstance().format(listeners)),
+                                    color = palette.textSecondary,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (current.popularTracks.isNotEmpty()) {
+                        item(key = "actions") {
+                            MusicCollectionActions(
+                                enabled = current.popularTracks.any { it.isAvailable },
+                                onPlay = {
+                                    val start = current.popularTracks.indexOfFirst { it.isAvailable }
+                                    if (start >= 0) ProviderArtwork.playTracks(context, current.popularTracks, start)
+                                },
+                                onShuffle = {
+                                    val playable = current.popularTracks.filter { it.isAvailable }
+                                    if (playable.isNotEmpty()) ProviderArtwork.playTracks(context, playable.shuffled(), 0)
+                                },
+                            )
+                        }
+                        val visiblePopular = if (showAllPopular) {
+                            current.popularTracks
+                        } else {
+                            current.popularTracks.take(POPULAR_PREVIEW)
+                        }
+                        item(key = "popular-heading") {
+                            MusicGroupHeading(
+                                title = stringResource(R.string.yandex_artist_popular),
+                                actionLabel = if (current.popularTracks.size > POPULAR_PREVIEW) {
+                                    stringResource(if (showAllPopular) R.string.yandex_artist_show_less else R.string.music_show_all)
+                                } else {
+                                    null
+                                },
+                                onAction = { showAllPopular = !showAllPopular },
+                            )
+                        }
+                        item(key = "popular") {
+                            MusicCardColumn {
+                                visiblePopular.forEachIndexed { index, track ->
+                                    // A tap plays the popular list from that track, as a collection does; unavailable rows do not play.
+                                    // The visible list is a prefix of the full one, so the index is the same in both.
+                                    ProviderTrackRow(
+                                        track = track,
+                                        onClick = if (track.isAvailable) {
+                                            { ProviderArtwork.playTracks(context, current.popularTracks, index) }
+                                        } else {
+                                            null
+                                        },
                                     )
                                 }
                             }
                         }
                     }
-                    if (current.popularTracks.isNotEmpty()) {
-                        item(key = "popular-heading") {
-                            MusicGroupHeading(title = stringResource(R.string.yandex_artist_popular))
-                        }
-                        itemsIndexed(current.popularTracks, key = { _, track -> track.key }) { index, track ->
-                            // A tap plays the popular list from that track, as a collection does; unavailable rows do not play.
-                            ProviderTrackRow(
-                                track = track,
-                                onClick = if (track.isAvailable) {
-                                    { ProviderArtwork.playTracks(context, current.popularTracks, index) }
-                                } else {
-                                    null
-                                },
-                            )
+                    val bio = current.bio
+                    if (bio != null) {
+                        item(key = "about") {
+                            Column(Modifier.fillMaxWidth()) {
+                                MusicGroupHeading(title = stringResource(R.string.yandex_artist_about))
+                                Text(
+                                    bio,
+                                    color = palette.textSecondary,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                    maxLines = if (bioExpanded) Int.MAX_VALUE else 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = MusicScreenGutter)
+                                        .musicCard()
+                                        .clickable(onClick = { bioExpanded = !bioExpanded })
+                                        .padding(14.dp),
+                                )
+                            }
                         }
                     }
                     if (albums.isNotEmpty()) {
                         item(key = "albums-heading") {
                             MusicGroupHeading(title = stringResource(R.string.yandex_artist_albums))
                         }
-                        items(albums, key = { "album-${it.id}" }) { album ->
-                            ArtistLinkRow(
-                                title = album.title,
-                                subtitle = listOfNotNull(
-                                    album.artists.joinToString(", ").takeIf { it.isNotBlank() },
-                                    album.year?.toString(),
-                                ).joinToString(" · ").ifBlank { null },
-                                onClick = { onOpenCollection(YandexCollectionRef.album(album.id)) },
-                            )
+                        item(key = "albums") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = MusicScreenGutter),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(albums.distinctBy { it.id }, key = { "album-${it.id}" }) { album ->
+                                    Box(Modifier.width(144.dp)) {
+                                        val trackLine = album.trackCount.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.music_track_count, it, it) }
+                                        MusicCoverCard(
+                                            title = album.title,
+                                            subtitle = album.year?.toString() ?: trackLine,
+                                            onClick = { onOpenCollection(YandexCollectionRef.album(album.id)) },
+                                        ) { modifier ->
+                                            ArtistCover(album.coverUrl, modifier)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     if (current.similarArtists.isNotEmpty()) {
                         item(key = "similar-heading") {
                             MusicGroupHeading(title = stringResource(R.string.yandex_artist_similar))
                         }
-                        items(current.similarArtists, key = { "artist-${it.id}" }) { similar ->
-                            ArtistLinkRow(
-                                title = similar.name,
-                                subtitle = null,
-                                onClick = { onOpenCollection(YandexArtistRef.artist(similar.id)) },
-                            )
+                        item(key = "similar") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = MusicScreenGutter),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(current.similarArtists.distinctBy { it.id }, key = { "artist-${it.id}" }) { similar ->
+                                    SimilarArtistChip(
+                                        name = similar.name,
+                                        onClick = { onOpenCollection(YandexArtistRef.artist(similar.id)) },
+                                    )
+                                }
+                            }
                         }
                     }
                     if (current.popularTracks.isEmpty() && albums.isEmpty() && current.similarArtists.isEmpty() &&
@@ -236,6 +343,7 @@ internal fun YandexArtistScreen(
                     ) {
                         item(key = "empty") { MusicEmptyText(stringResource(R.string.yandex_artist_empty)) }
                     }
+                    item(key = "bottom") { Spacer(Modifier.height(24.dp)) }
                 }
                 else -> Unit
             }
@@ -243,15 +351,93 @@ internal fun YandexArtistScreen(
     }
 }
 
+/** An album cover in the album row, with the same placeholder as the other covers. */
 @Composable
-private fun ArtistLinkRow(title: String, subtitle: String?, onClick: () -> Unit) {
+private fun ArtistCover(url: String?, modifier: Modifier) {
+    val palette = beyGramPalette()
+    TrackArtwork(
+        artworkPath = rememberProviderCover(url),
+        audioPath = null,
+        modifier = modifier,
+        background = palette.accentSoft,
+        tint = palette.accentInk,
+        symbolSize = 32.dp,
+        cornerRadius = 14.dp,
+    )
+}
+
+/** A similar artist: no photo in the data, so an initial on the accent tile, and the name under it. */
+@Composable
+private fun SimilarArtistChip(name: String, onClick: () -> Unit) {
     val palette = beyGramPalette()
     Column(
-        Modifier.fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.width(88.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(title, color = palette.textPrimary, fontSize = 15.sp)
-        subtitle?.let { Text(it, color = palette.textSecondary, fontSize = 13.sp) }
+        Box(
+            Modifier.size(72.dp).clip(CircleShape).background(palette.accentSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                name.trim().take(1).uppercase(),
+                color = palette.accentInk,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            name,
+            color = palette.textPrimary,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Gray stand-ins for the header, the actions and the rows while the artist page is read. */
+@Composable
+private fun ArtistPageSkeleton() {
+    val palette = beyGramPalette()
+    val block = palette.textSecondary.copy(alpha = 0.12f)
+    Column(
+        Modifier.fillMaxWidth().padding(top = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(144.dp).clip(CircleShape).background(block))
+        Spacer(Modifier.height(14.dp))
+        Box(Modifier.width(160.dp).height(20.dp).clip(CircleShape).background(block))
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.width(110.dp).height(12.dp).clip(CircleShape).background(block))
+        Spacer(Modifier.height(20.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(20.dp)).background(block))
+            Box(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(20.dp)).background(block))
+        }
+        Spacer(Modifier.height(20.dp))
+        MusicCardColumn {
+            repeat(4) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(block))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Box(Modifier.fillMaxWidth(0.6f).height(12.dp).clip(CircleShape).background(block))
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth(0.35f).height(10.dp).clip(CircleShape).background(block))
+                    }
+                }
+            }
+        }
     }
 }

@@ -14,6 +14,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.UUID
 
 /** One batch of radio tracks and the session it belongs to. */
 internal data class YandexWaveBatch(
@@ -63,10 +64,15 @@ internal open class YandexApi(
 
     /** Liked track ids, newest first as the service returns them. */
     fun likedTrackIds(token: String, uid: String): ProviderResult<List<String>> =
-        call(token, "/users/$uid/likes/tracks") { root ->
-            val tracks = root.result().optJSONObject("library")?.optJSONArray("tracks") ?: JSONArray()
-            (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it)?.idOf("id") }
-        }
+        call(token, "/users/$uid/likes/tracks") { root -> parseLibraryTrackIds(root) }
+
+    /**
+     * Ids of the tracks the user has disliked, from `GET /users/{uid}/dislikes/tracks` (`result.library.tracks[].id`).
+     * Read-only and not yet shown anywhere. Shape cross-checked against other clients (#1287 comment 7309295938, §6.3);
+     * not yet a live answer.
+     */
+    fun dislikedTrackIds(token: String, uid: String): ProviderResult<List<String>> =
+        call(token, "/users/$uid/dislikes/tracks") { root -> parseLibraryTrackIds(root) }
 
     /**
      * Tracks and sections (artists, albums, playlists) in one `type=all` search, so one request is spent per query. The
@@ -122,6 +128,40 @@ internal open class YandexApi(
         val action = if (liked) "add-multiple" else "remove"
         return call(token, "/users/$uid/likes/tracks/$action", form = mapOf("track-ids" to trackId)) { Unit }
     }
+
+    /**
+     * Creates a playlist. [visibility] is `private` or `public`. The answer is the playlist header: its `kind` and
+     * `revision` are what the next writes need (#1287 comment 7319143840).
+     */
+    fun createPlaylist(token: String, uid: String, title: String, visibility: String, description: String?): ProviderResult<YandexPlaylistHeader> {
+        val form = mutableMapOf("title" to title, "visibility" to visibility)
+        description?.takeIf { it.isNotBlank() }?.let { form["description"] = it }
+        return call(token, "/users/$uid/playlists/create", form = form) { root -> parsePlaylistHeader(root) }
+    }
+
+    /** Renames a playlist. The answer is its new header. [kind] is the playlist's kind, not its `uid:kind`. */
+    fun renamePlaylist(token: String, uid: String, kind: String, name: String): ProviderResult<YandexPlaylistHeader> =
+        playlistValueWrite(token, uid, kind, "name", name)
+
+    /** Sets the description of a playlist. The answer is its new header. */
+    fun setPlaylistDescription(token: String, uid: String, kind: String, description: String): ProviderResult<YandexPlaylistHeader> =
+        playlistValueWrite(token, uid, kind, "description", description)
+
+    /** Sets a playlist to `private` or `public`. The answer is its new header. */
+    fun setPlaylistVisibility(token: String, uid: String, kind: String, visibility: String): ProviderResult<YandexPlaylistHeader> =
+        playlistValueWrite(token, uid, kind, "visibility", visibility)
+
+    /** Deletes a playlist. Success is any 2xx answer. */
+    fun deletePlaylist(token: String, uid: String, kind: String): ProviderResult<Unit> = try {
+        val response = http.post(YandexConfig.API_BASE + "/users/$uid/playlists/$kind/delete", emptyMap(), token)
+        if (response.code in 200..299) ProviderResult.Success(Unit)
+        else ProviderResult.Failure(YandexAuth.failureForCode(response.code))
+    } catch (e: IOException) {
+        ProviderResult.Failure(MusicProviderFailure.Network)
+    }
+
+    private fun playlistValueWrite(token: String, uid: String, kind: String, field: String, value: String): ProviderResult<YandexPlaylistHeader> =
+        call(token, "/users/$uid/playlists/$kind/$field", form = mapOf("value" to value)) { root -> parsePlaylistHeader(root) }
 
     /**
      * Dislikes a track (or undoes it). The id is `trackId:albumId` when the album is known, as the other clients send it.
@@ -361,6 +401,37 @@ internal open class YandexApi(
     private data class LyricsInfo(val link: String, val holder: String?)
 
     private data class DownloadOption(val bitrateKbps: Int, val url: String, val direct: Boolean)
+
+    /**
+     * Sends listening events to `POST /plays?client-now=`, as the official Android client does. Any 2xx answer is
+     * success; the body is not read. A non-2xx answer maps to a failure like the other calls. Sent with the official
+     * Android client identity, but without the device header, which is not sent yet (#1287 comment 7318596979).
+     * Not sent by the app: the DEV switch in YandexPlaysSender is off.
+     */
+    fun plays(
+        token: String,
+        events: List<YandexPlayEvent>,
+        clientNowMs: Long,
+        deviceHeader: String,
+    ): ProviderResult<Unit> {
+        val now = formatUtcMillis(clientNowMs)
+        val url = YandexConfig.API_BASE + "/plays?client-now=" + encode(now)
+        val headers = mapOf(
+            "X-Yandex-Music-Client-Now" to now,
+            "X-Request-Id" to UUID.randomUUID().toString(),
+            "X-Yandex-Music-Device" to deviceHeader,
+        )
+        return try {
+            val response = http.postJson(
+                url, playsBody(events).toString(), token,
+                headers = headers, clientHeader = YandexConfig.PLAYS_CLIENT_HEADER,
+            )
+            if (response.code in 200..299) ProviderResult.Success(Unit)
+            else ProviderResult.Failure(YandexAuth.failureForCode(response.code))
+        } catch (e: IOException) {
+            ProviderResult.Failure(MusicProviderFailure.Network)
+        }
+    }
 
     /**
      * One authenticated JSON call. [map] receives the whole response object and returns null when the shape is

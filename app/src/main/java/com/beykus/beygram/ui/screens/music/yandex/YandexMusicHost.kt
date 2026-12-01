@@ -16,20 +16,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Tune
 import com.beykus.beygram.ui.components.BeyGramPopover
 import com.beykus.beygram.playback.PlaybackEngine
 import androidx.compose.material3.Button
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.beykus.beygram.ui.screens.music.WaveBackdrop
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -76,17 +82,17 @@ import com.beykus.beygram.data.yandex.YandexWaveLauncher
 import com.beykus.beygram.data.yandex.YandexWaveFeedback
 import com.beykus.beygram.data.yandex.YandexWaveResume
 import com.beykus.beygram.ui.components.beyGramPalette
-import com.beykus.beygram.ui.design.styledShape
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.IconButton
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderAlbum
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderArtist
+import com.beykus.beygram.ui.screens.music.LocalOpenProviderPlaylist
 import com.beykus.beygram.ui.screens.music.MusicSearchMessage
 import com.beykus.beygram.ui.screens.music.MusicSearchSection
 import com.beykus.beygram.ui.screens.music.MusicSearchSkeletonRows
 import com.beykus.beygram.ui.screens.music.ProviderTrackMenuItems
 import com.beykus.beygram.ui.screens.music.MusicCardColumn
-import com.beykus.beygram.ui.screens.music.MusicChoiceChip
+import com.beykus.beygram.ui.screens.music.MusicQuickTile
 import com.beykus.beygram.ui.screens.music.MusicCoverCard
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
 import com.beykus.beygram.ui.screens.music.MusicGroupHeading
@@ -446,12 +452,6 @@ class YandexMusicHost : ProviderMusicHost {
         if (!account.hasSubscription) item(key = "yandex-no-subscription") {
             NoticeCard(stringResource(R.string.yandex_library_no_subscription))
         }
-        // DEV only: the root landing page, read-only. It is the only entry to the landing screen for now.
-        if (account.hasSubscription && updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta) {
-            item(key = "yandex-landing-dev") {
-                LandingEntryRow(onClick = { onOpenCollection?.invoke(YandexLandingRef.landing(YandexLandingRef.MAIN)) })
-            }
-        }
         if (account.hasSubscription) item(key = "yandex-wave") {
             val context = LocalContext.current
             val offered by YandexWaveResume.offered.collectAsStateWithLifecycle()
@@ -486,10 +486,9 @@ class YandexMusicHost : ProviderMusicHost {
                 onStart = if (onPlay != null) ({ startWave(context, provider) }) else null,
                 onResume = { YandexWaveResume.resume() },
                 onTogglePlayPause = { PlaybackEngine.togglePlayPause() },
+                onSettings = { waveSettingsOpen = true },
             )
-            TextButton(onClick = { waveSettingsOpen = true }, modifier = Modifier.padding(horizontal = MusicScreenGutter)) {
-                Text(stringResource(R.string.yandex_wave_settings_open))
-            }
+            Spacer(Modifier.height(12.dp))
             if (waveSettingsOpen) YandexWaveSettingsSheet(
                 initial = waveSettings,
                 serverGroups = if (devChannel) serverCatalog?.groups.orEmpty() else emptyList(),
@@ -522,6 +521,12 @@ class YandexMusicHost : ProviderMusicHost {
                 },
                 onDismiss = { waveSettingsOpen = false },
             )
+            }
+        }
+        // DEV only: the root landing page, read-only. It is the only entry to the landing screen for now.
+        if (account.hasSubscription && updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta) {
+            item(key = "yandex-landing-dev") {
+                LandingEntryRow(onClick = { onOpenCollection?.invoke(YandexLandingRef.landing(YandexLandingRef.MAIN)) })
             }
         }
         val failure = libraryFailure
@@ -637,29 +642,6 @@ class YandexMusicHost : ProviderMusicHost {
         }
     }
 
-    /** Diversity chips under the wave card. Not verified on device yet: the seed values come from the API docs. */
-    @Composable
-    private fun WaveDiversityRow(selected: YandexWave.Diversity, onSelect: (YandexWave.Diversity) -> Unit) {
-        Row(
-            Modifier.fillMaxWidth()
-                .padding(horizontal = MusicScreenGutter, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val options = listOf(
-                YandexWave.Diversity.DEFAULT to R.string.yandex_wave_diversity_default,
-                YandexWave.Diversity.DISCOVER to R.string.yandex_wave_diversity_discover,
-                YandexWave.Diversity.POPULAR to R.string.yandex_wave_diversity_popular,
-            )
-            options.forEach { (value, label) ->
-                MusicChoiceChip(
-                    label = stringResource(label),
-                    selected = selected == value,
-                    onClick = { onSelect(value) },
-                )
-            }
-        }
-    }
-
     /** The «Моя волна» card at the top of the tab: one tap starts an endless stream of recommendations. */
     @Composable
     private fun WaveTile(
@@ -672,6 +654,7 @@ class YandexMusicHost : ProviderMusicHost {
         onStart: (() -> Unit)?,
         onResume: () -> Unit,
         onTogglePlayPause: () -> Unit,
+        onSettings: () -> Unit,
     ) {
         val palette = beyGramPalette()
         val subtitle = when {
@@ -723,6 +706,17 @@ class YandexMusicHost : ProviderMusicHost {
                         tint = palette.onAccent,
                         modifier = Modifier.size(32.dp),
                     )
+                }
+            }
+            IconButton(
+                onClick = onSettings,
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+            ) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(palette.surface.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Tune, stringResource(R.string.yandex_wave_settings_open), tint = palette.textPrimary, modifier = Modifier.size(22.dp))
                 }
             }
             Column(
@@ -816,34 +810,62 @@ class YandexMusicHost : ProviderMusicHost {
         )
     }
 
+    /** A round tinted badge with an icon, at the start of a notice card. */
+    @Composable
+    private fun IconBadge(icon: ImageVector, tint: Color = beyGramPalette().accentInk) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(beyGramPalette().accentSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        }
+    }
+
     /** A plain note at the top of the tab, such as the missing subscription. */
     @Composable
     private fun NoticeCard(text: String) {
         val palette = beyGramPalette()
-        Text(
-            text,
-            color = palette.textSecondary,
-            fontSize = 14.sp,
-            modifier = Modifier.fillMaxWidth()
-                .padding(horizontal = MusicScreenGutter, vertical = 4.dp)
+        Row(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = MusicScreenGutter, vertical = 6.dp)
                 .musicCard()
-                .padding(14.dp)
-        )
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconBadge(Icons.Rounded.Info)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text,
+                color = palette.textSecondary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 
     /** What went wrong, with a retry button. The snapshot below, if any, stays on screen. */
     @Composable
     private fun FailureCard(text: String, onRetry: () -> Unit) {
         val palette = beyGramPalette()
-        Column(
+        Row(
             Modifier.fillMaxWidth()
-                .padding(horizontal = MusicScreenGutter, vertical = 4.dp)
+                .padding(horizontal = MusicScreenGutter, vertical = 6.dp)
                 .musicCard()
-                .padding(14.dp)
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text, color = palette.textPrimary, fontSize = 14.sp)
-            Spacer(Modifier.height(10.dp))
-            Button(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
+            IconBadge(Icons.Rounded.ErrorOutline, tint = palette.danger)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text,
+                color = palette.textPrimary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            FilledTonalButton(onClick = onRetry, modifier = Modifier.heightIn(min = 40.dp)) {
                 Text(stringResource(R.string.yandex_library_retry))
             }
         }
@@ -865,6 +887,7 @@ class YandexMusicHost : ProviderMusicHost {
         val text = query.trim()
         val openAlbum = LocalOpenProviderAlbum.current
         val openArtist = LocalOpenProviderArtist.current
+        val openPlaylist = LocalOpenProviderPlaylist.current
         val shareSource = LocalPlaybackRepositorySource.current
         val chooserTitle = stringResource(R.string.music_provider_share_link)
         var pendingShare by remember(text, uid) { mutableStateOf<PendingProviderLinkShare?>(null) }
@@ -891,6 +914,7 @@ class YandexMusicHost : ProviderMusicHost {
             onMore = if (limit != null && found != null && found.size > limit) onMore else null,
             carded = limit != null
         ) {
+            if (devSections) searchSections?.let { YandexSearchArtistsRow(it.artists, onOpenArtist = openArtist) }
             if (searchLoading) MusicSearchSkeletonRows()
             searchFailure?.let { MusicSearchMessage(stringResource(failureText(it))) }
             if (found != null && found.isEmpty()) MusicSearchMessage(stringResource(R.string.yandex_search_empty))
@@ -907,7 +931,10 @@ class YandexMusicHost : ProviderMusicHost {
                 )
             }
             if (devSections) {
-                searchSections?.let { SearchSectionsList(it, onOpenArtist = openArtist) }
+                searchSections?.let { sections ->
+                    YandexSearchAlbumsRow(sections.albums, onOpenAlbum = openAlbum)
+                    YandexSearchPlaylistsRow(sections.playlists, onOpenPlaylist = openPlaylist)
+                }
                 // A failed track search shows its own message; the sections do not repeat it.
                 if (searchSectionsFailed && searchFailure == null) {
                     MusicSearchMessage(stringResource(R.string.yandex_search_sections_error))
@@ -917,50 +944,16 @@ class YandexMusicHost : ProviderMusicHost {
         pendingShare?.let { ShareProviderLinkDialog(it, onClose = { pendingShare = null }) }
     }
 
-    /** DEV entry to the root landing page. */
+    /** DEV entry to the root landing page, as a quick-access tile. */
     @Composable
     private fun LandingEntryRow(onClick: () -> Unit) {
-        Text(
-            stringResource(R.string.yandex_landing_entry),
-            color = beyGramPalette().textPrimary,
-            fontSize = 15.sp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        )
-    }
-
-    /** One artist hit of a search section: tapping it opens the artist page when the host can open one. */
-    @Composable
-    private fun ArtistHitRow(name: String, onClick: (() -> Unit)?) {
-        Text(
-            name,
-            color = beyGramPalette().textPrimary,
-            fontSize = 14.sp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-        )
-    }
-
-    /** Artists, albums and playlists of a search, as plain names under their section titles (DEV). */
-    @Composable
-    private fun SearchSectionsList(sections: YandexSearchSections, onOpenArtist: ((String) -> Unit)?) {
-        if (sections.artists.isNotEmpty()) {
-            MusicSearchMessage(stringResource(R.string.yandex_search_section_artists))
-            sections.artists.forEach { artist ->
-                ArtistHitRow(artist.name, onClick = onOpenArtist?.let { open -> { open(artist.id) } })
-            }
-        }
-        if (sections.albums.isNotEmpty()) {
-            MusicSearchMessage(stringResource(R.string.yandex_search_section_albums))
-            sections.albums.forEach { MusicSearchMessage(it.title) }
-        }
-        if (sections.playlists.isNotEmpty()) {
-            MusicSearchMessage(stringResource(R.string.yandex_search_section_playlists))
-            sections.playlists.forEach { MusicSearchMessage(it.title) }
+        Box(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter).padding(bottom = 10.dp)) {
+            MusicQuickTile(
+                icon = Icons.Rounded.Explore,
+                title = stringResource(R.string.yandex_landing_entry),
+                count = null,
+                onClick = onClick,
+            )
         }
     }
 
@@ -1002,25 +995,30 @@ class YandexMusicHost : ProviderMusicHost {
         val palette = beyGramPalette()
         Column(
             Modifier.fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .clip(styledShape(16.dp))
-                .background(palette.surface2)
+                .padding(horizontal = MusicScreenGutter, vertical = 6.dp)
+                .musicCard()
                 .padding(16.dp)
         ) {
-            Text(
-                stringResource(R.string.yandex_library_signin_title),
-                color = palette.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp
-            )
-            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(Icons.Rounded.LibraryMusic)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    stringResource(R.string.yandex_library_signin_title),
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
             Text(
                 stringResource(R.string.yandex_library_signin_text),
                 color = palette.textSecondary,
-                fontSize = 14.sp
+                fontSize = 14.sp,
+                lineHeight = 20.sp
             )
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = onSignIn, modifier = Modifier.heightIn(min = 48.dp)) {
+            Spacer(Modifier.height(14.dp))
+            Button(onClick = onSignIn, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.yandex_library_signin_action))
             }
         }
