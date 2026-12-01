@@ -63,12 +63,13 @@ internal fun kineticComposition(
     seed: Int,
     cueCount: Int,
     section: KineticSection = KineticSection.Verse,
+    refrainAware: Boolean = false,
 ): KineticComposition {
     if (cueCount <= 1) return KineticComposition.Hero
-    val pool = if (section == KineticSection.Refrain) {
-        REFRAIN_COMPOSITIONS
-    } else {
-        VERSE_COMPOSITIONS
+    val pool = when {
+        !refrainAware -> KineticComposition.entries
+        section == KineticSection.Refrain -> REFRAIN_COMPOSITIONS
+        else -> VERSE_COMPOSITIONS
     }
     return pool[Math.floorMod(seed, pool.size)]
 }
@@ -136,9 +137,10 @@ internal fun measureKineticScene(
     style: TextStyle,
     gap: Float,
     section: KineticSection = KineticSection.Verse,
+    refrainAware: Boolean = false,
 ): KineticScene? {
     val cues = kineticCues(line)
-    val composition = kineticComposition(seed, cues.size, section)
+    val composition = kineticComposition(seed, cues.size, section, refrainAware)
     val layouts = cues.mapIndexed { tokenIndex, cue ->
         val hero = cues.size == 1 || composition == KineticComposition.Hero && tokenIndex == 0
         val sizedStyle = style.copy(

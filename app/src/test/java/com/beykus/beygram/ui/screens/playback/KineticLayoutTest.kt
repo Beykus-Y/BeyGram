@@ -34,8 +34,8 @@ class KineticLayoutTest {
 
     @Test
     fun refrainAndVerseUseDistinctDeterministicCompositionPools() {
-        val verse = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Verse) }.toSet()
-        val refrain = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Refrain) }.toSet()
+        val verse = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Verse, refrainAware = true) }.toSet()
+        val refrain = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Refrain, refrainAware = true) }.toSet()
         assertEquals(
             setOf(KineticComposition.Hero, KineticComposition.Stack, KineticComposition.Zigzag),
             verse,
@@ -44,7 +44,13 @@ class KineticLayoutTest {
             setOf(KineticComposition.Arc, KineticComposition.Tower, KineticComposition.Hero),
             refrain,
         )
-        assertEquals(KineticComposition.Hero, kineticComposition(7, 1, KineticSection.Refrain))
+        assertEquals(KineticComposition.Hero, kineticComposition(7, 1, KineticSection.Refrain, refrainAware = true))
+    }
+
+    @Test
+    fun songsWithoutADetectedRefrainKeepEveryCompositionAvailable() {
+        val selected = (0..12).map { kineticComposition(it * 31, 4) }.toSet()
+        assertEquals(KineticComposition.entries.toSet(), selected)
     }
 
     @Test

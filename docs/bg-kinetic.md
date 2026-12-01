@@ -6,9 +6,20 @@ The renderer operates on the vocal timeline by playback position, so a seek dire
 
 The optional music response uses already-published BG Beat analysis for the same track and account. Only analyzed beats with trusted phase and non-extrapolated events contribute to the pulse. Trusted stable tempo can select a shorter entrance. Existing phrase-loudness samples control the strength of the visual emphasis. The current projection has no dedicated bass or semantic section labels.
 
-Choreography uses a conservative local heuristic instead of pretending to know song metadata. It looks for a repeated block of two to four consecutive vocal lines, needs at least two occurrences, and only applies refrain styling when the repeated lines cover at least 20 percent of the vocal lines. A single repeated line, a block that would include an instrumental line, or a small repeated couplet in a long song stays verse. Documents above 512 lines skip the heuristic and use verse styling. The resulting confidence is written to the debug diagnostics log. Verse lines choose from Hero, Stack and Zigzag; refrain lines choose from Arc, Tower and Hero. The heuristic reads only the loaded lyric document, so it is deterministic and works offline. Additional signals can be consumed when a suitable read-only contract is available. The feature never starts music analysis or alters lyric timestamps.
+Choreography uses a conservative local heuristic instead of pretending to know song metadata. It looks for a repeated block of two to four consecutive vocal lines, needs at least two occurrences, and only applies refrain styling when the repeated lines cover at least 20 percent of the vocal lines. A single repeated line, a block that would include an instrumental line, or a small repeated couplet in a long song stays verse. Documents above 512 lines skip the heuristic and use verse styling. The resulting confidence is written to the debug diagnostics log. Once a refrain is detected, verse lines choose from Hero, Stack and Zigzag and refrain lines choose from Arc, Tower and Hero; a song without a detected refrain keeps all five compositions. The heuristic reads only the loaded lyric document, so it is deterministic and works offline. Additional signals can be consumed when a suitable read-only contract is available. The feature never starts music analysis or alters lyric timestamps.
 
 An optional glyph-hole transition was evaluated and deliberately left out of the base mode. Compose exposes measured text bounds but not a reliable closed counter contour for an arbitrary font, script or fallback glyph; obtaining one would need a native Skia/FreeType outline path, containment tests and a per-font validation pass. Cyrillic, CJK and RTL fonts may have no single counter, and a moving camera through a hole conflicts with reduced motion and with fast phrase cuts. A safe attempt would be a separate experimental branch with per-glyph path extraction, a bounded camera solver and a conventional fallback for every unsupported glyph. Its visual benefit and cost remain unmeasured, so it is not an acceptance criterion for BG Kinetic MVP.
+
+## Deferred for owner review
+
+- A cover-derived dynamic background needs the artwork colour pipeline to be passed into the lyrics
+  panel; it is intentionally not guessed from the app theme. The static `beyGramPalette()` remains.
+- Semantic word emphasis is not implemented. A fixed keyword or punctuation rule would be
+  language-biased and could mislead; it needs a reviewed language-aware contract.
+- Line-to-line transitions are a position-exact cut plus the incoming word entry, not a morphed
+  camera move. A cross-line morph would need an overlap solver and device review.
+- The five compositions plus the verse/refrain pools are the MVP. Adding more layouts is deferred
+  until the owner reviews the current set on a real phone.
 
 ## Validation
 

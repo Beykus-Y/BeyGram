@@ -99,6 +99,7 @@ internal fun BgKineticStage(
                 style,
                 gap,
                 sections.sectionAt(target),
+                sections.hasRefrain,
             )
         }
         val scene by produceState<KineticScene?>(initialValue = cache[index], trackKey, document, index, cache) {

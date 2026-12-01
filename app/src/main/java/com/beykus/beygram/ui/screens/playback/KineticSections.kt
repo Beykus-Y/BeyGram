@@ -15,6 +15,8 @@ internal data class KineticSectionMap(
     val sections: List<KineticSection>,
     val confidence: Float,
 ) {
+    val hasRefrain: Boolean get() = sections.any { it == KineticSection.Refrain }
+
     fun sectionAt(index: Int): KineticSection =
         sections.getOrNull(index) ?: KineticSection.Verse
 
