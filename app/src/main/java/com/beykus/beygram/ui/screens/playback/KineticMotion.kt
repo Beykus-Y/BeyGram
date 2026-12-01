@@ -85,7 +85,8 @@ internal fun DrawScope.drawKineticScene(
     val animated = !motion.reducedMotion && motion.style != LyricsMotionStyle.Calm
     val accentIndex = scene.glyphs.indexOfLast { it.cue.hasStartedAt(atMs) }
     if (!animated) {
-        for ((index, glyph) in scene.glyphs.withIndex()) {
+        for (index in scene.glyphs.indices) {
+            val glyph = scene.glyphs[index]
             val color = if (index == accentIndex) accent else foreground
             drawText(glyph.layout, color = color, topLeft = glyph.origin)
         }
@@ -94,37 +95,42 @@ internal fun DrawScope.drawKineticScene(
     val pulse = beatSignal?.pulseAt(atMs) ?: 0f
     val energy = beatSignal?.energyAt(atMs) ?: 0f
     val energetic = motion.style == LyricsMotionStyle.Dynamic || beatSignal?.fast == true
-    val lineEntry = scene.glyphs.firstOrNull()?.cue?.startMs
-        ?.let { kineticEntrance(atMs, it, 420L) } ?: 0f
-    // Blend from the previous word to the current one so the camera never jumps between cues.
-    val lead = scene.glyphs.getOrNull(accentIndex)
-    val trail = scene.glyphs.getOrNull(accentIndex - 1)
-    val leadProgress = lead?.cue?.startMs?.let { kineticEntrance(atMs, it, 260L) } ?: 0f
-    val from = trail?.center ?: center
-    val focus = if (lead != null) {
-        Offset(
-            from.x + (lead.center.x - from.x) * leadProgress,
-            from.y + (lead.center.y - from.y) * leadProgress,
+    val sceneCenter = center
+    val cameraPan: Offset
+    val cameraZoom: Float
+    if (motion.followCamera) {
+        val lineEntry = scene.glyphs.firstOrNull()?.cue?.startMs
+            ?.let { kineticEntrance(atMs, it, 420L) } ?: 0f
+        // Blend from the previous word to the current one so the camera never jumps between cues.
+        val lead = scene.glyphs.getOrNull(accentIndex)
+        val trail = scene.glyphs.getOrNull(accentIndex - 1)
+        val leadProgress = lead?.cue?.startMs?.let { kineticEntrance(atMs, it, 260L) } ?: 0f
+        val from = trail?.center ?: sceneCenter
+        val focus = if (lead != null) {
+            val leadCenter = lead.center
+            Offset(
+                from.x + (leadCenter.x - from.x) * leadProgress,
+                from.y + (leadCenter.y - from.y) * leadProgress,
+            )
+        } else {
+            sceneCenter
+        }
+        val pan = (sceneCenter - focus) * 0.15f
+        cameraPan = Offset(
+            pan.x.coerceIn(-size.width * .035f, size.width * .035f),
+            pan.y.coerceIn(-size.height * .035f, size.height * .035f),
         )
+        cameraZoom = (0.94f + 0.05f * lineEntry + 0.012f * pulse).coerceAtMost(1f)
     } else {
-        center
-    }
-    val cameraPan = if (motion.followCamera) {
-        val pan = (center - focus) * 0.15f
-        Offset(pan.x.coerceIn(-size.width * .035f, size.width * .035f), pan.y.coerceIn(-size.height * .035f, size.height * .035f))
-    } else {
-        Offset.Zero
-    }
-    val cameraZoom = if (motion.followCamera) {
-        (0.94f + 0.05f * lineEntry + 0.012f * pulse).coerceAtMost(1f)
-    } else {
-        1f
+        cameraPan = Offset.Zero
+        cameraZoom = 1f
     }
     withTransform({
-        if (cameraZoom != 1f) scale(cameraZoom, cameraZoom, center)
+        if (cameraZoom != 1f) scale(cameraZoom, cameraZoom, sceneCenter)
         if (cameraPan != Offset.Zero) translate(cameraPan.x, cameraPan.y)
     }) {
-        for ((index, glyph) in scene.glyphs.withIndex()) {
+        for (index in scene.glyphs.indices) {
+            val glyph = scene.glyphs[index]
             val cue = glyph.cue
             val vocal = cue.isVocalAt(atMs)
             val color = if (index == accentIndex) accent else foreground
@@ -135,9 +141,10 @@ internal fun DrawScope.drawKineticScene(
             val glyphScale = minOf(0.94f + 0.06f * entry + musicalLift, safeRotationScale(glyph, rotation))
             val fade = if (cue.endMs != null && vocal) ((cue.endMs - atMs) / 140f).coerceIn(0f, 1f) else 1f
             val alpha = (0.62f + 0.38f * entry) * (0.9f + 0.1f * fade)
+            val glyphCenter = glyph.center
             withTransform({
-                if (rotation != 0f) rotate(rotation, glyph.center)
-                if (glyphScale != 1f) scale(glyphScale, glyphScale, glyph.center)
+                if (rotation != 0f) rotate(rotation, glyphCenter)
+                if (glyphScale != 1f) scale(glyphScale, glyphScale, glyphCenter)
             }) {
                 drawText(glyph.layout, color = color, topLeft = glyph.origin, alpha = alpha)
             }

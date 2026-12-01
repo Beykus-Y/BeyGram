@@ -34,7 +34,10 @@ internal fun kineticCues(line: RichLyricLine): List<KineticCue> {
         val end = word.endCharIndexExclusive
         if (start < cursor || end <= start || end > line.text.length) return whole
         if (line.text.substring(cursor, start).any { !it.isWhitespace() }) return whole
-        if (start > 0 && !line.text[start - 1].isWhitespace() && !line.text[start].isWhitespace()) return whole
+        val joinsWithoutSpace = start > 0 &&
+            !line.text[start - 1].isWhitespace() &&
+            !line.text[start].isWhitespace()
+        if (joinsWithoutSpace && !isCjkBoundary(line.text[start - 1], line.text[start])) return whole
         val text = line.text.substring(start, end).trim()
         if (text.isEmpty()) return whole
         cues += KineticCue(text, word.startMs, word.endMs)
@@ -43,10 +46,44 @@ internal fun kineticCues(line: RichLyricLine): List<KineticCue> {
     return if (line.text.substring(cursor).isBlank()) cues else whole
 }
 
-internal fun kineticComposition(seed: Int, cueCount: Int): KineticComposition {
-    if (cueCount <= 1) return KineticComposition.Hero
-    return KineticComposition.entries[Math.floorMod(seed, KineticComposition.entries.size)]
+/** CJK segments legitimately touch, unlike a Latin syllable split inside one word. */
+private fun isCjkBoundary(left: Char, right: Char): Boolean = isCjkOrHangul(left) && isCjkOrHangul(right)
+
+private fun isCjkOrHangul(char: Char): Boolean {
+    val code = char.code
+    return code in 0x3040..0x30FF ||
+        code in 0x3400..0x4DBF ||
+        code in 0x4E00..0x9FFF ||
+        code in 0xF900..0xFAFF ||
+        code in 0xAC00..0xD7AF ||
+        code in 0x1100..0x11FF
 }
+
+internal fun kineticComposition(
+    seed: Int,
+    cueCount: Int,
+    section: KineticSection = KineticSection.Verse,
+    refrainAware: Boolean = false,
+): KineticComposition {
+    if (cueCount <= 1) return KineticComposition.Hero
+    val pool = when {
+        !refrainAware -> KineticComposition.entries
+        section == KineticSection.Refrain -> REFRAIN_COMPOSITIONS
+        else -> VERSE_COMPOSITIONS
+    }
+    return pool[Math.floorMod(seed, pool.size)]
+}
+
+private val VERSE_COMPOSITIONS = listOf(
+    KineticComposition.Hero,
+    KineticComposition.Stack,
+    KineticComposition.Zigzag,
+)
+private val REFRAIN_COMPOSITIONS = listOf(
+    KineticComposition.Arc,
+    KineticComposition.Tower,
+    KineticComposition.Hero,
+)
 
 /** Packs measured glyph rectangles into separate rows. Every row has a disjoint vertical slot. */
 internal fun kineticPositions(
@@ -99,9 +136,11 @@ internal fun measureKineticScene(
     viewport: IntSize,
     style: TextStyle,
     gap: Float,
+    section: KineticSection = KineticSection.Verse,
+    refrainAware: Boolean = false,
 ): KineticScene? {
     val cues = kineticCues(line)
-    val composition = kineticComposition(seed, cues.size)
+    val composition = kineticComposition(seed, cues.size, section, refrainAware)
     val layouts = cues.mapIndexed { tokenIndex, cue ->
         val hero = cues.size == 1 || composition == KineticComposition.Hero && tokenIndex == 0
         val sizedStyle = style.copy(

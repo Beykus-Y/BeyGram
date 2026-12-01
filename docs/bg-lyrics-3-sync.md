@@ -10,6 +10,11 @@ Measure source error against manually annotated vocal starts and ends, then meas
 
 ## Forced alignment
 
-[Singing-trained CTC with phonemes](https://dafx.de/paper-archive/details/o-wYFu7sQFE_GuYrAHxIHA) and [multilingual contrastive alignment](https://arxiv.org/abs/2306.07744) are candidates for an offline comparison. The [JamendoLyrics benchmark](https://huggingface.co/datasets/jamendolyrics/jamendolyrics) supplies word starts and ends for English, French, German and Spanish. A separate cleared corpus is needed for Russian and CJK, including dense accompaniment, rap, repeated lines and sustained vowels.
-
-A local experiment can constrain an aligner to the known lyric and compare mixture and vocal stem results. Record onset and endpoint error, missed/repeated words, runtime, memory and battery. Published dataset metrics do not establish accuracy on the Samsung M21. Production integration remains separate from the deterministic playback projection.
+Forced alignment is researched separately in [bg-lyrics-alignment-research.md](bg-lyrics-alignment-research.md).
+The pinned JamendoLyrics revision covers 118 songs in English, German, Spanish, French, Portuguese
+and Italian, with 61 polyphonic, 19 non-lexical and 2 overlapping examples, and has no Russian
+subset. Whisper, WhisperX, wav2vec2/XLS-R CTC, torchaudio and MFA are candidate desktop baselines;
+aeneas is not acceptable because of AGPL. No model is shipped, no audio is uploaded, and no accuracy
+is claimed. A 75 MB or larger model is already a meaningful cost on the Galaxy M21, so any on-device
+prototype needs a separate technical and privacy decision. Production integration remains separate
+from the deterministic playback projection.
