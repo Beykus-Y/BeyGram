@@ -164,6 +164,25 @@ internal open class YandexApi(
         call(token, "/users/$uid/playlists/$kind/$field", form = mapOf("value" to value)) { root -> parsePlaylistHeader(root) }
 
     /**
+     * Likes or unlikes an album, an artist or a playlist. Success is any 2xx answer: these calls have no revision. The
+     * form key is camelCase, as the official Android client sends it (#1287 comment 7319143840). A playlist id is
+     * `uid:kind`.
+     */
+    fun setLikedCollection(token: String, uid: String, kind: YandexLikeKind, id: String, liked: Boolean): ProviderResult<Unit> {
+        val action = if (liked) "add-multiple" else "remove"
+        return callStatus(token, "/users/$uid/likes/${kind.path}/$action", mapOf(kind.formKey to id))
+    }
+
+    /** A call whose only answer that matters is its status: any 2xx is success, and the body is not read. */
+    private fun callStatus(token: String, path: String, form: Map<String, String>): ProviderResult<Unit> = try {
+        val response = http.post(YandexConfig.API_BASE + path, form, token)
+        if (response.code in 200..299) ProviderResult.Success(Unit)
+        else ProviderResult.Failure(YandexAuth.failureForCode(response.code))
+    } catch (e: IOException) {
+        ProviderResult.Failure(MusicProviderFailure.Network)
+    }
+
+    /**
      * Dislikes a track (or undoes it). The id is `trackId:albumId` when the album is known, as the other clients send it.
      * Success needs the answer's `result.revision`: a 200 without it is a failure, not proof of the change. Shape cross-
      * checked against other clients (#1287 comment 7309295938, §6); not yet a live answer.
