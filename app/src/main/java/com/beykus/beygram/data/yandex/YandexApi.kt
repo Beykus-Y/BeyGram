@@ -81,6 +81,10 @@ internal open class YandexApi(
     fun artistPage(token: String, artistId: String, limit: Int): ProviderResult<YandexArtistPage> =
         call(token, "/artists/${encode(artistId)}/brief-info") { root -> parseArtistPage(root, limit) }
 
+    /** A landing page skeleton by id. Read-only; the path and fields are not verified against the live API. */
+    fun landingSkeleton(token: String, landingId: String, limit: Int): ProviderResult<YandexLandingSkeleton> =
+        call(token, "/landing/skeleton/${encode(landingId)}") { root -> parseLandingSkeleton(root, limit) }
+
     fun tracksByIds(token: String, ids: List<String>): ProviderResult<List<ProviderTrack>> {
         val result = mutableListOf<ProviderTrack>()
         for (chunk in ids.chunked(YandexConfig.TRACK_CHUNK)) {
