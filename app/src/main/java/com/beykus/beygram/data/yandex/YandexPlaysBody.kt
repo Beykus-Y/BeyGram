@@ -8,10 +8,13 @@ import java.time.format.DateTimeFormatter
 
 private val UTC_MILLIS: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
 
+/** An epoch-millisecond moment as the `/plays` endpoint writes times: UTC with milliseconds. */
+internal fun formatUtcMillis(ms: Long): String = UTC_MILLIS.format(Instant.ofEpochMilli(ms))
+
 /**
  * The body of one `POST /plays` (`{"plays":[...]}`) for [events], in the order given. An event the server would drop
  * or misfile is left out rather than sent empty: it needs a `from`, a `playId`, the report time and the
- * `addTracksToPlayerTime`. Optional fields are left out when null. Not sent by any code yet.
+ * `addTracksToPlayerTime`. Optional fields are left out when null. Sent only by [YandexPlaysSender].
  */
 internal fun playsBody(events: List<YandexPlayEvent>): JSONObject {
     val plays = JSONArray()
@@ -33,8 +36,8 @@ private fun playJson(event: YandexPlayEvent): JSONObject {
         .put("from", event.from)
         .put("context", event.context)
         .put("trackId", event.trackId)
-        .put("startTimestamp", UTC_MILLIS.format(Instant.ofEpochMilli(event.startedAtMs)))
-        .put("timestamp", UTC_MILLIS.format(Instant.ofEpochMilli(event.reportedAtMs ?: event.startedAtMs)))
+        .put("startTimestamp", formatUtcMillis(event.startedAtMs))
+        .put("timestamp", formatUtcMillis(event.reportedAtMs ?: event.startedAtMs))
         .put("totalPlayedSeconds", event.playedSeconds)
         .put("endPositionSeconds", event.endPositionSeconds)
         .put("trackLengthSeconds", event.trackLengthSeconds)
