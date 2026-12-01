@@ -328,16 +328,10 @@ class LyricsRepository(
     }
 
     private fun isBetter(candidate: RankedDoc, current: RankedDoc): Boolean {
-        val cRank = syncRank(candidate.document.syncMode)
-        val curRank = syncRank(current.document.syncMode)
+        val cRank = candidate.rank
+        val curRank = current.rank
         if (cRank != curRank) return cRank > curRank
         return candidate.score > current.score
-    }
-
-    private fun syncRank(mode: LyricsSyncMode): Int = when (mode) {
-        LyricsSyncMode.WordSynced -> 3
-        LyricsSyncMode.LineSynced -> 2
-        LyricsSyncMode.Plain -> 1
     }
 
     private fun cacheKey(identity: TrackIdentity): String {
@@ -346,7 +340,7 @@ class LyricsRepository(
         } else {
             identity.playbackKey
         }
-        return "${identity.accountId}|$trackPart|${identity.durationMs}|${identity.isrc.orEmpty()}|lyrics3-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
+        return "${identity.accountId}|$trackPart|${identity.durationMs}|${identity.isrc.orEmpty()}|local=${identity.localFilePath != null}|lyrics3.1-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
     }
 
     private fun negativeCacheKey(identity: TrackIdentity, settings: LyricsSourceSettings): String =
@@ -354,7 +348,21 @@ class LyricsRepository(
             "|emb=${settings.embeddedTagsEnabled}|ym=${settings.yandexEnabled}|lrc=${settings.lrcLibEnabled}" +
             "|file=${!identity.localFilePath.isNullOrBlank()}|priv=${identity.allowsExternalLyrics}"
 
-    private data class RankedDoc(val document: LyricsDocument, val score: Float)
+    private data class RankedDoc(val document: LyricsDocument, val score: Float) {
+        val rank: Int = when (document.syncMode) {
+            LyricsSyncMode.WordSynced -> {
+                val vocal = document.lines.count { !it.isInstrumental && it.text.isNotBlank() }
+                val timed = document.lines.count { line ->
+                    !line.isInstrumental && line.words.any { it.endMs > it.startMs }
+                }
+                if (timed == 0) 2
+                else if (document.attribution.isExternalLookup && (score < 0.82f || timed * 2 < vocal)) 1
+                else 3
+            }
+            LyricsSyncMode.LineSynced -> 2
+            LyricsSyncMode.Plain -> 0
+        }
+    }
 
     companion object {
         private const val MEMORY_CACHE_LIMIT = 64

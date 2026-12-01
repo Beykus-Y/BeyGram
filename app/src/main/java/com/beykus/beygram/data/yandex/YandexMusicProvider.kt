@@ -329,6 +329,10 @@ internal class YandexMusicProvider(
     suspend fun landingSkeleton(landingId: String, limit: Int): ProviderResult<YandexLandingSkeleton> =
         withSession { s -> api.landingSkeleton(s.accessToken, landingId, limit) }
 
+    /** DEV debug: one `/plays` request, returning its status and redacted body. Null result means the network failed. */
+    suspend fun playsReport(events: List<YandexPlayEvent>, clientNowMs: Long, deviceHeader: String): ProviderResult<YandexPlaysReport?> =
+        withSession { s -> ProviderResult.Success(api.playsReport(s.accessToken, events, clientNowMs, deviceHeader)) }
+
     /** One artist's page for the artist screen (DEV). Read-only; the answer is read defensively. */
     suspend fun artistPage(artistId: String, limit: Int): ProviderResult<YandexArtistPage> =
         withSession { s -> api.artistPage(s.accessToken, artistId, limit) }

@@ -100,6 +100,30 @@ class LrcLibLyricsSourceTest {
     }
 
     @Test
+    fun unverifiedEnhancedLrcDisplaysOnlyTheLineTiming() = runBlocking {
+        val raw = "[00:01.00]<00:01.00>Word <00:01.50>timing"
+        val source = LrcLibLyricsSource(
+            isExternalLookupEnabled = { true },
+            http = LrcLibHttpClient { _, _ ->
+                LrcLibHttpResponse(
+                    200,
+                    org.json.JSONObject()
+                        .put("trackName", "Midnight City")
+                        .put("artistName", "M83")
+                        .put("albumName", "Other Album")
+                        .put("duration", 243)
+                        .put("syncedLyrics", raw)
+                        .toString(),
+                )
+            },
+        )
+        val result = source.fetch(publicTelegramTrack()) as LyricsFetchResult.Found
+        assertEquals(LyricsSyncMode.LineSynced, result.document.syncMode)
+        assertEquals("Word timing", result.document.lines.single().text)
+        assertTrue(result.document.lines.single().words.isEmpty())
+    }
+
+    @Test
     fun lyricsfileKeepsSegmentEndsAndUnicodeWithARestBetweenSegments() = runBlocking {
         val result = fetchLyricsfile(validLyricsfile) as LyricsFetchResult.Found
         assertEquals(LyricsSyncMode.WordSynced, result.document.syncMode)
@@ -130,10 +154,19 @@ class LrcLibLyricsSourceTest {
     }
 
     @Test
-    fun incompleteWordEndsDoNotTurnIntoSyntheticTiming() = runBlocking {
-        val result = fetchLyricsfile(validLyricsfile.replace(", end_ms: 1600", "")) as LyricsFetchResult.Found
-        assertEquals(LyricsSyncMode.LineSynced, result.document.syncMode)
-        assertEquals(emptyList<Any>(), result.document.lines.single().words)
+    fun missingWordEndsKeepExactStartsAndUseTheNextSourceCueAsBoundary() = runBlocking {
+        val withoutEnds = validLyricsfile
+            .replace(", end_ms: 1600", "")
+            .replace(", end_ms: 2500", "")
+            .replace(", end_ms: 3050", "")
+        val result = fetchLyricsfile(withoutEnds) as LyricsFetchResult.Found
+        assertEquals(LyricsSyncMode.WordSynced, result.document.syncMode)
+        val line = result.document.lines.single()
+        assertEquals(listOf(1_200L, 2_100L, 2_500L), line.words.map { it.startMs })
+        assertEquals(listOf(2_100L, 2_500L, 3_200L), line.words.map { it.endMs })
+        assertEquals(line.text, line.words.joinToString("") {
+            line.text.substring(it.startCharIndex, it.endCharIndexExclusive)
+        })
     }
 
     private suspend fun fetchLyricsfile(yaml: String): LyricsFetchResult =

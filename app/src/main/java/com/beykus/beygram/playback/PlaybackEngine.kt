@@ -1051,12 +1051,14 @@ object PlaybackEngine {
         radio: PlaybackRadio? = null,
         /** Set when the first track is the one already playing: the queue takes over at this position without restarting it. */
         keepPositionMs: Long? = null,
+        /** Where the list was started from, for the listening report's `from`. */
+        launchContext: PlaybackLaunchContext? = null,
     ) {
         val playable = tracks.filter { it.isAvailable }
         if (playable.isEmpty()) return
         val startTrackId = tracks.getOrNull(startIndex)?.trackId
         val index = playable.indexOfFirst { it.trackId == startTrackId }.coerceAtLeast(0)
-        val items = playable.drop(index).map(::providerPlaybackItem)
+        val items = playable.drop(index).map { providerPlaybackItem(it, launchContext) }
         val source = loadMore?.let { load ->
             PlaybackQueueSource(
                 accountId = LEGACY_PLAYBACK_ACCOUNT_ID,
@@ -1100,7 +1102,10 @@ object PlaybackEngine {
     /** The first Play of a restored «Моя волна»: starts the stored queue for real (file request, prepare, play). */
     private var restoredRadioStart: (() -> Unit)? = null
 
-    private fun providerPlaybackItem(track: com.beykus.beygram.data.music.provider.ProviderTrack): PlaybackItem =
+    private fun providerPlaybackItem(
+        track: com.beykus.beygram.data.music.provider.ProviderTrack,
+        launchContext: PlaybackLaunchContext? = null,
+    ): PlaybackItem =
         PlaybackItem(
             key = track.key,
             kind = MediaKind.Audio,
@@ -1110,6 +1115,7 @@ object PlaybackEngine {
             performer = track.performer,
             trackTitle = track.title,
             album = track.albumTitle.orEmpty(),
+            launchContext = launchContext,
         )
 
     /**

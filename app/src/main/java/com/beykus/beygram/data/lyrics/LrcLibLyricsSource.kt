@@ -129,13 +129,13 @@ class LrcLibLyricsSource(
 
         // Match both the catalog record and embedded track metadata before using precise cues.
         val durationSeconds = query.durationSeconds
-        if (!instrumental && durationSeconds != null && query.artist.isNotBlank() &&
-            durationMs > 0L && kotlin.math.abs(durationMs - durationSeconds * 1_000L) <= 2_000L
-        ) {
+        val verifiedRecording = durationSeconds != null && query.artist.isNotBlank() &&
+            durationMs > 0L && kotlin.math.abs(durationMs - durationSeconds * 1_000L) <= 2_000L &&
+            LyricsMatcher.isSameTimedRecording(query, title, artist, album)
+        if (!instrumental && verifiedRecording) {
             val rich = (obj.opt("lyricsfile") as? String)
                 ?.let { LrclibLyricsfileParser.parse(it, durationMs) }
             if (rich != null && rich.lines.any { it.text.isNotBlank() } &&
-                LyricsMatcher.isSameTimedRecording(query, title, artist, album) &&
                 LyricsMatcher.isSameTimedRecording(query, rich.title, rich.artist, rich.album) &&
                 (rich.durationMs == null || kotlin.math.abs(rich.durationMs - durationMs) <= 2_000L)
             ) {
@@ -156,7 +156,10 @@ class LrcLibLyricsSource(
         }
 
         if (syncedRaw != null) {
-            val (mode, lines) = EnhancedLrcParser.parse(syncedRaw)
+            val (parsedMode, parsedLines) = EnhancedLrcParser.parse(syncedRaw)
+            val demote = parsedMode == LyricsSyncMode.WordSynced && !verifiedRecording
+            val mode = if (demote) LyricsSyncMode.LineSynced else parsedMode
+            val lines = if (demote) parsedLines.map { it.copy(words = emptyList()) } else parsedLines
             if (mode != LyricsSyncMode.Plain && lines.isNotEmpty()) {
                 val score = LyricsMatcher.scoreCandidate(query, title, artist, durationMs, mode, album) ?: return null
                 return LyricsDocument(
