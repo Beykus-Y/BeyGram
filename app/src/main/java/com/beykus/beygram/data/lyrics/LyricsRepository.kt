@@ -66,6 +66,7 @@ class LyricsRepository(
     ): Flow<LyricsLoadState> = channelFlow {
         send(LyricsLoadState.Loading)
         val key = cacheKey(identity)
+        val legacyKey = legacyCacheKey(identity)
         val negKey = negativeCacheKey(identity, settings)
         if (forceRefresh) {
             invalidateOffMain(identity)
@@ -75,29 +76,56 @@ class LyricsRepository(
         val startedDiskGen = diskCache?.currentGeneration() ?: 0
 
         val currentMs = now()
-        val cachedHit = readMemoryHit(key, currentMs)?.takeIf { isAllowedBySettingsAndPrivacy(it.document, identity, settings) }
+        val currentMemoryHit = readMemoryHit(key, currentMs)
+        val legacyMemoryHit = if (!forceRefresh && currentMemoryHit == null) {
+            readMemoryHit(legacyKey, currentMs)
+        } else {
+            null
+        }
+        val cachedHit = (currentMemoryHit ?: legacyMemoryHit)
+            ?.takeIf { isAllowedBySettingsAndPrivacy(it.document, identity, settings) }
         if (cachedHit != null) {
+            if (currentMemoryHit == null) {
+                writeMemory(key, cachedHit, startedMemGen)
+            }
             send(LyricsLoadState.Ready(cachedHit.document, isUpgrading = false))
             return@channelFlow
         }
 
-        val diskHit = if (diskCache != null) {
+        var diskHit = if (diskCache != null) {
             withContext(Dispatchers.IO) { diskCache.get(key, currentMs) }
         } else {
             null
-        }?.takeIf { isAllowedBySettingsAndPrivacy(it.document, identity, settings) }
-        if (diskHit != null) {
+        }
+        val fromLegacyDisk = diskHit == null && !forceRefresh && diskCache != null
+        if (fromLegacyDisk) {
+            diskHit = withContext(Dispatchers.IO) { diskCache.get(legacyKey, currentMs) }
+        }
+        val usableDiskHit = diskHit?.takeIf { isAllowedBySettingsAndPrivacy(it.document, identity, settings) }
+        if (usableDiskHit != null) {
+            val entry = MemoryEntry.Hit(
+                document = usableDiskHit.document,
+                score = 1f,
+                storedAtMs = usableDiskHit.storedAtMs,
+                ttlMs = usableDiskHit.ttlMs,
+            )
             writeMemory(
                 key = key,
-                entry = MemoryEntry.Hit(
-                    document = diskHit.document,
-                    score = 1f,
-                    storedAtMs = diskHit.storedAtMs,
-                    ttlMs = diskHit.ttlMs,
-                ),
+                entry = entry,
                 expectedGen = startedMemGen,
             )
-            send(LyricsLoadState.Ready(diskHit.document, isUpgrading = false))
+            if (fromLegacyDisk && diskCache != null) {
+                withContext(Dispatchers.IO) {
+                    diskCache.put(
+                        key,
+                        usableDiskHit.document,
+                        usableDiskHit.ttlMs,
+                        usableDiskHit.storedAtMs,
+                        expectedGeneration = startedDiskGen,
+                    )
+                }
+            }
+            send(LyricsLoadState.Ready(usableDiskHit.document, isUpgrading = false))
             return@channelFlow
         }
 
@@ -335,13 +363,22 @@ class LyricsRepository(
     }
 
     private fun cacheKey(identity: TrackIdentity): String {
-        val trackPart = if (identity.providerTrackId != null) {
+        return "${identity.accountId}|${trackPart(identity)}|${identity.durationMs}|${identity.isrc.orEmpty()}|" +
+            "local=${identity.localFilePath != null}|lyrics3.1-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
+    }
+
+    /** Read-only bridge for a positive entry written before the lyrics 3.1 cache key. */
+    internal fun legacyCacheKey(identity: TrackIdentity): String {
+        return "${identity.accountId}|${trackPart(identity)}|${identity.durationMs}|${identity.isrc.orEmpty()}|" +
+            "lyrics3-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
+    }
+
+    private fun trackPart(identity: TrackIdentity): String =
+        if (identity.providerTrackId != null) {
             "ym:${identity.providerTrackId}"
         } else {
             identity.playbackKey
         }
-        return "${identity.accountId}|$trackPart|${identity.durationMs}|${identity.isrc.orEmpty()}|local=${identity.localFilePath != null}|lyrics3.1-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
-    }
 
     private fun negativeCacheKey(identity: TrackIdentity, settings: LyricsSourceSettings): String =
         "${cacheKey(identity)}|neg|ext=${settings.externalLookupEnabled}" +

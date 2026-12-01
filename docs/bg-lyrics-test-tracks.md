@@ -1,6 +1,6 @@
 ﻿# Word-timed test tracks
 
-Manual test set for word-level BG Lyrics and BG Kinetic. All entries below are public LRCLIB v1 records
+Manual test set for word-level BG Lyrics and BG Kinetic. The final row is the user-reported regression track. All entries below are public LRCLIB v1 records
 (`https://lrclib.net/api/get/<id>`) fetched on 2 December 2026 with the project User-Agent
 `BeyGram/Android (https://github.com/Beykus-Y/BeyGram)`. Every record returned `hasWordSync: true` and a
 `lyricsfile` whose lines contain `words` entries with a `start_ms`. No lyric text is stored in this repository.
@@ -23,6 +23,7 @@ Manual test set for word-level BG Lyrics and BG Kinetic. All entries below are p
 | 14 | LiSA | 紅蓮華 | 紅蓮華 | 234 s | 10121985 | 34/34 | 80 |
 | 15 | BTS | Dynamite | BTS - Dynamite | 199 s | 14932099 | 57/57 | 551 |
 | 16 | ROSALÍA | DESPECHÁ | Official Video | 159 s | 35813665 | 52/52 | 370 |
+| 17 | LILDRUGHILL, ROCKET | Терминал | All Babies Fly | 161 s | 15181901 | 49/49 | 331 |
 
 For every record the extracted segment starts are monotonic and lie inside their line start/end interval.
 Those are the only properties checked here. Word ends are not published by these records, so BeyGram uses
@@ -47,3 +48,4 @@ the next source word start (or the explicit line end) as the display boundary; i
 - `Anti-Hero`, `DESPECHÁ` and `In the End` above identify official-video versions. Use the matching audio.
 - LRCLIB record 14154923 stores artist and title swapped. The table uses 39133127 instead.
 - This set is not the JamendoLyrics evaluation corpus and no accuracy metric is claimed for it.
+
