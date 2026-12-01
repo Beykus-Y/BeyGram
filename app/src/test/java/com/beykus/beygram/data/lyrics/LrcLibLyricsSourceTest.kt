@@ -100,6 +100,30 @@ class LrcLibLyricsSourceTest {
     }
 
     @Test
+    fun unverifiedEnhancedLrcDisplaysOnlyTheLineTiming() = runBlocking {
+        val raw = "[00:01.00]<00:01.00>Word <00:01.50>timing"
+        val source = LrcLibLyricsSource(
+            isExternalLookupEnabled = { true },
+            http = LrcLibHttpClient { _, _ ->
+                LrcLibHttpResponse(
+                    200,
+                    org.json.JSONObject()
+                        .put("trackName", "Midnight City")
+                        .put("artistName", "M83")
+                        .put("albumName", "Other Album")
+                        .put("duration", 243)
+                        .put("syncedLyrics", raw)
+                        .toString(),
+                )
+            },
+        )
+        val result = source.fetch(publicTelegramTrack()) as LyricsFetchResult.Found
+        assertEquals(LyricsSyncMode.LineSynced, result.document.syncMode)
+        assertEquals("Word timing", result.document.lines.single().text)
+        assertTrue(result.document.lines.single().words.isEmpty())
+    }
+
+    @Test
     fun lyricsfileKeepsSegmentEndsAndUnicodeWithARestBetweenSegments() = runBlocking {
         val result = fetchLyricsfile(validLyricsfile) as LyricsFetchResult.Found
         assertEquals(LyricsSyncMode.WordSynced, result.document.syncMode)

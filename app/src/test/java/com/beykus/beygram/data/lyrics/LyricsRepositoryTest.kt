@@ -97,6 +97,31 @@ class LyricsRepositoryTest {
     }
 
     @Test
+    fun verifiedLineTimingBeatsWeakWordMetadata() = runBlocking {
+        val embedded = object : LyricsSource {
+            override val id = LyricsSourceId.EmbeddedTags
+            override val isExternalNetwork = false
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                delay(10)
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.LineSynced, "Verified line", false), 0.95f)
+            }
+        }
+        val weak = object : LyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                delay(30)
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.WordSynced, "Weak candidate", true), 0.79f)
+            }
+        }
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val states = LyricsRepository(listOf(embedded, weak)).observeLyrics(publicTelegramTrack(), settings).toList()
+        assertTrue(states.filterIsInstance<LyricsLoadState.Ready>().all { it.document.attribution.sourceId == LyricsSourceId.EmbeddedTags })
+    }
+
+    @Test
     fun cachesHitsToDiskRespectsTtlNegativeCacheAndAccountIsolation() = runBlocking {
         var clock = 1_000_000L
         val calls = AtomicInteger(0)
