@@ -27,8 +27,7 @@ internal fun isSendable(event: YandexPlayEvent): Boolean =
     event.from.isNotBlank() &&
         event.playId.isNotBlank() &&
         event.trackId.isNotBlank() &&
-        event.reportedAtMs != null &&
-        !event.addTracksToPlayerTime.isNullOrBlank()
+        event.reportedAtMs != null
 
 private fun playJson(event: YandexPlayEvent): JSONObject {
     val json = JSONObject()
@@ -45,7 +44,7 @@ private fun playJson(event: YandexPlayEvent): JSONObject {
         .put("seek", event.seek)
         .put("pause", event.pause)
         .put("isRepeated", event.isRepeated)
-        .put("addTracksToPlayerTime", event.addTracksToPlayerTime)
+    event.addTracksToPlayerTime?.takeIf { it.isNotBlank() }?.let { json.put("addTracksToPlayerTime", it) }
     event.albumId?.takeIf { it.isNotBlank() }?.let { json.put("albumId", it) }
     event.playlistId?.takeIf { it.isNotBlank() }?.let { json.put("playlistId", it) }
     event.contextItem?.let { json.put("contextItem", it) }
