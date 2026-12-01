@@ -125,6 +125,35 @@ internal open class YandexApi(
     }
 
     /**
+     * Creates a playlist. [visibility] is `private` or `public`. The answer is the playlist header: its `kind` and
+     * `revision` are what the next writes need (#1287 comment 7319143840).
+     */
+    fun createPlaylist(token: String, uid: String, title: String, visibility: String, description: String?): ProviderResult<YandexPlaylistHeader> {
+        val form = mutableMapOf("title" to title, "visibility" to visibility)
+        description?.takeIf { it.isNotBlank() }?.let { form["description"] = it }
+        return call(token, "/users/$uid/playlists/create", form = form) { root -> parsePlaylistHeader(root) }
+    }
+
+    /** Renames a playlist. The answer is its new header. [kind] is the playlist's kind, not its `uid:kind`. */
+    fun renamePlaylist(token: String, uid: String, kind: String, name: String): ProviderResult<YandexPlaylistHeader> =
+        playlistValueWrite(token, uid, kind, "name", name)
+
+    /** Sets the description of a playlist. The answer is its new header. */
+    fun setPlaylistDescription(token: String, uid: String, kind: String, description: String): ProviderResult<YandexPlaylistHeader> =
+        playlistValueWrite(token, uid, kind, "description", description)
+
+    /** Sets a playlist to `private` or `public`. The answer is its new header. */
+    fun setPlaylistVisibility(token: String, uid: String, kind: String, visibility: String): ProviderResult<YandexPlaylistHeader> =
+        playlistValueWrite(token, uid, kind, "visibility", visibility)
+
+    /** Deletes a playlist. Success is any 2xx answer. */
+    fun deletePlaylist(token: String, uid: String, kind: String): ProviderResult<Unit> =
+        callStatus(token, "/users/$uid/playlists/$kind/delete", emptyMap())
+
+    private fun playlistValueWrite(token: String, uid: String, kind: String, field: String, value: String): ProviderResult<YandexPlaylistHeader> =
+        call(token, "/users/$uid/playlists/$kind/$field", form = mapOf("value" to value)) { root -> parsePlaylistHeader(root) }
+
+    /**
      * Dislikes a track (or undoes it). The id is `trackId:albumId` when the album is known, as the other clients send it.
      * Success needs the answer's `result.revision`: a 200 without it is a failure, not proof of the change. Shape cross-
      * checked against other clients (#1287 comment 7309295938, §6); not yet a live answer.
