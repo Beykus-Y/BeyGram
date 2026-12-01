@@ -321,6 +321,10 @@ internal class YandexMusicProvider(
     suspend fun searchAll(query: String, trackLimit: Int, sectionLimit: Int): ProviderResult<YandexSearchAll> =
         withSession { s -> api.searchAll(s.accessToken, s.uid, query, trackLimit, sectionLimit) }
 
+    /** An artist's studio albums, newest first (DEV). Read-only; the account comes from the session. */
+    suspend fun artistAlbums(artistId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
+        withSession { s -> api.artistAlbums(s.accessToken, artistId, limit) }
+
     /** One artist's page for the artist screen (DEV). Read-only; the answer is read defensively. */
     suspend fun artistPage(artistId: String, limit: Int): ProviderResult<YandexArtistPage> =
         withSession { s -> api.artistPage(s.accessToken, artistId, limit) }
@@ -337,8 +341,8 @@ internal class YandexMusicProvider(
     override suspend fun setLiked(trackId: String, liked: Boolean): ProviderResult<Unit> =
         withSession { s -> api.setLiked(s.accessToken, s.uid, trackId, liked) }
 
-    override suspend fun setDisliked(trackId: String, disliked: Boolean): ProviderResult<Unit> =
-        withSession { s -> api.setDisliked(s.accessToken, s.uid, trackId, disliked) }
+    override suspend fun setDisliked(trackId: String, disliked: Boolean, albumId: String?): ProviderResult<Unit> =
+        withSession { s -> api.setDisliked(s.accessToken, s.uid, trackId, disliked, albumId) }
 
     override suspend fun playlists(): ProviderResult<List<ProviderPlaylist>> =
         withSession { s -> api.playlists(s.accessToken, s.uid) }

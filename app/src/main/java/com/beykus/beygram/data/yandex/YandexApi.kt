@@ -82,6 +82,20 @@ internal open class YandexApi(
         }
     }
 
+    /**
+     * The studio albums of an artist, newest first (`direct-albums`, one page of up to 200). Read-only. The path and the
+     * sort follow the cross-checked contract (#1287 comment 7309295938, §4.5); not yet a live answer.
+     */
+    fun artistAlbums(token: String, artistId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
+        call(token, "/artists/${encode(artistId)}/direct-albums", "page=0&page-size=200&sort-by=year") { root ->
+            val array = root.result().optJSONArray("albums") ?: JSONArray()
+            // The server mixes the order even with sort-by=year (§4.5); the official client sorts newest first itself.
+            (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.let { parseAlbum(it) } }
+                .distinctBy { it.id }
+                .sortedByDescending { it.year ?: 0 }
+                .take(limit.coerceAtLeast(0))
+        }
+
     /** One artist's page: popular tracks, albums and similar artists. Read-only; the path and fields are not verified. */
     fun artistPage(token: String, artistId: String, limit: Int): ProviderResult<YandexArtistPage> =
         call(token, "/artists/${encode(artistId)}/brief-info") { root -> parseArtistPage(root, limit) }
@@ -110,12 +124,16 @@ internal open class YandexApi(
     }
 
     /**
-     * Dislikes a track (or undoes it). Endpoint and form are not yet checked on the live API: a failure only means the
-     * service did not learn about it, and the radio keeps playing.
+     * Dislikes a track (or undoes it). The id is `trackId:albumId` when the album is known, as the other clients send it.
+     * Success needs the answer's `result.revision`: a 200 without it is a failure, not proof of the change. Shape cross-
+     * checked against other clients (#1287 comment 7309295938, §6); not yet a live answer.
      */
-    fun setDisliked(token: String, uid: String, trackId: String, disliked: Boolean): ProviderResult<Unit> {
+    fun setDisliked(token: String, uid: String, trackId: String, disliked: Boolean, albumId: String? = null): ProviderResult<Unit> {
         val action = if (disliked) "add-multiple" else "remove"
-        return call(token, "/users/$uid/dislikes/tracks/$action", form = mapOf("track-ids" to trackId)) { Unit }
+        val id = if (albumId.isNullOrBlank()) trackId else "$trackId:$albumId"
+        return call(token, "/users/$uid/dislikes/tracks/$action", form = mapOf("track-ids" to id)) { root ->
+            Unit.takeIf { root.result().has("revision") }
+        }
     }
 
     fun playlists(token: String, uid: String): ProviderResult<List<ProviderPlaylist>> =
