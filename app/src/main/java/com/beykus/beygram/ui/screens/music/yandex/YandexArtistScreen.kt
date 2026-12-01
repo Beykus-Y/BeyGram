@@ -148,6 +148,28 @@ internal fun YandexArtistScreen(
                     }
                 }
                 current != null -> {
+                    if (current.listeners != null || current.bio != null) {
+                        item(key = "about") {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                current.listeners?.let {
+                                    Text(
+                                        stringResource(R.string.yandex_artist_listeners, it.toString()),
+                                        color = palette.textSecondary,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                                current.bio?.let { bio ->
+                                    Text(
+                                        stringResource(R.string.yandex_artist_about),
+                                        color = palette.textPrimary,
+                                        fontSize = 15.sp,
+                                        modifier = Modifier.padding(top = 8.dp),
+                                    )
+                                    Text(bio, color = palette.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+                                }
+                            }
+                        }
+                    }
                     if (current.popularTracks.isNotEmpty()) {
                         item(key = "popular-heading") {
                             MusicGroupHeading(title = stringResource(R.string.yandex_artist_popular))
