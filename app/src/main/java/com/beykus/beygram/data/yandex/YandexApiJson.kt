@@ -179,3 +179,9 @@ internal fun trackCanvasShapeSummary(tracks: JSONArray): String? {
     }
     return parts.joinToString("; ")
 }
+
+/** Ids in `result.library.tracks`, in the order the service returns them. */
+internal fun parseLibraryTrackIds(root: JSONObject): List<String> {
+    val tracks = root.result().optJSONObject("library")?.optJSONArray("tracks") ?: JSONArray()
+    return (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it)?.idOf("id") }
+}
