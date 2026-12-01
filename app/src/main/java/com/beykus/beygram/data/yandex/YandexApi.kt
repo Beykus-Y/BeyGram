@@ -415,12 +415,6 @@ internal open class YandexApi(
         deviceHeader: String,
     ): ProviderResult<Unit> {
         val now = formatUtcMillis(clientNowMs)
-        val url = YandexConfig.API_BASE + "/plays?client-now=" + encode(now)
-        val headers = mapOf(
-            "X-Yandex-Music-Client-Now" to now,
-            "X-Request-Id" to UUID.randomUUID().toString(),
-            "X-Yandex-Music-Device" to deviceHeader,
-        )
         return try {
             val code = sendPlays(token, events, now, deviceHeader).code
             if (code in 200..299) ProviderResult.Success(Unit)
