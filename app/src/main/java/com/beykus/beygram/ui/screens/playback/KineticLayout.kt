@@ -34,13 +34,29 @@ internal fun kineticCues(line: RichLyricLine): List<KineticCue> {
         val end = word.endCharIndexExclusive
         if (start < cursor || end <= start || end > line.text.length) return whole
         if (line.text.substring(cursor, start).any { !it.isWhitespace() }) return whole
-        if (start > 0 && !line.text[start - 1].isWhitespace() && !line.text[start].isWhitespace()) return whole
+        val joinsWithoutSpace = start > 0 &&
+            !line.text[start - 1].isWhitespace() &&
+            !line.text[start].isWhitespace()
+        if (joinsWithoutSpace && !isCjkBoundary(line.text[start - 1], line.text[start])) return whole
         val text = line.text.substring(start, end).trim()
         if (text.isEmpty()) return whole
         cues += KineticCue(text, word.startMs, word.endMs)
         cursor = end
     }
     return if (line.text.substring(cursor).isBlank()) cues else whole
+}
+
+/** CJK segments legitimately touch, unlike a Latin syllable split inside one word. */
+private fun isCjkBoundary(left: Char, right: Char): Boolean = isCjkOrHangul(left) && isCjkOrHangul(right)
+
+private fun isCjkOrHangul(char: Char): Boolean {
+    val code = char.code
+    return code in 0x3040..0x30FF ||
+        code in 0x3400..0x4DBF ||
+        code in 0x4E00..0x9FFF ||
+        code in 0xF900..0xFAFF ||
+        code in 0xAC00..0xD7AF ||
+        code in 0x1100..0x11FF
 }
 
 internal fun kineticComposition(

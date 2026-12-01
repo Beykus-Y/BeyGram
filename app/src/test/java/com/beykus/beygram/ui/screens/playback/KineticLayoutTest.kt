@@ -64,5 +64,27 @@ class KineticLayoutTest {
             LyricWord(1_000, 1_250, 0, 4), LyricWord(1_500, 2_000, 5, 9),
         ))
         assertEquals(listOf(KineticCue(rtl.text, 1_000, 2_500)), kineticCues(rtl))
+        val cyrillic = line.copy(text = "Новый свет", words = listOf(
+            LyricWord(1_000, 1_250, 0, 5), LyricWord(1_500, 2_000, 6, 10),
+        ))
+        assertEquals(
+            listOf(KineticCue("Новый", 1_000, 1_250), KineticCue("свет", 1_500, 2_000)),
+            kineticCues(cyrillic),
+        )
+        val cjk = line.copy(text = "夜に駆ける", words = listOf(
+            LyricWord(1_000, 1_200, 0, 1),
+            LyricWord(1_200, 1_400, 1, 2),
+            LyricWord(1_400, 1_700, 2, 3),
+            LyricWord(1_700, 2_000, 3, 5),
+        ))
+        assertEquals(
+            listOf(
+                KineticCue("夜", 1_000, 1_200),
+                KineticCue("に", 1_200, 1_400),
+                KineticCue("駆", 1_400, 1_700),
+                KineticCue("ける", 1_700, 2_000),
+            ),
+            kineticCues(cjk),
+        )
     }
 }
