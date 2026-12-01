@@ -4,30 +4,37 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Synthetic answers only: the landing layout is not yet checked against the live API. */
+/** Synthetic answers in the contract's shape (block title under `data`); not yet checked against the live API. */
 class YandexLandingSkeletonTest {
 
     private val api = YandexApi(YandexHttp())
 
     @Test
-    fun keepsUnknownTypesAndSkipsEntriesWithoutAnId() {
+    fun readsTitlesAndSourceUnderDataAndKeepsUnknownTypes() {
         val root = JSONObject(
-            """{"result":{"blocks":[
-                {"type":"personal","id":"b1","title":"For you"},
-                {"type":"mystery","id":"b2","title":null},
+            """{"result":{"title":"Главная","blocks":[
+                {"type":"personal","id":"b1","data":{"title":"For you","source":{"uri":"/landing/block/b1"}}},
+                {"type":"mystery","id":"b2","data":{"title":null}},
                 {"type":null,"id":"b3"},
-                {"title":"no id"}
+                {"data":{"title":"no id"}}
             ]}}""",
         )
         val skeleton = api.parseLandingSkeleton(root, limit = 10)
+        assertEquals("Главная", skeleton.title)
         assertEquals(
             listOf(
-                YandexLandingBlock("personal", "b1", "For you"),
-                YandexLandingBlock("mystery", "b2", null),
-                YandexLandingBlock("unknown", "b3", null),
+                YandexLandingBlock("personal", "b1", "For you", "/landing/block/b1"),
+                YandexLandingBlock("mystery", "b2", null, null),
+                YandexLandingBlock("unknown", "b3", null, null),
             ),
             skeleton.blocks,
         )
+    }
+
+    @Test
+    fun rootTitleIsNotReadAsABlockTitle() {
+        val root = JSONObject("""{"result":{"blocks":[{"id":"a","title":"root only"}]}}""")
+        assertEquals(listOf(YandexLandingBlock("unknown", "a", null, null)), api.parseLandingSkeleton(root, 5).blocks)
     }
 
     @Test
