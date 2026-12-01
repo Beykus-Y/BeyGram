@@ -6,6 +6,8 @@ sync failures and a logcat excerpt with the `BgKinetic` tag for diagnostics.
 
 ## Setup
 
+- [ ] Use the dev-907 reproduction settings once: visual style Focus, motion Smooth, camera and music response on, reduce motion off, 60 FPS, Compact text, left alignment.
+- [ ] Re-check «Терминал» by LILDRUGHILL and ROCKET (161 s): LRCLIB text must appear again after the coverage fix, with no privacy change.
 - [ ] Enable the BG Kinetic experiment in lyrics display settings.
 - [ ] Enable external lyric lookup (needed for the LRCLIB word-timed set).
 - [ ] Open a track whose duration matches the record and select BG Kinetic.

@@ -21,6 +21,14 @@ An optional glyph-hole transition was evaluated and deliberately left out of the
 - The five compositions plus the verse/refrain pools are the MVP. Adding more layouts is deferred
   until the owner reviews the current set on a real phone.
 
+## Regression note (dev-907)
+
+The first physical review reported that long lines barely animated while one- or two-word lines did. A line
+without usable word cues was measured as a single 1.28× line; when it did not fit, the Canvas was replaced by
+static text. The adaptive whole-line measurement, the loading/ready/unfit state and the visible whole-line
+entrance above are the fix. The existing short-line golden is unchanged; the long-line goldens are recorded on
+Linux through the visual workflow. Real-device confirmation is still required.
+
 ## Validation
 
 The Roborazzi test uses production Compose, a plain Application and synthetic lyric data. Its golden exercises exact word timing after a backward seek. Geometry fixtures exercise each template, non-overlap, repeatability, RTL and syllable fallback. Motion fixtures cover deterministic entry phases, beat eligibility and sampling choices. Choreography fixtures cover repeated-block eligibility and low-confidence fallback. The [manual checklist](bg-kinetic-manual-test.md), [performance protocol](bg-kinetic-performance.md), [word-timed set](bg-lyrics-test-tracks.md) and [alignment research](bg-lyrics-alignment-research.md) hold the device and research steps that are not automated.
