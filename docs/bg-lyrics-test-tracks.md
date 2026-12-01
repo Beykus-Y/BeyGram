@@ -1,11 +1,11 @@
-# Word-timed test tracks
+﻿# Word-timed test tracks
 
 Manual test set for word-level BG Lyrics and BG Kinetic. All entries below are public LRCLIB v1 records
 (`https://lrclib.net/api/get/<id>`) fetched on 2 December 2026 with the project User-Agent
 `BeyGram/Android (https://github.com/Beykus-Y/BeyGram)`. Every record returned `hasWordSync: true` and a
 `lyricsfile` whose lines contain `words` entries with a `start_ms`. No lyric text is stored in this repository.
 
-| # | Artist | Title | Album / version | Duration | LRCLIB id | Word lines | Words |
+| # | Artist | Title | Album / version | Duration | LRCLIB id | Word lines | Word segments |
 |---|---|---|---|---|---|---|---|
 | 1 | M83 | Midnight City | M83 'Midnight City' | 244 s | 34566184 | 22/22 | 137 |
 | 2 | Billie Eilish | bad guy | Billie Eilish | 194 s | 1121953 | 49/49 | 259 |
@@ -24,7 +24,7 @@ Manual test set for word-level BG Lyrics and BG Kinetic. All entries below are p
 | 15 | BTS | Dynamite | BTS - Dynamite | 199 s | 14932099 | 57/57 | 551 |
 | 16 | ROSALÍA | DESPECHÁ | Official Video | 159 s | 35813665 | 52/52 | 370 |
 
-For every record the extracted word starts are monotonic and lie inside their line start/end interval.
+For every record the extracted segment starts are monotonic and lie inside their line start/end interval.
 Those are the only properties checked here. Word ends are not published by these records, so BeyGram uses
 the next source word start (or the explicit line end) as the display boundary; it never synthesizes a word start.
 
