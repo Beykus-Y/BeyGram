@@ -2911,12 +2911,4 @@
     <string name="bg_kinetic_diagnostics">Диагностика BG Kinetic</string>
     <string name="bg_kinetic_frame_rate">Частота кадров</string>
     <string name="bg_kinetic_fps">%1$d кадр/с</string>
-    <string name="yandex_debug_listen_button">DEV: отправить одно прослушивание в Яндекс</string>
-    <string name="yandex_debug_listen_sending">Отправка…</string>
-    <string name="yandex_debug_listen_too_short">Сначала проиграйте трек не меньше 30 секунд. Ничего не отправлено.</string>
-    <string name="yandex_debug_listen_no_track">Отправить можно только трек Яндекс Музыки, который сейчас играет.</string>
-    <string name="yandex_debug_listen_already">Это прослушивание уже отправлено. Повторно ничего не отправлено.</string>
-    <string name="yandex_debug_listen_unavailable">Сначала войдите в Яндекс Музыку.</string>
-    <string name="yandex_debug_listen_network">Ошибка сети. Ничего не записано.</string>
-    <string name="yandex_debug_listen_answer">HTTP %1$d\n%2$s</string>
 </resources>
