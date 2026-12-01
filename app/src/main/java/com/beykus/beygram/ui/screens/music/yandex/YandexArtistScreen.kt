@@ -117,7 +117,7 @@ internal fun YandexArtistScreen(
     val albums = fullAlbums ?: current?.albums.orEmpty()
     // Counts and the failure name only: no ids, tokens or account data reach the share.
     val summary = "Artist page: failure ${failed?.name ?: "none"}, " +
-        "popular tracks ${current?.popularTracks?.size ?: 0}, albums ${current?.albums?.size ?: 0}, " +
+        "popular tracks ${current?.popularTracks?.size ?: 0}, albums ${albums.size}, " +
         "similar artists ${current?.similarArtists?.size ?: 0}"
 
     Scaffold(
@@ -208,7 +208,7 @@ internal fun YandexArtistScreen(
                         item(key = "albums-heading") {
                             MusicGroupHeading(title = stringResource(R.string.yandex_artist_albums))
                         }
-                        items(albums, key = { it.id }) { album ->
+                        items(albums, key = { "album-${it.id}" }) { album ->
                             ArtistLinkRow(
                                 title = album.title,
                                 subtitle = listOfNotNull(
@@ -223,7 +223,7 @@ internal fun YandexArtistScreen(
                         item(key = "similar-heading") {
                             MusicGroupHeading(title = stringResource(R.string.yandex_artist_similar))
                         }
-                        items(current.similarArtists, key = { it.id }) { similar ->
+                        items(current.similarArtists, key = { "artist-${it.id}" }) { similar ->
                             ArtistLinkRow(
                                 title = similar.name,
                                 subtitle = null,

@@ -89,7 +89,10 @@ internal open class YandexApi(
     fun artistAlbums(token: String, artistId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
         call(token, "/artists/${encode(artistId)}/direct-albums", "page=0&page-size=200&sort-by=year") { root ->
             val array = root.result().optJSONArray("albums") ?: JSONArray()
+            // The server mixes the order even with sort-by=year (§4.5); the official client sorts newest first itself.
             (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.let { parseAlbum(it) } }
+                .distinctBy { it.id }
+                .sortedByDescending { it.year ?: 0 }
                 .take(limit.coerceAtLeast(0))
         }
 
