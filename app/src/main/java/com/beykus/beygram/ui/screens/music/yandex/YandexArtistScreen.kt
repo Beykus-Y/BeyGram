@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
@@ -42,6 +43,7 @@ import com.beykus.beygram.ui.screens.music.MusicGroupHeading
 import com.beykus.beygram.ui.screens.music.MusicLoadingRow
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
 import com.beykus.beygram.ui.screens.music.ProviderTrackRow
+import java.text.NumberFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -148,6 +150,35 @@ internal fun YandexArtistScreen(
                     }
                 }
                 current != null -> {
+                    if (current.listeners != null || current.bio != null) {
+                        item(key = "about") {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                current.listeners?.let {
+                                    Text(
+                                        stringResource(R.string.yandex_artist_listeners, NumberFormat.getInstance().format(it)),
+                                        color = palette.textSecondary,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                                current.bio?.let { bio ->
+                                    Text(
+                                        stringResource(R.string.yandex_artist_about),
+                                        color = palette.textPrimary,
+                                        fontSize = 15.sp,
+                                        modifier = Modifier.padding(top = 8.dp),
+                                    )
+                                    Text(
+                                        bio,
+                                        color = palette.textSecondary,
+                                        fontSize = 14.sp,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (current.popularTracks.isNotEmpty()) {
                         item(key = "popular-heading") {
                             MusicGroupHeading(title = stringResource(R.string.yandex_artist_popular))
@@ -191,7 +222,9 @@ internal fun YandexArtistScreen(
                             )
                         }
                     }
-                    if (current.popularTracks.isEmpty() && current.albums.isEmpty() && current.similarArtists.isEmpty()) {
+                    if (current.popularTracks.isEmpty() && current.albums.isEmpty() && current.similarArtists.isEmpty() &&
+                        current.listeners == null && current.bio == null
+                    ) {
                         item(key = "empty") { MusicEmptyText(stringResource(R.string.yandex_artist_empty)) }
                     }
                 }
