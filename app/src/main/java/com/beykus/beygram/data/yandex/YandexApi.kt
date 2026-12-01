@@ -131,6 +131,10 @@ internal open class YandexApi(
     fun newReleases(token: String, blockId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
         call(token, "/landing/block/${encode(blockId)}") { root -> parseNewReleases(root, limit) }
 
+    /** The wheel for the given wave seeds (`POST /wheel/new`). An empty card list is a normal answer, not an error. */
+    fun wheel(token: String, seeds: List<String>): ProviderResult<YandexWheel> =
+        call(token, "/wheel/new", json = wheelRequestBody(seeds)) { root -> parseWheel(root) }
+
     fun tracksByIds(token: String, ids: List<String>): ProviderResult<List<ProviderTrack>> {
         val result = mutableListOf<ProviderTrack>()
         for (chunk in ids.chunked(YandexConfig.TRACK_CHUNK)) {
