@@ -11,15 +11,12 @@ class YandexPlaylistTracksTest {
     @Test
     fun insertOpCarriesIndexAndTracksWithAlbumWhenKnown() {
         val op = playlistInsertOp(0, listOf(YandexPlaylistTrack("12", "3"), YandexPlaylistTrack("45", null)))
-        assertEquals(
-            """{"op":"insert","at":0,"tracks":[{"id":"12","albumId":"3"},{"id":"45"}]}""",
-            op.toString(),
-        )
+        assertTrue(op.similar(JSONObject("""{"op":"insert","at":0,"tracks":[{"id":"12","albumId":"3"},{"id":"45"}]}""")))
     }
 
     @Test
     fun deleteOpIsFromInclusiveToExclusive() {
-        assertEquals("""{"op":"delete","from":5,"to":6}""", playlistDeleteOp(5, 6).toString())
+        assertTrue(playlistDeleteOp(5, 6).similar(JSONObject("""{"op":"delete","from":5,"to":6}""")))
     }
 
     @Test
