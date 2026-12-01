@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import com.beykus.beygram.R
 import com.beykus.beygram.data.music.provider.ProviderArtwork
 import com.beykus.beygram.data.music.provider.ProviderCovers
+import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderWaves
 
@@ -78,6 +79,9 @@ val LocalOpenProviderAlbum = compositionLocalOf<((String) -> Unit)?> { null }
 
 /** Opens the artist page of a search result by its artist id. Null where no artist page can open. */
 val LocalOpenProviderArtist = compositionLocalOf<((String) -> Unit)?> { null }
+
+/** Opens a source playlist's screen from a search result. Null where no playlist screen can open. */
+val LocalOpenProviderPlaylist = compositionLocalOf<((ProviderPlaylist) -> Unit)?> { null }
 
 /**
  * Menu entries for one source track, shared by the collection screens and the player: play next, like or unlike,

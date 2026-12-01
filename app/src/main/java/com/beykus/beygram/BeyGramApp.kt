@@ -83,6 +83,7 @@ import com.beykus.beygram.deeplink.YandexMusicTarget
 import com.beykus.beygram.deeplink.yandexHasSubscription
 import com.beykus.beygram.data.music.provider.MusicProviders
 import com.beykus.beygram.data.music.provider.ProviderArtwork
+import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.ui.screens.playback.PlayerExpansionHost
 import com.beykus.beygram.ui.screens.playback.PlayerModalUnderlay
@@ -278,6 +279,7 @@ import com.beykus.beygram.ui.screens.bgmusic.LocalOpenMusicPlaylist
 import com.beykus.beygram.ui.screens.music.ProviderMusicHosts
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderAlbum
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderArtist
+import com.beykus.beygram.ui.screens.music.LocalOpenProviderPlaylist
 import com.beykus.beygram.ui.screens.music.LocalOpenMusicSettings
 import com.beykus.beygram.ui.screens.music.MusicSettingsScreen
 import com.beykus.beygram.ui.screens.music.MyMusicScreen
@@ -2903,6 +2905,9 @@ internal fun BeyGramAppContent(
         },
         LocalOpenProviderArtist provides { artistId: String ->
             ProviderMusicHosts.yandex()?.let { host -> openMusicCollection(host.artistRef(artistId)) }
+        },
+        LocalOpenProviderPlaylist provides { playlist: ProviderPlaylist ->
+            ProviderMusicHosts.yandex()?.let { host -> openMusicCollection(host.playlistRef(playlist)) }
         },
         LocalOpenMusicSettings provides {
             musicSettingsReturnRouteName = routeName
