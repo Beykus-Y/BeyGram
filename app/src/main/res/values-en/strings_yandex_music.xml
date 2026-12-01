@@ -56,4 +56,15 @@
     <string name="yandex_wave_diversity_default">Your taste</string>
     <string name="yandex_wave_diversity_discover">New</string>
     <string name="yandex_wave_diversity_popular">Popular</string>
+    <string name="yandex_search_section_artists">Artists</string>
+    <string name="yandex_search_section_albums">Albums</string>
+    <string name="yandex_search_section_playlists">Playlists</string>
+    <string name="yandex_artist_title">Artist</string>
+    <string name="yandex_artist_error">Could not load the artist page.</string>
+    <string name="yandex_artist_diagnostics">Share diagnostics</string>
+    <string name="yandex_artist_popular">Popular tracks</string>
+    <string name="yandex_artist_albums">Albums</string>
+    <string name="yandex_artist_similar">Similar artists</string>
+    <string name="yandex_artist_empty">Nothing on this page yet.</string>
+    <string name="yandex_search_sections_error">Could not load the results.</string>
 </resources>

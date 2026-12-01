@@ -317,6 +317,14 @@ internal class YandexMusicProvider(
     override suspend fun search(query: String, limit: Int): ProviderResult<List<ProviderTrack>> =
         withSession { s -> api.search(s.accessToken, query, limit) }
 
+    /** Artists, albums and playlists for [query] (DEV search sections). Read-only; the account comes from the session. */
+    suspend fun searchSections(query: String, limit: Int): ProviderResult<YandexSearchSections> =
+        withSession { s -> api.searchSections(s.accessToken, s.uid, query, limit) }
+
+    /** One artist's page for the artist screen (DEV). Read-only; the answer is read defensively. */
+    suspend fun artistPage(artistId: String, limit: Int): ProviderResult<YandexArtistPage> =
+        withSession { s -> api.artistPage(s.accessToken, artistId, limit) }
+
     override suspend fun likedTracks(): ProviderResult<List<ProviderTrack>> = withSession { s ->
         when (val ids = api.likedTrackIds(s.accessToken, s.uid)) {
             is ProviderResult.Failure -> ids

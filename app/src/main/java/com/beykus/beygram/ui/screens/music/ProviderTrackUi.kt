@@ -76,6 +76,9 @@ internal fun ProviderTrackRow(
 /** Opens the album screen of a source track by its album id, for the player menu. Null where no album can open. */
 val LocalOpenProviderAlbum = compositionLocalOf<((String) -> Unit)?> { null }
 
+/** Opens the artist page of a search result by its artist id. Null where no artist page can open. */
+val LocalOpenProviderArtist = compositionLocalOf<((String) -> Unit)?> { null }
+
 /**
  * Menu entries for one source track, shared by the collection screens and the player: play next, like or unlike,
  * open its album and share its link. The link is the only way a source track leaves the app; the file never does.

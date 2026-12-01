@@ -277,6 +277,7 @@ import com.beykus.beygram.ui.screens.playback.LocalOpenMyMusic
 import com.beykus.beygram.ui.screens.bgmusic.LocalOpenMusicPlaylist
 import com.beykus.beygram.ui.screens.music.ProviderMusicHosts
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderAlbum
+import com.beykus.beygram.ui.screens.music.LocalOpenProviderArtist
 import com.beykus.beygram.ui.screens.music.LocalOpenMusicSettings
 import com.beykus.beygram.ui.screens.music.MusicSettingsScreen
 import com.beykus.beygram.ui.screens.music.MyMusicScreen
@@ -2899,6 +2900,9 @@ internal fun BeyGramAppContent(
         },
         LocalOpenProviderAlbum provides { albumId: String ->
             ProviderMusicHosts.yandex()?.let { host -> openMusicCollection(host.albumRef(albumId)) }
+        },
+        LocalOpenProviderArtist provides { artistId: String ->
+            ProviderMusicHosts.yandex()?.let { host -> openMusicCollection(host.artistRef(artistId)) }
         },
         LocalOpenMusicSettings provides {
             musicSettingsReturnRouteName = routeName
