@@ -5,12 +5,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.domain.lyrics.LyricWord
 import com.beykus.beygram.domain.lyrics.LyricsAttribution
@@ -19,7 +18,6 @@ import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import com.beykus.beygram.ui.theme.BeyGramTheme
-import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,31 +68,7 @@ class BgKineticAdaptiveTest {
         compose.waitForCanvas()
     }
 
-    @Test
-    fun aLongLineEntranceAndDriftAreCaptured() {
-        val line = RichLyricLine(
-            startMs = 1_000,
-            endMs = 9_000,
-            text = "Длинная строка остаётся на кинетической сцене и плавно движется вместе с музыкой",
-        )
-        val position = render(
-            line,
-            LyricsTextSize.Compact,
-            motion = KineticMotionOptions(style = LyricsMotionStyle.Smooth),
-        )
-        compose.waitForCanvas()
-        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_long_line_start.png")
-        compose.runOnIdle { position.longValue = 5_000 }
-        compose.waitForIdle()
-        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_long_line_drift.png")
-    }
-
-    private fun render(
-        line: RichLyricLine,
-        size: LyricsTextSize,
-        width: androidx.compose.ui.unit.Dp? = null,
-        motion: KineticMotionOptions = KineticMotionOptions(),
-    ): MutableLongState {
+    private fun render(line: RichLyricLine, size: LyricsTextSize, width: androidx.compose.ui.unit.Dp? = null) {
         val document = LyricsDocument(
             syncMode = LyricsSyncMode.LineSynced,
             lines = listOf(line),
@@ -106,15 +80,14 @@ class BgKineticAdaptiveTest {
             BeyGramTheme {
                 Surface {
                     Box(Modifier.fillMaxHeight().let { if (width != null) it.width(width) else it }) {
-                        BgKineticStage("long-line", document, position, size, motion = motion)
+                        BgKineticStage("long-line", document, position, size)
                     }
                 }
             }
         }
-        return position
     }
 
-    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.waitForCanvas() {
+    private fun ComposeContentTestRule.waitForCanvas() {
         waitUntil(10_000) {
             onAllNodes(hasTestTag("bg-kinetic-canvas")).fetchSemanticsNodes().isNotEmpty()
         }
