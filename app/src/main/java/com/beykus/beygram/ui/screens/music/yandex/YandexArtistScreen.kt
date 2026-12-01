@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.music.provider.MusicProvider
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
+import com.beykus.beygram.data.music.provider.ProviderAlbum
 import com.beykus.beygram.data.music.provider.ProviderArtwork
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.yandex.YandexArtistPage
@@ -59,6 +60,7 @@ internal object YandexArtistRef {
 }
 
 private const val ARTIST_LIMIT = 20
+private const val ALBUM_LIMIT = 200
 
 /**
  * The artist page (DEV): popular tracks, albums and similar artists. An album opens its collection screen, a similar
@@ -82,6 +84,8 @@ internal fun YandexArtistScreen(
     var page by remember(artistId) { mutableStateOf<YandexArtistPage?>(null) }
     var failure by remember(artistId) { mutableStateOf<MusicProviderFailure?>(null) }
     var diagnosticsError by remember(artistId) { mutableStateOf<String?>(null) }
+    // The full studio list, once it loads; the page's popular slice of albums stays when it does not.
+    var fullAlbums by remember(artistId) { mutableStateOf<List<ProviderAlbum>?>(null) }
 
     LaunchedEffect(artistId, provider, attempt) {
         val yandex = provider as? YandexMusicProvider
@@ -94,8 +98,12 @@ internal fun YandexArtistScreen(
         loading = true
         failure = null
         diagnosticsError = null
+        fullAlbums = null
         when (val result = withContext(Dispatchers.IO) { yandex.artistPage(artistId, ARTIST_LIMIT) }) {
-            is ProviderResult.Success -> page = result.value
+            is ProviderResult.Success -> {
+                page = result.value
+                fullAlbums = (withContext(Dispatchers.IO) { yandex.artistAlbums(artistId, ALBUM_LIMIT) } as? ProviderResult.Success)?.value
+            }
             is ProviderResult.Failure -> {
                 page = null
                 failure = result.failure
@@ -106,6 +114,7 @@ internal fun YandexArtistScreen(
 
     val current = page
     val failed = failure
+    val albums = fullAlbums ?: current?.albums.orEmpty()
     // Counts and the failure name only: no ids, tokens or account data reach the share.
     val summary = "Artist page: failure ${failed?.name ?: "none"}, " +
         "popular tracks ${current?.popularTracks?.size ?: 0}, albums ${current?.albums?.size ?: 0}, " +
@@ -195,11 +204,11 @@ internal fun YandexArtistScreen(
                             )
                         }
                     }
-                    if (current.albums.isNotEmpty()) {
+                    if (albums.isNotEmpty()) {
                         item(key = "albums-heading") {
                             MusicGroupHeading(title = stringResource(R.string.yandex_artist_albums))
                         }
-                        items(current.albums, key = { it.id }) { album ->
+                        items(albums, key = { it.id }) { album ->
                             ArtistLinkRow(
                                 title = album.title,
                                 subtitle = listOfNotNull(
@@ -222,7 +231,7 @@ internal fun YandexArtistScreen(
                             )
                         }
                     }
-                    if (current.popularTracks.isEmpty() && current.albums.isEmpty() && current.similarArtists.isEmpty() &&
+                    if (current.popularTracks.isEmpty() && albums.isEmpty() && current.similarArtists.isEmpty() &&
                         current.listeners == null && current.bio == null
                     ) {
                         item(key = "empty") { MusicEmptyText(stringResource(R.string.yandex_artist_empty)) }
