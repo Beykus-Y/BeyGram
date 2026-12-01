@@ -57,10 +57,10 @@ internal fun YandexApi.parseNewReleases(root: JSONObject, limit: Int): List<Prov
     }.take(limit.coerceAtLeast(0))
 }
 
-/** One `/landing/block/{id}/entities` item by its type; null when the item has no type or no data. */
+/** One `/landing/block/{id}/entities` item by its type; null when the item has no type or a known type fails its parser. */
 private fun YandexApi.collectionItemOf(item: JSONObject, uid: String): YandexCollectionItem? {
     val type = item.optionalString("type") ?: return null
-    val data = item.optJSONObject("data") ?: return null
+    val data = item.optJSONObject("data") ?: JSONObject()
     return when (type) {
         "album_item" -> data.optJSONObject("album")?.let { parseAlbum(it) }?.let { YandexCollectionItem.Album(it) }
         "playlist_item" -> data.optJSONObject("playlist")?.let { parsePlaylist(it, uid) }
