@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.beykus.beygram.domain.lyrics.LyricWord
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.playback.PlaybackState
 import kotlinx.coroutines.flow.collectLatest
@@ -17,14 +18,20 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 private const val NO_POSITION = -1L
-private const val FRAME_INTERVAL_NS = 16_000_000L
+
+/**
+ * The last word whose real source timing has already started. Keeping it through a short gap avoids
+ * dropping the emphasis between sung words and never runs ahead of the source cue.
+ */
+internal fun activeWordIndex(words: List<LyricWord>, positionMs: Long): Int =
+    words.indexOfLast { positionMs >= it.startMs }
 
 /**
  * Samples the current Media3 item directly while visible and playing. BG Mix publishes the native
  * master deck position through the same engine state and can change rate during a transition.
  */
 @Composable
-internal fun rememberLyricsPosition(player: MusicPlayerUi): State<Long> {
+internal fun rememberLyricsPosition(player: MusicPlayerUi, targetFps: Int = 60): State<Long> {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val item = player.item
@@ -32,7 +39,8 @@ internal fun rememberLyricsPosition(player: MusicPlayerUi): State<Long> {
         LyricsPlaybackOccurrence(item.key, item.accountId, player.queueIndex)
     }
     val position = remember(occurrence) { mutableLongStateOf(NO_POSITION) }
-    LaunchedEffect(occurrence, owner, context) {
+    LaunchedEffect(occurrence, owner, context, targetFps) {
+        val interval = 1_000_000_000L / targetFps
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             PlaybackEngine.state.map { it.lyricsSignal(occurrence) }
                 .distinctUntilChanged()
@@ -48,11 +56,12 @@ internal fun rememberLyricsPosition(player: MusicPlayerUi): State<Long> {
                     }
                     position.longValue = confirmedPosition()
                     if (!signal.sampleMedia3) return@collectLatest
-                    var lastFrame = Long.MIN_VALUE / 2
+                    var nextFrame = Long.MIN_VALUE
                     while (true) {
                         val frame = withFrameNanos { it }
-                        if (frame - lastFrame < FRAME_INTERVAL_NS) continue
-                        lastFrame = frame
+                        if (frame < nextFrame) continue
+                        nextFrame = if (nextFrame == Long.MIN_VALUE) frame + interval
+                        else nextFrame + ((frame - nextFrame) / interval + 1L) * interval
                         val snapshot = PlaybackEngine.state.value
                         if (!snapshot.matchesLyricsOccurrence(occurrence) || !snapshot.canReadMedia3() || !snapshot.playing) {
                             break

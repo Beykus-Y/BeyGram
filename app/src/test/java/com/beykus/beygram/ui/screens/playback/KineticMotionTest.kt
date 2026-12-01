@@ -1,0 +1,75 @@
+package com.beykus.beygram.ui.screens.playback
+
+import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
+import com.beykus.beygram.media.bgbeat.BgBeatBeat
+import com.beykus.beygram.media.bgbeat.BgBeatStatus
+import com.beykus.beygram.media.bgbeat.BgBeatPhraseLoudness
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KineticMotionTest {
+    @Test
+    fun introductionsResolveIdenticallyAfterSeeking() {
+        assertEquals(0f, kineticEntrance(900, 1_000, 200), 0.0001f)
+        assertEquals(0f, kineticEntrance(1_000, 1_000, 200), 0.0001f)
+        val firstPass = kineticEntrance(1_060, 1_000, 200)
+        assertTrue(firstPass > 0f && firstPass < 1f)
+        assertEquals(1f, kineticEntrance(2_000, 1_000, 200), 0.0001f)
+        assertEquals(firstPass, kineticEntrance(1_060, 1_000, 200), 0.0001f)
+    }
+
+    @Test
+    fun onlyMeasuredReliableBeatEvidenceCanAffectMotion() {
+        val beats = listOf(
+            BgBeatBeat(1.0, .8f, .9f, 0, 0, true, false),
+            BgBeatBeat(2.0, 1f, .9f, 1, 0, false, true),
+            BgBeatBeat(3.0, 1f, .4f, 2, 0, false, false),
+        )
+        val analysis = BgBeatAnalysis(
+            status = BgBeatStatus.OK,
+            analyzed = true,
+            bpm = 130.0,
+            bpmConfidence = .8f,
+            beatPhaseConfidence = .9f,
+            beats = beats,
+        )
+        val confirmed = KineticBeatSignal(analysis)
+        assertTrue(confirmed.fast)
+        assertEquals(0f, confirmed.pulseAt(999), 0.0001f)
+        assertEquals(.8f, confirmed.pulseAt(1_000), 0.0001f)
+        assertEquals(0f, confirmed.pulseAt(1_180), 0.0001f)
+        assertEquals(0f, confirmed.pulseAt(2_000), 0.0001f)
+        assertEquals(0f, confirmed.pulseAt(3_000), 0.0001f)
+        val synthetic = KineticBeatSignal(analysis.copy(analyzed = false))
+        assertFalse(synthetic.fast)
+        assertEquals(0f, synthetic.pulseAt(1_000), 0.0001f)
+    }
+
+    @Test
+    fun onlyExistingPhraseEnergyShapesIntensityBetweenSamples() {
+        val analysis = BgBeatAnalysis(
+            status = BgBeatStatus.OK,
+            analyzed = true,
+            phraseLoudness = listOf(
+                BgBeatPhraseLoudness(1.0, 0.2f),
+                BgBeatPhraseLoudness(2.0, 0.8f),
+                BgBeatPhraseLoudness(3.0, -1f),
+            ),
+        )
+        val signal = KineticBeatSignal(analysis)
+        assertEquals(0f, signal.energyAt(999), 0.0001f)
+        assertEquals(0.5f, signal.energyAt(1_500), 0.0001f)
+        assertEquals(0f, signal.energyAt(10_000), 0.0001f)
+        assertEquals(0f, KineticBeatSignal(analysis.copy(analyzed = false)).energyAt(1_500), 0.0001f)
+    }
+
+    @Test
+    fun reducedMotionAndPowerSaverUseTheLowerSamplingTarget() {
+        assertEquals(60, KineticMotionOptions().frameRate)
+        assertEquals(30, KineticMotionOptions(targetFps = 30).frameRate)
+        assertEquals(30, KineticMotionOptions(reducedMotion = true).frameRate)
+        assertEquals(30, KineticMotionOptions(powerSaver = true).frameRate)
+    }
+}

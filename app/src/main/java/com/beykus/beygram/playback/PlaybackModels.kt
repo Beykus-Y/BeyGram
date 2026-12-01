@@ -98,7 +98,9 @@ data class PlaybackItem(
     val trackTitle: String = title,
     val album: String = "",
     /** Stable identity of this queue occurrence. Equal to [key] unless a caller has a better occurrence id. */
-    val occurrenceId: String = key
+    val occurrenceId: String = key,
+    /** Where playback was started from, for the listening report's `from` (null when unknown). Set by the start call site. */
+    val launchContext: PlaybackLaunchContext? = null,
 ) {
     val isMusic: Boolean get() = kind == MediaKind.Audio
     val hasLocalSource: Boolean get() = path.isNotBlank() || growing != null

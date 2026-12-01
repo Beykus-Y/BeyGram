@@ -2904,4 +2904,11 @@
     <string name="bg_kinetic_title">BG Kinetic</string>
     <string name="bg_kinetic_experiment_desc">Режим BG Kinetic доступен в настройках оформления текста песни.</string>
     <string name="bg_kinetic_standard">Обычный текст</string>
+    <string name="bg_kinetic_camera">Камера</string>
+    <string name="bg_kinetic_music">Реакция на музыку</string>
+    <string name="bg_kinetic_reduce_motion">Меньше движения</string>
+    <string name="bg_kinetic_power_saver">Энергосбережение</string>
+    <string name="bg_kinetic_diagnostics">Диагностика BG Kinetic</string>
+    <string name="bg_kinetic_frame_rate">Частота кадров</string>
+    <string name="bg_kinetic_fps">%1$d кадр/с</string>
 </resources>
