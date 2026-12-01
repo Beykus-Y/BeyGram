@@ -21,7 +21,9 @@ internal data class LyricsStyleConfig(
     val visual: LyricsVisualStyle = LyricsVisualStyle.Editorial,
     val motion: LyricsMotionStyle = LyricsMotionStyle.Smooth,
     val size: LyricsTextSize = LyricsTextSize.Normal,
-    val alignment: LyricsAlignment = LyricsAlignment.Start
+    val alignment: LyricsAlignment = LyricsAlignment.Start,
+    val kineticAvailable: Boolean = false,
+    val kineticSelected: Boolean = false,
 )
 
 /**
@@ -34,6 +36,8 @@ internal object LyricsStyleStore {
     private const val KEY_MOTION = "motion"
     private const val KEY_SIZE = "size"
     private const val KEY_ALIGNMENT = "alignment"
+    private const val KEY_KINETIC_AVAILABLE = "kinetic_available"
+    private const val KEY_KINETIC_SELECTED = "kinetic_selected"
 
     private val lock = Any()
     @Volatile
@@ -59,6 +63,8 @@ internal object LyricsStyleStore {
             .putString(KEY_MOTION, next.motion.name)
             .putString(KEY_SIZE, next.size.name)
             .putString(KEY_ALIGNMENT, next.alignment.name)
+            .putBoolean(KEY_KINETIC_AVAILABLE, next.kineticAvailable)
+            .putBoolean(KEY_KINETIC_SELECTED, next.kineticSelected)
             .apply()
     }
 
@@ -79,7 +85,11 @@ internal object LyricsStyleStore {
             val alignment = prefs.getString(KEY_ALIGNMENT, null)
                 ?.let { runCatching { LyricsAlignment.valueOf(it) }.getOrNull() }
                 ?: LyricsAlignment.Start
-            _config.value = LyricsStyleConfig(visual, motion, size, alignment)
+            _config.value = LyricsStyleConfig(
+                visual, motion, size, alignment,
+                kineticAvailable = prefs.getBoolean(KEY_KINETIC_AVAILABLE, false),
+                kineticSelected = prefs.getBoolean(KEY_KINETIC_SELECTED, false),
+            )
             loaded = true
         }
     }

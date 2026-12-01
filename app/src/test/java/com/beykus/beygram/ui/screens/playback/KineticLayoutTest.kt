@@ -1,0 +1,53 @@
+package com.beykus.beygram.ui.screens.playback
+
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntSize
+import com.beykus.beygram.domain.lyrics.LyricWord
+import com.beykus.beygram.domain.lyrics.RichLyricLine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KineticLayoutTest {
+    @Test
+    fun compositionsFitInDisjointSlotsAndRepeatExactly() {
+        val viewport = IntSize(460, 420)
+        val metrics = listOf(IntSize(80, 68), IntSize(43, 38), IntSize(110, 50), IntSize(58, 60), IntSize(91, 48))
+        val shapes = KineticComposition.entries.map { style ->
+            val starts = checkNotNull(kineticPositions(style, metrics, viewport, 12f))
+            assertEquals(starts, kineticPositions(style, metrics, viewport, 12f))
+            val rectangles = starts.zip(metrics).map { (point, size) ->
+                Rect(point.x, point.y, point.x + size.width, point.y + size.height)
+            }
+            rectangles.forEachIndexed { index, rect ->
+                assertTrue(rect.left >= 0f && rect.top >= 0f)
+                assertTrue(rect.right <= viewport.width && rect.bottom <= viewport.height)
+                assertFalse(rectangles.drop(index + 1).any { it.overlaps(rect) })
+            }
+            starts
+        }
+        assertEquals(5, shapes.distinct().size)
+        assertNull(kineticPositions(KineticComposition.Tower, metrics, IntSize(60, 60), 12f))
+    }
+
+    @Test
+    fun segmentationUsesRealBoundariesAndFallsBackForSyllablesAndRtl() {
+        val line = RichLyricLine(
+            startMs = 1_000,
+            endMs = 2_500,
+            text = "Bright night",
+            words = listOf(LyricWord(1_000, 1_250, 0, 6), LyricWord(1_500, 2_000, 7, 12)),
+        )
+        assertEquals(listOf(KineticCue("Bright", 1_000, 1_250), KineticCue("night", 1_500, 2_000)), kineticCues(line))
+        val split = line.copy(text = "Brightnight", words = line.words.mapIndexed { i, cue ->
+            if (i == 0) cue else cue.copy(startCharIndex = 6, endCharIndexExclusive = 11)
+        })
+        assertEquals(listOf(KineticCue("Brightnight", 1_000, 2_500)), kineticCues(split))
+        val rtl = line.copy(text = "שלום עולם", words = listOf(
+            LyricWord(1_000, 1_250, 0, 4), LyricWord(1_500, 2_000, 5, 9),
+        ))
+        assertEquals(listOf(KineticCue(rtl.text, 1_000, 2_500)), kineticCues(rtl))
+    }
+}

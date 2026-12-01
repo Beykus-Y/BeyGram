@@ -39,6 +39,8 @@ import com.beykus.beygram.playback.TrackTransitionSettings
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.glassScreenBackground
+import com.beykus.beygram.ui.screens.playback.LyricsStyleStore
+import com.beykus.beygram.ui.screens.playback.rememberLyricsStyleConfig
 import com.beykus.beygram.ui.screens.profile.ProfileSceneDensity
 import com.beykus.beygram.ui.screens.profile.ProfileSceneSettings
 import com.beykus.beygram.ui.screens.profile.ProfileToolbar
@@ -60,6 +62,7 @@ fun ExperimentsScreen(onBack: () -> Unit, onMusicAccount: () -> Unit = {}) {
     val context = LocalContext.current
     val bgBeatSettings = remember { BgBeatSettingsStore.getInstance(context) }
     val bgBeatEnabled by bgBeatSettings.enabled.collectAsStateWithLifecycle()
+    val lyricsStyle = rememberLyricsStyleConfig()
     val bgMascotSettings = remember { BgMascotSettingsStore.getInstance(context) }
     val bgMascotEnabled by bgMascotSettings.enabled.collectAsStateWithLifecycle()
     val bgMascotDebugOverlay by bgMascotSettings.debugOverlay.collectAsStateWithLifecycle()
@@ -102,6 +105,16 @@ fun ExperimentsScreen(onBack: () -> Unit, onMusicAccount: () -> Unit = {}) {
                     subtitle = stringResource(R.string.settings_bgbeat_desc),
                     checked = bgBeatEnabled,
                     onCheckedChange = { bgBeatSettings.setEnabled(it) }
+                )
+                SettingsRowDivider()
+                SettingsToggle(
+                    icon = Icons.Rounded.GraphicEq,
+                    title = stringResource(R.string.bg_kinetic_title),
+                    subtitle = stringResource(R.string.bg_kinetic_experiment_desc),
+                    checked = lyricsStyle.kineticAvailable,
+                    onCheckedChange = { enabled ->
+                        LyricsStyleStore.update(context) { it.copy(kineticAvailable = enabled) }
+                    }
                 )
                 SettingsRowDivider()
                 SettingsToggle(

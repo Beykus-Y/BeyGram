@@ -655,16 +655,22 @@ private fun LyricsContentV2(
                 }
             }
         }
-        is LyricsLoadState.Ready -> ReadyLyricsV2(
-            trackKey = trackKey,
-            document = state.document,
-            positionMs = positionMs,
-            playing = playing,
-            style = style,
-            onSeekToMs = onSeekToMs,
-            onLongPressLine = onLongPressLine,
-            modifier = modifier
-        )
+        is LyricsLoadState.Ready -> {
+            if (style.kineticAvailable && style.kineticSelected && state.document.syncMode != LyricsSyncMode.Plain) {
+                BgKineticStage(trackKey, state.document, positionMs, style.size, modifier)
+            } else {
+                ReadyLyricsV2(
+                    trackKey = trackKey,
+                    document = state.document,
+                    positionMs = positionMs,
+                    playing = playing,
+                    style = style,
+                    onSeekToMs = onSeekToMs,
+                    onLongPressLine = onLongPressLine,
+                    modifier = modifier
+                )
+            }
+        }
     }
 }
 
@@ -1432,6 +1438,21 @@ private fun LyricsStyleSheet(
                     selected = config.visual == LyricsVisualStyle.Reading,
                     onClick = { onUpdate { it.copy(visual = LyricsVisualStyle.Reading) } }
                 )
+            }
+
+            if (config.kineticAvailable) {
+                LyricsOptionSection(stringResource(R.string.bg_kinetic_title)) {
+                    LyricsStyleChip(
+                        text = stringResource(R.string.bg_kinetic_standard),
+                        selected = !config.kineticSelected,
+                        onClick = { onUpdate { it.copy(kineticSelected = false) } }
+                    )
+                    LyricsStyleChip(
+                        text = stringResource(R.string.bg_kinetic_title),
+                        selected = config.kineticSelected,
+                        onClick = { onUpdate { it.copy(kineticSelected = true) } }
+                    )
+                }
             }
 
             LyricsOptionSection(stringResource(R.string.lyrics_motion_section)) {

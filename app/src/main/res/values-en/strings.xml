@@ -1136,4 +1136,7 @@
     <string name="speech_notification_channel">Voice playback</string>
     <string name="speech_notification_title">Message playback</string>
     <string name="speech_notification_text">Message keeps playing in the background</string>
+    <string name="bg_kinetic_title">BG Kinetic</string>
+    <string name="bg_kinetic_experiment_desc">Make BG Kinetic available in lyrics display settings.</string>
+    <string name="bg_kinetic_standard">Standard lyrics</string>
 </resources>

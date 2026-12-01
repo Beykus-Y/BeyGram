@@ -1,0 +1,118 @@
+package com.beykus.beygram.ui.screens.playback
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.beykus.beygram.R
+import com.beykus.beygram.domain.lyrics.LyricsDocument
+import com.beykus.beygram.domain.lyrics.LyricsTimeline
+import com.beykus.beygram.ui.components.beyGramPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun BgKineticStage(
+    trackKey: String,
+    document: LyricsDocument,
+    position: State<Long>,
+    textSize: LyricsTextSize,
+    modifier: Modifier = Modifier,
+) {
+    val timeline = remember(document) { LyricsTimeline(document) }
+    val index by remember(timeline, position) { derivedStateOf { timeline.activeLineAt(position.value) } }
+    val line = document.lines.getOrNull(index)?.takeUnless { it.isInstrumental || it.text.isBlank() }
+    val palette = beyGramPalette()
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer(cacheSize = 32)
+    val worker = remember { Dispatchers.Default.limitedParallelism(1) }
+    val font = when (textSize) {
+        LyricsTextSize.Compact -> 24.sp
+        LyricsTextSize.Normal -> 30.sp
+        LyricsTextSize.Large -> 36.sp
+    }
+    val style = remember(font) { TextStyle(fontSize = font, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+    val gap = with(density) { 12.dp.toPx() }
+    BoxWithConstraints(
+        modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 28.dp).clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - with(density) { 28.dp.roundToPx() }).coerceAtLeast(0))
+        val cache = remember(document, viewport, style, measurer, gap) {
+            object : LinkedHashMap<Int, KineticScene?>(5, .75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, KineticScene?>?): Boolean = size > 4
+            }
+        }
+        val scene by produceState<KineticScene?>(null, trackKey, document, index, cache) {
+            value = null
+            if (line == null || viewport.width <= 0 || viewport.height <= 0) return@produceState
+            fun measure(target: Int): KineticScene? {
+                if (cache.containsKey(target)) return cache[target]
+                val cue = document.lines.getOrNull(target)?.takeUnless { it.isInstrumental || it.text.isBlank() }
+                val measured = cue?.let {
+                    measureKineticScene(measurer, target, it, 31 * trackKey.hashCode() + target, viewport, style, gap)
+                }
+                cache[target] = measured
+                return measured
+            }
+            value = withContext(worker) { measure(index) }
+            withContext(worker) { measure(index + 1) }
+        }
+        val current = scene?.takeIf { it.index == index }
+        val copyright = document.attribution.copyrightHolder
+        Text(
+            text = if (copyright.isNullOrBlank()) {
+                stringResource(R.string.lyrics_source_attribution, document.attribution.sourceDisplayName)
+            } else {
+                stringResource(R.string.lyrics_copyright, copyright)
+            },
+            color = palette.textSecondary,
+            fontSize = 12.sp,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+        if (current != null && line != null) {
+            Canvas(Modifier.fillMaxSize().testTag("bg-kinetic-canvas").semantics { text = AnnotatedString(line.text) }) {
+                val at = position.value
+                for (glyph in current.glyphs) {
+                    val start = glyph.cue.startMs
+                    val end = glyph.cue.endMs
+                    val isVocal = start != null && end != null && at >= start && at < end
+                    val color = if (current.glyphs.size > 1 && isVocal) palette.accent else palette.textPrimary
+                    drawText(glyph.layout, color = color, topLeft = glyph.origin)
+                }
+            }
+        } else if (line != null) {
+            Text(
+                text = line.text,
+                style = style,
+                color = palette.textPrimary,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}

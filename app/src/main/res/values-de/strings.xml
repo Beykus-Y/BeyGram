@@ -1136,4 +1136,7 @@
     <string name="speech_notification_channel">Sprachwiedergabe</string>
     <string name="speech_notification_title">Nachrichtenwiedergabe</string>
     <string name="speech_notification_text">Die Nachricht wird im Hintergrund abgespielt</string>
+    <string name="bg_kinetic_title">BG Kinetic</string>
+    <string name="bg_kinetic_experiment_desc">BG Kinetic in den Anzeigeeinstellungen für Songtexte verfügbar machen.</string>
+    <string name="bg_kinetic_standard">Standardansicht</string>
 </resources>
