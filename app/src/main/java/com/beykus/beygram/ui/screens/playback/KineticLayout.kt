@@ -43,10 +43,30 @@ internal fun kineticCues(line: RichLyricLine): List<KineticCue> {
     return if (line.text.substring(cursor).isBlank()) cues else whole
 }
 
-internal fun kineticComposition(seed: Int, cueCount: Int): KineticComposition {
+internal fun kineticComposition(
+    seed: Int,
+    cueCount: Int,
+    section: KineticSection = KineticSection.Verse,
+): KineticComposition {
     if (cueCount <= 1) return KineticComposition.Hero
-    return KineticComposition.entries[Math.floorMod(seed, KineticComposition.entries.size)]
+    val pool = if (section == KineticSection.Refrain) {
+        REFRAIN_COMPOSITIONS
+    } else {
+        VERSE_COMPOSITIONS
+    }
+    return pool[Math.floorMod(seed, pool.size)]
 }
+
+private val VERSE_COMPOSITIONS = listOf(
+    KineticComposition.Hero,
+    KineticComposition.Stack,
+    KineticComposition.Zigzag,
+)
+private val REFRAIN_COMPOSITIONS = listOf(
+    KineticComposition.Arc,
+    KineticComposition.Tower,
+    KineticComposition.Hero,
+)
 
 /** Packs measured glyph rectangles into separate rows. Every row has a disjoint vertical slot. */
 internal fun kineticPositions(
@@ -99,9 +119,10 @@ internal fun measureKineticScene(
     viewport: IntSize,
     style: TextStyle,
     gap: Float,
+    section: KineticSection = KineticSection.Verse,
 ): KineticScene? {
     val cues = kineticCues(line)
-    val composition = kineticComposition(seed, cues.size)
+    val composition = kineticComposition(seed, cues.size, section)
     val layouts = cues.mapIndexed { tokenIndex, cue ->
         val hero = cues.size == 1 || composition == KineticComposition.Hero && tokenIndex == 0
         val sizedStyle = style.copy(

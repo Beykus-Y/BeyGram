@@ -52,11 +52,17 @@ internal fun BgKineticStage(
     val timeline = remember(document) { LyricsTimeline(document) }
     val index by remember(timeline, position) { derivedStateOf { timeline.activeLineAt(position.value) } }
     val line = document.lines.getOrNull(index)?.takeUnless { it.isInstrumental || it.text.isBlank() }
+    val sections = remember(document) { KineticSectionDetector.analyze(document) }
+    val section = sections.sectionAt(index)
     val palette = beyGramPalette()
     val tracing = BuildConfig.DEBUG && motion.diagnostics
     if (tracing) {
-        LaunchedEffect(document, index) {
-            Log.d("BgKinetic", "cue source=${document.attribution.sourceId} mode=${document.syncMode} line=$index positionMs=${position.value}")
+        LaunchedEffect(document, index, section) {
+            Log.d(
+                "BgKinetic",
+                "cue source=${document.attribution.sourceId} mode=${document.syncMode} section=$section " +
+                    "refrainConfidence=${sections.confidence} line=$index positionMs=${position.value}",
+            )
         }
     }
     val density = LocalDensity.current
@@ -92,6 +98,7 @@ internal fun BgKineticStage(
                 viewport,
                 style,
                 gap,
+                sections.sectionAt(target),
             )
         }
         val scene by produceState<KineticScene?>(initialValue = cache[index], trackKey, document, index, cache) {

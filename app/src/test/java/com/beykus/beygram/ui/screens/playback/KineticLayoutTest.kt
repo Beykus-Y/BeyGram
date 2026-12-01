@@ -33,6 +33,21 @@ class KineticLayoutTest {
     }
 
     @Test
+    fun refrainAndVerseUseDistinctDeterministicCompositionPools() {
+        val verse = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Verse) }.toSet()
+        val refrain = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Refrain) }.toSet()
+        assertEquals(
+            setOf(KineticComposition.Hero, KineticComposition.Stack, KineticComposition.Zigzag),
+            verse,
+        )
+        assertEquals(
+            setOf(KineticComposition.Arc, KineticComposition.Tower, KineticComposition.Hero),
+            refrain,
+        )
+        assertEquals(KineticComposition.Hero, kineticComposition(7, 1, KineticSection.Refrain))
+    }
+
+    @Test
     fun segmentationUsesRealBoundariesAndFallsBackForSyllablesAndRtl() {
         val line = RichLyricLine(
             startMs = 1_000,
