@@ -1,6 +1,7 @@
 package com.beykus.beygram.data.yandex
 
 import com.beykus.beygram.data.music.provider.ProviderAlbum
+import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import org.json.JSONArray
 import org.json.JSONObject
@@ -10,6 +11,9 @@ import org.json.JSONObject
  * API (the plan marks them «не проверено»), so this is read defensively.
  */
 internal data class YandexSearchArtist(val id: String, val name: String, val coverUrl: String?)
+
+/** Tracks and sections of one `type=all` search (DEV). */
+internal data class YandexSearchAll(val tracks: List<ProviderTrack>, val sections: YandexSearchSections)
 
 /** Hits of one search, per section. Each section is empty when the answer has no such section. */
 internal data class YandexSearchSections(

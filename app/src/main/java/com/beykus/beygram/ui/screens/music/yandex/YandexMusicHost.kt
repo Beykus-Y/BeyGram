@@ -127,7 +127,6 @@ class YandexMusicHost : ProviderMusicHost {
     /** DEV only: artists, albums and playlists for the query. Null while loading or when the channel is not DEV. */
     private var searchSections by mutableStateOf<YandexSearchSections?>(null)
     private var searchSectionsFailed by mutableStateOf(false)
-    private var searchSectionsLoading by mutableStateOf(false)
 
     /** Starts a search for [text] unless the same one is already running or finished. */
     private var searchUid: String? = null
@@ -141,26 +140,28 @@ class YandexMusicHost : ProviderMusicHost {
         searchFailure = null
         searchSections = null
         searchSectionsFailed = false
-        searchSectionsLoading = false
         searchLoading = text.isNotEmpty()
         if (text.isEmpty()) return
         searchJob = scope.launch {
             delay(SEARCH_DEBOUNCE_MS)
-            // The sections load beside the tracks and do not hold the track list's loading state.
-            if (withSections) {
-                val yandex = provider as? YandexMusicProvider
-                searchSectionsLoading = true
-                launch {
-                    when (val sections = withContext(Dispatchers.IO) { yandex?.searchSections(text, SEARCH_SECTION_LIMIT) }) {
-                        is ProviderResult.Success -> searchSections = sections.value
-                        is ProviderResult.Failure, null -> searchSectionsFailed = true
+            val yandex = provider as? YandexMusicProvider
+            if (withSections && yandex != null) {
+                // DEV: one `type=all` request gives the tracks and the sections together.
+                when (val result = withContext(Dispatchers.IO) { yandex.searchAll(text, SEARCH_TRACK_LIMIT, SEARCH_SECTION_LIMIT) }) {
+                    is ProviderResult.Success -> {
+                        searchTracks = result.value.tracks
+                        searchSections = result.value.sections
                     }
-                    searchSectionsLoading = false
+                    is ProviderResult.Failure -> {
+                        searchFailure = result.failure
+                        searchSectionsFailed = true
+                    }
                 }
-            }
-            when (val result = withContext(Dispatchers.IO) { provider.search(text) }) {
-                is ProviderResult.Success -> searchTracks = result.value
-                is ProviderResult.Failure -> searchFailure = result.failure
+            } else {
+                when (val result = withContext(Dispatchers.IO) { provider.search(text) }) {
+                    is ProviderResult.Success -> searchTracks = result.value
+                    is ProviderResult.Failure -> searchFailure = result.failure
+                }
             }
             searchLoading = false
         }
@@ -173,7 +174,6 @@ class YandexMusicHost : ProviderMusicHost {
         searchFailure = null
         searchSections = null
         searchSectionsFailed = false
-        searchSectionsLoading = false
         searchLoading = false
     }
 
@@ -1011,6 +1011,7 @@ class YandexMusicHost : ProviderMusicHost {
     private companion object {
         const val SEARCH_DEBOUNCE_MS = 350L
         const val SEARCH_SECTION_LIMIT = 6
+        const val SEARCH_TRACK_LIMIT = 20
         const val LIBRARY_PREVIEW_ROWS = 5
         /** How long a stored library is shown without asking the service again. */
         const val LIBRARY_MAX_AGE_MS = 10 * 60_000L
