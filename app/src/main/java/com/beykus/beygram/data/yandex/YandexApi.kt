@@ -369,12 +369,18 @@ internal open class YandexApi(
      * Android client identity, but without the device header, which is not sent yet (#1287 comment 7318596979).
      * Not sent by the app: the DEV switch in YandexPlaysSender is off.
      */
-    fun plays(token: String, events: List<YandexPlayEvent>, clientNowMs: Long): ProviderResult<Unit> {
+    fun plays(
+        token: String,
+        events: List<YandexPlayEvent>,
+        clientNowMs: Long,
+        deviceHeader: String,
+    ): ProviderResult<Unit> {
         val now = formatUtcMillis(clientNowMs)
         val url = YandexConfig.API_BASE + "/plays?client-now=" + encode(now)
         val headers = mapOf(
             "X-Yandex-Music-Client-Now" to now,
             "X-Request-Id" to UUID.randomUUID().toString(),
+            "X-Yandex-Music-Device" to deviceHeader,
         )
         return try {
             val response = http.postJson(
