@@ -786,7 +786,7 @@ fun ProfileScreen(
                         )
                     }
                 }
-                ProfileRowsCard(profileRows(context, info, withSharedCounts = sharedMessages == null))
+                ProfileRowsCard(profileRows(context, info, withSharedCounts = sharedMessages == null), onOpenMessageEntity)
                 if (onManage != null && info.groupAdmin?.canManageAnything == true) {
                     GroupManagementEntry(info.kind, onManage)
                 }
@@ -1095,12 +1095,16 @@ internal fun birthdayText(birthday: ProfileBirthday, locale: Locale): String? = 
 }.getOrNull()
 
 /** Строки карточки профиля. Счётчики медиа входят сюда, только если под профилем нет вкладок с ними. */
-internal fun profileRows(context: Context, info: ProfileInfo, withSharedCounts: Boolean): List<Pair<String, String>> = buildList {
+internal fun profileRows(context: Context, info: ProfileInfo, withSharedCounts: Boolean): List<ProfileDetailRow> = buildList {
+    fun add(row: Pair<String, String>) { add(ProfileDetailRow(row.first, row.second)) }
     if (info.phone.isNotBlank()) add(context.getString(R.string.profile_row_phone) to "+${info.phone.removePrefix("+")}")
-    (info.usernames + info.username.takeIf { it.isNotBlank() }).filterNotNull().distinct().forEach { add(context.getString(R.string.profile_username) to "@$it") }
+    val names = info.publicUsernames()
+    names.firstOrNull()?.let { add(ProfileDetailRow(context.getString(R.string.profile_username), usernames = listOf(it))) }
+    if (names.size > 1) add(ProfileDetailRow(context.getString(R.string.profile_username_also), usernames = names.drop(1)))
     if (info.bio.isNotBlank()) add((if (info.kind == ProfileKind.Group || info.kind == ProfileKind.Channel) context.getString(R.string.profile_row_description) else context.getString(R.string.profile_about_me)) to info.bio)
     info.birthday?.let { birthdayText(it, Locale.getDefault()) }?.let { add(context.getString(R.string.profile_row_birthday) to it) }
     if (info.address.isNotBlank()) add(context.getString(R.string.profile_row_address) to info.address)
+    info.businessHours?.let { businessHoursText(context, it) }?.let { add(context.getString(R.string.profile_hours_title) to it) }
     info.commonGroupCount?.let { add(context.getString(R.string.profile_row_common_groups) to it.toString()) }
     if (info.inviteLink.isNotBlank()) add(context.getString(R.string.profile_row_invite_link) to info.inviteLink)
     if (info.memberCount != null) add((if (info.kind == ProfileKind.Channel) context.getString(R.string.profile_row_subscribers) else context.getString(R.string.profile_row_members)) to info.memberCount.toString())
@@ -1123,12 +1127,13 @@ internal fun profileRows(context: Context, info: ProfileInfo, withSharedCounts: 
 
 /** Карточка строк профиля: подпись над значением, разделители между строками. */
 @Composable
-internal fun ProfileRowsCard(rows: List<Pair<String, String>>) {
+internal fun ProfileRowsCard(rows: List<ProfileDetailRow>, onOpenUsername: ((MessageEntityLink) -> Unit)? = null) {
     val palette = beyGramPalette()
     Column(Modifier.profileCardSurface().padding(vertical = 4.dp)) {
-        rows.forEachIndexed { index, (label, value) ->
+        rows.forEachIndexed { index, row ->
             if (index > 0) HorizontalDivider(color = palette.divider, modifier = Modifier.padding(start = 20.dp))
-            InfoRow(label, value)
+            if (row.usernames.isNotEmpty()) ProfileUsernameRow(row, onOpenUsername)
+            else InfoRow(row.label, row.value)
         }
     }
 }

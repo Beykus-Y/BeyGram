@@ -2911,4 +2911,10 @@
     <string name="bg_kinetic_diagnostics">Диагностика BG Kinetic</string>
     <string name="bg_kinetic_frame_rate">Частота кадров</string>
     <string name="bg_kinetic_fps">%1$d кадр/с</string>
+    <string name="profile_username_also">Также</string>
+    <string name="profile_username_collectible">Коллекционное имя пользователя</string>
+    <string name="profile_hours_title">Часы работы</string>
+    <string name="profile_hours_zone">Часовой пояс: %1$s</string>
+    <string name="profile_hours_closed">Закрыто</string>
+    <string name="profile_hours_all_day">Круглосуточно</string>
 </resources>

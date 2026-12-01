@@ -1146,4 +1146,10 @@
     <string name="bg_kinetic_diagnostics">Diagnóstico de BG Kinetic</string>
     <string name="bg_kinetic_frame_rate">Frecuencia de fotogramas</string>
     <string name="bg_kinetic_fps">%1$d FPS</string>
+    <string name="profile_username_also">También</string>
+    <string name="profile_username_collectible">Nombre de usuario coleccionable</string>
+    <string name="profile_hours_title">Horario de apertura</string>
+    <string name="profile_hours_zone">Zona horaria: %1$s</string>
+    <string name="profile_hours_closed">Cerrado</string>
+    <string name="profile_hours_all_day">Abierto 24 horas</string>
 </resources>
