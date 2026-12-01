@@ -130,10 +130,19 @@ class LrcLibLyricsSourceTest {
     }
 
     @Test
-    fun incompleteWordEndsDoNotTurnIntoSyntheticTiming() = runBlocking {
-        val result = fetchLyricsfile(validLyricsfile.replace(", end_ms: 1600", "")) as LyricsFetchResult.Found
-        assertEquals(LyricsSyncMode.LineSynced, result.document.syncMode)
-        assertEquals(emptyList<Any>(), result.document.lines.single().words)
+    fun missingWordEndsKeepExactStartsAndUseTheNextSourceCueAsBoundary() = runBlocking {
+        val withoutEnds = validLyricsfile
+            .replace(", end_ms: 1600", "")
+            .replace(", end_ms: 2500", "")
+            .replace(", end_ms: 3050", "")
+        val result = fetchLyricsfile(withoutEnds) as LyricsFetchResult.Found
+        assertEquals(LyricsSyncMode.WordSynced, result.document.syncMode)
+        val line = result.document.lines.single()
+        assertEquals(listOf(1_200L, 2_100L, 2_500L), line.words.map { it.startMs })
+        assertEquals(listOf(2_100L, 2_500L, 3_200L), line.words.map { it.endMs })
+        assertEquals(line.text, line.words.joinToString("") {
+            line.text.substring(it.startCharIndex, it.endCharIndexExclusive)
+        })
     }
 
     private suspend fun fetchLyricsfile(yaml: String): LyricsFetchResult =

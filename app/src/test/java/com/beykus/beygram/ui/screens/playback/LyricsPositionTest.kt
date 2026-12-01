@@ -58,4 +58,29 @@ class LyricsPositionTest {
         assertEquals(1, activeWordIndex(words, 2_500))
         assertEquals(-1, activeWordIndex(emptyList(), 1_000))
     }
+
+    @Test
+    fun bgMixSnapshotsAreProjectedForwardAndSnapOnDiscontinuity() {
+        val signal = playing.copy(bgMixActive = true, positionMs = 5_000).lyricsSignal(occurrence)
+        assertTrue(signal.interpolateNative)
+        val base = 1_000_000_000L
+        val clock = LyricsSmoothClock()
+        assertEquals(5_000L, clock.confirm(5_000, 1f, true, base))
+        assertEquals(5_016L, clock.advance(base + 16_000_000L))
+        assertEquals(5_050L, clock.confirm(5_030, 1f, true, base + 50_000_000L))
+        assertEquals(5_063L, clock.advance(base + 66_000_000L))
+        val bounded = clock.advance(base + 186_000_000L)
+        assertTrue(bounded in 5_063L..5_150L)
+        assertEquals(9_000L, clock.confirm(9_000, 1f, true, base + 200_000_000L))
+    }
+
+    @Test
+    fun pauseAndBufferFreezeTheProjectedClock() {
+        val clock = LyricsSmoothClock()
+        val base = 2_000_000_000L
+        assertEquals(7_000L, clock.confirm(7_000, 1f, true, base))
+        assertEquals(7_032L, clock.advance(base + 32_000_000L))
+        assertEquals(7_032L, clock.confirm(7_032, 1f, false, base + 40_000_000L))
+        assertEquals(7_032L, clock.advance(base + 500_000_000L))
+    }
 }
