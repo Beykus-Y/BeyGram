@@ -113,7 +113,11 @@ data class ProfileInfo(
      */
     val profileBackgroundCustomEmojiId: Long = 0L,
     /** Upgraded gift id when the user's emoji status is an upgraded collectible gift. */
-    val emojiStatusUpgradedGiftId: Long? = null
+    val emojiStatusUpgradedGiftId: Long? = null,
+    /** Active collectible usernames are marked using explicit TDLib metadata. */
+    val collectibleUsernames: List<String> = emptyList(),
+    /** Published business schedule in the business time zone; null when unavailable. */
+    val businessHours: ProfileBusinessHours? = null
 ) {
     val initials: String get() = initialsOf(title)
 }
