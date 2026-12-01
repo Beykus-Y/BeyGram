@@ -2911,4 +2911,12 @@
     <string name="bg_kinetic_diagnostics">Диагностика BG Kinetic</string>
     <string name="bg_kinetic_frame_rate">Частота кадров</string>
     <string name="bg_kinetic_fps">%1$d кадр/с</string>
+    <string name="yandex_debug_listen_button">DEV: send one listen to Yandex</string>
+    <string name="yandex_debug_listen_sending">Sending…</string>
+    <string name="yandex_debug_listen_too_short">Play the track for at least 30 seconds first. Nothing was sent.</string>
+    <string name="yandex_debug_listen_no_track">Only a Yandex track that is playing can be sent.</string>
+    <string name="yandex_debug_listen_already">This listen was already sent. Nothing was sent again.</string>
+    <string name="yandex_debug_listen_unavailable">Sign in to Yandex Music first.</string>
+    <string name="yandex_debug_listen_network">Network error. Nothing was recorded.</string>
+    <string name="yandex_debug_listen_answer">HTTP %1$d\n%2$s</string>
 </resources>

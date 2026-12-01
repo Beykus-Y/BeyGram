@@ -1146,4 +1146,12 @@
     <string name="bg_kinetic_diagnostics">BG Kinetic-Diagnose</string>
     <string name="bg_kinetic_frame_rate">Bildrate</string>
     <string name="bg_kinetic_fps">%1$d FPS</string>
+    <string name="yandex_debug_listen_button">DEV: eine Wiedergabe an Yandex senden</string>
+    <string name="yandex_debug_listen_sending">Wird gesendet…</string>
+    <string name="yandex_debug_listen_too_short">Spiele den Titel zuerst mindestens 30 Sekunden ab. Nichts wurde gesendet.</string>
+    <string name="yandex_debug_listen_no_track">Nur ein gerade abgespielter Yandex-Titel kann gesendet werden.</string>
+    <string name="yandex_debug_listen_already">Diese Wiedergabe wurde bereits gesendet. Nichts wurde erneut gesendet.</string>
+    <string name="yandex_debug_listen_unavailable">Melde dich zuerst bei Yandex Music an.</string>
+    <string name="yandex_debug_listen_network">Netzwerkfehler. Nichts wurde gespeichert.</string>
+    <string name="yandex_debug_listen_answer">HTTP %1$d\n%2$s</string>
 </resources>
