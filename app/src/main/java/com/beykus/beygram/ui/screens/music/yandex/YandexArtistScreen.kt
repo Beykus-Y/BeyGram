@@ -305,7 +305,7 @@ internal fun YandexArtistScreen(
                                 contentPadding = PaddingValues(horizontal = MusicScreenGutter),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(albums, key = { "album-${it.id}" }) { album ->
+                                items(albums.distinctBy { it.id }, key = { "album-${it.id}" }) { album ->
                                     Box(Modifier.width(144.dp)) {
                                         val trackLine = album.trackCount.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.music_track_count, it, it) }
                                         MusicCoverCard(
@@ -329,7 +329,7 @@ internal fun YandexArtistScreen(
                                 contentPadding = PaddingValues(horizontal = MusicScreenGutter),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(current.similarArtists, key = { "artist-${it.id}" }) { similar ->
+                                items(current.similarArtists.distinctBy { it.id }, key = { "artist-${it.id}" }) { similar ->
                                     SimilarArtistChip(
                                         name = similar.name,
                                         onClick = { onOpenCollection(YandexArtistRef.artist(similar.id)) },
