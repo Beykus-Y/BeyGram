@@ -986,9 +986,6 @@ private fun PlayerArtwork(
     )
     val nextAdjacent = adjacent.first
     val prevAdjacent = adjacent.second
-    val queue by remember {
-        PlaybackEngine.state.map { it.queue }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = PlaybackEngine.state.value.queue)
     // Preload adjacent provider covers so static artwork appears immediately during swipe.
     val nextProviderCover = rememberProviderCover(nextAdjacent?.let { ProviderTracks.byKey(it.item.key)?.coverUrl })
     val prevProviderCover = rememberProviderCover(prevAdjacent?.let { ProviderTracks.byKey(it.item.key)?.coverUrl })
@@ -1013,38 +1010,33 @@ private fun PlayerArtwork(
         }
         ArtworkPreloader.preload(neighbours)
     }
-    // Confirmation is event-driven: the preview stays until the target occurrence is actually current, or the queue
-    // drops it, or a generous safety timeout expires. A slow provider row is not mistaken for a failed swipe.
-    LaunchedEffect(pendingCommit, player.item?.occurrenceId, player.queueIndex) {
+    // The engine and MusicPlayerUi publish on different paths. Never release the held artwork just because
+    // the engine has reached the target: the old UI can still be on screen for several frames.
+    LaunchedEffect(pendingCommit, player.item.occurrenceId, player.queueIndex) {
         val commit = pendingCommit ?: return@LaunchedEffect
-        fun isTarget(item: PlaybackItem?, queueIndex: Int): Boolean =
-            item?.occurrenceId == commit.incomingItem.occurrenceId && queueIndex == commit.targetIndex
-        if (isTarget(player.item, player.queueIndex)) {
+        if (commit.matchesOccurrence(player.item.occurrenceId, player.queueIndex)) {
             offsetFraction.snapTo(0f)
-            pendingCommit = null
+            if (pendingCommit === commit) pendingCommit = null
             return@LaunchedEffect
         }
         withTimeoutOrNull(SWIPE_COMMIT_TIMEOUT_MS) {
             PlaybackEngine.state.first { state ->
-                isTarget(state.item, state.queueIndex) ||
+                commit.matchesOccurrence(state.item?.occurrenceId, state.queueIndex) ||
                     state.queue.getOrNull(commit.targetIndex)?.occurrenceId != commit.incomingItem.occurrenceId
+            }
+        }
+        // Once the engine confirms, keep the target visible until this effect is restarted by the UI
+        // acknowledgement. Also observe supersession so an external skip cannot leave the hold stuck.
+        while (true) {
+            val state = PlaybackEngine.state.value
+            if (!commit.matchesOccurrence(state.item?.occurrenceId, state.queueIndex)) break
+            PlaybackEngine.state.first { current ->
+                !commit.matchesOccurrence(current.item?.occurrenceId, current.queueIndex)
             }
         }
         if (pendingCommit !== commit) return@LaunchedEffect
         pendingCommit = null
-        val current = PlaybackEngine.state.value
-        if (isTarget(current.item, current.queueIndex)) {
-            offsetFraction.snapTo(0f)
-        } else {
-            offsetFraction.animateTo(0f, mediaMotion.animationSpec())
-        }
-    }
-    LaunchedEffect(queue) {
-        val commit = pendingCommit ?: return@LaunchedEffect
-        if (queue.getOrNull(commit.targetIndex)?.occurrenceId != commit.incomingItem.occurrenceId) {
-            pendingCommit = null
-            offsetFraction.animateTo(0f, mediaMotion.animationSpec())
-        }
+        offsetFraction.animateTo(0f, mediaMotion.animationSpec())
     }
     // Short visual feedback badge when double-tapping left/right half of the artwork (±10s).
     var seekFlashDirection by remember(player.item.key) { mutableIntStateOf(0) }
@@ -1126,16 +1118,20 @@ private fun PlayerArtwork(
                                 }
                                 // An explicit jump to the adjacent occurrence, independent of the Previous restart
                                 // threshold. The exact queue row is validated: equal track keys are different rows.
-                                if (!PlaybackEngine.skipToAdjacent(decision, incoming.queueIndex, incoming.item.occurrenceId)) {
-                                    offsetFraction.animateTo(0f, mediaMotion.animationSpec())
-                                    return@launch
-                                }
-                                pendingCommit = PendingSwipeCommit(
+                                val commit = PendingSwipeCommit(
                                     targetIndex = incoming.queueIndex,
                                     direction = decision,
                                     incomingItem = incoming.item,
                                     incomingProviderCover = incomingCover,
                                 )
+                                // Publish the hold before the engine can synchronously change the queue/current item.
+                                pendingCommit = commit
+                                if (!PlaybackEngine.skipToAdjacent(decision, incoming.queueIndex, incoming.item.occurrenceId)) {
+                                    if (pendingCommit === commit) pendingCommit = null
+                                    suppressEntryScaleKey = null
+                                    offsetFraction.animateTo(0f, mediaMotion.animationSpec())
+                                    return@launch
+                                }
                                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                             }
                         }
