@@ -18,17 +18,10 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        // CI only: Google's mirror of Maven Central, tried before repo1.maven.org, which answers GitHub runners with
-        // HTTP 429. Route Robolectric, Bouncy Castle and Roborazzi through the existing Maven Central mirror.
+        // CI can select the Maven Central mirror to avoid shared GitHub runner IP rate limits.
+        // Keep Maven Central as a fallback and leave local repository ordering untouched.
         System.getenv("BEYGRAM_MAVEN_CENTRAL_MIRROR")?.takeIf { it.isNotBlank() }?.let { mirror ->
-            maven {
-                setUrl(mirror)
-                content {
-                    includeGroup("org.robolectric")
-                    includeGroup("org.bouncycastle")
-                    includeGroup("io.github.takahirom.roborazzi")
-                }
-            }
+            maven { setUrl(mirror) }
         }
         mavenCentral()
     }
