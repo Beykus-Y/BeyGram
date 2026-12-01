@@ -371,7 +371,7 @@ internal open class YandexApi(
     /**
      * Sends listening events to `POST /plays?client-now=`, as the official Android client does. Any 2xx answer is
      * success; the body is not read. A non-2xx answer maps to a failure like the other calls. Sent with the official
-     * Android client identity, but without the device header, which is not sent yet (#1287 comment 7318596979).
+     * Android client identity and the device header from [yandexDeviceHeader] (#1287 comment 7318596979).
      * Not sent by the app: the DEV switch in YandexPlaysSender is off.
      */
     fun plays(
