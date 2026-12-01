@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.music.provider.MusicProvider
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
+import com.beykus.beygram.data.music.provider.ProviderArtwork
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.yandex.YandexArtistPage
 import com.beykus.beygram.data.yandex.YandexMusicProvider
@@ -58,8 +60,8 @@ private const val ARTIST_LIMIT = 20
 
 /**
  * The artist page (DEV): popular tracks, albums and similar artists. An album opens its collection screen, a similar
- * artist opens this page again. A failed load shows a neutral message and a redacted diagnostics share. Tracks are
- * listed without playback until the playback step.
+ * artist opens this page again. A failed load shows a neutral message and a redacted diagnostics share. A tap on an
+ * available popular track plays the popular list from that track.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -150,8 +152,16 @@ internal fun YandexArtistScreen(
                         item(key = "popular-heading") {
                             MusicGroupHeading(title = stringResource(R.string.yandex_artist_popular))
                         }
-                        items(current.popularTracks, key = { it.key }) { track ->
-                            ProviderTrackRow(track = track, onClick = null)
+                        itemsIndexed(current.popularTracks, key = { _, track -> track.key }) { index, track ->
+                            // A tap plays the popular list from that track, as a collection does; unavailable rows do not play.
+                            ProviderTrackRow(
+                                track = track,
+                                onClick = if (track.isAvailable) {
+                                    { ProviderArtwork.playTracks(context, current.popularTracks, index) }
+                                } else {
+                                    null
+                                },
+                            )
                         }
                     }
                     if (current.albums.isNotEmpty()) {
