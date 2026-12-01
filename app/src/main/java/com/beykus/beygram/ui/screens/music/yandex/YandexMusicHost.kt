@@ -16,20 +16,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Tune
 import com.beykus.beygram.ui.components.BeyGramPopover
 import com.beykus.beygram.playback.PlaybackEngine
 import androidx.compose.material3.Button
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,7 +87,7 @@ import com.beykus.beygram.ui.screens.music.MusicSearchSection
 import com.beykus.beygram.ui.screens.music.MusicSearchSkeletonRows
 import com.beykus.beygram.ui.screens.music.ProviderTrackMenuItems
 import com.beykus.beygram.ui.screens.music.MusicCardColumn
-import com.beykus.beygram.ui.screens.music.MusicChoiceChip
+import com.beykus.beygram.ui.screens.music.MusicQuickTile
 import com.beykus.beygram.ui.screens.music.MusicCoverCard
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
 import com.beykus.beygram.ui.screens.music.MusicGroupHeading
@@ -447,12 +447,6 @@ class YandexMusicHost : ProviderMusicHost {
         if (!account.hasSubscription) item(key = "yandex-no-subscription") {
             NoticeCard(stringResource(R.string.yandex_library_no_subscription))
         }
-        // DEV only: the root landing page, read-only. It is the only entry to the landing screen for now.
-        if (account.hasSubscription && updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta) {
-            item(key = "yandex-landing-dev") {
-                LandingEntryRow(onClick = { onOpenCollection?.invoke(YandexLandingRef.landing(YandexLandingRef.MAIN)) })
-            }
-        }
         if (account.hasSubscription) item(key = "yandex-wave") {
             val context = LocalContext.current
             val offered by YandexWaveResume.offered.collectAsStateWithLifecycle()
@@ -487,10 +481,9 @@ class YandexMusicHost : ProviderMusicHost {
                 onStart = if (onPlay != null) ({ startWave(context, provider) }) else null,
                 onResume = { YandexWaveResume.resume() },
                 onTogglePlayPause = { PlaybackEngine.togglePlayPause() },
+                onSettings = { waveSettingsOpen = true },
             )
-            TextButton(onClick = { waveSettingsOpen = true }, modifier = Modifier.padding(horizontal = MusicScreenGutter)) {
-                Text(stringResource(R.string.yandex_wave_settings_open))
-            }
+            Spacer(Modifier.height(12.dp))
             if (waveSettingsOpen) YandexWaveSettingsSheet(
                 initial = waveSettings,
                 serverGroups = if (devChannel) serverCatalog?.groups.orEmpty() else emptyList(),
@@ -523,6 +516,12 @@ class YandexMusicHost : ProviderMusicHost {
                 },
                 onDismiss = { waveSettingsOpen = false },
             )
+            }
+        }
+        // DEV only: the root landing page, read-only. It is the only entry to the landing screen for now.
+        if (account.hasSubscription && updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta) {
+            item(key = "yandex-landing-dev") {
+                LandingEntryRow(onClick = { onOpenCollection?.invoke(YandexLandingRef.landing(YandexLandingRef.MAIN)) })
             }
         }
         val failure = libraryFailure
@@ -638,29 +637,6 @@ class YandexMusicHost : ProviderMusicHost {
         }
     }
 
-    /** Diversity chips under the wave card. Not verified on device yet: the seed values come from the API docs. */
-    @Composable
-    private fun WaveDiversityRow(selected: YandexWave.Diversity, onSelect: (YandexWave.Diversity) -> Unit) {
-        Row(
-            Modifier.fillMaxWidth()
-                .padding(horizontal = MusicScreenGutter, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val options = listOf(
-                YandexWave.Diversity.DEFAULT to R.string.yandex_wave_diversity_default,
-                YandexWave.Diversity.DISCOVER to R.string.yandex_wave_diversity_discover,
-                YandexWave.Diversity.POPULAR to R.string.yandex_wave_diversity_popular,
-            )
-            options.forEach { (value, label) ->
-                MusicChoiceChip(
-                    label = stringResource(label),
-                    selected = selected == value,
-                    onClick = { onSelect(value) },
-                )
-            }
-        }
-    }
-
     /** The «Моя волна» card at the top of the tab: one tap starts an endless stream of recommendations. */
     @Composable
     private fun WaveTile(
@@ -673,6 +649,7 @@ class YandexMusicHost : ProviderMusicHost {
         onStart: (() -> Unit)?,
         onResume: () -> Unit,
         onTogglePlayPause: () -> Unit,
+        onSettings: () -> Unit,
     ) {
         val palette = beyGramPalette()
         val subtitle = when {
@@ -724,6 +701,17 @@ class YandexMusicHost : ProviderMusicHost {
                         tint = palette.onAccent,
                         modifier = Modifier.size(32.dp),
                     )
+                }
+            }
+            IconButton(
+                onClick = onSettings,
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+            ) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(palette.surface.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Tune, stringResource(R.string.yandex_wave_settings_open), tint = palette.textPrimary, modifier = Modifier.size(22.dp))
                 }
             }
             Column(
@@ -923,18 +911,17 @@ class YandexMusicHost : ProviderMusicHost {
         pendingShare?.let { ShareProviderLinkDialog(it, onClose = { pendingShare = null }) }
     }
 
-    /** DEV entry to the root landing page. */
+    /** DEV entry to the root landing page, as a quick-access tile. */
     @Composable
     private fun LandingEntryRow(onClick: () -> Unit) {
-        Text(
-            stringResource(R.string.yandex_landing_entry),
-            color = beyGramPalette().textPrimary,
-            fontSize = 15.sp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        )
+        Box(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter).padding(bottom = 10.dp)) {
+            MusicQuickTile(
+                icon = Icons.Rounded.Explore,
+                title = stringResource(R.string.yandex_landing_entry),
+                count = null,
+                onClick = onClick,
+            )
+        }
     }
 
     /** A search result with the track menu: play next, like, its album and its link. */

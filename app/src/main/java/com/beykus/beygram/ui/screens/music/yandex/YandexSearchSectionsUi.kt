@@ -50,7 +50,7 @@ internal fun YandexSearchArtistsRow(artists: List<YandexSearchArtist>, onOpenArt
             contentPadding = PaddingValues(horizontal = MusicScreenGutter),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(artists, key = { "search-artist-${it.id}" }) { artist ->
+            items(artists.distinctBy { it.id }, key = { "search-artist-${it.id}" }) { artist ->
                 SearchArtistAvatar(
                     artist = artist,
                     onClick = onOpenArtist?.let { open -> { open(artist.id) } }
@@ -71,7 +71,7 @@ internal fun YandexSearchAlbumsRow(albums: List<ProviderAlbum>, onOpenAlbum: ((S
             contentPadding = PaddingValues(horizontal = MusicScreenGutter),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(albums, key = { "search-album-${it.id}" }) { album ->
+            items(albums.distinctBy { it.id }, key = { "search-album-${it.id}" }) { album ->
                 Box(Modifier.width(132.dp)) {
                     MusicCoverCard(
                         title = album.title,
@@ -97,7 +97,7 @@ internal fun YandexSearchPlaylistsRow(playlists: List<ProviderPlaylist>, onOpenP
             contentPadding = PaddingValues(horizontal = MusicScreenGutter),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(playlists, key = { "search-playlist-${it.ownerUid}-${it.kind}" }) { playlist ->
+            items(playlists.distinctBy { "${it.ownerUid}-${it.kind}" }, key = { "search-playlist-${it.ownerUid}-${it.kind}" }) { playlist ->
                 Box(Modifier.width(132.dp)) {
                     MusicCoverCard(
                         title = playlist.title,
