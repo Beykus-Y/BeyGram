@@ -19,10 +19,6 @@ internal data class YandexArtistPage(
     val similarArtists: List<ProviderArtistRef>,
 )
 
-/** A non-blank string field, or null when it is absent, JSON null or blank. */
-private fun JSONObject.optionalText(key: String): String? =
-    if (has(key) && !isNull(key)) optString(key).takeIf { it.isNotBlank() } else null
-
 /**
  * Reads an artist page answer. Returns null when the artist itself is missing or has no id or name. A missing or
  * malformed section is empty, and each section keeps at most [limit] entries.
@@ -32,7 +28,7 @@ internal fun YandexApi.parseArtistPage(root: JSONObject, limit: Int): YandexArti
     val result = root.result()
     val artist = result.optJSONObject("artist") ?: return null
     val id = artist.idOf("id") ?: return null
-    val name = artist.optionalText("name") ?: return null
+    val name = artist.optionalString("name") ?: return null
 
     fun objects(key: String): List<JSONObject> {
         val array = result.optJSONArray(key) ?: JSONArray()
@@ -43,13 +39,13 @@ internal fun YandexApi.parseArtistPage(root: JSONObject, limit: Int): YandexArti
     val albums = objects("albums").mapNotNull { parseAlbum(it) }.take(cap)
     val similarArtists = objects("similarArtists").mapNotNull { item ->
         val similarId = item.idOf("id") ?: return@mapNotNull null
-        val similarName = item.optionalText("name") ?: return@mapNotNull null
+        val similarName = item.optionalString("name") ?: return@mapNotNull null
         ProviderArtistRef(similarId, similarName)
     }.take(cap)
     return YandexArtistPage(
         id = id,
         name = name,
-        coverUrl = coverUrl(artist.optJSONObject("cover")?.optionalText("uri")),
+        coverUrl = coverUrl(artist.optJSONObject("cover")?.optionalString("uri")),
         popularTracks = popularTracks,
         albums = albums,
         similarArtists = similarArtists,
