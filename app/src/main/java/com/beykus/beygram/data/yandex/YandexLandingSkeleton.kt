@@ -16,6 +16,8 @@ internal data class YandexLandingBlock(
     val sourceUri: String? = null,
     /** The block's `data.show_policy` (`SHOW_AND_LOAD` or `LOAD_AND_SHOW`), kept as sent; null when absent. */
     val showPolicy: String? = null,
+    /** The tabs of a `TABS` block, read from the same answer; null for every other block. */
+    val tabs: YandexLandingTabs? = null,
 )
 
 /** A landing page skeleton: its title and blocks in server order, each kept as the server sent it. */
@@ -49,5 +51,6 @@ internal fun landingBlockOf(item: JSONObject): YandexLandingBlock? {
         title = data?.optionalString("title"),
         sourceUri = data?.optJSONObject("source")?.optionalString("uri"),
         showPolicy = data?.optionalString("show_policy"),
+        tabs = if (item.optionalString("type") == YANDEX_LANDING_TABS_TYPE) parseLandingTabs(item) else null,
     )
 }

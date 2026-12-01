@@ -2917,4 +2917,5 @@
     <string name="profile_hours_zone">Часовой пояс: %1$s</string>
     <string name="profile_hours_closed">Закрыто</string>
     <string name="profile_hours_all_day">Круглосуточно</string>
+    <string name="yandex_landing_tab_fallback">Вкладка %1$d</string>
 </resources>
