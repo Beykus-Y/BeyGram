@@ -14,6 +14,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.UUID
 
 /** One batch of radio tracks and the session it belongs to. */
 internal data class YandexWaveBatch(
@@ -363,19 +364,34 @@ internal open class YandexApi(
     private data class DownloadOption(val bitrateKbps: Int, val url: String, val direct: Boolean)
 
     /**
+     * Sends listening events to `POST /plays?client-now=`, as the official Android client does. Any 2xx answer is
+     * success; the body is not read. A non-2xx answer maps to a failure like the other calls. Sent with the official
+     * Android client identity, but without the device header, which is not sent yet (#1287 comment 7318596979).
+     * Not sent by the app: the DEV switch in YandexPlaysSender is off.
+     */
+    fun plays(token: String, events: List<YandexPlayEvent>, clientNowMs: Long): ProviderResult<Unit> {
+        val now = formatUtcMillis(clientNowMs)
+        val url = YandexConfig.API_BASE + "/plays?client-now=" + encode(now)
+        val headers = mapOf(
+            "X-Yandex-Music-Client-Now" to now,
+            "X-Request-Id" to UUID.randomUUID().toString(),
+        )
+        return try {
+            val response = http.postJson(
+                url, playsBody(events).toString(), token,
+                headers = headers, clientHeader = YandexConfig.PLAYS_CLIENT_HEADER,
+            )
+            if (response.code in 200..299) ProviderResult.Success(Unit)
+            else ProviderResult.Failure(YandexAuth.failureForCode(response.code))
+        } catch (e: IOException) {
+            ProviderResult.Failure(MusicProviderFailure.Network)
+        }
+    }
+
+    /**
      * One authenticated JSON call. [map] receives the whole response object and returns null when the shape is
      * not what the app expects. A non-2xx status maps to a failure; a network or parse error never throws.
      */
-    /**
-     * Sends listening events to `POST /plays?clientNow=`. Success needs the answer's `result` to be "ok": a 200 with
-     * anything else is not taken as proof that the service recorded the plays. Shape from the cross-checked contract
-     * (#1287 comment 7309295938, §7); not yet a live answer.
-     */
-    fun plays(token: String, events: List<YandexPlayEvent>, clientNowMs: Long): ProviderResult<Unit> =
-        call(token, "/plays", query = "clientNow=" + encode(formatUtcMillis(clientNowMs)), json = playsBody(events)) { root ->
-            Unit.takeIf { root.optString("result") == "ok" }
-        }
-
     private fun <T> call(
         token: String,
         path: String,

@@ -36,12 +36,30 @@ internal open class YandexHttp(
     }
 
     /** POST with a JSON body, as the radio (rotor) endpoints expect. */
-    fun postJson(url: String, json: String, token: String? = null): YandexResponse =
-        send("POST", url, token, Body(json.toByteArray(Charsets.UTF_8), "application/json; charset=utf-8"), paced = true)
+    fun postJson(
+        url: String,
+        json: String,
+        token: String? = null,
+        headers: Map<String, String> = emptyMap(),
+        clientHeader: String = YandexConfig.CLIENT_HEADER,
+    ): YandexResponse =
+        send(
+            "POST", url, token,
+            Body(json.toByteArray(Charsets.UTF_8), "application/json; charset=utf-8"),
+            paced = true, headers = headers, clientHeader = clientHeader,
+        )
 
     private class Body(val bytes: ByteArray, val contentType: String)
 
-    private fun send(method: String, url: String, token: String?, body: Body?, paced: Boolean): YandexResponse {
+    private fun send(
+        method: String,
+        url: String,
+        token: String?,
+        body: Body?,
+        paced: Boolean,
+        headers: Map<String, String> = emptyMap(),
+        clientHeader: String = YandexConfig.CLIENT_HEADER,
+    ): YandexResponse {
         synchronized(lock) {
             val wait = (if (paced) maxOf(nextAllowedAt, blockedUntil) else blockedUntil) - now()
             if (wait > 0) pause(wait)
@@ -56,7 +74,8 @@ internal open class YandexHttp(
             connection.connectTimeout = YandexConfig.CONNECT_TIMEOUT_MS
             connection.readTimeout = YandexConfig.READ_TIMEOUT_MS
             connection.setRequestProperty("User-Agent", YandexConfig.USER_AGENT)
-            connection.setRequestProperty("X-Yandex-Music-Client", YandexConfig.CLIENT_HEADER)
+            connection.setRequestProperty("X-Yandex-Music-Client", clientHeader)
+            headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
             connection.setRequestProperty("Accept", "application/json")
             if (token != null) connection.setRequestProperty("Authorization", "OAuth $token")
             if (body != null) {

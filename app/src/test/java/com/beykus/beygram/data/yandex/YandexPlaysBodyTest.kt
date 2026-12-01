@@ -75,12 +75,18 @@ class YandexPlaysBodyTest {
             listOf(
                 event.copy(from = ""),
                 event.copy(playId = " "),
-                event.copy(addTracksToPlayerTime = null),
                 event.copy(reportedAtMs = null),
                 event.copy(playId = "kept"),
             ),
         ).getJSONArray("plays")
         assertEquals(1, plays.length())
         assertEquals("kept", plays.getJSONObject(0).getString("playId"))
+    }
+
+    @Test
+    fun aMissingAddTracksToPlayerTimeIsLeftOutNotDropped() {
+        val json = playsBody(listOf(event.copy(addTracksToPlayerTime = null))).getJSONArray("plays").getJSONObject(0)
+        assertFalse(json.has("addTracksToPlayerTime"))
+        assertEquals("p-1", json.getString("playId"))
     }
 }
