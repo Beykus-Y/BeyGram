@@ -11,6 +11,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import java.io.File
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.coroutines.coroutineContext
@@ -80,7 +81,7 @@ internal fun readDictationPcm(file: File): SpeechPcm {
     var offset = 0
     file.inputStream().use { input ->
         while (true) {
-            val read = input.readNBytes(buffer, 0, buffer.size)
+            val read = input.readBlock(buffer, buffer.size)
             if (read == 0) break
             if (read % 2 != 0) throw SpeechException(SpeechError.InvalidAudio)
             shorts.clear()
@@ -137,7 +138,9 @@ internal suspend fun encodeDictationVoice(raw: File, target: File) {
                         val index = codec.dequeueInputBuffer(5_000)
                         if (index >= 0) {
                             val buffer = requireNotNull(codec.getInputBuffer(index)).apply { clear() }
-                            val count = input.readNBytes(data, 0, minOf(data.size, buffer.remaining() and -2))
+                            val capacity = minOf(data.size, buffer.remaining() and -2)
+                            if (capacity <= 0) throw SpeechException(SpeechError.InvalidAudio)
+                            val count = input.readBlock(data, capacity)
                             inputDone = count == 0
                             buffer.put(data, 0, count)
                             codec.queueInputBuffer(index, 0, count, position * 1_000_000L / captureRate,
@@ -175,4 +178,14 @@ internal suspend fun encodeDictationVoice(raw: File, target: File) {
     } finally {
         codec.release()
     }
+}
+
+private fun InputStream.readBlock(buffer: ByteArray, limit: Int): Int {
+    var count = 0
+    while (count < limit) {
+        val read = read(buffer, count, limit - count)
+        if (read < 0) break
+        count += read
+    }
+    return count
 }
