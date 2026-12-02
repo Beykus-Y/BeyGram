@@ -359,10 +359,12 @@ fun ChatScreen(
         textSendQueue.observe(textSendScopeKey)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     var failedSendTarget by remember(accountId, chat.id, forumTopicId) { mutableStateOf<FailedSendTarget?>(null) }
-    var sendOptionsOpen by remember(chat.id) { mutableStateOf(false) }
-    // A sticker long-pressed in the picker waits for the explicit send-options choice (silent/scheduled).
-    val pendingStickerState = remember(chat.id) { mutableStateOf<OutgoingMedia?>(null) }
+    val sendOptionsState = remember(accountId, conversation, chat.id, forumTopicId, sendForumTopicId) { mutableStateOf(false) }
+    var sendOptionsOpen by sendOptionsState
+    // A selected sticker waits for consent in the composer that selected it.
+    val pendingStickerState = remember(sendOptionsState) { mutableStateOf<OutgoingMedia?>(null) }
     var pendingSticker by pendingStickerState
+    val currentSendOptionsState by rememberUpdatedState(sendOptionsState)
     // The unified sticker/GIF panel replaces the attachment strip above the composer, not the attach menu.
     var stickerPanelOpen by rememberSaveable(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
     var stickerPanelKeyboardHeight by rememberSaveable(accountId, chat.id, forumTopicId) { mutableFloatStateOf(0f) }
@@ -1467,6 +1469,7 @@ fun ChatScreen(
         sendingState = sendingState, errorState = errorState, pendingStickerState = pendingStickerState,
         paidTextConfirmationState = paidTextConfirmationState, sendWaitingForDelayState = sendWaitingForDelayState,
         paidTextContextProvider = { paidTextContext }, paidTextDestinationProvider = { paidTextDestination },
+        isCurrentSendOptions = { currentSendOptionsState === sendOptionsState },
         editIdProvider = { editId }, inlineSendingProvider = { inlineSending }, botKeyboardProvider = { botKeyboard },
         textLimit = { limits.text }, noteLocalSend = { noteLocalSend() }, updateDraft = { transform -> updateDraft(transform) },
         retryLocalTextAttempt = { attemptId, sendNowConsent -> retryLocalTextAttempt(attemptId, sendNowConsent) },
@@ -2218,7 +2221,9 @@ fun ChatScreen(
         queueStorageFailureText = queueStorageFailureText,
         sendOptionsOpen = sendOptionsOpen,
         onDismissSendOptions = { sendOptionsOpen = false },
-        onSendCurrentDraft = composerSend::sendCurrentDraft,
+        onSendCurrentDraft = { options ->
+            if (currentSendOptionsState === sendOptionsState) composerSend.sendCurrentDraft(options)
+        },
         scheduledMessagesOpen = scheduledMessagesOpen,
         onDismissScheduledMessages = { scheduledMessagesOpen = false },
         onRequestReplyFocus = { replyFocusRequest++ },

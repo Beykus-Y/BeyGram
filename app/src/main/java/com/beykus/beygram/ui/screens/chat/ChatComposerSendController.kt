@@ -186,6 +186,7 @@ internal class ChatComposerSendController(
     private val sendWaitingForDelayState: MutableState<HeldDelayedSend?>,
     private val paidTextContextProvider: () -> Triple<ConversationRepository, Long, Long>,
     private val paidTextDestinationProvider: () -> PaidTextDestination,
+    private val isCurrentSendOptions: () -> Boolean,
     private val editIdProvider: () -> Long?,
     private val inlineSendingProvider: () -> Boolean,
     private val botKeyboardProvider: () -> BotKeyboard?,
@@ -275,7 +276,7 @@ internal class ChatComposerSendController(
         noteLocalSend()
         pendingSticker?.let { sticker ->
             pendingSticker = null
-            attachments.sendStickerWithOptions(sticker, options)
+            attachments.sendStickerWithOptions(sticker, options, isCurrentSendOptions)
             return
         }
         // View-once is selected in the attachment panel; scheduling or groups silently drop the flag instead of

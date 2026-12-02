@@ -88,7 +88,9 @@ internal fun ComposerStickerSuggestions(
     onPick: (StickerItem) -> Unit
 ) {
     val selection = cursor.suggestionSelection(text)
-    val emoji = if (mode != StickerSuggestionMode.Off && selection?.collapsed == true) composerStickerEmoji(text) else null
+    val emoji = if (mode != StickerSuggestionMode.Off && selection?.collapsed == true &&
+        conversation.canSuggestStickers(chatId)
+    ) composerStickerEmoji(text) else null
     var local by remember(emoji) { mutableStateOf<List<StickerItem>>(emptyList()) }
     var remote by remember(emoji, mode) { mutableStateOf<List<StickerItem>>(emptyList()) }
     val premium by remember(conversation) { conversation.observeIsPremium() }.collectAsStateWithLifecycle(initialValue = null)
@@ -118,7 +120,7 @@ internal fun ComposerStickerSuggestions(
     }
     val canSendPremium = (premium ?: knownPremium) == true
     val stickers = (local + remote).distinctBy { it.key }.filter { canSendPremium || !it.premium }
-    if (emoji == null || stickers.isEmpty() || !conversation.canSuggestStickers(chatId)) return
+    if (emoji == null || stickers.isEmpty()) return
     LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp)) {
         items(stickers, key = { it.key }) { sticker ->
             val label = stringResource(R.string.sticker_panel_item_description, sticker.emoji)

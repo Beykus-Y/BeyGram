@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -239,35 +238,6 @@ internal fun ReactionGlyph(
 
 private const val CUSTOM_EMOJI_FALLBACK = "🙂"
 internal val PaidReactionTint = Color(0xFFFFB300)
-
-/**
- * Reactions offered for the selected message, shown under the message actions. The user's own reaction is outlined:
- * a tap on it removes it, and a tap on any other reaction adds it. A Stars reaction, when TDLib offers one for the message, is
- * passed to [onPick] like the others; the caller asks for the amount before any Stars are spent. The reactions fill two rows
- * and scroll sideways.
- */
-@Composable
-internal fun MessageReactionPicker(
-    options: List<ReactionOption>, chosen: Set<ReactionOption>, observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>,
-    observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit, onPick: (ReactionOption) -> Unit
-) {
-    if (options.isEmpty()) return
-    val palette = beyGramPalette()
-    Column(Modifier.fillMaxWidth().chatChromeBackground(palette.surface)) {
-        // Two 48dp touch rows, 2dp apart, inside 4dp of padding.
-        LazyHorizontalGrid(
-            rows = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxWidth().height(106.dp).padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            items(options, key = ::reactionPickerKey) { option ->
-                ReactionPickerCell(option, chosen.any { it.identity() == option.identity() }, observeCustomEmoji, observeFile, downloadFile, onPick)
-            }
-        }
-        HorizontalDivider(color = palette.divider)
-    }
-}
 
 internal fun filterReactionCatalog(
     options: List<ReactionOption>,
