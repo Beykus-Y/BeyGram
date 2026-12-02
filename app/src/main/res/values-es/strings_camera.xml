@@ -150,4 +150,11 @@
     <string name="composer_quality_all_title">Calidad para todos</string>
     <string name="camera_video_storage_estimate">Estimación para la calidad seleccionada: hasta %1$s</string>
     <string name="camera_video_storage_low">No hay espacio suficiente para grabar vídeo</string>
+    <string name="camera_focus_center">Enfocar en el centro</string>
+    <string name="camera_focus_pending">Enfocando</string>
+    <string name="camera_focus_locked">Enfoque fijado</string>
+    <string name="camera_focus_metered">Exposición medida</string>
+    <string name="camera_focus_failed">No se pudo enfocar</string>
+    <string name="camera_exposure">Exposición</string>
+    <string name="camera_exposure_reset">Restablecer exposición</string>
 </resources>

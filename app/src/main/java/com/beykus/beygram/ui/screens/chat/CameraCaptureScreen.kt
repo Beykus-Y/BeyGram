@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -139,14 +140,22 @@ internal fun CameraCaptureScreen(
 
     Box(Modifier.fillMaxSize().background(Color.Black).overlayPointerBarrier()) {
         if (cameraGranted) {
+            val focusCenter = stringResource(R.string.camera_focus_center)
             val zoomIn = stringResource(R.string.camera_zoom_in)
             val zoomOut = stringResource(R.string.camera_zoom_out)
             Box(
                 Modifier.fillMaxSize().pointerInput(controller) {
                     detectTransformGestures { _, _, zoom, _ -> controller.zoomBy(zoom) }
+                }.pointerInput(controller) {
+                    detectTapGestures(onTap = controller::focusAt)
                 }.semantics {
                     contentDescription = cameraPreviewDescription
                     customActions = listOf(
+                        CustomAccessibilityAction(focusCenter) {
+                            val view = controller.previewView
+                            controller.focusAt(androidx.compose.ui.geometry.Offset(view.width / 2f, view.height / 2f))
+                            true
+                        },
                         CustomAccessibilityAction(zoomIn) { controller.zoomBy(1.5f); true },
                         CustomAccessibilityAction(zoomOut) { controller.zoomBy(1f / 1.5f); true }
                     )
@@ -155,6 +164,9 @@ internal fun CameraCaptureScreen(
                 val preview = controller.previewView
                 key(preview) {
                     AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+                }
+                controller.focusIndicator?.let { indicator ->
+                    CameraFocusControls(indicator, controller.exposure, controller::adjustExposure)
                 }
             }
             CameraChrome(

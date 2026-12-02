@@ -160,4 +160,11 @@
     <string name="composer_quality_all_title">Qualité pour tous</string>
     <string name="camera_video_storage_estimate">Estimation avec la qualité sélectionnée : jusqu’à %1$s</string>
     <string name="camera_video_storage_low">Espace insuffisant pour enregistrer une vidéo</string>
+    <string name="camera_focus_center">Faire la mise au point au centre</string>
+    <string name="camera_focus_pending">Mise au point</string>
+    <string name="camera_focus_locked">Mise au point verrouillée</string>
+    <string name="camera_focus_metered">Exposition mesurée</string>
+    <string name="camera_focus_failed">Mise au point indisponible</string>
+    <string name="camera_exposure">Exposition</string>
+    <string name="camera_exposure_reset">Réinitialiser l’exposition</string>
 </resources>
