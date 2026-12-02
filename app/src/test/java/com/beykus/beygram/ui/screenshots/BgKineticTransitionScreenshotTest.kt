@@ -1,4 +1,4 @@
-package com.beykus.beygram.ui.screenshots
+﻿package com.beykus.beygram.ui.screenshots
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
+import com.beykus.beygram.domain.lyrics.LyricWord
 import com.beykus.beygram.domain.lyrics.LyricsAttribution
 import com.beykus.beygram.domain.lyrics.LyricsDocument
 import com.beykus.beygram.domain.lyrics.LyricsSourceId
@@ -65,24 +66,24 @@ class BgKineticTransitionScreenshotTest {
             }
         }
         waitForCanvas()
-        compose.runOnIdle { position.longValue = 3_400 }
+        compose.runOnIdle { position.longValue = 3_100 }
         waitForCanvas()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_gap_hold.png")
-        compose.runOnIdle { position.longValue = 3_620 }
+        compose.runOnIdle { position.longValue = 3_300 }
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_transition_start.png")
-        compose.runOnIdle { position.longValue = 3_720 }
+        compose.runOnIdle { position.longValue = 3_420 }
         waitForCanvas()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_transition.png")
-        compose.runOnIdle { position.longValue = 3_960 }
+        compose.runOnIdle { position.longValue = 3_580 }
         waitForCanvas()
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_transition_end.png")
     }
@@ -133,6 +134,63 @@ class BgKineticTransitionScreenshotTest {
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isEmpty()
         }
+    }
+
+    @Test
+    fun aSharedWordTravelsFromThePreviousLine() {
+        val position = mutableLongStateOf(1_500)
+        val document = LyricsDocument(
+            syncMode = LyricsSyncMode.WordSynced,
+            lines = listOf(
+                RichLyricLine(
+                    1_000,
+                    3_000,
+                    "Hold the light",
+                    words = listOf(
+                        LyricWord(1_000, 1_600, 0, 4),
+                        LyricWord(1_700, 2_200, 5, 8),
+                        LyricWord(2_300, 2_900, 9, 14),
+                    ),
+                ),
+                RichLyricLine(
+                    3_400,
+                    7_000,
+                    "Hold the night sky",
+                    words = listOf(
+                        LyricWord(3_400, 3_900, 0, 4),
+                        LyricWord(4_000, 4_400, 5, 8),
+                        LyricWord(4_500, 5_200, 9, 14),
+                        LyricWord(5_300, 6_000, 15, 18),
+                    ),
+                ),
+            ),
+            plainText = null,
+            attribution = LyricsAttribution(LyricsSourceId.EmbeddedTags, "Embedded tags"),
+        )
+        compose.setContent {
+            BeyGramTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    Box {
+                        BgKineticStage(
+                            "carry-golden",
+                            document,
+                            position,
+                            LyricsTextSize.Normal,
+                            motion = KineticMotionOptions(
+                                style = LyricsMotionStyle.Smooth,
+                                followCamera = true,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        waitForCanvas()
+        compose.runOnIdle { position.longValue = 3_220 }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Hold the night sky").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_carry.png")
     }
 
     private fun waitForCanvas() {

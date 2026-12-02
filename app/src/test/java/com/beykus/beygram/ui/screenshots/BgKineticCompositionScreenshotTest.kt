@@ -48,7 +48,7 @@ class BgKineticCompositionScreenshotTest {
                 LyricWord(3_600, 4_500, 15, 20),
             ),
         )
-        showDocument(line, "ribbon-2")
+        showDocument(line, "editorial-6")
         compose.runOnIdle { position.longValue = 2_200 }
         waitForLine(line.text)
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_editorial.png")
@@ -66,10 +66,47 @@ class BgKineticCompositionScreenshotTest {
                 LyricWord(1_800, 2_200, 7, 9),
             ),
         )
-        showDocument(line, "row-golden")
+        showDocument(line, "ribbonx-2")
         compose.runOnIdle { position.longValue = 1_600 }
         waitForLine(line.text)
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_ribbon.png")
+    }
+
+    @Test
+    fun ransomMixesFacesSizesAndTilts() {
+        val line = RichLyricLine(
+            startMs = 1_000,
+            endMs = 4_200,
+            text = "Loud strange little fire",
+            words = listOf(
+                LyricWord(1_000, 1_500, 0, 4),
+                LyricWord(1_600, 2_200, 5, 12),
+                LyricWord(2_300, 2_800, 13, 19),
+                LyricWord(2_900, 3_500, 20, 24),
+            ),
+        )
+        showDocument(line, "ransom-0")
+        compose.runOnIdle { position.longValue = 2_500 }
+        waitForLine(line.text)
+        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_ransom.png")
+    }
+
+    @Test
+    fun ransomCyrillicFallsBackFromCursiveToAReadableSerif() {
+        val line = RichLyricLine(
+            startMs = 1_000,
+            endMs = 3_600,
+            text = "Гром странный огонь",
+            words = listOf(
+                LyricWord(1_000, 1_600, 0, 4),
+                LyricWord(1_700, 2_600, 5, 13),
+                LyricWord(2_700, 3_400, 14, 19),
+            ),
+        )
+        showDocument(line, "ransom-0")
+        compose.runOnIdle { position.longValue = 2_200 }
+        waitForLine(line.text)
+        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_ransom_cyrillic.png")
     }
 
     @Test
@@ -85,7 +122,7 @@ class BgKineticCompositionScreenshotTest {
                 LyricWord(2_400, 3_000, 15, 18),
             ),
         )
-        showDocument(line, "tilted-1")
+        showDocument(line, "tiltx-4")
         compose.runOnIdle { position.longValue = 2_200 }
         waitForLine(line.text)
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_tilted.png")
@@ -131,3 +168,4 @@ class BgKineticCompositionScreenshotTest {
 
     private val position = mutableLongStateOf(1_050)
 }
+

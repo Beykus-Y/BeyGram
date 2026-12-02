@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.sp
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import java.text.Bidi
 
-internal enum class KineticComposition { Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split, Editorial, Ribbon, Tilted }
+internal enum class KineticComposition { Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split, Editorial, Ribbon, Tilted, Ransom }
 
 internal data class KineticCue(val text: String, val startMs: Long?, val endMs: Long?)
 
@@ -28,10 +28,22 @@ internal data class KineticGlyphs(
 ) {
     /** Cached so the draw path does not allocate a new Offset per glyph per frame. */
     val center: Offset = origin + Offset(layout.size.width / 2f, layout.size.height / 2f)
+
+    /** Cached word identity for shared-word carry; no per-frame normalisation. */
+    val carryKey: String = kineticCarryKey(cue.text)
 }
 
 /** Stable row angles for the Tilted composition: a visible editorial slant, not a random wobble. */
 private val KINETIC_TILT_DEGREES = floatArrayOf(-4f, 3.5f, -3f, 4f)
+
+private val RANSOM_STYLES = listOf(
+    KineticTypeSpec(KineticTypeface.Sans, FontWeight.Bold, trackingSp = -0.2f),
+    KineticTypeSpec(KineticTypeface.Display, FontWeight.Black, trackingSp = -0.6f),
+    KineticTypeSpec(KineticTypeface.Serif, FontWeight.Bold, italic = true),
+    KineticTypeSpec(KineticTypeface.Mono, FontWeight.Bold, trackingSp = -0.4f),
+    KineticTypeSpec(KineticTypeface.Cursive, FontWeight.Bold),
+)
+private val RANSOM_ROTATIONS = floatArrayOf(-6f, 3.5f, -2.5f, 5f, 0f)
 
 internal fun kineticBaseRotation(composition: KineticComposition, tokenIndex: Int): Float =
     if (composition == KineticComposition.Tilted) {
@@ -40,6 +52,22 @@ internal fun kineticBaseRotation(composition: KineticComposition, tokenIndex: In
         0f
     }
 
+internal fun kineticBaseRotation(composition: KineticComposition, tokenIndex: Int, seed: Int): Float =
+    if (composition == KineticComposition.Ransom) {
+        kineticRansomRotation(seed, tokenIndex)
+    } else {
+        kineticBaseRotation(composition, tokenIndex)
+    }
+
+internal fun kineticRansomSpec(seed: Int, tokenIndex: Int): KineticTypeSpec =
+    RANSOM_STYLES[Math.floorMod(Math.floorDiv(seed, 3) + tokenIndex * 2, RANSOM_STYLES.size)]
+
+internal fun kineticRansomScale(seed: Int, tokenIndex: Int): Float =
+    0.70f + 0.12f * Math.floorMod(Math.floorDiv(seed, 5) + tokenIndex * 3, 4)
+
+internal fun kineticRansomRotation(seed: Int, tokenIndex: Int): Float =
+    RANSOM_ROTATIONS[Math.floorMod(Math.floorDiv(seed, 7) + tokenIndex * 2, RANSOM_ROTATIONS.size)]
+
 internal data class KineticScene(
     val index: Int,
     val glyphs: List<KineticGlyphs>,
@@ -47,6 +75,7 @@ internal data class KineticScene(
     val wholeLine: Boolean = false,
     val layoutNote: String = "segmented",
     val style: KineticSceneStyle = KineticSceneStyle.Default,
+    val composition: KineticComposition? = null,
 )
 
 /** Keep shaping in a full line when source segments divide a word or run right-to-left. */
@@ -100,27 +129,29 @@ internal fun kineticComposition(
     return pool[Math.floorMod(seed, pool.size)]
 }
 
-// Tilted appears at two points in each nine-line pool. Any five consecutive lines therefore
-// include a visibly rotated row, without repeating the same composition on adjacent lines.
+// Tilted appears at positions 0 and 5 in each ten-line pool. Any five consecutive lines
+// therefore include visibly rotated rows, without repeating a composition on adjacent lines.
 private val VERSE_COMPOSITIONS = listOf(
     KineticComposition.Tilted,
     KineticComposition.Hero,
     KineticComposition.Stack,
-    KineticComposition.Editorial,
+    KineticComposition.Ransom,
+    KineticComposition.Diagonal,
     KineticComposition.Tilted,
+    KineticComposition.Editorial,
     KineticComposition.Ribbon,
     KineticComposition.Zigzag,
-    KineticComposition.Diagonal,
     KineticComposition.Wave,
 )
 private val REFRAIN_COMPOSITIONS = listOf(
     KineticComposition.Tilted,
     KineticComposition.Arc,
     KineticComposition.Tower,
-    KineticComposition.Editorial,
-    KineticComposition.Tilted,
-    KineticComposition.Ribbon,
+    KineticComposition.Ransom,
     KineticComposition.Split,
+    KineticComposition.Tilted,
+    KineticComposition.Editorial,
+    KineticComposition.Ribbon,
     KineticComposition.Diagonal,
     KineticComposition.Hero,
 )
@@ -149,6 +180,7 @@ internal fun kineticPositions(
         KineticComposition.Editorial -> listOf(indices.take(1)) + indices.drop(1).chunked(2)
         KineticComposition.Ribbon -> listOf(indices)
         KineticComposition.Tilted -> indices.chunked(2)
+        KineticComposition.Ransom -> indices.chunked(2)
     }
     val arcDepth = if (composition == KineticComposition.Arc) gap else 0f
     val waveDepth = if (composition == KineticComposition.Wave) gap * 0.30f else 0f
@@ -158,6 +190,7 @@ internal fun kineticPositions(
         KineticComposition.Diagonal -> gap * 0.65f
         KineticComposition.Editorial -> gap * 2.4f
         KineticComposition.Tilted -> gap * 2.6f
+        KineticComposition.Ransom -> gap * 2.4f
         else -> gap
     }
     val widths = rows.map { row -> row.sumOf { metrics[it].width } + gap * (row.size - 1) }
@@ -166,7 +199,7 @@ internal fun kineticPositions(
     val maxWidth = widths.max()
     if (maxWidth > viewport.width || totalHeight > viewport.height) return null
     // Rotated rows need a readable margin so their corners never touch the viewport edge.
-    if (composition == KineticComposition.Tilted &&
+    if ((composition == KineticComposition.Tilted || composition == KineticComposition.Ransom) &&
         (maxWidth > viewport.width * 0.9f || totalHeight > viewport.height * 0.9f)
     ) {
         return null
@@ -276,15 +309,22 @@ private fun measureSegmented(
     strokeWidthPx: Float,
 ): KineticScene? {
     val composition = kineticComposition(seed, cues.size, section, refrainAware)
+    val nonCursive = cues.any { it.text.hasNonCursiveScript() }
     val layouts = cues.mapIndexed { tokenIndex, cue ->
+        val ransom = composition == KineticComposition.Ransom
         val editorialLead = composition == KineticComposition.Editorial && tokenIndex == 0
         val editorialSupport = composition == KineticComposition.Editorial && tokenIndex > 0
         val hero = composition == KineticComposition.Hero && tokenIndex == 0
+        val ransomSpec = if (ransom) kineticRansomSpec(seed, tokenIndex) else null
         val spec = when {
+            ransomSpec != null && ransomSpec.typeface == KineticTypeface.Cursive && nonCursive ->
+                KineticTypeSpec(KineticTypeface.Serif, FontWeight.Black, italic = true)
+            ransomSpec != null -> ransomSpec
             editorialLead || hero -> sceneStyle.accent
             else -> sceneStyle.main
         }
         val factor = when {
+            ransom -> kineticRansomScale(seed, tokenIndex)
             editorialLead -> 1.42f
             editorialSupport -> 0.62f
             hero -> 1.28f
@@ -314,13 +354,14 @@ private fun measureSegmented(
                 layout = layouts[it].first,
                 origin = positions[it],
                 outlineLayout = layouts[it].second,
-                baseRotation = kineticBaseRotation(composition, it),
+                baseRotation = kineticBaseRotation(composition, it, seed),
             )
         },
         seed = seed,
         wholeLine = false,
         layoutNote = "segmented-${composition.name.lowercase()}-${attempt.label}-${sceneStyle.main.typeface.name.lowercase()}",
         style = sceneStyle,
+        composition = composition,
     )
 }
 
@@ -423,6 +464,7 @@ private data class WholeLineAttempt(
 private val SEGMENTED_ATTEMPTS = listOf(
     SegmentedAttempt(1f, "full"),
     SegmentedAttempt(0.9f, "compact"),
+    SegmentedAttempt(0.82f, "dense"),
 )
 
 private val WHOLE_LINE_ATTEMPTS = listOf(

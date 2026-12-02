@@ -55,7 +55,7 @@ class BgKineticWordTimingScreenshotTest {
                 Surface(Modifier.fillMaxSize()) {
                     Box {
                         BgKineticStage(
-                            "ribbon-2",
+                            "editorial-6",
                             document,
                             position,
                             LyricsTextSize.Normal,
@@ -85,6 +85,7 @@ class BgKineticWordTimingScreenshotTest {
         }
     }
 }
+
 
 
 

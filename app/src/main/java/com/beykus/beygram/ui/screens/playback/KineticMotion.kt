@@ -110,9 +110,14 @@ internal fun kineticSafeZoom(
     return minOf(ceiling, limitX, limitY).coerceAtLeast(1f)
 }
 
+internal fun kineticRevealEased(lineProgress: Float): Float {
+    val reveal = ((lineProgress.coerceIn(0f, 1f) - 0.45f) / 0.40f).coerceIn(0f, 1f)
+    return reveal * reveal * (3f - 2f * reveal)
+}
+
 /**
  * A push-in to the key word and a later pull-out that reveals the whole composition.
- * The start and the end of a phrase sit at 1.0, so a seek restores the same pose.
+ * The end of a phrase sits at 1.0, so a seek restores the same pose.
  */
 internal fun kineticCameraZoom(
     lineEntry: Float,
@@ -124,10 +129,31 @@ internal fun kineticCameraZoom(
     val base = if (wholeLine) 0.86f else 0.82f
     val ceiling = maxZoom.coerceAtLeast(1f)
     val push = base + (ceiling - base) * lineEntry.coerceIn(0f, 1f)
-    val reveal = ((lineProgress.coerceIn(0f, 1f) - 0.45f) / 0.40f).coerceIn(0f, 1f)
-    val easedReveal = reveal * reveal * (3f - 2f * reveal)
-    val beatLift = 0.012f * pulse.coerceIn(0f, 1f) * (1f - easedReveal)
-    return (push - (ceiling - 1f) * easedReveal + beatLift).coerceIn(base, ceiling)
+    val beatLift = 0.012f * pulse.coerceIn(0f, 1f) * (1f - kineticRevealEased(lineProgress))
+    return (push - (ceiling - 1f) * kineticRevealEased(lineProgress) + beatLift).coerceIn(base, ceiling)
+}
+
+/** Camera focus travel suits compact compositions; asymmetric editorial frames keep their context. */
+internal fun kineticCinematicComposition(composition: KineticComposition?): Boolean = when (composition) {
+    KineticComposition.Stack,
+    KineticComposition.Tilted,
+    KineticComposition.Ransom,
+    -> true
+    else -> false
+}
+
+/** How far the active word can be enlarged without leaving the viewport when it is centred. */
+internal fun kineticFocusZoom(
+    glyphWidth: Float,
+    glyphHeight: Float,
+    viewport: IntSize,
+    ceiling: Float = 1.32f,
+): Float {
+    if (viewport.width <= 0 || viewport.height <= 0) return 1f
+    if (glyphWidth <= 0f || glyphHeight <= 0f) return 1f
+    val byWidth = viewport.width * 0.92f / glyphWidth
+    val byHeight = viewport.height * 0.78f / glyphHeight
+    return minOf(ceiling, byWidth, byHeight).coerceAtLeast(1f)
 }
 
 /**
@@ -221,6 +247,10 @@ internal fun DrawScope.drawKineticScene(
     globalAlpha: Float = 1f,
     accentEnabled: Boolean = true,
     extra: KineticSceneTransform = KineticSceneTransform(Offset.Zero, 1f, 0f),
+    entryTransition: KineticTransition? = null,
+    entryProgress: Float = 1f,
+    entryExiting: Boolean = false,
+    carryFrom: KineticScene? = null,
 ) {
     if (globalAlpha <= 0.001f) return
     val animated = kineticMotionActive(motion)
@@ -236,7 +266,13 @@ internal fun DrawScope.drawKineticScene(
             val glyph = scene.glyphs[index]
             val mix = if (accentEnabled && index == accentIndex) 1f else 0f
             val color = if (mix > 0f) accent else foreground
-            drawText(glyph.layout, color = color, topLeft = glyph.origin, alpha = globalAlpha)
+            if (glyph.baseRotation != 0f) {
+                withTransform({ rotate(glyph.baseRotation, glyph.center) }) {
+                    drawText(glyph.layout, color = color, topLeft = glyph.origin, alpha = globalAlpha)
+                }
+            } else {
+                drawText(glyph.layout, color = color, topLeft = glyph.origin, alpha = globalAlpha)
+            }
         }
         return
     }
@@ -252,30 +288,75 @@ internal fun DrawScope.drawKineticScene(
     val contentRight = scene.glyphs.maxOfOrNull { it.origin.x + it.layout.size.width } ?: size.width
     val contentTop = scene.glyphs.minOfOrNull { it.origin.y } ?: 0f
     val contentBottom = scene.glyphs.maxOfOrNull { it.origin.y + it.layout.size.height } ?: size.height
-    val maxZoom = kineticSafeZoom(contentLeft, contentRight, contentTop, contentBottom, IntSize(size.width.toInt(), size.height.toInt()))
+    val viewportSize = IntSize(size.width.toInt(), size.height.toInt())
+    val maxZoom = kineticSafeZoom(contentLeft, contentRight, contentTop, contentBottom, viewportSize)
+    val cinematicSafeZoom = kineticSafeZoom(
+        contentLeft,
+        contentRight,
+        contentTop,
+        contentBottom,
+        viewportSize,
+        ceiling = 1.35f,
+    )
+    val activeGlyph = scene.glyphs.getOrNull(accentIndex) ?: scene.glyphs.firstOrNull()
+    val cinematic = motion.followCamera && !motion.powerSaver && !scene.wholeLine &&
+        kineticCinematicComposition(scene.composition) && scene.glyphs.size >= 4 && activeGlyph != null
+    val focusCeiling = if (activeGlyph != null) {
+        kineticFocusZoom(
+            activeGlyph.layout.size.width.toFloat(),
+            activeGlyph.layout.size.height.toFloat(),
+            viewportSize,
+        )
+    } else {
+        maxZoom
+    }
+    val zoomCeiling = if (cinematic) minOf(focusCeiling, cinematicSafeZoom) else maxZoom
     val drift = if (motion.followCamera && !motion.powerSaver) kineticDrift(atMs) else Offset.Zero
     val cameraPan: Offset
     val cameraZoom: Float
     val cameraRotation: Float
     if (motion.followCamera && !motion.powerSaver) {
-        val lineEntry = kineticEntrance(atMs, lineStartMs, 650L)
+        val lineEntry = kineticEntrance(
+            atMs,
+            if (cinematic) lineStartMs - KINETIC_ENTRY_LEAD_MS else lineStartMs,
+            650L,
+        )
         val focus = kineticFocus(scene.glyphs, atMs, sceneCenter)
-        val follow = (sceneCenter - focus) * 0.32f
+        val easedReveal = kineticRevealEased(lineProgress)
+        val zoom = kineticCameraZoom(lineEntry, lineProgress, scene.wholeLine, pulse, zoomCeiling)
+        val cinematicStrength = if (cinematic && zoomCeiling > 1.001f) {
+            (((zoom - 1f) / (zoomCeiling - 1f)).coerceIn(0f, 1f) * 0.9f)
+        } else {
+            0f
+        }
         val sweep = Offset((lineProgress - 0.5f) * size.width * 0.10f, 0f)
-        val zoomedLeft = sceneCenter.x - (sceneCenter.x - contentLeft) * maxZoom
-        val zoomedRight = sceneCenter.x + (contentRight - sceneCenter.x) * maxZoom
-        val zoomedTop = sceneCenter.y - (sceneCenter.y - contentTop) * maxZoom
-        val zoomedBottom = sceneCenter.y + (contentBottom - sceneCenter.y) * maxZoom
+        val zoomedLeft = sceneCenter.x - (sceneCenter.x - contentLeft) * zoom
+        val zoomedRight = sceneCenter.x + (contentRight - sceneCenter.x) * zoom
+        val zoomedTop = sceneCenter.y - (sceneCenter.y - contentTop) * zoom
+        val zoomedBottom = sceneCenter.y + (contentBottom - sceneCenter.y) * zoom
         val spareX = minOf(zoomedLeft, size.width - zoomedRight).coerceAtLeast(0f)
         val spareY = minOf(zoomedTop, size.height - zoomedBottom).coerceAtLeast(0f)
-        val panLimitX = minOf(size.width * 0.10f, spareX * 0.85f)
-        val panLimitY = minOf(size.height * 0.10f, spareY * 0.85f)
-        val pan = follow + sweep
+        val panLimitX = if (cinematic) {
+            minOf(size.width * 0.30f, spareX * 0.9f)
+        } else {
+            minOf(size.width * 0.10f, spareX * 0.85f)
+        }
+        val panLimitY = if (cinematic) {
+            minOf(size.height * 0.25f, spareY * 0.9f)
+        } else {
+            minOf(size.height * 0.10f, spareY * 0.85f)
+        }
+        val pan = if (cinematic) {
+            // Hold the sung word near the centre only while the push-in has real headroom.
+            (sceneCenter - focus) * zoom * cinematicStrength * (1f - easedReveal)
+        } else {
+            (sceneCenter - focus) * 0.32f + sweep
+        }
         cameraPan = Offset(
             pan.x.coerceIn(-panLimitX, panLimitX),
             pan.y.coerceIn(-panLimitY, panLimitY),
         )
-        cameraZoom = kineticCameraZoom(lineEntry, lineProgress, scene.wholeLine, pulse, maxZoom)
+        cameraZoom = zoom
         cameraRotation = kineticCameraRotation(
             focusX = focus.x,
             sceneCenterX = sceneCenter.x,
@@ -293,6 +374,7 @@ internal fun DrawScope.drawKineticScene(
     }
     val totalPan = cameraPan + Offset(drift.x * size.width, drift.y * size.height)
     val emphasis = FloatArray(3)
+    val wordMotion = FloatArray(4)
     withTransform({
         if (extra.offset != Offset.Zero) translate(extra.offset.x, extra.offset.y)
         if (extra.rotation != 0f) rotate(extra.rotation, sceneCenter)
@@ -322,7 +404,12 @@ internal fun DrawScope.drawKineticScene(
                 },
             )
             writeKineticEmphasis(entry, energetic, scene.wholeLine, index, emphasis)
-            val musicalLift = if (vocal) 0.018f * pulse + 0.012f * energy else 0f
+            val holdSeconds = cue.endMs?.let { ((it - start).coerceAtLeast(0L) / 1000f) } ?: 0f
+            val musicalLift = if (vocal) {
+                0.018f * pulse + 0.012f * energy + (holdSeconds * 0.018f).coerceAtMost(0.055f)
+            } else {
+                0f
+            }
             val glyphScale = minOf(emphasis[1] + musicalLift, safeRotationScale(glyph, emphasis[2]))
             val afterEnd = cue.endMs?.let { kineticAfterEndMultiplier(atMs, it) } ?: 1f
             val alpha = emphasis[0] * afterEnd * globalAlpha
@@ -332,10 +419,40 @@ internal fun DrawScope.drawKineticScene(
                 1f
             }
             val glyphCenter = glyph.center
-            val totalRotation = glyph.baseRotation + emphasis[2]
+            val carried = if (!entryExiting && entryTransition != null && entryProgress < 1f && carryFrom != null) {
+                carryFrom.glyphs.firstOrNull { it.carryKey == glyph.carryKey }
+            } else {
+                null
+            }
+            if (carried != null) {
+                val away = 1f - entryProgress.coerceIn(0f, 1f)
+                wordMotion[0] = (carried.center.x - glyph.center.x) * away
+                wordMotion[1] = (carried.center.y - glyph.center.y) * away
+                wordMotion[2] = 0f
+                wordMotion[3] = 1f
+            } else if (entryTransition != null && entryProgress < 1f) {
+                writeKineticWordMotion(
+                    transition = entryTransition,
+                    progress = entryProgress,
+                    index = index,
+                    viewport = viewportSize,
+                    exiting = entryExiting,
+                    out = wordMotion,
+                )
+            } else {
+                wordMotion[0] = 0f
+                wordMotion[1] = 0f
+                wordMotion[2] = 0f
+                wordMotion[3] = 1f
+            }
+            val totalRotation = glyph.baseRotation + emphasis[2] + wordMotion[2]
+            val totalScale = glyphScale * wordMotion[3]
             withTransform({
                 if (totalRotation != 0f) rotate(totalRotation, glyphCenter)
-                if (glyphScale != 1f) scale(glyphScale, glyphScale, glyphCenter)
+                if (totalScale != 1f) scale(totalScale, totalScale, glyphCenter)
+                if (wordMotion[0] != 0f || wordMotion[1] != 0f) {
+                    translate(wordMotion[0], wordMotion[1])
+                }
             }) {
                 if (fillMix > 0f) {
                     drawText(
@@ -376,6 +493,8 @@ private fun safeRotationScale(glyph: KineticGlyphs, degrees: Float): Float {
     val sine = abs(sin(radians)).toFloat()
     return minOf(width / (width * cosine + height * sine), height / (width * sine + height * cosine))
 }
+
+
 
 
 

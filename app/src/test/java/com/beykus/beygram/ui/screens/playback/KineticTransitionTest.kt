@@ -1,6 +1,13 @@
 package com.beykus.beygram.ui.screens.playback
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
+import com.beykus.beygram.domain.lyrics.LyricsAttribution
+import com.beykus.beygram.domain.lyrics.LyricsDocument
+import com.beykus.beygram.domain.lyrics.LyricsSourceId
+import com.beykus.beygram.domain.lyrics.LyricsSyncMode
+import com.beykus.beygram.domain.lyrics.LyricsTimeline
+import com.beykus.beygram.domain.lyrics.RichLyricLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -73,6 +80,54 @@ class KineticTransitionTest {
         assertEquals(false, kineticGapSuppressesTransition(0))
         assertEquals(false, kineticGapSuppressesTransition(KINETIC_GAP_HOLD_MS))
         assertEquals(true, kineticGapSuppressesTransition(KINETIC_GAP_HOLD_MS + 1))
+    }
+
+    @Test
+    fun theNextLineEntersBeforeItsFirstWordOnlyWhenThereIsGap() {
+        assertEquals(KINETIC_ENTRY_LEAD_MS, kineticEntryLeadMs(previousEndMs = null, lineStartMs = 5_000))
+        assertEquals(KINETIC_ENTRY_LEAD_MS, kineticEntryLeadMs(previousEndMs = 4_000, lineStartMs = 5_000))
+        assertEquals(0L, kineticEntryLeadMs(previousEndMs = 4_900, lineStartMs = 5_000))
+        assertEquals(0L, kineticEntryLeadMs(previousEndMs = 4_000, lineStartMs = 0))
+    }
+
+    @Test
+    fun theDisplayLineEntersEarlyOnlyAcrossARealGap() {
+        fun document(firstEnd: Long, secondStart: Long) = LyricsDocument(
+            syncMode = LyricsSyncMode.LineSynced,
+            lines = listOf(
+                RichLyricLine(1_000, firstEnd, "First line"),
+                RichLyricLine(secondStart, 9_000, "Second line"),
+            ),
+            plainText = null,
+            attribution = LyricsAttribution(LyricsSourceId.EmbeddedTags, "Embedded tags"),
+        )
+        val gapped = document(3_000, 3_600)
+        val gappedTimeline = LyricsTimeline(gapped)
+        assertEquals(0, kineticDisplayLineAt(gapped, gappedTimeline, 2_900))
+        assertEquals(-1, kineticDisplayLineAt(gapped, gappedTimeline, 3_100))
+        assertEquals(1, kineticDisplayLineAt(gapped, gappedTimeline, 3_300))
+        assertEquals(1, kineticDisplayLineAt(gapped, gappedTimeline, 3_600))
+        val contiguous = document(5_000, 5_000)
+        val contiguousTimeline = LyricsTimeline(contiguous)
+        assertEquals(0, kineticDisplayLineAt(contiguous, contiguousTimeline, 4_900))
+        assertEquals(1, kineticDisplayLineAt(contiguous, contiguousTimeline, 5_000))
+    }
+
+    @Test
+    fun individualWordsTravelOnTopOfTheSceneMontage() {
+        val viewport = IntSize(400, 600)
+        val start = kineticIncomingWordMotion(KineticTransition.SlideLeft, 0f, 0, viewport)
+        assertTrue(start.offset.x > 0f)
+        val half = kineticIncomingWordMotion(KineticTransition.SlideLeft, 0.5f, 0, viewport)
+        assertTrue(half.offset.x in 0f..start.offset.x)
+        val end = kineticIncomingWordMotion(KineticTransition.SlideLeft, 1f, 0, viewport)
+        assertEquals(Offset.Zero, end.offset)
+        assertEquals(1f, end.scale, 0.0001f)
+        val outgoing = kineticOutgoingWordMotion(KineticTransition.SlideLeft, 1f, 0, viewport)
+        assertTrue(outgoing.offset.x < 0f)
+        val tilt = kineticIncomingWordMotion(KineticTransition.Tilt, 0f, 1, viewport)
+        assertTrue(abs(tilt.rotation) > 0f)
+        assertEquals("hello world", kineticCarryKey("Hello, world!"))
     }
 
     @Test

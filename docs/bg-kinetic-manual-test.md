@@ -42,14 +42,19 @@ English, Russian and CJK.
 - [ ] Repeated two-to-four-line sections use refrain styling; unique verses do not.
 - [ ] A single repeated line and a long song with one small repeated couplet stay verse.
 - [ ] Instrumental gaps display no arbitrary text.
-- [ ] Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split, Editorial, Ribbon and Tilted all appear across a few tracks.
-- [ ] Camera pan, push-in past 100%, banking toward the current word and pull-out at the end of a phrase are visible between words and phrases.
-- [ ] Tilted rows are visibly rotated and stay readable; no row corner is clipped.
-- [ ] A wide/full line stays at 100% instead of being cropped by the safe-zoom limit.
+- [ ] Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split, Editorial, Ribbon, Tilted and Ransom all appear across a few tracks.
+- [ ] When a gap precedes a line, the next scene starts entering about a third of a second early; unstarted words are not falsely highlighted.
+- [ ] Words have visibly different travel/rotation inside one transition, not only the whole block moving.
+- [ ] A word repeated in the next line travels from its previous position; a mostly repeated line gets a fresh entrance.
+- [ ] Camera pan, push-in past 100%, focus on compact compositions, banking toward the current word and pull-out at the end of a phrase are visible between words and phrases.
+- [ ] Cinematic focus does not crop the active word; Editorial/Ribbon/Hero/Split keep their full composition.
+- [ ] Tilted rows are visibly rotated and stay readable; Ransom mixes faces without losing the text.
+- [ ] A wide/full line stays inside the safe frame instead of being cropped by the zoom limit.
 - [ ] Camera pan/banking never pushes or rotates a wide line out of the safe area.
 - [ ] Camera off removes pan/zoom/rotation/drift but keeps the word accent and the scene montage.
 - [ ] Calm/reduce motion removes the montage/camera but keeps the informative word accent.
 - [ ] There is no short wrong-accent flash at line or word boundaries; the accent blends over the cue start.
+- [ ] A held note gives a small sustained swell without changing its source timestamp.
 - [ ] A short gap between phrases holds the outgoing line until the montage starts; the stage never blinks empty.
 - [ ] A real pause fades the old line out; the next line does not replay that old phrase.
 - [ ] When the next scene was not prepared, the new line appears as plain text and never reveals the old line.

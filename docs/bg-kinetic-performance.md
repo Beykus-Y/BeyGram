@@ -13,26 +13,31 @@ active line index is a `derivedStateOf`, so recomposition happens only when the 
 Within one draw the renderer:
 
 1. Finds the accent cue with one indexed pass and blends the accent colour over 90 ms.
-2. Computes the camera pose from the safe zoom (bounded by the measured phrase-to-edge
-   distance), focus pan, line sweep, a bank toward the current focus (bounded by the zoomed spare
-   area) and the zoomed pan limits; a wide line stays at 1.0 and shrinks the rotation/pan instead
-   of being clipped. Push-in and pull-out are derived from the absolute line progress.
-3. Optionally draws the outgoing scene and the incoming scene during a 180–380 ms montage. A short
-   inter-line gap reuses the last prepared scene; a long pause fades it out in the draw phase.
-4. Draws each pre-measured `TextLayoutResult` with a translate/rotate/scale transform. A scene with
-   outline typography uses a second pre-measured stroke layout, not a per-frame stroke conversion.
-   Tilted rows use precomputed row angles; no re-layout happens per frame.
+2. Computes the camera pose. Compact compositions use a focus zoom bounded by the current word's
+   measured size (at most 1.32), a focus pan with real zoom headroom, a bank and a pull-out; wide
+   or asymmetric compositions keep the measured-safe phrase zoom instead of being cropped. Push-in
+   and pull-out are derived from the absolute line progress.
+3. Optionally draws the outgoing scene and the incoming scene during a 360 ms early-entry montage or
+   a 180–380 ms line-start montage. A short inter-line gap reuses the last prepared scene; a long
+   pause fades it out in the draw phase.
+4. Draws each pre-measured `TextLayoutResult` with translate/rotate/scale. Per-word travel and a
+   shared-word carry are pure transforms on the same measured block. A scene with outline typography
+   uses a second pre-measured stroke layout, not a per-frame stroke conversion. Tilted rows use
+   precomputed row angles and Ransom uses precomputed per-word faces/scales/tilts; no re-layout
+   happens per frame.
 
 The frame path no longer creates an `IndexedValue` per glyph or a new center per glyph: both loops
-use an index, the draw-scope center is read once, glyph centers are cached at measurement time, and
-the three emphasis values are written into one scratch array per draw. Glyph geometry, fill and
-outline text layouts, typography styles and the four-scene LRU are prepared on a serial
-`Dispatchers.Default` worker. The LRU itself stays on the composition thread. Measurement for the
-previous and next line is prefetched. A line that does not fit as separate words is re-measured as
-one wrapped block with a bounded font reduction on the same worker; these attempts happen only when
-a scene is prepared, never on a frame. During a transition at most two scenes are drawn; the scene
-cache stays bounded and the transition transforms are derived from the absolute position, not from
-an accumulating animation clock.
+use an index, the draw-scope center is read once, glyph centers and carry keys are cached at
+measurement time, and emphasis plus per-word travel are written into reused scratch arrays. Glyph
+geometry, fill and outline text layouts, typography styles and the four-scene LRU are prepared on a
+serial `Dispatchers.Default` worker. The early-entry index is a `derivedStateOf`, so a position tick
+does not recompose the stage; it only changes when the line changes. The LRU itself stays on the
+composition thread. Measurement for the previous and next line is prefetched. A line that does not
+fit as separate words is re-measured at 0.9 and 0.82 scale before falling back to one wrapped block
+with a bounded font reduction on the same worker; these attempts happen only when a scene is
+prepared, never on a frame. During a transition at most two scenes are drawn; the scene cache stays
+bounded and all transforms are derived from the absolute position, not from an accumulating
+animation clock.
 
 ## Lifecycle and allocation bounds
 
@@ -47,8 +52,10 @@ an accumulating animation clock.
 - A line change is captured once, at the index change. If the incoming scene was not ready, the
   outgoing scene is dropped and the new line uses the plain-text fallback, so a late scene cannot
   replay the old phrase.
-- Tilted row angles are constants stored with the measured glyphs; rotation is a draw matrix, not a
-  new text layout.
+- Tilted row angles and Ransom per-word faces/scales/tilts are constants stored with the measured
+  glyphs; rotation is a draw matrix, not a new text layout.
+- Per-word travel and carry are written into reused float arrays; a carry key is a cached string on
+  each glyph, so the draw path does not normalise text or allocate motion objects per frame.
 - BG Beat data is copied once per track into flat arrays off the UI thread. A beat pulse is read by
   binary search; no FFT, decoding or analyzer work happens in the draw path.
 - Reduced motion and Calm skip all per-glyph motion math and draw only static text with the current
