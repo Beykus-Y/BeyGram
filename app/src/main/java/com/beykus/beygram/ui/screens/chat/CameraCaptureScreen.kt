@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,6 +77,10 @@ import com.beykus.beygram.data.media.cameraVideoLimitOptions
 import com.beykus.beygram.data.media.cameraVideoLimitSeconds
 import com.beykus.beygram.security.AppLockManager
 import com.beykus.beygram.ui.accessibility.errorAnnouncement
+import com.beykus.beygram.ui.motion.MotionToken
+import com.beykus.beygram.ui.motion.rememberMotionSpec
+import kotlin.math.abs
+import kotlin.math.exp
 import java.io.File
 
 /**
@@ -272,13 +277,36 @@ private fun CameraChrome(
                 )
                 Spacer(Modifier.height(8.dp))
             }
+            if (controller.ready && controller.zoomShortcuts.isNotEmpty()) {
+                val motion = rememberMotionSpec(MotionToken.MicroFeedback)
+                CameraZoomChips(controller.zoomShortcuts, controller.zoomRatio) { ratio ->
+                    controller.animateZoomTo(ratio, motion.animationSpec())
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+            if (controller.ready && controller.lenses.size > 1 && !controller.recording && !controller.startingRecording) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    controller.lenses.forEach { lens ->
+                        val label = stringResource(R.string.camera_lens_number, lens.number)
+                        CameraValueChip(label, lens == controller.selectedLens, label) { controller.selectLens(lens) }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
             CameraShutter(controller)
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 Text(
                     stringResource(R.string.recorder_zoom_value, controller.zoomRatio),
                     color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .pointerInput(controller) {
+                            val dragDistance = 180.dp.toPx()
+                            detectVerticalDragGestures { change, amount ->
+                                change.consume()
+                                controller.zoomBy(exp(-amount / dragDistance))
+                            }
+                        }.padding(horizontal = 8.dp, vertical = 6.dp)
                 )
                 Spacer(Modifier.width(12.dp))
                 Text(
@@ -349,6 +377,16 @@ private fun CountdownOverlay(controller: CameraCaptureController) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(controller.countdown.toString(), color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.Bold)
             Text(stringResource(R.string.camera_timer_cancel), color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+internal fun CameraZoomChips(ratios: List<Float>, current: Float, onSelect: (Float) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ratios.forEach { ratio ->
+            val display = stringResource(R.string.recorder_zoom_value, ratio)
+            CameraValueChip(display, abs(current - ratio) < 0.025f, display) { onSelect(ratio) }
         }
     }
 }
