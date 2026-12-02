@@ -320,6 +320,7 @@ class LyricsRepository(
         LyricsSourceId.YandexMusic -> settings.yandexEnabled
         LyricsSourceId.EmbeddedTags -> settings.embeddedTagsEnabled
         LyricsSourceId.LrcLib -> settings.lrcLibEnabled
+        LyricsSourceId.LocalSpeech -> false
     }
 
     private fun isAllowedBySettingsAndPrivacy(
@@ -353,6 +354,7 @@ class LyricsRepository(
     private fun positiveTtl(sourceId: LyricsSourceId): Long = when (sourceId) {
         LyricsSourceId.YandexMusic -> YANDEX_POSITIVE_TTL_MS
         LyricsSourceId.EmbeddedTags,
+        LyricsSourceId.LocalSpeech,
         LyricsSourceId.LrcLib -> EXTERNAL_POSITIVE_TTL_MS
     }
 
