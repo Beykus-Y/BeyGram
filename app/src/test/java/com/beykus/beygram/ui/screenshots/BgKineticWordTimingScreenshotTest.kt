@@ -67,7 +67,7 @@ class BgKineticWordTimingScreenshotTest {
         }
         waitForCanvas()
         compose.onNodeWithText(line.text).assertExists()
-        compose.runOnIdle { position.longValue = 3_900 }
+        compose.runOnIdle { position.longValue = 4_000 }
         compose.onNodeWithText(line.text).assertDoesNotExist()
         compose.runOnIdle { position.longValue = 4_500 }
         compose.onNodeWithText("Новый свет").assertExists()
@@ -85,6 +85,7 @@ class BgKineticWordTimingScreenshotTest {
         }
     }
 }
+
 
 
 

@@ -91,6 +91,7 @@ internal fun kineticEffectiveTransition(
 
 /** A short inter-line gap holds the outgoing phrase; a real pause fades it out and cuts. */
 internal const val KINETIC_GAP_HOLD_MS = 900L
+internal const val KINETIC_GAP_LONG_MS = 2_500L
 internal const val KINETIC_GAP_FADE_MS = 400L
 
 internal fun kineticGapAlpha(positionMs: Long, endMs: Long, nextStartMs: Long?): Float {
@@ -99,6 +100,14 @@ internal fun kineticGapAlpha(positionMs: Long, endMs: Long, nextStartMs: Long?):
     val nextGap = nextStartMs?.let { it - endMs }
     // Phrases that follow soon stay on screen until their montage takes over.
     if (nextGap != null && nextGap <= KINETIC_GAP_HOLD_MS) return 1f
+    // A moderate pause keeps the phrase until the next line is close, then fades it out just
+    // before that line; there is no long empty hole in the middle of connected lyrics.
+    if (nextGap != null && nextGap <= KINETIC_GAP_LONG_MS) {
+        val fadeStart = (nextGap - KINETIC_GAP_FADE_MS).coerceAtLeast(0L)
+        if (gap <= fadeStart) return 1f
+        return (1f - (gap - fadeStart) / KINETIC_GAP_FADE_MS.toFloat()).coerceIn(0f, 1f)
+    }
+    // Instrumental break or no following line: fade early instead of holding old words.
     val fadeStart = KINETIC_GAP_HOLD_MS / 2L
     if (gap <= fadeStart) return 1f
     return (1f - (gap - fadeStart) / KINETIC_GAP_FADE_MS.toFloat()).coerceIn(0f, 1f)

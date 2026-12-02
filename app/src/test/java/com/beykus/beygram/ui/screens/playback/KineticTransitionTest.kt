@@ -61,6 +61,10 @@ class KineticTransitionTest {
         assertEquals(1f, kineticGapAlpha(3_300, 3_000, null), 0.0001f)
         assertEquals(0.5f, kineticGapAlpha(3_650, 3_000, 7_000), 0.0001f)
         assertEquals(0f, kineticGapAlpha(3_850, 3_000, 7_000), 0.0001f)
+        // A moderate pause holds the phrase and fades it just before the next line.
+        assertEquals(1f, kineticGapAlpha(3_500, 3_000, 4_000), 0.0001f)
+        assertEquals(0.5f, kineticGapAlpha(3_800, 3_000, 4_000), 0.0001f)
+        assertEquals(0f, kineticGapAlpha(4_000, 3_000, 4_000), 0.0001f)
         assertEquals(1f, kineticGapAlpha(2_900, 3_000, 3_600), 0.0001f)
     }
 
