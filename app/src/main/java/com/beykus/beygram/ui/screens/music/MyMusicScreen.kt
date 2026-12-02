@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.music
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,10 +26,13 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NewReleases
@@ -78,8 +83,11 @@ import com.beykus.beygram.data.music.provider.ProviderArtwork
 import com.beykus.beygram.domain.repository.TelegramRepository
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
+import com.beykus.beygram.ui.design.glassCard
 import com.beykus.beygram.ui.design.styledShape
 import com.beykus.beygram.ui.design.usesGlassPanels
+import com.beykus.beygram.ui.motion.MotionToken
+import com.beykus.beygram.ui.motion.rememberMotionSpec
 import com.beykus.beygram.ui.screens.playback.NowPlayingBar
 import com.beykus.beygram.ui.screens.playback.TrackArtwork
 import kotlinx.coroutines.launch
@@ -311,10 +319,8 @@ internal fun LazyListScope.telegramMusicItems(
         TelegramEditorialHero(
             topInset = if (storageError) 8.dp else topInset,
             trackCount = totalTracks,
-            playlistCount = playlists.size,
             coverPaths = heroCovers,
             onShuffle = onShuffleAll,
-            onCreatePlaylist = onCreatePlaylist,
         )
     }
 
@@ -343,10 +349,12 @@ internal fun LazyListScope.telegramMusicItems(
         val palette = beyGramPalette()
         var filterOpen by remember { mutableStateOf(false) }
         var filterQuery by remember { mutableStateOf("") }
+        var playlistsExpanded by remember { mutableStateOf(false) }
         val visiblePlaylists = remember(playlists, filterQuery, filterOpen) {
             val q = if (filterOpen) filterQuery.trim() else ""
             if (q.isEmpty()) playlists else playlists.filter { it.title.contains(q, ignoreCase = true) }
         }
+        val showExpandedGrid = playlistsExpanded || (filterOpen && filterQuery.isNotBlank())
         Column(Modifier.fillMaxWidth()) {
             MusicEditorialSectionHeader(
                 title = stringResource(R.string.music_section_playlists),
@@ -358,8 +366,14 @@ internal fun LazyListScope.telegramMusicItems(
                         if (!filterOpen) filterQuery = ""
                     }
                 } else null,
-                actionLabel = stringResource(R.string.music_create),
-                onAction = onCreatePlaylist,
+                actionLabel = when {
+                    playlistsExpanded -> stringResource(R.string.music_show_less)
+                    playlists.isNotEmpty() -> stringResource(R.string.music_create)
+                    else -> null
+                },
+                onAction = {
+                    if (playlistsExpanded) playlistsExpanded = false else onCreatePlaylist()
+                },
             )
             MusicInlineFilterBar(
                 visible = filterOpen,
@@ -368,42 +382,100 @@ internal fun LazyListScope.telegramMusicItems(
                 placeholder = stringResource(R.string.yandex_collection_filter_hint),
             )
             Spacer(Modifier.height(6.dp))
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = MusicScreenGutter),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item(key = "tg-create-playlist") {
-                    MusicShelfCoverCard(
-                        title = stringResource(R.string.music_playlist_create),
-                        subtitle = null,
-                        onClick = onCreatePlaylist,
-                    ) { modifier ->
-                        Box(
-                            modifier
-                                .clip(styledShape(16.dp))
-                                .background(palette.accentSoft.copy(alpha = 0.72f))
-                                .border(1.dp, palette.accent.copy(alpha = 0.25f), styledShape(16.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.Add, null, tint = palette.accentInk, modifier = Modifier.size(34.dp))
+            if (showExpandedGrid && visiblePlaylists.isNotEmpty()) {
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter)) {
+                    val cols = compactAlbumColumns(maxWidth)
+                    val rows = (visiblePlaylists.size + cols - 1) / cols
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (r in 0 until rows) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                for (c in 0 until cols) {
+                                    val idx = r * cols + c
+                                    Box(Modifier.weight(1f)) {
+                                        if (idx < visiblePlaylists.size) {
+                                            val playlist = visiblePlaylists[idx]
+                                            MusicCompactAlbumCard(
+                                                title = playlist.title,
+                                                subtitle = pluralStringResource(R.plurals.music_track_count, playlist.tracks.size, playlist.tracks.size),
+                                                onClick = { onOpenPlaylist(playlist.id) },
+                                            ) { mod ->
+                                                TrackArtwork(
+                                                    artworkPath = playlist.coverPath,
+                                                    audioPath = null,
+                                                    modifier = mod,
+                                                    background = palette.accentSoft,
+                                                    tint = palette.accentInk,
+                                                    symbolSize = 20.dp,
+                                                    cornerRadius = 10.dp,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                items(visiblePlaylists, key = { it.id }) { playlist ->
-                    MusicShelfCoverCard(
-                        title = playlist.title,
-                        subtitle = pluralStringResource(R.plurals.music_track_count, playlist.tracks.size, playlist.tracks.size),
-                        onClick = { onOpenPlaylist(playlist.id) },
-                    ) { modifier ->
-                        TrackArtwork(
-                            artworkPath = playlist.coverPath,
-                            audioPath = null,
-                            modifier = modifier,
-                            background = palette.accentSoft,
-                            tint = palette.accentInk,
-                            symbolSize = 32.dp,
-                            cornerRadius = 16.dp,
-                        )
+            } else {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = MusicScreenGutter),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (playlists.isEmpty()) {
+                        item(key = "tg-create-playlist") {
+                            MusicShelfCoverCard(
+                                title = stringResource(R.string.music_playlist_create),
+                                subtitle = null,
+                                onClick = onCreatePlaylist,
+                            ) { modifier ->
+                                Box(
+                                    modifier
+                                        .clip(styledShape(16.dp))
+                                        .background(palette.accentSoft.copy(alpha = 0.72f))
+                                        .border(1.dp, palette.accent.copy(alpha = 0.25f), styledShape(16.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Add, null, tint = palette.accentInk, modifier = Modifier.size(34.dp))
+                                }
+                            }
+                        }
+                    } else {
+                        items(visiblePlaylists, key = { it.id }) { playlist ->
+                            MusicShelfCoverCard(
+                                title = playlist.title,
+                                subtitle = pluralStringResource(R.plurals.music_track_count, playlist.tracks.size, playlist.tracks.size),
+                                onClick = { onOpenPlaylist(playlist.id) },
+                            ) { modifier ->
+                                TrackArtwork(
+                                    artworkPath = playlist.coverPath,
+                                    audioPath = null,
+                                    modifier = modifier,
+                                    background = palette.accentSoft,
+                                    tint = palette.accentInk,
+                                    symbolSize = 32.dp,
+                                    cornerRadius = 16.dp,
+                                )
+                            }
+                        }
+                        if (visiblePlaylists.size > 4) {
+                            item(key = "tg-playlists-expand") {
+                                MusicShelfCoverCard(
+                                    title = stringResource(R.string.music_show_all),
+                                    subtitle = visiblePlaylists.size.toString(),
+                                    onClick = { playlistsExpanded = true },
+                                ) { modifier ->
+                                    Box(
+                                        modifier
+                                            .clip(styledShape(16.dp))
+                                            .background(palette.surface2)
+                                            .border(1.dp, palette.divider, styledShape(16.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.GridView, null, tint = palette.accentInk, modifier = Modifier.size(32.dp))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -451,10 +523,8 @@ internal fun LazyListScope.telegramMusicItems(
 internal fun TelegramEditorialHero(
     topInset: Dp,
     trackCount: Int,
-    playlistCount: Int,
     coverPaths: List<String>,
     onShuffle: (() -> Unit)?,
-    onCreatePlaylist: () -> Unit,
 ) {
     val palette = beyGramPalette()
     val darkTheme = palette.screen.luminance() < 0.5f
@@ -538,22 +608,6 @@ internal fun TelegramEditorialHero(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
-                            )
-                        }
-                        Box(
-                            Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(palette.surface.copy(alpha = 0.78f))
-                                .border(1.dp, palette.divider, CircleShape)
-                                .clickable(role = Role.Button, onClick = onCreatePlaylist),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Rounded.Add,
-                                contentDescription = stringResource(R.string.music_playlist_create),
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -687,8 +741,59 @@ private fun StorageErrorBanner() {
     }
 }
 
-/** Kept for compatibility with any external callers or tests. */
+/**
+ * Legacy full-width Telegram / source switch kept for [MusicHomeScreenshotTest] goldens; Music 2.0 hosts
+ * [MusicCompactSourcePill] directly inside [MusicFloatingChromeBar].
+ */
 @Composable
 internal fun MusicSourceSwitch(selected: MusicHomeSource, providerLabel: String, onSelect: (MusicHomeSource) -> Unit) {
-    MusicCompactSourcePill(selected = selected, providerLabel = providerLabel, onSelect = onSelect)
+    val palette = beyGramPalette()
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .glassCard(LocalDesignSystem.current, palette.surface2, palette.textSecondary, styledShape(14.dp))
+            .padding(4.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        MusicSourceSegment(
+            label = stringResource(R.string.music_source_telegram),
+            selected = selected == MusicHomeSource.Telegram,
+            onClick = { onSelect(MusicHomeSource.Telegram) }
+        )
+        MusicSourceSegment(
+            label = providerLabel,
+            selected = selected == MusicHomeSource.Provider,
+            onClick = { onSelect(MusicHomeSource.Provider) }
+        )
+    }
+}
+
+@Composable
+private fun RowScope.MusicSourceSegment(label: String, selected: Boolean, onClick: () -> Unit) {
+    val palette = beyGramPalette()
+    val motion = rememberMotionSpec(MotionToken.TabSelect)
+    val fill by animateColorAsState(
+        if (selected) palette.accentSoft else palette.accentSoft.copy(alpha = 0f),
+        animationSpec = motion.animationSpec(),
+        label = "music-source-fill"
+    )
+    Box(
+        Modifier.weight(1f)
+            .heightIn(min = 40.dp)
+            .clip(styledShape(11.dp))
+            .background(fill)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            color = if (selected) palette.accentInk else palette.textSecondary,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }

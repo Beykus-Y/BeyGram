@@ -859,7 +859,8 @@
     <string name="music_filter_toggle">Filter</string>
     <string name="music_wave_badge_live">LIVE</string>
     <string name="music_wave_badge_paused">PAUSED</string>
-    <string name="music_wave_badge_idle">MY WAVE</string>
+    <string name="music_wave_badge_idle">YANDEX MUSIC</string>
+    <string name="music_show_less">Collapse</string>
     <string name="music_local_only_note">The library is stored only on this device</string>
     <string name="music_move_down">Move down</string>
     <string name="music_move_up">Move up</string>

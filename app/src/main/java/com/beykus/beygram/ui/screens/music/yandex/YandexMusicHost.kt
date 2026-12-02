@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -1261,59 +1262,128 @@ internal fun LazyListScope.yandexLibraryContentItems(
     }
 
     if (likedCount > 0 || visiblePlaylists.isNotEmpty() || canCreatePlaylist) {
-        item(key = "yandex-playlists-heading") {
-            MusicEditorialSectionHeader(
-                title = stringResource(R.string.yandex_library_playlists),
-                count = visiblePlaylists.size.takeIf { it > 0 },
-                filterActive = filterOpen,
-                onToggleFilter = if (showFilterToggle) onToggleFilter else null,
-                actionLabel = if (canCreatePlaylist) stringResource(R.string.yandex_playlist_create_action) else null,
-                onAction = onCreatePlaylist,
-            )
-            MusicInlineFilterBar(
-                visible = filterOpen,
-                query = filterQuery,
-                onChange = onFilterQueryChange,
-                placeholder = stringResource(R.string.yandex_collection_filter_hint),
-            )
-        }
-        item(key = "yandex-playlists-shelf") {
-            Spacer(Modifier.height(6.dp))
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = MusicScreenGutter),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (likedCount > 0) {
-                    item(key = "yandex-featured-liked") {
-                        MusicFeaturedLikedCard(
-                            title = stringResource(R.string.yandex_library_liked),
-                            subtitle = pluralStringResource(R.plurals.music_track_count, likedCount, likedCount),
-                            onOpen = onOpenLiked,
-                            onPlay = onPlayLiked,
-                        )
-                    }
-                }
-                items(visiblePlaylists, key = { "${it.ownerUid}:${it.kind}" }) { playlist ->
+        item(key = "yandex-playlists-section") {
+            var playlistsExpanded by remember { mutableStateOf(false) }
+            val showExpandedGrid = (playlistsExpanded || (filterOpen && query.isNotEmpty())) && visiblePlaylists.isNotEmpty()
+            Column(Modifier.fillMaxWidth()) {
+                MusicEditorialSectionHeader(
+                    title = stringResource(R.string.yandex_library_playlists),
+                    count = visiblePlaylists.size.takeIf { it > 0 },
+                    filterActive = filterOpen,
+                    onToggleFilter = if (showFilterToggle) onToggleFilter else null,
+                    actionLabel = when {
+                        playlistsExpanded -> stringResource(R.string.music_show_less)
+                        canCreatePlaylist -> stringResource(R.string.yandex_playlist_create_action)
+                        else -> null
+                    },
+                    onAction = {
+                        if (playlistsExpanded) playlistsExpanded = false else onCreatePlaylist()
+                    },
+                )
+                MusicInlineFilterBar(
+                    visible = filterOpen,
+                    query = filterQuery,
+                    onChange = onFilterQueryChange,
+                    placeholder = stringResource(R.string.yandex_collection_filter_hint),
+                )
+                Spacer(Modifier.height(6.dp))
+                if (showExpandedGrid) {
                     val palette = beyGramPalette()
-                    val coverPath = coverForUrl(playlist.coverUrl)
-                    MusicShelfCoverCard(
-                        title = playlist.title,
-                        subtitle = if (playlist.isOwn || playlist.ownerName == null) {
-                            pluralStringResource(R.plurals.music_track_count, playlist.trackCount, playlist.trackCount)
-                        } else {
-                            playlist.ownerName
-                        },
-                        onClick = { onOpenPlaylist(playlist) },
-                    ) { modifier ->
-                        TrackArtwork(
-                            artworkPath = coverPath,
-                            audioPath = null,
-                            modifier = modifier,
-                            background = palette.accentSoft,
-                            tint = palette.accentInk,
-                            symbolSize = 32.dp,
-                            cornerRadius = 16.dp,
-                        )
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter)) {
+                        val cols = compactAlbumColumns(maxWidth)
+                        val rows = (visiblePlaylists.size + cols - 1) / cols
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (r in 0 until rows) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    for (c in 0 until cols) {
+                                        val idx = r * cols + c
+                                        Box(Modifier.weight(1f)) {
+                                            if (idx < visiblePlaylists.size) {
+                                                val playlist = visiblePlaylists[idx]
+                                                val coverPath = coverForUrl(playlist.coverUrl)
+                                                MusicCompactAlbumCard(
+                                                    title = playlist.title,
+                                                    subtitle = if (playlist.isOwn || playlist.ownerName == null) {
+                                                        pluralStringResource(R.plurals.music_track_count, playlist.trackCount, playlist.trackCount)
+                                                    } else {
+                                                        playlist.ownerName
+                                                    },
+                                                    onClick = { onOpenPlaylist(playlist) },
+                                                ) { modifier ->
+                                                    TrackArtwork(
+                                                        artworkPath = coverPath,
+                                                        audioPath = null,
+                                                        modifier = modifier,
+                                                        background = palette.accentSoft,
+                                                        tint = palette.accentInk,
+                                                        symbolSize = 20.dp,
+                                                        cornerRadius = 10.dp,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val palette = beyGramPalette()
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = MusicScreenGutter),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (likedCount > 0) {
+                            item(key = "yandex-featured-liked") {
+                                MusicFeaturedLikedCard(
+                                    title = stringResource(R.string.yandex_library_liked),
+                                    subtitle = pluralStringResource(R.plurals.music_track_count, likedCount, likedCount),
+                                    onOpen = onOpenLiked,
+                                    onPlay = onPlayLiked,
+                                )
+                            }
+                        }
+                        items(visiblePlaylists, key = { "${it.ownerUid}:${it.kind}" }) { playlist ->
+                            val coverPath = coverForUrl(playlist.coverUrl)
+                            MusicShelfCoverCard(
+                                title = playlist.title,
+                                subtitle = if (playlist.isOwn || playlist.ownerName == null) {
+                                    pluralStringResource(R.plurals.music_track_count, playlist.trackCount, playlist.trackCount)
+                                } else {
+                                    playlist.ownerName
+                                },
+                                onClick = { onOpenPlaylist(playlist) },
+                            ) { modifier ->
+                                TrackArtwork(
+                                    artworkPath = coverPath,
+                                    audioPath = null,
+                                    modifier = modifier,
+                                    background = palette.accentSoft,
+                                    tint = palette.accentInk,
+                                    symbolSize = 32.dp,
+                                    cornerRadius = 16.dp,
+                                )
+                            }
+                        }
+                        if (visiblePlaylists.size > 4) {
+                            item(key = "yandex-playlists-expand") {
+                                MusicShelfCoverCard(
+                                    title = stringResource(R.string.music_show_all),
+                                    subtitle = visiblePlaylists.size.toString(),
+                                    onClick = { playlistsExpanded = true },
+                                ) { modifier ->
+                                    Box(
+                                        modifier
+                                            .clip(styledShape(16.dp))
+                                            .background(palette.surface2)
+                                            .border(1.dp, palette.divider, styledShape(16.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.GridView, null, tint = palette.accentInk, modifier = Modifier.size(32.dp))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

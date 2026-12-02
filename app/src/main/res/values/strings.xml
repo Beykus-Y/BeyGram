@@ -2611,7 +2611,8 @@
     <string name="music_filter_toggle">Фильтр</string>
     <string name="music_wave_badge_live">В ЭФИРЕ</string>
     <string name="music_wave_badge_paused">НА ПАУЗЕ</string>
-    <string name="music_wave_badge_idle">МОЯ ВОЛНА</string>
+    <string name="music_wave_badge_idle">ЯНДЕКС МУЗЫКА</string>
+    <string name="music_show_less">Свернуть</string>
     <string name="music_local_only_note">Библиотека хранится только на этом устройстве</string>
     <string name="music_move_down">Переместить ниже</string>
     <string name="music_move_up">Переместить выше</string>
