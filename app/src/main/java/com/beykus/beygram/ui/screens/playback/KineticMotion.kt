@@ -422,18 +422,23 @@ internal fun DrawScope.drawKineticScene(
                 start,
                 when {
                     scene.wholeLine -> 320L
-                    energetic -> 110L
-                    else -> 220L
+                    energetic -> 110L + (index % 3) * 20L
+                    else -> 200L + (index % 3) * 35L
                 },
             )
             writeKineticEmphasis(entry, energetic, scene.wholeLine, index, emphasis)
+            val entryOvershoot = if (!scene.wholeLine && entry < 1f) {
+                sin(entry.toDouble() * PI).toFloat() * (0.022f + 0.008f * (index % 3))
+            } else {
+                0f
+            }
             val holdSeconds = cue.endMs?.let { ((it - start).coerceAtLeast(0L) / 1000f) } ?: 0f
             val musicalLift = if (vocal) {
                 0.018f * pulse + 0.012f * energy + (holdSeconds * 0.018f).coerceAtMost(0.055f)
             } else {
                 0f
             }
-            val glyphScale = minOf(emphasis[1] + musicalLift, safeRotationScale(glyph, emphasis[2]))
+            val glyphScale = minOf(emphasis[1] + musicalLift + entryOvershoot, safeRotationScale(glyph, emphasis[2]))
             val afterEnd = cue.endMs?.let { kineticAfterEndMultiplier(atMs, it) } ?: 1f
             val alpha = emphasis[0] * afterEnd * globalAlpha
             val fillMix = if (scene.style.outlineWords && cue.startMs != null) {
