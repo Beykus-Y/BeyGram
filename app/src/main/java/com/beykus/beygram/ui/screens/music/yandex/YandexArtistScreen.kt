@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.music.yandex
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,8 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,16 +47,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
@@ -69,14 +77,15 @@ import com.beykus.beygram.data.yandex.shareYandexSubscriptionDiagnostics
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.glassScreenBackground
+import com.beykus.beygram.ui.screens.music.MusicAcousticStage
 import com.beykus.beygram.ui.screens.music.MusicCardColumn
 import com.beykus.beygram.ui.screens.music.MusicCollectionActions
-import com.beykus.beygram.ui.screens.music.MusicCollectionTopBar
 import com.beykus.beygram.ui.screens.music.MusicCoverCard
+import com.beykus.beygram.ui.screens.music.MusicEditorialSectionHeader
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
-import com.beykus.beygram.ui.screens.music.MusicGroupHeading
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
 import com.beykus.beygram.ui.screens.music.MusicScreenGutter
+import com.beykus.beygram.ui.screens.music.MusicSubscreenScaffold
 import com.beykus.beygram.ui.screens.music.ProviderTrackRow
 import com.beykus.beygram.ui.screens.music.musicCard
 import com.beykus.beygram.ui.screens.music.rememberProviderCover
@@ -168,65 +177,69 @@ internal fun YandexArtistScreen(
         "popular tracks ${current?.popularTracks?.size ?: 0}, albums ${albums.size}, " +
         "similar artists ${current?.similarArtists?.size ?: 0}"
 
-    Scaffold(
-        modifier = Modifier.glassScreenBackground(design, palette.screen),
-        containerColor = Color.Transparent,
-        topBar = {
-            MusicCollectionTopBar(
-                title = current?.name ?: stringResource(R.string.yandex_artist_title),
-                onBack = onBack,
-                actions = {
-                    val yandex = provider as? YandexMusicProvider
-                    if (devWrites && yandex != null && current != null) {
-                        Box {
-                            IconButton(onClick = { artistMenuOpen = true }) {
-                                Icon(Icons.Rounded.MoreVert, stringResource(R.string.feature_more_actions), tint = palette.textPrimary)
-                            }
-                            BeyGramPopover(expanded = artistMenuOpen, onDismissRequest = { artistMenuOpen = false }) {
-                                BeyGramPopoverItem(
-                                    text = stringResource(
-                                        if (artistLikedHere) R.string.yandex_artist_unlike
-                                        else R.string.yandex_artist_like,
-                                    ),
-                                    onClick = {
-                                        artistMenuOpen = false
-                                        val target = !artistLikedHere
-                                        scope.launch {
-                                            val res = withContext(Dispatchers.IO) {
-                                                yandex.setCollectionLiked(YandexLikeKind.ARTIST, artistId, target)
-                                            }
-                                            if (res is ProviderResult.Success) artistLikedHere = target
-                                        }
-                                    },
-                                )
-                                BeyGramPopoverItem(
-                                    text = stringResource(
-                                        if (artistDislikedHere) R.string.yandex_artist_undislike
-                                        else R.string.yandex_artist_dislike,
-                                    ),
-                                    onClick = {
-                                        artistMenuOpen = false
-                                        val target = !artistDislikedHere
-                                        scope.launch {
-                                            val res = withContext(Dispatchers.IO) {
-                                                yandex.setArtistDisliked(artistId, target)
-                                            }
-                                            if (res is ProviderResult.Success) artistDislikedHere = target
-                                        }
-                                    },
-                                )
-                            }
-                        }
+    val artistListState = rememberLazyListState()
+    MusicSubscreenScaffold(
+        title = current?.name ?: stringResource(R.string.yandex_artist_title),
+        onBack = onBack,
+        listState = artistListState,
+        actions = {
+            val yandex = provider as? YandexMusicProvider
+            if (devWrites && yandex != null && current != null) {
+                Box {
+                    IconButton(onClick = { artistMenuOpen = true }) {
+                        Icon(Icons.Rounded.MoreVert, stringResource(R.string.feature_more_actions), tint = palette.textPrimary)
                     }
-                },
-            )
+                    BeyGramPopover(expanded = artistMenuOpen, onDismissRequest = { artistMenuOpen = false }) {
+                        BeyGramPopoverItem(
+                            text = stringResource(
+                                if (artistLikedHere) R.string.yandex_artist_unlike
+                                else R.string.yandex_artist_like,
+                            ),
+                            onClick = {
+                                artistMenuOpen = false
+                                val target = !artistLikedHere
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        yandex.setCollectionLiked(YandexLikeKind.ARTIST, artistId, target)
+                                    }
+                                    if (res is ProviderResult.Success) artistLikedHere = target
+                                }
+                            },
+                        )
+                        BeyGramPopoverItem(
+                            text = stringResource(
+                                if (artistDislikedHere) R.string.yandex_artist_undislike
+                                else R.string.yandex_artist_dislike,
+                            ),
+                            onClick = {
+                                artistMenuOpen = false
+                                val target = !artistDislikedHere
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        yandex.setArtistDisliked(artistId, target)
+                                    }
+                                    if (res is ProviderResult.Success) artistDislikedHere = target
+                                }
+                            },
+                        )
+                    }
+                }
+            }
         },
-    ) { innerPadding ->
-        LazyColumn(Modifier.fillMaxSize().padding(innerPadding)) {
+    ) { insets ->
+        LazyColumn(
+            state = artistListState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = insets.bottom + 24.dp),
+        ) {
             when {
-                loading -> item(key = "loading") { ArtistPageSkeleton() }
+                loading -> item(key = "loading") {
+                    Spacer(Modifier.height(insets.top + 8.dp))
+                    ArtistPageSkeleton()
+                }
                 failed != null -> {
                     item(key = "failure") {
+                        Spacer(Modifier.height(insets.top + 8.dp))
                         MusicRetryRow(
                             text = stringResource(R.string.yandex_artist_error),
                             onRetry = { attempt += 1 },
@@ -252,42 +265,12 @@ internal fun YandexArtistScreen(
                 }
                 current != null -> {
                     item(key = "header") {
-                        Column(
-                            Modifier.fillMaxWidth()
-                                .padding(horizontal = MusicScreenGutter)
-                                .padding(top = 12.dp, bottom = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            TrackArtwork(
-                                artworkPath = rememberProviderCover(current.coverUrl),
-                                audioPath = null,
-                                modifier = Modifier.size(144.dp),
-                                background = palette.accentSoft,
-                                tint = palette.accentInk,
-                                symbolSize = 48.dp,
-                                cornerRadius = 72.dp,
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                current.name,
-                                color = palette.textPrimary,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.semantics { heading() },
-                            )
-                            current.listeners?.let { listeners ->
-                                Text(
-                                    stringResource(R.string.yandex_artist_listeners, NumberFormat.getInstance().format(listeners)),
-                                    color = palette.textSecondary,
-                                    fontSize = 13.sp,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
-                            }
-                        }
+                        YandexArtistHeroHeader(
+                            topInset = insets.top,
+                            name = current.name,
+                            listeners = current.listeners,
+                            coverPath = rememberProviderCover(current.coverUrl),
+                        )
                     }
                     if (current.popularTracks.isNotEmpty()) {
                         item(key = "actions") {
@@ -309,8 +292,9 @@ internal fun YandexArtistScreen(
                             current.popularTracks.take(POPULAR_PREVIEW)
                         }
                         item(key = "popular-heading") {
-                            MusicGroupHeading(
+                            MusicEditorialSectionHeader(
                                 title = stringResource(R.string.yandex_artist_popular),
+                                count = current.popularTracks.size,
                                 actionLabel = if (current.popularTracks.size > POPULAR_PREVIEW) {
                                     stringResource(if (showAllPopular) R.string.yandex_artist_show_less else R.string.music_show_all)
                                 } else {
@@ -340,7 +324,7 @@ internal fun YandexArtistScreen(
                     if (bio != null) {
                         item(key = "about") {
                             Column(Modifier.fillMaxWidth()) {
-                                MusicGroupHeading(title = stringResource(R.string.yandex_artist_about))
+                                MusicEditorialSectionHeader(title = stringResource(R.string.yandex_artist_about))
                                 Text(
                                     bio,
                                     color = palette.textSecondary,
@@ -359,7 +343,7 @@ internal fun YandexArtistScreen(
                     }
                     if (albums.isNotEmpty()) {
                         item(key = "albums-heading") {
-                            MusicGroupHeading(title = stringResource(R.string.yandex_artist_albums))
+                            MusicEditorialSectionHeader(title = stringResource(R.string.yandex_artist_albums), count = albums.size)
                         }
                         item(key = "albums") {
                             LazyRow(
@@ -383,7 +367,7 @@ internal fun YandexArtistScreen(
                     }
                     if (current.alsoAlbums.isNotEmpty()) {
                         item(key = "also-albums-heading") {
-                            MusicGroupHeading(title = stringResource(R.string.yandex_artist_also_albums))
+                            MusicEditorialSectionHeader(title = stringResource(R.string.yandex_artist_also_albums), count = current.alsoAlbums.size)
                         }
                         item(key = "also-albums") {
                             LazyRow(
@@ -407,7 +391,7 @@ internal fun YandexArtistScreen(
                     }
                     if (current.playlists.isNotEmpty()) {
                         item(key = "playlists-heading") {
-                            MusicGroupHeading(title = stringResource(R.string.yandex_artist_playlists))
+                            MusicEditorialSectionHeader(title = stringResource(R.string.yandex_artist_playlists), count = current.playlists.size)
                         }
                         item(key = "playlists") {
                             LazyRow(
@@ -430,7 +414,7 @@ internal fun YandexArtistScreen(
                     }
                     if (current.similarArtists.isNotEmpty()) {
                         item(key = "similar-heading") {
-                            MusicGroupHeading(title = stringResource(R.string.yandex_artist_similar))
+                            MusicEditorialSectionHeader(title = stringResource(R.string.yandex_artist_similar), count = current.similarArtists.size)
                         }
                         item(key = "similar") {
                             LazyRow(
@@ -545,6 +529,79 @@ private fun ArtistPageSkeleton() {
                         Box(Modifier.fillMaxWidth(0.35f).height(10.dp).clip(CircleShape).background(block))
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun YandexArtistHeroHeader(
+    topInset: Dp,
+    name: String,
+    listeners: Long?,
+    coverPath: String?,
+    deterministicTimeSec: Float? = null,
+) {
+    val palette = beyGramPalette()
+    val darkTheme = palette.screen.luminance() < 0.5f
+    Box(Modifier.fillMaxWidth()) {
+        val auroraTertiary = lerp(palette.accent, if (darkTheme) Color(0xFF38BDF8) else Color(0xFFEC4899), 0.35f)
+        MusicAcousticStage(
+            primary = palette.accent,
+            secondary = palette.accentSoft,
+            tertiary = auroraTertiary,
+            canvasColor = palette.screen,
+            darkTheme = darkTheme,
+            active = false,
+            animate = false,
+            deterministicTimeSec = deterministicTimeSec ?: 1.5f,
+            modifier = Modifier.matchParentSize(),
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = topInset + 14.dp, start = MusicScreenGutter, end = MusicScreenGutter, bottom = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier
+                    .size(128.dp)
+                    .shadow(12.dp, CircleShape, ambientColor = palette.accent)
+                    .clip(CircleShape)
+                    .border(2.dp, palette.accent.copy(alpha = 0.55f), CircleShape),
+            ) {
+                TrackArtwork(
+                    artworkPath = coverPath,
+                    audioPath = null,
+                    modifier = Modifier.fillMaxSize(),
+                    background = palette.accentSoft,
+                    tint = palette.accentInk,
+                    symbolSize = 48.dp,
+                    cornerRadius = 64.dp,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = name,
+                color = palette.textPrimary,
+                fontSize = 26.sp,
+                lineHeight = 30.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.5).sp,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
+            )
+            listeners?.let { count ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.yandex_artist_listeners, NumberFormat.getInstance().format(count)),
+                    color = palette.textSecondary,
+                    fontSize = 13.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
