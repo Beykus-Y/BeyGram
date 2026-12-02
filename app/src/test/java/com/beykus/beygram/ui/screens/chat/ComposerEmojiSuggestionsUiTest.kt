@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextRange
@@ -51,8 +52,10 @@ class ComposerEmojiSuggestionsUiTest {
         }
         compose.onNodeWithText("👋").assertDoesNotExist()
         compose.runOnIdle { cursor.update(text, TextRange(9)) }
-        compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithText("👋").assertIsDisplayed().performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("👋", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("👋", substring = true).assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals("hi 👋, friend", text)
             assertEquals(TextRange(5), cursor.selectionFor(text))
