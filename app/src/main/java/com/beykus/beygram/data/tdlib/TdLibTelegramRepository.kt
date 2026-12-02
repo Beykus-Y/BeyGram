@@ -2694,6 +2694,13 @@ class TdLibTelegramRepository private constructor(
     override suspend fun stickerSet(setId: Long): Result<StickerSetContent> = stickerCatalog.stickerSet(setId)
     override suspend fun changeStickerSet(setId: Long, installed: Boolean): Result<Unit> =
         stickerCatalog.changeStickerSet(setId, installed)
+    override fun canSuggestStickers(chatId: Long): Boolean =
+        profiles.chat(chatId)?.let(profiles::canSuggestStickers) == true
+
+    override suspend fun suggestStickers(chatId: Long, emoji: String, searchPublic: Boolean): Result<List<StickerItem>> =
+        if (canSuggestStickers(chatId)) stickerCatalog.suggestStickers(chatId, emoji, searchPublic)
+        else Result.success(emptyList())
+
     override suspend fun searchStickers(query: String, offset: Int): Result<StickerSearchPage> = stickerCatalog.searchStickers(query, offset)
     override suspend fun reorderStickerSets(customEmoji: Boolean, orderedIds: List<Long>) =
         stickerCatalog.reorderStickerSets(customEmoji, orderedIds)
@@ -2833,6 +2840,16 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
     override suspend fun editForumTopic(chatId: Long, forumTopicId: Long, name: String, iconCustomEmojiId: Long?): Result<Unit> =
         conversationActions.editTopic(chatId, forumTopicId, name, iconCustomEmojiId)
     override suspend fun forumTopicDefaultIcons(): Result<List<Long>> = conversationActions.forumTopicDefaultIcons()
+    override suspend fun pickerEmojiCategories(stickers: Boolean) = conversationActions.pickerEmojiCategories(stickers)
+
+    override suspend fun stickersForEmojiCategory(emojis: List<String>) = stickerCatalog.stickersForEmojiCategory(emojis)
+
+    override suspend fun suggestUnicodeEmoji(word: String, languages: List<String>) =
+        conversationActions.suggestUnicodeEmoji(word, languages)
+
+    override suspend fun suggestCustomEmoji(chatId: Long, unicode: List<String>) =
+        conversationActions.suggestCustomEmoji(chatId, unicode)
+
     override suspend fun searchPickerEmoji(query: String, languages: List<String>) =
         conversationActions.searchPickerEmoji(query, languages)
     override suspend fun recommendedCustomEmojiSets() = conversationActions.recommendedCustomEmojiSets()

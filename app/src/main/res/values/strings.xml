@@ -448,6 +448,10 @@
     <string name="dice_picker_description">Кубик %1$s</string>
     <string name="composer_type_stickers">Стикеры</string>
     <string name="sticker_panel_entry">Стикеры и GIF</string>
+    <string name="sticker_suggestions_title">Подсказки стикеров</string>
+    <string name="sticker_suggestions_off">Выключены</string>
+    <string name="sticker_suggestions_local">Недавние, избранные и установленные</string>
+    <string name="sticker_suggestions_public">Включая общедоступные наборы</string>
     <string name="sticker_panel_title">Стикеры и GIF</string>
     <string name="sticker_panel_tab_emoji">Эмодзи</string>
     <string name="sticker_panel_tab_stickers">Стикеры</string>

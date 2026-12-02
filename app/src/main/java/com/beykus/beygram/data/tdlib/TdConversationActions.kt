@@ -398,6 +398,29 @@ internal class TdConversationActions(
         }
     }
 
+    suspend fun pickerEmojiCategories(stickers: Boolean): Result<List<PickerEmojiCategory>> = requestResult {
+        val type = if (stickers) TdApi.EmojiCategoryTypeRegularStickers() else TdApi.EmojiCategoryTypeDefault()
+        request(TdApi.GetEmojiCategories(type)).categories.orEmpty().filterNotNull().mapNotNull { category ->
+            val source = category.source as? TdApi.EmojiCategorySourceSearch ?: return@mapNotNull null
+            val emojis = source.emojis.orEmpty().filterNotNull().filter(String::isNotBlank).distinct()
+            val title = category.name.orEmpty()
+            if (title.isBlank() || emojis.isEmpty()) return@mapNotNull null
+            PickerEmojiCategory(title, emojis, category.icon?.customEmojiIdOrNull(), category.icon?.emoji.orEmpty())
+        }.distinct()
+    }
+
+    suspend fun suggestUnicodeEmoji(word: String, languages: List<String>): Result<List<String>> = requestResult {
+        request(TdApi.SearchEmojis(word, languages.toTypedArray())).emojiKeywords.orEmpty()
+            .mapNotNull { it?.emoji?.takeIf(String::isNotBlank) }.distinct().take(12)
+    }
+
+    suspend fun suggestCustomEmoji(chatId: Long, unicode: List<String>): Result<List<Long>> = requestResult {
+        if (unicode.isEmpty()) return@requestResult emptyList()
+        val query = unicode.take(4).joinToString(" ")
+        request(TdApi.GetStickers(TdApi.StickerTypeCustomEmoji(), query, 8, chatId))
+            .stickers.orEmpty().mapNotNull { it?.customEmojiIdOrNull() }.distinct().take(8)
+    }
+
     suspend fun searchPickerEmoji(query: String, languages: List<String>): Result<EmojiPickerSearchResults> = requestResult {
         if (query.isBlank()) return@requestResult EmojiPickerSearchResults()
         val codes = languages.toTypedArray()

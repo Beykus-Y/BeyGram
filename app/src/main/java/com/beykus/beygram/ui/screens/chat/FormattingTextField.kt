@@ -81,7 +81,7 @@ internal fun FormattingTextField(value: String, entities: List<MessageTextEntity
                         onChange(next.text)
                     }
                     field = next
-                    cursor?.update(next.text, next.selection)
+                    cursor?.update(next.text, next.selection, composing = next.composition != null)
                 }
             },
             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = ComposerButtonSize).focusRequester(focusRequester).appendTextContextMenuComponents {

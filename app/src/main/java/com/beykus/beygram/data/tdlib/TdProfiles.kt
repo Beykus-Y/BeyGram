@@ -160,6 +160,22 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
             else -> false
         }
     }
+    fun canSuggestStickers(chat: TdApi.Chat): Boolean = synchronized(lock) {
+        if (chat.hasProtectedContent) return@synchronized false
+        val status = when (val type = chat.type) {
+            is TdApi.ChatTypePrivate -> return@synchronized true
+            is TdApi.ChatTypeBasicGroup -> groups[type.basicGroupId]?.status
+            is TdApi.ChatTypeSupergroup -> supers[type.supergroupId]?.status
+            else -> null
+        }
+        when (status) {
+            is TdApi.ChatMemberStatusCreator, is TdApi.ChatMemberStatusAdministrator -> chat.canPostMessages(status)
+            is TdApi.ChatMemberStatusMember -> chat.canPostMessages(status) && chat.permissions?.canSendOtherMessages == true
+            is TdApi.ChatMemberStatusRestricted -> chat.canPostMessages(status) && status.permissions?.canSendOtherMessages == true
+            else -> false
+        }
+    }
+
     /** Owner/administrator membership is separate from the posting right: some admins only moderate or manage settings. */
     fun isChannelAdministrator(chat: TdApi.Chat): Boolean = synchronized(lock) {
         val supergroupId = (chat.type as? TdApi.ChatTypeSupergroup)?.supergroupId ?: return@synchronized false
