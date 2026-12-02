@@ -41,6 +41,7 @@ import com.beykus.beygram.ui.components.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import com.beykus.beygram.ui.components.TextButton
 import androidx.compose.runtime.Composable
@@ -309,6 +310,18 @@ private fun CameraChrome(
                 CameraVideoStorageEstimate(controller.videoBudget?.estimatedSeconds, controller.videoLimitSeconds)
                 Spacer(Modifier.height(8.dp))
             }
+            if (controller.mode == CameraCaptureMode.Photo && controller.ready && !controller.photoBusy) {
+                CameraPhotoModeChips(controller.photoModes, controller.photoMode, controller::selectPhotoMode)
+                Spacer(Modifier.height(6.dp))
+            }
+            if (controller.mode == CameraCaptureMode.Photo && controller.photoBusy) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    TextButton(onClick = controller::cancelPhoto) {
+                        Text(stringResource(R.string.camera_photo_cancel), color = Color.White)
+                    }
+                }
+            }
             if (!controller.recording && !controller.startingRecording) {
                 ModeSwitch(controller, audioGranted, onRequestAudio)
                 Spacer(Modifier.height(10.dp))
@@ -460,6 +473,20 @@ internal fun CameraZoomChips(ratios: List<Float>, current: Float, onSelect: (Flo
 }
 
 @Composable
+internal fun CameraPhotoModeChips(
+    available: List<CameraPhotoMode>,
+    selected: CameraPhotoMode,
+    onSelect: (CameraPhotoMode) -> Unit
+) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        available.forEach { option ->
+            val label = stringResource(option.label)
+            CameraValueChip(label, option == selected, label) { onSelect(option) }
+        }
+    }
+}
+
+@Composable
 private fun CameraDurationChips(controller: CameraCaptureController) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -515,7 +542,7 @@ private fun CameraShutter(controller: CameraCaptureController) {
     val recording = controller.recording || controller.startingRecording
     Box(
         Modifier.size(76.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f))
-            .clickable(enabled = controller.ready || controller.recording, role = Role.Button, onClick = controller::shutter)
+            .clickable(enabled = (controller.ready && !controller.photoBusy) || controller.recording, role = Role.Button, onClick = controller::shutter)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {

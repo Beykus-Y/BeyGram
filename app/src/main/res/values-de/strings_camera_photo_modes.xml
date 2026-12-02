@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="camera_photo_standard">Standard</string>
+    <string name="camera_photo_detail">Details</string>
+    <string name="camera_photo_instant">Sofort</string>
+    <string name="camera_photo_hdr">HDR</string>
+    <string name="camera_photo_night">Nacht</string>
+    <string name="camera_photo_portrait">Porträt</string>
+    <string name="camera_photo_retouch">Retusche</string>
+    <string name="camera_photo_mode_unavailable">Fotomodus nicht verfügbar. Standardmodus aktiviert</string>
+    <string name="camera_photo_cancel">Aufnahme abbrechen</string>
+</resources>
