@@ -176,8 +176,9 @@ internal fun MessageThreadScreen(
     var replyTargetId by rememberSaveable(accountId, channelChatId, postId) { mutableLongStateOf(initialReplyToId) }
     var focusRequest by remember(accountId, channelChatId, postId) { mutableIntStateOf(0) }
     var sendError by remember { mutableStateOf<String?>(null) }
-    var reactionTarget by remember { mutableStateOf<Pair<Long, ChatMessage>?>(null) }
-    var reactionOptions by remember(conversation) { mutableStateOf<List<ReactionOption>>(emptyList()) }
+    var reactionTarget by remember(accountId, conversation, channelChatId, postId) {
+        mutableStateOf<Pair<Long, Long>?>(null)
+    }
     // A Stars reaction or a paid media payment on the post leaves the post copy stale, so the post is reloaded after it.
     fun reloadPost() {
         scope.launch { conversation.messageContext(channelChatId, postId).onSuccess { context -> post = context.messages.firstOrNull { it.id == postId } } }
@@ -274,11 +275,6 @@ internal fun MessageThreadScreen(
             replyTarget = messages.firstOrNull { it.id == replyTargetId }
         }
     }
-    LaunchedEffect(conversation, reactionTarget) {
-        val target = reactionTarget ?: return@LaunchedEffect
-        reactionOptions = conversation.availableReactions(target.first, target.second.id).getOrDefault(emptyList())
-    }
-
     fun changeReaction(chatId: Long, message: ChatMessage, option: ReactionOption, addToRecent: Boolean) {
         if (option.isPaid) {
             paidReactions.open(chatId, message.id)
@@ -684,7 +680,9 @@ internal fun MessageThreadScreen(
                             } else null,
                             onActions = {
                                 if (failedLocal != null) failedSendTarget = FailedSendTarget(message, failedLocal.attemptId)
-                                else if (localAttempt == null) reactionTarget = message.chatId to message
+                                else if (localAttempt == null && message.sendState == MessageSendState.Sent) {
+                                    reactionTarget = message.chatId to message.id
+                                }
                             },
                             onReplyClick = ::jump,
                             onReply = if (thread?.canReply == true) {
@@ -759,7 +757,7 @@ internal fun MessageThreadScreen(
                                     onOpen = { selectedMediaId = root.id; selectedMediaChatId = channelChatId; if (root.isViewOnce) retainedViewOnce = root },
                                     onStickerOpen = { media -> stickerSetId = media.stickerSetId },
                                     onPlayed = { conversation.openMessageContent(channelChatId, root.id) },
-                                    onActions = { reactionTarget = channelChatId to root },
+                                    onActions = { reactionTarget = channelChatId to root.id },
                                     onReplyClick = ::jump,
                                     onReaction = { _, option -> changeReaction(channelChatId, root, option, addToRecent = false) },
                                     loadQuickReactions = conversation::quickReaction,
@@ -798,19 +796,6 @@ internal fun MessageThreadScreen(
                         }
                     }
                 }
-            reactionTarget?.let { (chatId, message) ->
-                MessageReactionPicker(
-                    options = reactionOptions,
-                    chosen = message.reactions.filter { it.isChosen && !it.isPaid }.mapTo(hashSetOf()) { it.option },
-                    observeCustomEmoji = conversation::observeCustomEmoji,
-                    observeFile = observeFile,
-                    downloadFile = downloadFile,
-                    onPick = { option ->
-                        changeReaction(chatId, message, option, addToRecent = true)
-                        reactionTarget = null
-                    }
-                )
-            }
         }
         if (currentThread == null) {
             threadNotices()
@@ -818,6 +803,23 @@ internal fun MessageThreadScreen(
         }
     }
     }
+    }
+
+    reactionTarget?.let { (chatId, messageId) ->
+        val target = post?.takeIf { chatId == channelChatId && it.id == messageId }
+            ?: messages.firstOrNull { it.chatId == chatId && it.id == messageId }
+        if (target != null) {
+            ThreadReactionPicker(
+                conversation, chatId, target, observeFile, downloadFile,
+                onPick = { option ->
+                    reactionTarget = null
+                    changeReaction(chatId, target, option, addToRecent = true)
+                },
+                onDismiss = { reactionTarget = null }
+            )
+        } else {
+            LaunchedEffect(chatId, messageId) { reactionTarget = null }
+        }
     }
 
     reactionParticipants?.let { (owningChatId, messageId, option) ->
