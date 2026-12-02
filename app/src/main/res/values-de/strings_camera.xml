@@ -173,4 +173,6 @@
     <string name="camera_exposure">Belichtung</string>
     <string name="camera_exposure_reset">Belichtung zurücksetzen</string>
     <string name="camera_lens_number">Kamera %1$d</string>
+    <string name="camera_preview_timeout">Die Kameravorschau wurde nicht gestartet</string>
+    <string name="camera_preview_retry">Kamera erneut starten</string>
 </resources>

@@ -173,4 +173,6 @@
     <string name="camera_exposure">Exposition</string>
     <string name="camera_exposure_reset">Réinitialiser l’exposition</string>
     <string name="camera_lens_number">Caméra %1$d</string>
+    <string name="camera_preview_timeout">L’aperçu de la caméra n’a pas démarré</string>
+    <string name="camera_preview_retry">Relancer la caméra</string>
 </resources>

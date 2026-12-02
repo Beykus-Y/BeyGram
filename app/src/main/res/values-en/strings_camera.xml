@@ -173,4 +173,6 @@
     <string name="camera_exposure">Exposure</string>
     <string name="camera_exposure_reset">Reset exposure</string>
     <string name="camera_lens_number">Camera %1$d</string>
+    <string name="camera_preview_timeout">Camera preview did not start</string>
+    <string name="camera_preview_retry">Retry camera</string>
 </resources>
