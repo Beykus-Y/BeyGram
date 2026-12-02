@@ -1,5 +1,6 @@
 ﻿package com.beykus.beygram.ui.screens.playback
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
 import com.beykus.beygram.media.bgbeat.BgBeatBeat
@@ -161,6 +162,19 @@ class KineticMotionTest {
         assertEquals(0f, kineticRevealEased(0f), 0.0001f)
         assertEquals(1f, kineticRevealEased(0.85f), 0.0001f)
         assertEquals(1f, kineticRevealEased(1f), 0.0001f)
+    }
+
+    @Test
+    fun everyCueEntersOnItsOwnSmallArc() {
+        val viewport = IntSize(400, 600)
+        val start = kineticCueEntryOffset(0f, 0, viewport)
+        val other = kineticCueEntryOffset(0f, 1, viewport)
+        assertTrue(start.x < 0f)
+        assertTrue(other.x > 0f)
+        assertTrue(start.y > 0f)
+        assertEquals(Offset.Zero, kineticCueEntryOffset(1f, 0, viewport))
+        assertTrue(abs(start.x) <= viewport.width * 0.04f)
+        assertTrue(start.y <= viewport.height * 0.05f)
     }
 
     @Test

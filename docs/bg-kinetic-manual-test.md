@@ -38,26 +38,29 @@ English, Russian and CJK.
 ## Choreography and camera
 
 - [ ] A 3–5 phrase recording shows a connected montage, not only a cut to a new layout.
-- [ ] At least five different transitions are visible across the recording; wide lines use the vertical montage and do not collide.
+- [ ] A 15–25 word line becomes several visual phrases (2–5 words each), not one static block.
+- [ ] A line-only source gets approximate word movement, while a word-timed source keeps its real timings.
+- [ ] At least five different transitions/angles are visible across the recording.
 - [ ] Repeated two-to-four-line sections use refrain styling; unique verses do not.
 - [ ] A single repeated line and a long song with one small repeated couplet stay verse.
 - [ ] Instrumental gaps display no arbitrary text.
 - [ ] Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split, Editorial, Ribbon, Tilted and Ransom all appear across a few tracks.
-- [ ] When a gap precedes a line, the next scene starts entering about a third of a second early; unstarted words are not falsely highlighted.
-- [ ] Words have visibly different travel/rotation inside one transition, not only the whole block moving.
-- [ ] A word repeated in the next line travels from its previous position; a mostly repeated line gets a fresh entrance.
-- [ ] Camera pan, push-in past 100%, focus on compact compositions, banking toward the current word and pull-out at the end of a phrase are visible between words and phrases.
-- [ ] Cinematic focus does not crop the active word; Editorial/Ribbon/Hero/Split keep their full composition.
+- [ ] When a gap precedes a phrase, the next scene starts entering about half a second early; unstarted words are not falsely highlighted.
+- [ ] The previous phrase leaves the frame through camera travel/perspective, not an immediate cut; the following phrase can be partly visible early.
+- [ ] The world shows a bounded number of phrases (current, previous, next) without piling up old text.
+- [ ] Camera yaw/perspective and curved travel are visible between spatially separated phrases; the current phrase stays upright.
+- [ ] Camera focus does not crop the active word; Editorial/Ribbon/Hero/Split keep their full composition.
+- [ ] Words have visibly different entry arcs/rotation inside one phrase, not only the whole block moving.
+- [ ] A word repeated in the next phrase travels from its previous world position; it is not drawn twice.
 - [ ] Tilted rows are visibly rotated and stay readable; Ransom mixes faces without losing the text.
-- [ ] A wide/full line stays inside the safe frame instead of being cropped by the zoom limit.
-- [ ] Camera pan/banking never pushes or rotates a wide line out of the safe area.
-- [ ] Camera off removes pan/zoom/rotation/drift but keeps the word accent and the scene montage.
-- [ ] Calm/reduce motion removes the montage/camera but keeps the informative word accent.
+- [ ] Background blobs parallax subtly and react to energy without hurting readability.
+- [ ] Camera off removes world travel/pan/zoom/rotation/drift but keeps the word accent and the single-scene montage.
+- [ ] Calm/reduce motion removes the montage/camera/world but keeps the informative word accent.
 - [ ] There is no short wrong-accent flash at line or word boundaries; the accent blends over the cue start.
 - [ ] A held note gives a small sustained swell without changing its source timestamp.
-- [ ] A short gap between phrases holds the outgoing line until the montage starts; the stage never blinks empty.
-- [ ] A real pause fades the old line out; the next line does not replay that old phrase.
-- [ ] When the next scene was not prepared, the new line appears as plain text and never reveals the old line.
+- [ ] A short gap between phrases holds the outgoing phrase until the camera move starts; the stage never blinks empty.
+- [ ] A real pause fades the old phrase out; the next phrase does not replay it.
+- [ ] When the next scene was not prepared, the current text appears immediately and never reveals the old phrase.
 - [ ] A cold start shows the current line as plain text immediately, never an empty frame while the first scene is measured.
 - [ ] Outline text appears before a cue and fills at the real source start; no white flash, no false accent.
 - [ ] At least four clearly different type directions appear across the test tracks (brand sans, display black, serif, mono, cursive accent).

@@ -1,4 +1,4 @@
-package com.beykus.beygram.ui.screens.playback
+﻿package com.beykus.beygram.ui.screens.playback
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
@@ -44,7 +44,7 @@ class BgKineticAdaptiveTest {
     }
 
     @Test
-    fun aLineWithTooManyWordSegmentsUsesTheWholeLineAnimation() {
+    fun aLineWithTooManyWordSegmentsIsSplitIntoAnimatedPhrases() {
         val text = "one two three four five six seven eight nine ten eleven twelve thirteen"
         val words = mutableListOf<LyricWord>()
         var cursor = 0
@@ -58,7 +58,7 @@ class BgKineticAdaptiveTest {
     }
 
     @Test
-    fun aVeryNarrowViewportStillGetsAnAnimatedWholeLine() {
+    fun aVeryNarrowViewportStillGetsAnAnimatedPhrase() {
         val line = RichLyricLine(
             startMs = 1_000,
             endMs = 9_000,
