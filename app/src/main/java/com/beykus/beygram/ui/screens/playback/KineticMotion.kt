@@ -274,7 +274,7 @@ internal fun DrawScope.drawKineticScene(
                         textLayoutResult = glyph.outlineLayout,
                         color = color,
                         topLeft = glyph.origin,
-                        alpha = alpha,
+                        alpha = maxOf(alpha, 0.75f * globalAlpha),
                     )
                 }
             }
@@ -299,6 +299,7 @@ private fun safeRotationScale(glyph: KineticGlyphs, degrees: Float): Float {
     val sine = abs(sin(radians)).toFloat()
     return minOf(width / (width * cosine + height * sine), height / (width * sine + height * cosine))
 }
+
 
 
 
