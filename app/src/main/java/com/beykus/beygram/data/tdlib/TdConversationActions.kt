@@ -398,6 +398,11 @@ internal class TdConversationActions(
         }
     }
 
+    suspend fun suggestUnicodeEmoji(word: String, languages: List<String>): Result<List<String>> = requestResult {
+        request(TdApi.SearchEmojis(word, languages.toTypedArray())).emojiKeywords.orEmpty()
+            .mapNotNull { it?.emoji?.takeIf(String::isNotBlank) }.distinct().take(12)
+    }
+
     suspend fun searchPickerEmoji(query: String, languages: List<String>): Result<EmojiPickerSearchResults> = requestResult {
         if (query.isBlank()) return@requestResult EmojiPickerSearchResults()
         val codes = languages.toTypedArray()

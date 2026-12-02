@@ -181,6 +181,9 @@ interface ConversationRepository {
     /** Custom emoji ids of Telegram's default topic icons. They are the same for every account and need no Premium. */
     suspend fun forumTopicDefaultIcons(): Result<List<Long>>
     /** The custom emoji sets the account has installed. A Premium account may take topic icons from their emoji. */
+    suspend fun suggestUnicodeEmoji(word: String, languages: List<String>): Result<List<String>> =
+        Result.success(emptyList())
+
     suspend fun searchPickerEmoji(query: String, languages: List<String>): Result<EmojiPickerSearchResults> =
         Result.success(EmojiPickerSearchResults())
     suspend fun recommendedCustomEmojiSets(): Result<List<CustomEmojiSetBrief>> = Result.success(emptyList())

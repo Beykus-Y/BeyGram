@@ -386,6 +386,13 @@ internal fun ChatComposerSection(
             updateDraft { restored }
         }
     )
+    if (!busy && !hidingComposerForLaunch && !recordingActive && !attachments.active &&
+        !stickerPanelOpen && !chat.isSecret && !chat.hasProtectedContent
+    ) {
+        key(accountId, conversation, chat.id, forumTopicId, editMessage?.id) {
+            ComposerEmojiSuggestions(fieldText, fieldEntities, composerCursor, conversation, editComposerText)
+        }
+    }
     val embeddedAttachments = !editing && attachments.active && !attachments.menuOpen && !stickerPanelOpen
     AttachmentComposerContainer(embeddedAttachments) {
     if (!editing && !stickerPanelOpen) {

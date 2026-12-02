@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.chat
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.text.TextRange
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MessageTextEntity
@@ -24,21 +25,25 @@ internal data class ComposerTextEdit(
 
 /**
  * Shares the composer field's selection with the emoji panel, which edits the text from outside the field. It is a
- * plain holder, not Compose state: cursor moves must not recompose the chat screen.
+ * holder observed only by the suggestions panel, so cursor moves do not recompose the chat screen.
  */
 internal class ComposerCursor {
-    private var knownText = ""
-    private var knownSelection = TextRange.Zero
+    private data class Input(val text: String, val selection: TextRange, val composing: Boolean)
+
+    private val input = mutableStateOf<Input?>(null)
 
     /** Called by the field on every value change, including cursor moves. */
-    fun update(text: String, selection: TextRange) {
-        knownText = text
-        knownSelection = selection
+    fun update(text: String, selection: TextRange, composing: Boolean = false) {
+        input.value = Input(text, selection, composing)
     }
+
+    fun suggestionSelection(text: String): TextRange? =
+        input.value?.takeIf { it.text == text && !it.composing }?.selection
 
     /** The selection for [text]; the end of the text when the field has not reported this text yet. */
     fun selectionFor(text: String): TextRange =
-        if (text == knownText) clampSelection(knownSelection, text.length) else TextRange(text.length)
+        input.value?.takeIf { it.text == text }?.let { clampSelection(it.selection, text.length) }
+            ?: TextRange(text.length)
 }
 
 private fun clampSelection(selection: TextRange, length: Int): TextRange =
