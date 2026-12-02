@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -53,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +78,8 @@ import com.beykus.beygram.data.media.cameraVideoLimitOptions
 import com.beykus.beygram.data.media.cameraVideoLimitSeconds
 import com.beykus.beygram.security.AppLockManager
 import com.beykus.beygram.ui.accessibility.errorAnnouncement
+import com.beykus.beygram.ui.motion.MotionToken
+import com.beykus.beygram.ui.motion.rememberMotionSpec
 import java.io.File
 
 /**
@@ -156,6 +160,15 @@ internal fun CameraCaptureScreen(
                 key(preview) {
                     AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
                 }
+                CameraPreviewCurtain(
+                    ready = controller.ready,
+                    failed = controller.previewFailed,
+                    onRetry = {
+                        error = null
+                        controller.retryPreview()
+                    }
+                )
+
             }
             CameraChrome(
                 controller = controller,
@@ -172,6 +185,24 @@ internal fun CameraCaptureScreen(
                 onRequest = { AppLockManager.get(context).expectExternalActivity(); cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
                 onClose = onClose
             )
+        }
+    }
+}
+
+@Composable
+internal fun CameraPreviewCurtain(ready: Boolean, failed: Boolean, onRetry: () -> Unit) {
+    val motion = rememberMotionSpec(MotionToken.PickerSwitch)
+    val alpha by animateFloatAsState(
+        targetValue = if (ready) 0f else 1f,
+        animationSpec = motion.animationSpec(),
+        label = "Camera preview curtain"
+    )
+    Box(
+        Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = alpha) },
+        contentAlignment = Alignment.Center
+    ) {
+        if (failed) Button(onClick = onRetry) {
+            Text(stringResource(R.string.camera_preview_retry))
         }
     }
 }

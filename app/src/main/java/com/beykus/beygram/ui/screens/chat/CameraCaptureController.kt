@@ -80,8 +80,11 @@ internal class CameraCaptureController(
         private set
     private var previewObserver: Observer<PreviewView.StreamState>? = null
     private var requestedAtNs = 0L
+    private var previewTimeout: Job? = null
 
     var ready by mutableStateOf(false)
+        private set
+    var previewFailed by mutableStateOf(false)
         private set
     var mode by mutableStateOf(CameraCaptureMode.Photo)
         private set
@@ -254,6 +257,8 @@ internal class CameraCaptureController(
     }
 
     private fun forgetPreviewObserver() {
+        previewTimeout?.cancel()
+        previewTimeout = null
         previewObserver?.let { previewView.previewStreamState.removeObserver(it) }
         previewObserver = null
     }
@@ -282,6 +287,10 @@ internal class CameraCaptureController(
         }
     }
 
+    fun retryPreview() {
+        if (previewFailed) bindCurrentMode()
+    }
+
     private fun bindCurrentMode() {
         if (closing || disposed || activeTake != null ||
             !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
@@ -302,6 +311,7 @@ internal class CameraCaptureController(
         ready = false
         photoBusy = false
         forgetPreviewObserver()
+        previewFailed = false
         val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
         val requestAt = requestedAtNs.takeIf { it > 0 } ?: SystemClock.elapsedRealtimeNanos()
         requestedAtNs = 0
@@ -334,6 +344,7 @@ internal class CameraCaptureController(
             watchPreview(candidate.view, requestAt)
         } catch (_: Exception) {
             closeBinding()
+            previewFailed = true
             onError(context.getString(R.string.camera_error_open))
         }
     }
@@ -400,12 +411,25 @@ internal class CameraCaptureController(
             ready = state == PreviewView.StreamState.STREAMING
             if (ready && !measured) {
                 measured = true
+                previewTimeout?.cancel()
+                previewTimeout = null
                 val elapsed = (SystemClock.elapsedRealtimeNanos() - requestAtNs) / 1_000_000L
                 Log.i("BGCamera", "attachment_first_frame_ms=$elapsed mode=$mode front=$frontCamera")
             }
         }
         previewObserver = observer
         view.previewStreamState.observe(lifecycleOwner, observer)
+        if (!measured) {
+            previewTimeout = scope.launch {
+                delay(PREVIEW_FIRST_FRAME_TIMEOUT_MS)
+                if (generation == session.generation && previewView === view && !ready && !closing) {
+                    previewTimeout = null
+                    closeBinding()
+                    previewFailed = true
+                    onError(context.getString(R.string.camera_preview_timeout))
+                }
+            }
+        }
     }
 
     private fun startCountdown() {
@@ -591,6 +615,7 @@ internal class CameraCaptureController(
 
     companion object {
         private const val VIDEO_BITRATE = 2_500_000
+        private const val PREVIEW_FIRST_FRAME_TIMEOUT_MS = 3_000L
         private const val CAPTURE_DIRECTORY = "media-capture"
         /** Leave room for CameraX finalization and the importer's ceil(duration) before the hard cap. */
         private const val AUTO_STOP_HEADROOM_MS = 1_000L

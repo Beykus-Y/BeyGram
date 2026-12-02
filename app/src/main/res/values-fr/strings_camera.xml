@@ -160,4 +160,6 @@
     <string name="composer_quality_all_title">Qualité pour tous</string>
     <string name="camera_video_storage_estimate">Estimation avec la qualité sélectionnée : jusqu’à %1$s</string>
     <string name="camera_video_storage_low">Espace insuffisant pour enregistrer une vidéo</string>
+    <string name="camera_preview_timeout">L’aperçu de la caméra n’a pas démarré</string>
+    <string name="camera_preview_retry">Relancer la caméra</string>
 </resources>

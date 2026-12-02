@@ -160,4 +160,6 @@
     <string name="composer_quality_all_title">Качество для всех</string>
     <string name="camera_video_storage_estimate">Оценка для выбранного качества: до %1$s</string>
     <string name="camera_video_storage_low">Недостаточно места для записи видео</string>
+    <string name="camera_preview_timeout">Предпросмотр не запустился</string>
+    <string name="camera_preview_retry">Повторить запуск камеры</string>
 </resources>

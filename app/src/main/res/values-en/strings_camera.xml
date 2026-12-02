@@ -160,4 +160,6 @@
     <string name="composer_quality_all_title">Quality for all</string>
     <string name="camera_video_storage_estimate">Estimated at selected quality: up to %1$s</string>
     <string name="camera_video_storage_low">Not enough storage to record video</string>
+    <string name="camera_preview_timeout">Camera preview did not start</string>
+    <string name="camera_preview_retry">Retry camera</string>
 </resources>
