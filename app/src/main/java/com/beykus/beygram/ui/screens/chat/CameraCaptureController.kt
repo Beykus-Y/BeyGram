@@ -56,6 +56,7 @@ import com.beykus.beygram.data.media.cameraZoomShortcuts
 import com.beykus.beygram.data.media.cameraZoomTarget
 import com.beykus.beygram.data.media.camera.CAMERA_VIDEO_FREE_RESERVE_BYTES
 import com.beykus.beygram.data.media.camera.CameraCapabilities
+import com.beykus.beygram.data.media.camera.CameraPreviewWatchdog
 import com.beykus.beygram.data.media.camera.CameraVideoBudget
 import com.beykus.beygram.data.media.camera.cameraRecordedVideoOutcome
 import com.beykus.beygram.data.media.camera.estimateCameraVideoBudget
@@ -94,7 +95,7 @@ internal class CameraCaptureController(
         private set
     private var previewObserver: Observer<PreviewView.StreamState>? = null
     private var requestedAtNs = 0L
-    private var previewTimeout: Job? = null
+    private val previewWatchdog = CameraPreviewWatchdog(scope)
 
     var ready by mutableStateOf(false)
         private set
@@ -590,8 +591,7 @@ internal class CameraCaptureController(
     }
 
     private fun forgetPreviewObserver() {
-        previewTimeout?.cancel()
-        previewTimeout = null
+        previewWatchdog.cancel()
         previewObserver?.let { previewView.previewStreamState.removeObserver(it) }
         previewObserver = null
     }
@@ -856,26 +856,32 @@ internal class CameraCaptureController(
         val observer = Observer<PreviewView.StreamState> { state ->
             if (closing || generation != session.generation || previewView !== view) return@Observer
             ready = state == PreviewView.StreamState.STREAMING
-            if (ready && !measured) {
-                measured = true
-                previewTimeout?.cancel()
-                previewTimeout = null
-                val elapsed = (SystemClock.elapsedRealtimeNanos() - requestAtNs) / 1_000_000L
-                Log.i("BGCamera", "attachment_first_frame_ms=$elapsed mode=$mode front=$frontCamera")
-                discoverPhotoModes()
+            if (ready) {
+                previewWatchdog.cancel()
+                if (!measured) {
+                    measured = true
+                    val elapsed = (SystemClock.elapsedRealtimeNanos() - requestAtNs) / 1_000_000L
+                    Log.i("BGCamera", "attachment_first_frame_ms=$elapsed mode=$mode front=$frontCamera")
+                    discoverPhotoModes()
+                }
+            } else {
+                watchForPreviewGap()
             }
         }
         previewObserver = observer
+        watchForPreviewGap()
         view.previewStreamState.observe(lifecycleOwner, observer)
-        if (!measured) {
-            previewTimeout = scope.launch {
-                delay(PREVIEW_FIRST_FRAME_TIMEOUT_MS)
-                if (generation == session.generation && previewView === view && !ready && !closing) {
-                    previewTimeout = null
-                    closeBinding()
-                    previewFailed = true
-                    onError(context.getString(R.string.camera_preview_timeout))
-                }
+    }
+
+    private fun watchForPreviewGap() {
+        if (ready || closing || previewObserver == null || activeTake != null || photoBusy) return
+        val generation = session.generation
+        previewWatchdog.arm {
+            if (generation == session.generation && !ready && !closing && activeTake == null && !photoBusy) {
+                cancelCountdown()
+                closeBinding()
+                previewFailed = true
+                onError(context.getString(R.string.camera_preview_timeout))
             }
         }
     }
@@ -899,7 +905,7 @@ internal class CameraCaptureController(
     }
 
     private fun takePhoto() {
-        if (photoBusy || disposed) return
+        if (!ready || photoBusy || disposed) return
         val capture = imageCapture ?: return
         val file = newCaptureFile(CameraCaptureMode.Photo)
         val generation = session.generation
@@ -916,6 +922,7 @@ internal class CameraCaptureController(
                 if (file.isFile && file.length() > 0L) onPhoto(file)
                 else {
                     file.delete()
+                    watchForPreviewGap()
                     onError(context.getString(R.string.camera_error_capture))
                 }
             }
@@ -925,6 +932,7 @@ internal class CameraCaptureController(
                 if (disposed || session.generation != generation) return
                 photoBusy = false
                 clearScreenFlash()
+                watchForPreviewGap()
                 onError(context.getString(R.string.camera_error_capture))
             }
         })
@@ -1026,6 +1034,7 @@ internal class CameraCaptureController(
             if (!closing) bindCurrentMode()
             return
         }
+        watchForPreviewGap()
         val atOutputLimit = event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED ||
             event.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED
         when (cameraRecordedVideoOutcome(event.error, atOutputLimit, durationMs, take.stopping, file.length())) {
@@ -1065,7 +1074,6 @@ internal class CameraCaptureController(
     }
 
     companion object {
-        private const val PREVIEW_FIRST_FRAME_TIMEOUT_MS = 3_000L
         private const val CAPTURE_DIRECTORY = "media-capture"
         /** Leave room for CameraX finalization and the importer's ceil(duration) before the hard cap. */
         private const val AUTO_STOP_HEADROOM_MS = 1_000L
