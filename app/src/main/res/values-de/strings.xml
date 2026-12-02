@@ -1153,4 +1153,8 @@
     <string name="profile_hours_closed">Geschlossen</string>
     <string name="profile_hours_all_day">24 Stunden geöffnet</string>
     <string name="yandex_landing_tab_fallback">Tab %1$d</string>
+    <string name="sticker_suggestions_title">Stickervorschläge</string>
+    <string name="sticker_suggestions_off">Aus</string>
+    <string name="sticker_suggestions_local">Letzte, favorisierte und installierte Sticker</string>
+    <string name="sticker_suggestions_public">Öffentliche Pakete einbeziehen</string>
 </resources>

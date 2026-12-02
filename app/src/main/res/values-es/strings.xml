@@ -1153,4 +1153,8 @@
     <string name="profile_hours_closed">Cerrado</string>
     <string name="profile_hours_all_day">Abierto 24 horas</string>
     <string name="yandex_landing_tab_fallback">Pestaña %1$d</string>
+    <string name="sticker_suggestions_title">Sugerencias de stickers</string>
+    <string name="sticker_suggestions_off">Desactivadas</string>
+    <string name="sticker_suggestions_local">Recientes, favoritos e instalados</string>
+    <string name="sticker_suggestions_public">Incluir paquetes públicos</string>
 </resources>

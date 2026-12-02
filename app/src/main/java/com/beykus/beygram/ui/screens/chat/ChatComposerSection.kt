@@ -390,10 +390,19 @@ internal fun ChatComposerSection(
         !stickerPanelOpen && !chat.isSecret && !chat.hasProtectedContent
     ) {
         key(accountId, conversation, chat.id, forumTopicId, editMessage?.id) {
+            val (stickerMode) = rememberStickerSuggestionPreference(accountId)
             ComposerEmojiSuggestions(
                 fieldText, fieldEntities, composerCursor, conversation, chat.id, chat.isSavedMessages,
                 observeFile, onDownloadFile, editComposerText
             )
+            if (!editing) {
+                ComposerStickerSuggestions(
+                    fieldText, composerCursor, stickerMode, chat.id, conversation, observeFile, onDownloadFile
+                ) { sticker ->
+                    setPendingSticker(sticker.toOutgoingMedia())
+                    setSendOptionsOpen(true)
+                }
+            }
         }
     }
     val embeddedAttachments = !editing && attachments.active && !attachments.menuOpen && !stickerPanelOpen

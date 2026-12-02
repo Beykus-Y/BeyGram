@@ -7,6 +7,8 @@ import com.beykus.beygram.domain.model.StickerItem
 import com.beykus.beygram.domain.model.StickerSearchPage
 import com.beykus.beygram.domain.model.StickerSetContent
 import com.beykus.beygram.domain.model.StickerSetSummary
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import org.drinkless.tdlib.TdApi
@@ -69,6 +71,32 @@ internal class TdStickerCatalog(
             setCache[setId]?.let { setCache[setId] = it.copy(isInstalled = installed) }
         }
         Unit
+    }
+
+    suspend fun suggestStickers(chatId: Long, emoji: String, searchPublic: Boolean): Result<List<StickerItem>> = requestResult {
+        val type = TdApi.StickerTypeRegular()
+        if (searchPublic) {
+            return@requestResult request(TdApi.SearchStickers(type, emoji, "", emptyArray(), 0, 20))
+                .stickers.orEmpty().mapNotNull { it?.toStickerItem(::register) }.distinctBy { it.key }
+        }
+        coroutineScope {
+            val recent = async { recentStickers().getOrDefault(emptyList()).take(20) }
+            val favorites = async { favoriteStickers().getOrDefault(emptyList()) }
+            val installed = async {
+                requestResult { request(TdApi.GetInstalledStickerSets(type)).sets.orEmpty().mapNotNull { it?.id }.toSet() }
+                    .getOrDefault(emptySet())
+            }
+            val candidates = async {
+                requestResult { request(TdApi.GetStickers(type, emoji, 32, chatId)).stickers.orEmpty() }
+                    .getOrDefault(emptyArray())
+            }
+            val installedIds = installed.await()
+            val normalized = emoji.replace("\uFE0F", "")
+            val local = (recent.await() + favorites.await()).filter { it.emoji.replace("\uFE0F", "") == normalized }
+            val fromPacks = candidates.await()
+                .mapNotNull { sticker -> sticker?.takeIf { it.setId in installedIds }?.toStickerItem(::register) }
+            (local + fromPacks).distinctBy { it.key }.take(12)
+        }
     }
 
     suspend fun searchStickers(query: String, offset: Int): Result<StickerSearchPage> = requestResult {

@@ -251,6 +251,11 @@ interface ConversationRepository {
     suspend fun reorderStickerSets(customEmoji: Boolean, orderedIds: List<Long>): Result<Unit> =
         Result.failure(UnsupportedOperationException())
     /** Sticker text search across sets. Pass 0 first, then [StickerSearchPage.nextOffset]. */
+    fun canSuggestStickers(chatId: Long): Boolean = false
+
+    suspend fun suggestStickers(chatId: Long, emoji: String, searchPublic: Boolean): Result<List<StickerItem>> =
+        Result.success(emptyList())
+
     suspend fun searchStickers(query: String, offset: Int = 0): Result<StickerSearchPage>
     /** GIFs explicitly saved by the user in this Telegram account. */
     suspend fun savedAnimations(): Result<List<AnimationItem>>

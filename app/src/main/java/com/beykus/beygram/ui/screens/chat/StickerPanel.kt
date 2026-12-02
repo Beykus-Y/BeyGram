@@ -898,6 +898,7 @@ if (confirmClearEmoji) {
     }
     if (packOrderDialog) {
         PackOrderDialog(
+            accountId = accountId,
             dynamic = dynamicPacks,
             onToggle = { enabled ->
                 dynamicPacks = enabled
