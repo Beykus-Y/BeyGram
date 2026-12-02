@@ -1,4 +1,4 @@
-package com.beykus.beygram.ui.screens.playback
+﻿package com.beykus.beygram.ui.screenshots
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
@@ -16,6 +16,10 @@ import com.beykus.beygram.domain.lyrics.LyricsDocument
 import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.lyrics.RichLyricLine
+import com.beykus.beygram.ui.screens.playback.BgKineticStage
+import com.beykus.beygram.ui.screens.playback.KineticMotionOptions
+import com.beykus.beygram.ui.screens.playback.LyricsMotionStyle
+import com.beykus.beygram.ui.screens.playback.LyricsTextSize
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
@@ -28,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "en-rUS-w320dp-h640dp-xhdpi", application = Application::class)
-class BgKineticScreenshotTest {
+class BgKineticWordTimingScreenshotTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
@@ -50,7 +54,13 @@ class BgKineticScreenshotTest {
             BeyGramTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Box {
-                        BgKineticStage("synthetic", document, position, LyricsTextSize.Normal)
+                        BgKineticStage(
+                            "outline-golden",
+                            document,
+                            position,
+                            LyricsTextSize.Normal,
+                            motion = KineticMotionOptions(style = LyricsMotionStyle.Smooth),
+                        )
                     }
                 }
             }
@@ -61,7 +71,10 @@ class BgKineticScreenshotTest {
         compose.onNodeWithText(line.text).assertDoesNotExist()
         compose.runOnIdle { position.longValue = 4_500 }
         compose.onNodeWithText("Новый свет").assertExists()
-        compose.runOnIdle { position.longValue = 1_650 }
+        compose.runOnIdle { position.longValue = 1_300 }
+        waitForCanvas()
+        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_word_outline.png")
+        compose.runOnIdle { position.longValue = 1_800 }
         waitForCanvas()
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_word_timing.png")
     }

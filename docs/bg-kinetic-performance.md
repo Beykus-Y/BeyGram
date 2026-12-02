@@ -12,18 +12,23 @@ active line index is a `derivedStateOf`, so recomposition happens only when the 
 
 Within one draw the renderer:
 
-1. Finds the accent cue with one indexed pass.
-2. Optionally computes the camera pan/zoom from cached glyph rectangles.
-3. Adds the bounded position-derived drift.
-4. Draws each pre-measured `TextLayoutResult` with a translate/rotate/scale transform.
+1. Finds the accent cue with one indexed pass and blends the accent colour over 90 ms.
+2. Computes the camera pose from the requested zoom, focus pan, line sweep and the measured
+   spare area of the scene; a wide line shrinks the pan limit instead of being clipped.
+3. Optionally draws the outgoing scene and the incoming scene during a 180–380 ms montage.
+4. Draws each pre-measured `TextLayoutResult` with a translate/rotate/scale transform. A scene with
+   outline typography uses a second pre-measured stroke layout, not a per-frame stroke conversion.
 
 The frame path no longer creates an `IndexedValue` per glyph or a new center per glyph: both loops
 use an index, the draw-scope center is read once, glyph centers are cached at measurement time, and
-the three emphasis values are written into one scratch array per draw. Glyph geometry, text layout
-and the four-scene LRU are prepared on a serial `Dispatchers.Default` worker. The LRU itself stays
-on the composition thread. Measurement for the next line is prefetched. A line that does not fit as
-separate words is re-measured as one wrapped block with a bounded font reduction on the same worker;
-these attempts happen only when a scene is prepared, never on a frame.
+the three emphasis values are written into one scratch array per draw. Glyph geometry, fill and
+outline text layouts, typography styles and the four-scene LRU are prepared on a serial
+`Dispatchers.Default` worker. The LRU itself stays on the composition thread. Measurement for the
+previous and next line is prefetched. A line that does not fit as separate words is re-measured as
+one wrapped block with a bounded font reduction on the same worker; these attempts happen only when
+a scene is prepared, never on a frame. During a transition at most two scenes are drawn; the scene
+cache stays bounded and the transition transforms are derived from the absolute position, not from
+an accumulating animation clock.
 
 ## Lifecycle and allocation bounds
 

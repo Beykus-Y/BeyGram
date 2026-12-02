@@ -1,9 +1,11 @@
-package com.beykus.beygram.ui.screens.playback
+﻿package com.beykus.beygram.ui.screens.playback
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.drawText
 import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
 import kotlin.math.PI
@@ -74,6 +76,44 @@ internal fun kineticEntrance(atMs: Long, startMs: Long, durationMs: Long): Float
     return 1f - (1f - fraction) * (1f - fraction)
 }
 
+internal fun kineticAccentMix(atMs: Long, startMs: Long): Float =
+    ((atMs - startMs) / 90f).coerceIn(0f, 1f)
+
+internal fun kineticOutlineFillMix(atMs: Long, startMs: Long): Float =
+    ((atMs - startMs) / 110f).coerceIn(0f, 1f)
+
+/** A gentle dim after the source cue ends, without the old snap back to full alpha. */
+internal fun kineticAfterEndMultiplier(atMs: Long, endMs: Long): Float =
+    1f - 0.28f * ((atMs - endMs) / 260f).coerceIn(0f, 1f)
+
+internal fun kineticCameraZoom(lineEntry: Float, wholeLine: Boolean, pulse: Float): Float {
+    val base = if (wholeLine) 0.86f else 0.82f
+    return (base + (1f - base) * lineEntry.coerceIn(0f, 1f) + 0.015f * pulse.coerceIn(0f, 1f))
+        .coerceIn(base, 1f)
+}
+
+/** Smoothly follows the next word's center without a per-cue reset on rapid phrases. */
+internal fun kineticFocus(glyphs: List<KineticGlyphs>, atMs: Long, fallback: Offset): Offset {
+    if (glyphs.isEmpty()) return fallback
+    val firstStart = glyphs.first().cue.startMs ?: return fallback
+    if (atMs <= firstStart) return glyphs.first().center
+    for (index in 1 until glyphs.size) {
+        val from = glyphs[index - 1].cue.startMs ?: return fallback
+        val to = glyphs[index].cue.startMs ?: return fallback
+        if (atMs < to && to > from) {
+            val fraction = ((atMs - from) / (to - from).toFloat()).coerceIn(0f, 1f)
+            val eased = fraction * fraction * (3f - 2f * fraction)
+            val previous = glyphs[index - 1].center
+            val next = glyphs[index].center
+            return Offset(
+                previous.x + (next.x - previous.x) * eased,
+                previous.y + (next.y - previous.y) * eased,
+            )
+        }
+    }
+    return glyphs.last().center
+}
+
 internal data class KineticEmphasis(val alpha: Float, val scale: Float, val rotation: Float)
 
 private fun writeKineticEmphasis(
@@ -116,14 +156,25 @@ internal fun DrawScope.drawKineticScene(
     beatSignal: KineticBeatSignal?,
     foreground: Color,
     accent: Color,
+    globalAlpha: Float = 1f,
+    accentEnabled: Boolean = true,
+    extra: KineticSceneTransform = KineticSceneTransform(Offset.Zero, 1f, 0f),
 ) {
+    if (globalAlpha <= 0.001f) return
     val animated = kineticMotionActive(motion)
     val accentIndex = scene.glyphs.indexOfLast { it.cue.hasStartedAt(atMs) }
+    val newAccentMix = if (accentEnabled && accentIndex >= 0) {
+        val start = scene.glyphs[accentIndex].cue.startMs ?: atMs
+        kineticAccentMix(atMs, start)
+    } else {
+        0f
+    }
     if (!animated) {
         for (index in scene.glyphs.indices) {
             val glyph = scene.glyphs[index]
-            val color = if (index == accentIndex) accent else foreground
-            drawText(glyph.layout, color = color, topLeft = glyph.origin)
+            val mix = if (accentEnabled && index == accentIndex) 1f else 0f
+            val color = if (mix > 0f) accent else foreground
+            drawText(glyph.layout, color = color, topLeft = glyph.origin, alpha = globalAlpha)
         }
         return
     }
@@ -131,39 +182,46 @@ internal fun DrawScope.drawKineticScene(
     val energy = beatSignal?.energyAt(atMs) ?: 0f
     val energetic = motion.style == LyricsMotionStyle.Dynamic || beatSignal?.fast == true
     val sceneCenter = center
-    val drift = kineticDrift(atMs)
+    val lineStartMs = scene.glyphs.firstOrNull()?.cue?.startMs ?: atMs
+    val lineEndMs = scene.glyphs.lastOrNull()?.cue?.endMs ?: (lineStartMs + 4_000L)
+    val lineProgress = ((atMs - lineStartMs) / (lineEndMs - lineStartMs).coerceAtLeast(1L).toFloat())
+        .coerceIn(0f, 1f)
+    val contentLeft = scene.glyphs.minOfOrNull { it.origin.x } ?: 0f
+    val contentRight = scene.glyphs.maxOfOrNull { it.origin.x + it.layout.size.width } ?: size.width
+    val contentTop = scene.glyphs.minOfOrNull { it.origin.y } ?: 0f
+    val contentBottom = scene.glyphs.maxOfOrNull { it.origin.y + it.layout.size.height } ?: size.height
+    val spareX = minOf(contentLeft, size.width - contentRight).coerceAtLeast(0f)
+    val spareY = minOf(contentTop, size.height - contentBottom).coerceAtLeast(0f)
+    val panLimitX = minOf(size.width * 0.075f, spareX)
+    val panLimitY = minOf(size.height * 0.075f, spareY)
+    val drift = if (motion.followCamera && !motion.powerSaver) kineticDrift(atMs) else Offset.Zero
     val cameraPan: Offset
     val cameraZoom: Float
-    if (motion.followCamera) {
-        val lineEntry = scene.glyphs.firstOrNull()?.cue?.startMs
-            ?.let { kineticEntrance(atMs, it, 420L) } ?: 0f
-        // Blend from the previous word to the current one so the camera never jumps between cues.
-        val lead = scene.glyphs.getOrNull(accentIndex)
-        val trail = scene.glyphs.getOrNull(accentIndex - 1)
-        val leadProgress = lead?.cue?.startMs?.let { kineticEntrance(atMs, it, 260L) } ?: 0f
-        val from = trail?.center ?: sceneCenter
-        val focus = if (lead != null) {
-            val leadCenter = lead.center
-            Offset(
-                from.x + (leadCenter.x - from.x) * leadProgress,
-                from.y + (leadCenter.y - from.y) * leadProgress,
-            )
-        } else {
-            sceneCenter
-        }
-        val pan = (sceneCenter - focus) * 0.15f
+    val cameraRotation: Float
+    if (motion.followCamera && !motion.powerSaver) {
+        val lineEntry = kineticEntrance(atMs, lineStartMs, 650L)
+        val focus = kineticFocus(scene.glyphs, atMs, sceneCenter)
+        val follow = (sceneCenter - focus) * 0.28f
+        val sweep = Offset((lineProgress - 0.5f) * size.width * 0.08f, 0f)
+        val pan = follow + sweep
         cameraPan = Offset(
-            pan.x.coerceIn(-size.width * .035f, size.width * .035f),
-            pan.y.coerceIn(-size.height * .035f, size.height * .035f),
+            pan.x.coerceIn(-panLimitX, panLimitX),
+            pan.y.coerceIn(-panLimitY, panLimitY),
         )
-        cameraZoom = (0.94f + 0.05f * lineEntry + 0.012f * pulse).coerceAtMost(1f)
+        cameraZoom = kineticCameraZoom(lineEntry, scene.wholeLine, pulse)
+        cameraRotation = (lineProgress - 0.5f) * if (energetic) 1.6f else 0.8f
     } else {
         cameraPan = Offset.Zero
         cameraZoom = 1f
+        cameraRotation = 0f
     }
     val totalPan = cameraPan + Offset(drift.x * size.width, drift.y * size.height)
     val emphasis = FloatArray(3)
     withTransform({
+        if (extra.offset != Offset.Zero) translate(extra.offset.x, extra.offset.y)
+        if (extra.rotation != 0f) rotate(extra.rotation, sceneCenter)
+        if (extra.scale != 1f) scale(extra.scale, extra.scale, sceneCenter)
+        if (cameraRotation != 0f) rotate(cameraRotation, sceneCenter)
         if (cameraZoom != 1f) scale(cameraZoom, cameraZoom, sceneCenter)
         if (totalPan != Offset.Zero) translate(totalPan.x, totalPan.y)
     }) {
@@ -171,7 +229,12 @@ internal fun DrawScope.drawKineticScene(
             val glyph = scene.glyphs[index]
             val cue = glyph.cue
             val vocal = cue.isVocalAt(atMs)
-            val color = if (index == accentIndex) accent else foreground
+            val color = when {
+                !accentEnabled -> foreground
+                index == accentIndex -> lerp(foreground, accent, newAccentMix)
+                index == accentIndex - 1 && accentIndex >= 0 -> lerp(foreground, accent, 1f - newAccentMix)
+                else -> foreground
+            }
             val start = cue.startMs ?: atMs
             val entry = kineticEntrance(
                 atMs,
@@ -185,14 +248,35 @@ internal fun DrawScope.drawKineticScene(
             writeKineticEmphasis(entry, energetic, scene.wholeLine, index, emphasis)
             val musicalLift = if (vocal) 0.018f * pulse + 0.012f * energy else 0f
             val glyphScale = minOf(emphasis[1] + musicalLift, safeRotationScale(glyph, emphasis[2]))
-            val fade = if (cue.endMs != null && vocal) ((cue.endMs - atMs) / 140f).coerceIn(0f, 1f) else 1f
-            val alpha = emphasis[0] * (0.9f + 0.1f * fade)
+            val afterEnd = cue.endMs?.let { kineticAfterEndMultiplier(atMs, it) } ?: 1f
+            val alpha = emphasis[0] * afterEnd * globalAlpha
+            val fillMix = if (scene.style.outlineWords && cue.startMs != null) {
+                kineticOutlineFillMix(atMs, cue.startMs)
+            } else {
+                1f
+            }
             val glyphCenter = glyph.center
             withTransform({
                 if (emphasis[2] != 0f) rotate(emphasis[2], glyphCenter)
                 if (glyphScale != 1f) scale(glyphScale, glyphScale, glyphCenter)
             }) {
-                drawText(glyph.layout, color = color, topLeft = glyph.origin, alpha = alpha)
+                if (fillMix > 0f) {
+                    drawText(
+                        textLayoutResult = glyph.layout,
+                        color = color,
+                        topLeft = glyph.origin,
+                        alpha = alpha * fillMix,
+                        drawStyle = Fill,
+                    )
+                }
+                if (fillMix < 1f && glyph.outlineLayout != null) {
+                    drawText(
+                        textLayoutResult = glyph.outlineLayout,
+                        color = color,
+                        topLeft = glyph.origin,
+                        alpha = alpha,
+                    )
+                }
             }
         }
     }
@@ -215,3 +299,7 @@ private fun safeRotationScale(glyph: KineticGlyphs, degrees: Float): Float {
     val sine = abs(sin(radians)).toFloat()
     return minOf(width / (width * cosine + height * sine), height / (width * sine + height * cosine))
 }
+
+
+
+

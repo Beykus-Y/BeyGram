@@ -1,0 +1,90 @@
+package com.beykus.beygram.ui.screens.playback
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
+
+internal enum class KineticTransition { SlideLeft, SlideRight, Lift, PushZoom, Tilt, Crossfade }
+
+internal data class KineticSceneTransform(
+    val offset: Offset,
+    val scale: Float,
+    val rotation: Float,
+)
+
+/** 0 at the first frame of the new line, 1 when the transition is over. */
+internal fun kineticTransitionProgress(positionMs: Long, lineStartMs: Long, durationMs: Long): Float =
+    ((positionMs - lineStartMs) / durationMs.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+/** Keep short phrases from spending their whole vocal interval in a transition. */
+internal fun kineticTransitionDurationMs(lineDurationMs: Long): Long =
+    (lineDurationMs / 3L).coerceIn(180L, 380L)
+
+internal fun outgoingTransform(
+    transition: KineticTransition,
+    progress: Float,
+    viewport: IntSize,
+): KineticSceneTransform {
+    val p = progress.coerceIn(0f, 1f)
+    val width = viewport.width.toFloat()
+    val height = viewport.height.toFloat()
+    return when (transition) {
+        KineticTransition.SlideLeft -> KineticSceneTransform(Offset(-width * 0.42f * p, 0f), 1f, 0f)
+        KineticTransition.SlideRight -> KineticSceneTransform(Offset(width * 0.42f * p, 0f), 1f, 0f)
+        KineticTransition.Lift -> KineticSceneTransform(Offset(0f, -height * 0.46f * p), 1f, 0f)
+        KineticTransition.PushZoom -> KineticSceneTransform(Offset(0f, -height * 0.34f * p), 1f - 0.20f * p, 0f)
+        KineticTransition.Tilt -> KineticSceneTransform(
+            Offset(-width * 0.28f * p, -height * 0.05f * p),
+            1f - 0.06f * p,
+            -7f * p,
+        )
+        KineticTransition.Crossfade -> KineticSceneTransform(
+            Offset(0f, -height * 0.26f * p),
+            1f - 0.08f * p,
+            0f,
+        )
+    }
+}
+
+internal fun incomingTransform(
+    transition: KineticTransition,
+    progress: Float,
+    viewport: IntSize,
+): KineticSceneTransform {
+    val p = progress.coerceIn(0f, 1f)
+    val away = 1f - p
+    val width = viewport.width.toFloat()
+    val height = viewport.height.toFloat()
+    return when (transition) {
+        KineticTransition.SlideLeft -> KineticSceneTransform(Offset(width * 0.42f * away, 0f), 1f, 0f)
+        KineticTransition.SlideRight -> KineticSceneTransform(Offset(-width * 0.42f * away, 0f), 1f, 0f)
+        KineticTransition.Lift -> KineticSceneTransform(Offset(0f, height * 0.46f * away), 1f, 0f)
+        KineticTransition.PushZoom -> KineticSceneTransform(Offset(0f, height * 0.34f * away), 0.82f + 0.18f * p, 0f)
+        KineticTransition.Tilt -> KineticSceneTransform(
+            Offset(width * 0.28f * away, height * 0.05f * away),
+            0.94f + 0.06f * p,
+            7f * away,
+        )
+        KineticTransition.Crossfade -> KineticSceneTransform(
+            Offset(0f, height * 0.26f * away),
+            0.94f + 0.06f * p,
+            0f,
+        )
+    }
+}
+
+internal fun incomingAlpha(progress: Float, hasOutgoing: Boolean): Float =
+    if (hasOutgoing) 0.35f + 0.65f * progress.coerceIn(0f, 1f) else 1f
+
+/** Wide lines cannot slide past each other without colliding; use the vertical montage instead. */
+internal fun kineticEffectiveTransition(
+    preferred: KineticTransition,
+    contentWidth: Float,
+    viewportWidth: Int,
+): KineticTransition = when {
+    viewportWidth <= 0 -> preferred
+    contentWidth <= viewportWidth * 0.55f -> preferred
+    preferred == KineticTransition.SlideLeft ||
+        preferred == KineticTransition.SlideRight ||
+        preferred == KineticTransition.Tilt -> KineticTransition.Lift
+    else -> preferred
+}
