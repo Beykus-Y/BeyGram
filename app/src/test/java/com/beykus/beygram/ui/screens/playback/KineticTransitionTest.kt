@@ -1,4 +1,4 @@
-package com.beykus.beygram.ui.screens.playback
+﻿package com.beykus.beygram.ui.screens.playback
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
@@ -6,7 +6,6 @@ import com.beykus.beygram.domain.lyrics.LyricsAttribution
 import com.beykus.beygram.domain.lyrics.LyricsDocument
 import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsSyncMode
-import com.beykus.beygram.domain.lyrics.LyricsTimeline
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -87,6 +86,7 @@ class KineticTransitionTest {
         assertEquals(KINETIC_ENTRY_LEAD_MS, kineticEntryLeadMs(previousEndMs = null, lineStartMs = 5_000))
         assertEquals(KINETIC_ENTRY_LEAD_MS, kineticEntryLeadMs(previousEndMs = 4_000, lineStartMs = 5_000))
         assertEquals(0L, kineticEntryLeadMs(previousEndMs = 4_900, lineStartMs = 5_000))
+        assertEquals(400L, kineticEntryLeadMs(previousEndMs = 4_600, lineStartMs = 5_000))
         assertEquals(0L, kineticEntryLeadMs(previousEndMs = 4_000, lineStartMs = 0))
     }
 
@@ -102,15 +102,15 @@ class KineticTransitionTest {
             attribution = LyricsAttribution(LyricsSourceId.EmbeddedTags, "Embedded tags"),
         )
         val gapped = document(3_000, 3_600)
-        val gappedTimeline = LyricsTimeline(gapped)
-        assertEquals(0, kineticDisplayLineAt(gapped, gappedTimeline, 2_900))
-        assertEquals(-1, kineticDisplayLineAt(gapped, gappedTimeline, 3_100))
-        assertEquals(1, kineticDisplayLineAt(gapped, gappedTimeline, 3_300))
-        assertEquals(1, kineticDisplayLineAt(gapped, gappedTimeline, 3_600))
+        val gappedTimeline = KineticPhraseTimeline(gapped)
+        assertEquals(0, kineticDisplayPhraseAt(gappedTimeline, 2_900))
+        assertEquals(-1, kineticDisplayPhraseAt(gappedTimeline, 3_100))
+        assertEquals(1, kineticDisplayPhraseAt(gappedTimeline, 3_300))
+        assertEquals(1, kineticDisplayPhraseAt(gappedTimeline, 3_600))
         val contiguous = document(5_000, 5_000)
-        val contiguousTimeline = LyricsTimeline(contiguous)
-        assertEquals(0, kineticDisplayLineAt(contiguous, contiguousTimeline, 4_900))
-        assertEquals(1, kineticDisplayLineAt(contiguous, contiguousTimeline, 5_000))
+        val contiguousTimeline = KineticPhraseTimeline(contiguous)
+        assertEquals(0, kineticDisplayPhraseAt(contiguousTimeline, 4_900))
+        assertEquals(1, kineticDisplayPhraseAt(contiguousTimeline, 5_000))
     }
 
     @Test

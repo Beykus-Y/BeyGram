@@ -1,4 +1,4 @@
-package com.beykus.beygram.ui.screens.playback
+﻿package com.beykus.beygram.ui.screens.playback
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -260,18 +260,73 @@ internal fun measureKineticScene(
     section: KineticSection = KineticSection.Verse,
     refrainAware: Boolean = false,
     strokeWidthPx: Float = 2f,
+): KineticScene? = measureKineticCuesScene(
+    measurer = measurer,
+    index = index,
+    text = line.text,
+    cues = kineticCues(line),
+    startMs = line.startMs,
+    endMs = line.endMs,
+    seed = seed,
+    viewport = viewport,
+    style = style,
+    gap = gap,
+    section = section,
+    refrainAware = refrainAware,
+    strokeWidthPx = strokeWidthPx,
+)
+
+internal fun measureKineticPhraseScene(
+    measurer: TextMeasurer,
+    phrase: KineticPhrase,
+    seed: Int,
+    viewport: IntSize,
+    style: TextStyle,
+    gap: Float,
+    section: KineticSection = KineticSection.Verse,
+    refrainAware: Boolean = false,
+    strokeWidthPx: Float = 2f,
+): KineticScene? = measureKineticCuesScene(
+    measurer = measurer,
+    index = phrase.index,
+    text = phrase.text,
+    cues = phrase.cues,
+    startMs = phrase.startMs,
+    endMs = phrase.endMs,
+    seed = seed,
+    viewport = viewport,
+    style = style,
+    gap = gap,
+    section = section,
+    refrainAware = refrainAware,
+    strokeWidthPx = strokeWidthPx,
+)
+
+private fun measureKineticCuesScene(
+    measurer: TextMeasurer,
+    index: Int,
+    text: String,
+    cues: List<KineticCue>,
+    startMs: Long?,
+    endMs: Long?,
+    seed: Int,
+    viewport: IntSize,
+    style: TextStyle,
+    gap: Float,
+    section: KineticSection,
+    refrainAware: Boolean,
+    strokeWidthPx: Float,
 ): KineticScene? {
-    if (viewport.width <= 0 || viewport.height <= 0 || line.text.isBlank()) return null
-    val cues = kineticCues(line)
+    if (viewport.width <= 0 || viewport.height <= 0 || text.isBlank() || cues.isEmpty()) return null
     val sceneStyle = kineticSceneStyle(seed, section)
-    val glyphSafeStyle = if (sceneStyle.accent.typeface == KineticTypeface.Cursive && line.text.hasNonCursiveScript()) {
+    val glyphSafeStyle = if (sceneStyle.accent.typeface == KineticTypeface.Cursive && text.hasNonCursiveScript()) {
         sceneStyle.copy(
             accent = KineticTypeSpec(KineticTypeface.Serif, FontWeight.Black, italic = true),
         )
     } else {
         sceneStyle
     }
-    val effectiveStyle = if (glyphSafeStyle.outlineWords && line.text.hasColorGlyphRisk()) {
+    val effectiveStyle = if (glyphSafeStyle.outlineWords && text.hasColorGlyphRisk()) {
         glyphSafeStyle.copy(outlineWords = false)
     } else {
         glyphSafeStyle
@@ -283,7 +338,9 @@ internal fun measureKineticScene(
             )?.let { return it }
         }
     }
-    return measureWholeLine(measurer, index, line, seed, viewport, style, gap, effectiveStyle, strokeWidthPx)
+    return measureWholeLine(
+        measurer, index, text, startMs, endMs, seed, viewport, style, gap, effectiveStyle, strokeWidthPx,
+    )
 }
 
 /** Colour emoji and joined glyphs are not guaranteed to stroke; keep them filled. */
@@ -391,7 +448,9 @@ private fun measureSegment(
 private fun measureWholeLine(
     measurer: TextMeasurer,
     index: Int,
-    line: RichLyricLine,
+    text: String,
+    startMs: Long?,
+    endMs: Long?,
     seed: Int,
     viewport: IntSize,
     style: TextStyle,
@@ -411,7 +470,7 @@ private fun measureWholeLine(
             textAlign = TextAlign.Center,
         )
         val layout = measurer.measure(
-            text = AnnotatedString(line.text),
+            text = AnnotatedString(text),
             style = sizedStyle,
             overflow = TextOverflow.Visible,
             softWrap = attempt.softWrap,
@@ -423,7 +482,7 @@ private fun measureWholeLine(
         val positions = kineticPositions(KineticComposition.Hero, listOf(layout.size), viewport, gap) ?: continue
         val outline = if (sceneStyle.outlineWords) {
             measurer.measure(
-                text = AnnotatedString(line.text),
+                text = AnnotatedString(text),
                 style = sizedStyle.copy(drawStyle = Stroke(width = strokeWidthPx * attempt.scale)),
                 overflow = TextOverflow.Visible,
                 softWrap = attempt.softWrap,
@@ -437,7 +496,7 @@ private fun measureWholeLine(
             index = index,
             glyphs = listOf(
                 KineticGlyphs(
-                    cue = KineticCue(line.text, line.startMs, line.endMs),
+                    cue = KineticCue(text, startMs, endMs),
                     layout = layout,
                     origin = positions.single(),
                     outlineLayout = outline,
@@ -485,3 +544,4 @@ private val WHOLE_LINE_ATTEMPTS = listOf(
     WholeLineAttempt(0.50f, 10, true, "floor10"),
     WholeLineAttempt(0.45f, 10, true, "last10"),
 )
+

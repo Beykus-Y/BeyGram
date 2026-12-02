@@ -95,16 +95,14 @@ internal const val KINETIC_GAP_LONG_MS = 2_500L
 internal const val KINETIC_GAP_FADE_MS = 400L
 
 /** The next scene starts entering before its first word so the montage lands on the vocal. */
-internal const val KINETIC_ENTRY_LEAD_MS = 360L
+internal const val KINETIC_ENTRY_LEAD_MS = 480L
 
 internal fun kineticEntryLeadMs(previousEndMs: Long?, lineStartMs: Long): Long {
     if (lineStartMs <= 0L) return 0L
     if (previousEndMs == null) return KINETIC_ENTRY_LEAD_MS
-    return if (lineStartMs - previousEndMs >= KINETIC_ENTRY_LEAD_MS) {
-        KINETIC_ENTRY_LEAD_MS
-    } else {
-        0L
-    }
+    val gap = lineStartMs - previousEndMs
+    if (gap < 160L) return 0L
+    return minOf(KINETIC_ENTRY_LEAD_MS, gap)
 }
 
 /** Per-word travel on top of the scene montage. It makes words fly, not just the whole block. */
@@ -214,6 +212,23 @@ internal fun kineticCarryMatches(current: KineticScene, previous: KineticScene):
 internal fun kineticCarryAllowed(current: KineticScene, previous: KineticScene): Boolean {
     val matches = kineticCarryMatches(current, previous)
     return matches > 0 && matches * 5 <= current.glyphs.size * 3
+}
+
+/** One-to-one carry pairs; each previous glyph is used at most once, so a word cannot double. */
+internal fun kineticCarryPairs(current: KineticScene, previous: KineticScene): List<KineticGlyphs?> {
+    if (!kineticCarryAllowed(current, previous)) return List(current.glyphs.size) { null }
+    val used = BooleanArray(previous.glyphs.size)
+    return current.glyphs.map { glyph ->
+        val match = previous.glyphs.indices.firstOrNull { index ->
+            !used[index] && previous.glyphs[index].carryKey == glyph.carryKey
+        }
+        if (match != null) {
+            used[match] = true
+            previous.glyphs[match]
+        } else {
+            null
+        }
+    }
 }
 
 internal fun kineticGapAlpha(positionMs: Long, endMs: Long, nextStartMs: Long?): Float {
