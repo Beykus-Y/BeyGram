@@ -84,4 +84,10 @@
     <string name="yandex_wheel_card_untitled">Ola</string>
     <string name="yandex_collection_like_album">Añadir álbum a mis álbumes</string>
     <string name="yandex_collection_unlike_album">Quitar álbum de mis álbumes</string>
+    <string name="yandex_track_info_action">Detalles de la pista</string>
+    <string name="yandex_track_info_credits">Créditos</string>
+    <string name="yandex_track_info_about">Descripción</string>
+    <string name="yandex_track_info_empty">No hay detalles adicionales disponibles.</string>
+    <string name="yandex_track_info_error">No se pudieron cargar los detalles de la pista.</string>
+    <string name="yandex_settings_child_mode">Modo infantil (filtro explícito)</string>
 </resources>

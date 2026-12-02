@@ -165,6 +165,8 @@ internal fun YandexCollectionScreen(
     // The queue extension of the latest liked tap. It may outlive the screen, because playback still waits for its rest.
     var extendJob by remember(ref) { mutableStateOf<Job?>(null) }
     var attempt by remember(ref) { mutableStateOf(0) }
+    val devMetadata = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
+    var infoTrack by remember(ref) { mutableStateOf<ProviderTrack?>(null) }
 
     /** Starts the whole-list load for [owner] and the liked [ids] it is given. */
     fun startLikedPreload(owner: MusicProvider, ids: List<String>): LikedPreload<MusicProvider> {
@@ -470,7 +472,8 @@ internal fun YandexCollectionScreen(
                             inAlbum = (ref as? YandexCollectionRef.Album)?.id,
                             onClick = if (track.isAvailable) ({ play(index, false) }) else null,
                             onOpenCollection = onOpenCollection,
-                            onShare = ::openShare
+                            onShare = ::openShare,
+                            onTrackInfo = if (devMetadata && provider is YandexMusicProvider) ({ infoTrack = track }) else null,
                         )
                     }
                 }
@@ -482,6 +485,12 @@ internal fun YandexCollectionScreen(
         }
     }
     pendingShare?.let { ShareProviderLinkDialog(it, onClose = { pendingShare = null }) }
+    infoTrack?.let { chosen ->
+        val yandex = provider as? YandexMusicProvider
+        if (yandex != null) {
+            YandexTrackInfoSheet(track = chosen, provider = yandex, onDismiss = { infoTrack = null })
+        }
+    }
 }
 
 @Composable
@@ -491,7 +500,8 @@ private fun TrackRowWithMenu(
     inAlbum: String?,
     onClick: (() -> Unit)?,
     onOpenCollection: (String) -> Unit,
-    onShare: (ProviderLinkSharePayload?) -> Unit
+    onShare: (ProviderLinkSharePayload?) -> Unit,
+    onTrackInfo: (() -> Unit)? = null,
 ) {
     val palette = beyGramPalette()
     var menu by remember(track.trackId) { mutableStateOf(false) }
@@ -506,6 +516,15 @@ private fun TrackRowWithMenu(
                         Icon(Icons.Rounded.MoreVert, stringResource(R.string.music_track_menu), tint = palette.textSecondary)
                     }
                     BeyGramPopover(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (onTrackInfo != null) {
+                            BeyGramPopoverItem(
+                                text = stringResource(R.string.yandex_track_info_action),
+                                onClick = {
+                                    menu = false
+                                    onTrackInfo()
+                                },
+                            )
+                        }
                         ProviderTrackMenuItems(
                             track = track,
                             onDismiss = { menu = false },

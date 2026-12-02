@@ -84,4 +84,10 @@
     <string name="yandex_wheel_card_untitled">Vague</string>
     <string name="yandex_collection_like_album">Ajouter l\'album à mes albums</string>
     <string name="yandex_collection_unlike_album">Retirer l\'album de mes albums</string>
+    <string name="yandex_track_info_action">Détails du titre</string>
+    <string name="yandex_track_info_credits">Crédits</string>
+    <string name="yandex_track_info_about">Description</string>
+    <string name="yandex_track_info_empty">Aucun détail supplémentaire disponible.</string>
+    <string name="yandex_track_info_error">Impossible de charger les détails du titre.</string>
+    <string name="yandex_settings_child_mode">Mode enfant (filtre explicite)</string>
 </resources>

@@ -84,4 +84,10 @@
     <string name="yandex_wheel_card_untitled">Welle</string>
     <string name="yandex_collection_like_album">Album zu meinen Alben hinzufügen</string>
     <string name="yandex_collection_unlike_album">Album aus meinen Alben entfernen</string>
+    <string name="yandex_track_info_action">Titeldetails</string>
+    <string name="yandex_track_info_credits">Mitwirkende</string>
+    <string name="yandex_track_info_about">Beschreibung</string>
+    <string name="yandex_track_info_empty">Keine weiteren Details verfügbar.</string>
+    <string name="yandex_track_info_error">Titeldetails konnten nicht geladen werden.</string>
+    <string name="yandex_settings_child_mode">Kindermodus (Explicit-Filter)</string>
 </resources>
