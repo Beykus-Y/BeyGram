@@ -223,6 +223,16 @@ internal open class YandexApi(
         }
     }
 
+    /** Reads a playlist's fresh header (revision, track count, and track ids) before a `change-relative` write. */
+    fun playlistHeader(token: String, uid: String, kind: String): ProviderResult<YandexPlaylistHeader> =
+        call(token, "/users/$uid/playlists/$kind", query = "rich-tracks=false") { root -> parsePlaylistHeader(root) }
+
+    /** Dislikes or undislikes an artist (`POST /users/{uid}/dislikes/artists/{add-multiple|remove}`, kebab `artist-ids`). */
+    fun setArtistDisliked(token: String, uid: String, artistId: String, disliked: Boolean): ProviderResult<Unit> {
+        val action = if (disliked) "add-multiple" else "remove"
+        return callStatus(token, "/users/$uid/dislikes/artists/$action", mapOf("artist-ids" to artistId))
+    }
+
     /**
      * Dislikes a track (or undoes it). The id is `trackId:albumId` when the album is known, as the other clients send it.
      * Success needs the answer's `result.revision`: a 200 without it is a failure, not proof of the change. Shape cross-
