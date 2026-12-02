@@ -158,4 +158,6 @@
     <string name="composer_attachments_clear_action">Alle Anhänge entfernen</string>
     <string name="composer_menu_chat_unavailable">Senden oder entfernen Sie zuerst die vorbereiteten Anhänge.</string>
     <string name="composer_quality_all_title">Qualität für alle</string>
+    <string name="camera_video_storage_estimate">Geschätzte Dauer bei gewählter Qualität: bis zu %1$s</string>
+    <string name="camera_video_storage_low">Nicht genügend Speicherplatz für die Videoaufnahme</string>
 </resources>
