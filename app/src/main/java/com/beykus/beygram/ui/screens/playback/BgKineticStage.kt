@@ -529,7 +529,7 @@ internal fun BgKineticStage(
                         drawKineticScene(
                             scene = gapScene,
                             atMs = at,
-                            motion = motion,
+                            motion = sceneMotion,
                             beatSignal = beatSignal,
                             foreground = palette.textPrimary,
                             accent = palette.textPrimary,
