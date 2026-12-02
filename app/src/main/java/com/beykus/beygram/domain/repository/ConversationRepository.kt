@@ -378,6 +378,9 @@ interface ConversationRepository {
      */
     suspend fun availableReactions(chatId: Long, messageId: Long): Result<List<ReactionOption>>
 
+    suspend fun messageReactionOptions(chatId: Long, messageId: Long): Result<MessageReactionOptions> =
+        availableReactions(chatId, messageId).map { MessageReactionOptions(it) }
+
     suspend fun searchReactionEmoji(query: String, languages: List<String>, includeCustom: Boolean): Result<EmojiPickerSearchResults> =
         Result.success(EmojiPickerSearchResults())
 

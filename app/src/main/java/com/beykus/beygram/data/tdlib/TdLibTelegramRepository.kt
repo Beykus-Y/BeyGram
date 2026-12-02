@@ -1769,6 +1769,8 @@ class TdLibTelegramRepository private constructor(
     override suspend fun quickReaction(chatId: Long, messageId: Long) = conversationActions.quickReaction(chatId, messageId)
 
     override suspend fun availableReactions(chatId: Long, messageId: Long) = conversationActions.availableReactions(chatId, messageId)
+
+    override suspend fun messageReactionOptions(chatId: Long, messageId: Long) = conversationActions.messageReactionOptions(chatId, messageId)
     override suspend fun toggleReaction(chatId: Long, messageId: Long, reaction: ReactionOption, addToRecent: Boolean) =
         conversationActions.toggleReaction(chatId, messageId, reaction, addToRecent)
     override suspend fun addPaidReaction(chatId: Long, messageId: Long, starCount: Long, isAnonymous: Boolean) =
@@ -2041,6 +2043,7 @@ class TdLibTelegramRepository private constructor(
         autoDownloads.clear()
         cancelledAutoDownloads.clear()
         messageDrafts.dispose()
+        customEmojis.clear()
         notificationFeed.dispose()
         // Local account removal disposes this repository without an auth-state callback: drop secret metadata here too.
         secretChatSession++
@@ -3076,13 +3079,12 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
             }
             is TdApi.UpdateMessageInteractionInfo -> {
                 val replyCount = update.interactionInfo?.replyInfo?.replyCount
+                val participant = (profiles::reactionParticipant).takeIf { chatCache[update.chatId].allowsReactionChipAvatars() }
                 messageHistory.update(update.chatId, update.messageId) {
                     it.copy(
                         reactions = messageReactions(
                             update.interactionInfo,
-                            (profiles::reactionParticipant).takeIf { _ ->
-                                it.canViewReactionParticipants && chatCache[update.chatId]?.hasProtectedContent != true
-                            }
+                            participant.takeIf { _ -> it.selfDestruct == null }
                         ),
                         canViewReactionParticipants = update.interactionInfo?.reactions?.canGetAddedReactions == true,
                         replyCount = replyCount ?: it.replyCount
@@ -3092,9 +3094,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                     it.copy(
                         reactions = messageReactions(
                             update.interactionInfo,
-                            (profiles::reactionParticipant).takeIf { _ ->
-                                it.canViewReactionParticipants && chatCache[update.chatId]?.hasProtectedContent != true
-                            }
+                            participant.takeIf { _ -> it.selfDestruct == null }
                         ),
                         canViewReactionParticipants = update.interactionInfo?.reactions?.canGetAddedReactions == true,
                         replyCount = replyCount ?: it.replyCount
@@ -3238,7 +3238,10 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                     attrs = mapOf("state" to update.state.wireState())
                 )
                 if (BuildConfig.DEBUG) android.util.Log.i(TelegramNetworkMonitor.TAG, "TDLib connection: ${update.state.javaClass.simpleName}")
-                if (update.state is TdApi.ConnectionStateReady) messageDrafts.connectionReady()
+                if (update.state is TdApi.ConnectionStateReady) {
+                    messageDrafts.connectionReady()
+                    customEmojis.connectionReady()
+                }
                 _connectionState.value = when (update.state) {
                     is TdApi.ConnectionStateReady -> TelegramConnectionState.Connected
                     is TdApi.ConnectionStateConnecting,
@@ -3441,6 +3444,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                 secretChatDirectory.clear()
                 clearFolderState()
                 messageDrafts.signedOut()
+                customEmojis.clear()
                 stories.signedOut()
                 _authState.value = if (isLegacyAccount && isLegacyClientRecreatePending()) {
                     AuthState.Loading
@@ -4031,7 +4035,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
             interactionInfo,
             (profiles::reactionParticipant).takeIf {
                 canBeSaved && selfDestructType == null && !isSecretChat(chatId) &&
-                    chatCache[chatId]?.hasProtectedContent != true
+                    chatCache[chatId].allowsReactionChipAvatars()
             }
         )
 

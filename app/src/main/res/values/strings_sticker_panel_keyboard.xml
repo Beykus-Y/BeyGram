@@ -8,7 +8,12 @@
     <string name="sticker_panel_clear_recent">Очистить недавние стикеры</string>
     <string name="sticker_panel_clear_recent_confirm">Удалить историю недавних стикеров этого аккаунта?</string>
     <string name="emoji_clear_recent">Очистить недавние эмодзи</string>
-    <string name="emoji_clear_recent_confirm">Удалить недавние эмодзи? Восстановление из истории сообщений после этого выполняться не будет.</string>
+    <string name="emoji_recent_options">Действия с недавними эмодзи</string>
+    <string name="emoji_restore_recent">Восстановить из Telegram</string>
+    <string name="emoji_restore_recent_done">Недавние эмодзи восстановлены</string>
+    <string name="emoji_restore_recent_empty">В истории нет новых эмодзи</string>
+    <string name="emoji_restore_recent_failed">Не удалось восстановить эмодзи. Попробуйте ещё раз.</string>
+    <string name="emoji_clear_recent_confirm">Удалить недавние эмодзи этого аккаунта? Их можно снова восстановить из истории сообщений вручную.</string>
     <string name="emoji_clear_recent_short">Очистить</string>
     <string name="pack_order_title">Порядок паков</string>
     <string name="pack_order_dynamic">Сортировать по использованию</string>

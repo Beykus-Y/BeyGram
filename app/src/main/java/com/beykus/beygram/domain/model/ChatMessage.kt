@@ -130,6 +130,15 @@ data class ReactionParticipantsPage(val people: List<ReactionParticipant>, val n
 /** A Unicode, custom emoji, or paid Stars reaction. Paid options always open the confirmation flow. */
 data class ReactionOption(val emoji: String, val customEmojiId: Long = 0L, val isPaid: Boolean = false)
 
+data class MessageReactionOptions(
+    val options: List<ReactionOption>,
+    val customEmojiAccess: CustomReactionAccess = CustomReactionAccess.Unavailable
+) {
+    val hasPickerContent: Boolean get() = options.isNotEmpty() || customEmojiAccess != CustomReactionAccess.Unavailable
+}
+
+enum class CustomReactionAccess { Unavailable, Locked, Allowed }
+
 internal fun ReactionOption.identity(): ReactionOption = when {
     isPaid -> ReactionOption("", isPaid = true)
     customEmojiId != 0L -> ReactionOption("", customEmojiId)

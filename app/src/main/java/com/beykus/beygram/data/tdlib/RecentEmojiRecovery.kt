@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.TdApi
 
 /** The few TDLib reads the recovery needs; a fake implements them in tests without a native client. */
@@ -18,32 +19,34 @@ internal interface RecentEmojiSource {
 
     suspend fun chatIds(limit: Int): List<Long>
 
-    suspend fun chatIsSecret(chatId: Long): Boolean
+    suspend fun skipChat(chatId: Long): Boolean
 
     suspend fun ownMessages(chatId: Long, senderId: Long, limit: Int): List<TdApi.Message>
 }
 
 /** TDLib implementation: only cached/served own messages, never the full account history. */
 internal class TdRecentEmojiSource(private val request: TdRequests) : RecentEmojiSource {
-    override suspend fun meId(): Long = request(TdApi.GetMe(), REQUEST_TIMEOUT_MS).id
+    override suspend fun meId(): Long = read(TdApi.GetMe()).id
 
     override suspend fun chatIds(limit: Int): List<Long> {
         // A missing/partially loaded list is not an error here: GetChats still returns what TDLib knows.
         try {
-            request(TdApi.LoadChats(TdApi.ChatListMain(), limit), REQUEST_TIMEOUT_MS)
+            read(TdApi.LoadChats(TdApi.ChatListMain(), limit))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             // Keep going with the chats already known.
         }
-        return request(TdApi.GetChats(TdApi.ChatListMain(), limit), REQUEST_TIMEOUT_MS).chatIds?.toList().orEmpty()
+        return read(TdApi.GetChats(TdApi.ChatListMain(), limit)).chatIds?.toList().orEmpty()
     }
 
-    override suspend fun chatIsSecret(chatId: Long): Boolean =
-        request(TdApi.GetChat(chatId), REQUEST_TIMEOUT_MS).type is TdApi.ChatTypeSecret
+    override suspend fun skipChat(chatId: Long): Boolean {
+        val chat = read(TdApi.GetChat(chatId))
+        return chat.type is TdApi.ChatTypeSecret || chat.hasProtectedContent
+    }
 
     override suspend fun ownMessages(chatId: Long, senderId: Long, limit: Int): List<TdApi.Message> =
-        request(
+        read(
             TdApi.SearchChatMessages(
                 chatId,
                 null,
@@ -53,9 +56,12 @@ internal class TdRecentEmojiSource(private val request: TdRequests) : RecentEmoj
                 0,
                 limit,
                 TdApi.SearchMessagesFilterEmpty()
-            ),
-            REQUEST_TIMEOUT_MS
+            )
         ).messages.orEmpty().filterNotNull()
+
+    private suspend fun <T : TdApi.Object> read(function: TdApi.Function<T>): T =
+        withTimeoutOrNull(REQUEST_TIMEOUT_MS) { request.awaitResponse(function) }
+            ?: throw TdRequestError(408, "Recent emoji lookup timed out")
 
     private companion object {
         /** One slow chat must not hold the whole bounded recovery; the wall-clock budget stops it anyway. */
@@ -66,12 +72,12 @@ internal class TdRecentEmojiSource(private val request: TdRequests) : RecentEmoj
 /**
  * Rebuilds the local recent-emoji list from the account's own sent messages. Telegram provides no server-side recent
  * emoji list, so this is the only honest way to recover it after a reinstall. The scan is deliberately small: the most
- * recent few chats, one page of own messages per chat, a wall-clock budget, no secret chats, and only emoji/custom-emoji
- * ids ever leave this class. It never logs or uploads message text.
+ * recent few chats, one page of own messages per chat and a wall-clock budget. Only emoji and custom emoji IDs leave this class. It never logs or uploads message text.
  */
 internal class RecentEmojiRecovery(
     private val source: RecentEmojiSource,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
+    private val unixSeconds: () -> Long = { System.currentTimeMillis() / 1_000 },
 ) {
     suspend fun recover(
         unicodeLimit: Int = DEFAULT_UNICODE_LIMIT,
@@ -79,42 +85,34 @@ internal class RecentEmojiRecovery(
     ): RecentEmojiHistory = withContext(Dispatchers.IO) {
         if (unicodeLimit <= 0 && customLimit <= 0) return@withContext RecentEmojiHistory()
         val deadline = clock() + TOTAL_BUDGET_MS
-        val me = source.meId()
-        val chatIds = source.chatIds(MAX_CHATS)
+        val (me, chatIds) = withTimeoutOrNull(TOTAL_BUDGET_MS) {
+            source.meId() to source.chatIds(MAX_CHATS)
+        } ?: throw TdRequestError(408, "Recent emoji recovery timed out")
+        val cutoff = unixSeconds() - HISTORY_WINDOW_SECONDS
         var succeededChats = 0
         var lastFailure: Exception? = null
         val collected = ArrayList<TdApi.Message>()
         for (chatId in chatIds.take(MAX_CHATS)) {
             currentCoroutineContext().ensureActive()
-            if (clock() >= deadline) break
-            val secret = try {
-                source.chatIsSecret(chatId)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                lastFailure = failure
-                continue
-            }
-            // A secret chat must never be read for this, even though only emoji are extracted.
-            if (secret) {
-                succeededChats++
-                continue
-            }
+            val remaining = deadline - clock()
+            if (remaining <= 0) break
             val messages = try {
-                source.ownMessages(chatId, me, MESSAGES_PER_CHAT)
+                withTimeoutOrNull(remaining) {
+                    if (source.skipChat(chatId)) emptyList()
+                    else source.ownMessages(chatId, me, MESSAGES_PER_CHAT)
+                } ?: break
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 lastFailure = failure
+                if (failure is TdRequestError && failure.code == 429) break
                 continue
             }
             succeededChats++
-            for (message in messages) {
-                if (message.isOutgoing) collected += message
-            }
+            collected += messages.take(MESSAGES_PER_CHAT).filter { it.isEligibleForEmojiRecovery(me, cutoff) }
         }
         if (chatIds.isNotEmpty() && succeededChats == 0) {
-            throw lastFailure ?: IllegalStateException("Recent emoji recovery did not complete for any chat")
+            throw lastFailure ?: TdRequestError(408, "Recent emoji recovery timed out")
         }
         collected.sortWith(compareByDescending<TdApi.Message> { it.date }.thenByDescending { it.id })
         val unicode = LinkedHashSet<String>()
@@ -131,12 +129,19 @@ internal class RecentEmojiRecovery(
     private companion object {
         /** Recent chats are the best proxy for the user's recent emoji; older chats rarely add something new. */
         const val MAX_CHATS = 10
-        const val MESSAGES_PER_CHAT = 100
+        const val MESSAGES_PER_CHAT = 50
         const val TOTAL_BUDGET_MS = 8_000L
+        const val HISTORY_WINDOW_SECONDS = 30 * 24 * 60 * 60L
         const val DEFAULT_UNICODE_LIMIT = 48
         const val DEFAULT_CUSTOM_LIMIT = 36
     }
 }
+
+private fun TdApi.Message.isEligibleForEmojiRecovery(me: Long, cutoff: Long): Boolean =
+    isOutgoing && (senderId as? TdApi.MessageSenderUser)?.userId == me && date >= cutoff &&
+        canBeSaved && selfDestructType == null && autoDeleteIn <= 0 &&
+        forwardInfo == null && importInfo == null && viaBotUserId == 0L && senderBusinessBotUserId == 0L &&
+        guestBotCallerId == null && sendingState == null && schedulingState == null
 
 /** Emoji found in one message. */
 internal data class ExtractedEmoji(
@@ -160,7 +165,8 @@ internal fun extractRecentEmoji(content: TdApi.MessageContent?): ExtractedEmoji 
     is TdApi.MessageVoiceNote -> extractRecentEmoji(content.caption?.text.orEmpty(), content.caption?.entities?.toList().orEmpty())
     is TdApi.MessageAnimatedEmoji -> {
         val id = (content.animatedEmoji?.sticker?.fullType as? TdApi.StickerFullTypeCustomEmoji)?.customEmojiId ?: 0L
-        ExtractedEmoji(customEmojiIds = listOfNotNull(id.takeIf { it > 0L }))
+        if (id > 0L) ExtractedEmoji(customEmojiIds = listOf(id))
+        else extractRecentEmoji(content.emoji.orEmpty(), emptyList())
     }
     else -> ExtractedEmoji()
 }
