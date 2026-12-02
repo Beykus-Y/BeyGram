@@ -82,4 +82,6 @@
     <string name="yandex_wheel_empty">Das Rad ist im Moment leer.</string>
     <string name="yandex_wheel_error">Das Rad konnte nicht geladen werden.</string>
     <string name="yandex_wheel_card_untitled">Welle</string>
+    <string name="yandex_collection_like_album">Album zu meinen Alben hinzufügen</string>
+    <string name="yandex_collection_unlike_album">Album aus meinen Alben entfernen</string>
 </resources>

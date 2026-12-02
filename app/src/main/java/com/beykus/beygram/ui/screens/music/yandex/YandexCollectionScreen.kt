@@ -44,6 +44,7 @@ import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.data.music.provider.YANDEX_TRACK_KEY_PREFIX
+import com.beykus.beygram.data.yandex.YandexLikeKind
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexWave
 import com.beykus.beygram.data.yandex.YandexWaveLauncher
@@ -119,6 +120,9 @@ internal fun YandexCollectionScreen(
     val shareSource = LocalPlaybackRepositorySource.current
     val chooserTitle = stringResource(R.string.music_provider_share_link)
     var pendingShare by remember(ref) { mutableStateOf<PendingProviderLinkShare?>(null) }
+    // Whether this screen's own action liked the album. The server's state is not read on open, so the first label is
+    // «add»; a failed call leaves the state as it was.
+    var albumLikedHere by remember(ref) { mutableStateOf(false) }
 
     fun openShare(payload: ProviderLinkSharePayload?) {
         if (payload == null) return
@@ -353,6 +357,23 @@ internal fun YandexCollectionScreen(
                             menuKey = ref.id,
                             webLink = ProviderTracks.albumWebLink(ref.id),
                             waveLabel = if (yandex != null) stringResource(R.string.yandex_wave_album) else null,
+                            likeLabel = if (yandex != null) {
+                                stringResource(
+                                    if (albumLikedHere) R.string.yandex_collection_unlike_album
+                                    else R.string.yandex_collection_like_album,
+                                )
+                            } else null,
+                            onLike = yandex?.let { source ->
+                                { _: android.content.Context ->
+                                    val target = !albumLikedHere
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            source.setCollectionLiked(YandexLikeKind.ALBUM, ref.id, target)
+                                        }
+                                        if (result is ProviderResult.Success) albumLikedHere = target
+                                    }
+                                }
+                            },
                             onWave = yandex?.let { source ->
                                 { context: android.content.Context ->
                                     YandexWaveLauncher.start(
@@ -509,6 +530,8 @@ private fun YandexCollectionMenu(
     webLink: String,
     waveLabel: String? = null,
     onWave: ((android.content.Context) -> Unit)? = null,
+    likeLabel: String? = null,
+    onLike: ((android.content.Context) -> Unit)? = null,
     onShare: (android.content.Context, String) -> Unit,
 ) {
     val palette = beyGramPalette()
@@ -520,6 +543,13 @@ private fun YandexCollectionMenu(
             Icon(Icons.Rounded.MoreVert, stringResource(R.string.feature_more_actions), tint = palette.textPrimary)
         }
         BeyGramPopover(expanded = menu, onDismissRequest = { menu = false }) {
+            if (likeLabel != null && onLike != null) BeyGramPopoverItem(
+                text = likeLabel,
+                onClick = {
+                    menu = false
+                    onLike(context)
+                }
+            )
             if (waveLabel != null && onWave != null) BeyGramPopoverItem(
                 text = waveLabel,
                 onClick = {

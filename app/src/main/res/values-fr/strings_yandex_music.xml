@@ -82,4 +82,6 @@
     <string name="yandex_wheel_empty">La roue est vide pour l\'instant.</string>
     <string name="yandex_wheel_error">Impossible de charger la roue.</string>
     <string name="yandex_wheel_card_untitled">Vague</string>
+    <string name="yandex_collection_like_album">Ajouter l\'album à mes albums</string>
+    <string name="yandex_collection_unlike_album">Retirer l\'album de mes albums</string>
 </resources>

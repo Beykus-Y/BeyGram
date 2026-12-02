@@ -82,4 +82,6 @@
     <string name="yandex_wheel_empty">The wheel is empty for now.</string>
     <string name="yandex_wheel_error">Could not load the wheel.</string>
     <string name="yandex_wheel_card_untitled">Wave</string>
+    <string name="yandex_collection_like_album">Add album to my albums</string>
+    <string name="yandex_collection_unlike_album">Remove album from my albums</string>
 </resources>
