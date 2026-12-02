@@ -42,8 +42,9 @@ English, Russian and CJK.
 - [ ] Repeated two-to-four-line sections use refrain styling; unique verses do not.
 - [ ] A single repeated line and a long song with one small repeated couplet stay verse.
 - [ ] Instrumental gaps display no arbitrary text.
-- [ ] Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave and Split all appear across a few tracks.
-- [ ] Camera pan, push-in and small rotation are visible between words and phrases.
+- [ ] Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split, Editorial and Ribbon all appear across a few tracks.
+- [ ] Camera pan, push-in past 100% and pull-out at the end of a phrase are visible between words and phrases.
+- [ ] A wide/full line stays at 100% instead of being cropped by the safe-zoom limit.
 - [ ] Camera pan never pushes a wide line out of the safe area.
 - [ ] Camera off removes pan/zoom/rotation/drift but keeps the word accent and the scene montage.
 - [ ] Calm/reduce motion removes the montage/camera but keeps the informative word accent.
@@ -52,6 +53,7 @@ English, Russian and CJK.
 - [ ] At least four clearly different type directions appear across the test tracks (brand sans, display black, serif, mono, cursive accent).
 - [ ] Outline interior is transparent, holes in О/А/Р/В are correct, and Cyrillic/Latin remain readable.
 - [ ] Emoji/CJK/RTL lines fall back to a readable fill and are not clipped.
+- [ ] CJK and RTL remain readable in a 320 dp-wide viewport.
 
 ## Playback edge cases
 

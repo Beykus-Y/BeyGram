@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.unit.IntSize
 import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
 import kotlin.math.PI
 import kotlin.math.abs
@@ -86,10 +87,46 @@ internal fun kineticOutlineFillMix(atMs: Long, startMs: Long): Float =
 internal fun kineticAfterEndMultiplier(atMs: Long, endMs: Long): Float =
     1f - 0.28f * ((atMs - endMs) / 260f).coerceIn(0f, 1f)
 
-internal fun kineticCameraZoom(lineEntry: Float, wholeLine: Boolean, pulse: Float): Float {
+/**
+ * Largest zoom around the scene center that still keeps the measured phrase inside the viewport.
+ * A phrase that already touches an edge stays at 1.0 instead of being cropped.
+ */
+internal fun kineticSafeZoom(
+    contentLeft: Float,
+    contentRight: Float,
+    contentTop: Float,
+    contentBottom: Float,
+    viewport: IntSize,
+    ceiling: Float = 1.15f,
+): Float {
+    if (viewport.width <= 0 || viewport.height <= 0) return 1f
+    val centerX = viewport.width / 2f
+    val centerY = viewport.height / 2f
+    val distanceX = maxOf(centerX - contentLeft, contentRight - centerX).coerceAtLeast(0f)
+    val distanceY = maxOf(centerY - contentTop, contentBottom - centerY).coerceAtLeast(0f)
+    val limitX = if (distanceX > 0.01f) centerX / distanceX else ceiling
+    val limitY = if (distanceY > 0.01f) centerY / distanceY else ceiling
+    return minOf(ceiling, limitX, limitY).coerceAtLeast(1f)
+}
+
+/**
+ * A push-in to the key word and a later pull-out that reveals the whole composition.
+ * The start and the end of a phrase sit at 1.0, so a seek restores the same pose.
+ */
+internal fun kineticCameraZoom(
+    lineEntry: Float,
+    lineProgress: Float,
+    wholeLine: Boolean,
+    pulse: Float,
+    maxZoom: Float,
+): Float {
     val base = if (wholeLine) 0.86f else 0.82f
-    return (base + (1f - base) * lineEntry.coerceIn(0f, 1f) + 0.015f * pulse.coerceIn(0f, 1f))
-        .coerceIn(base, 1f)
+    val ceiling = maxZoom.coerceAtLeast(1f)
+    val push = base + (ceiling - base) * lineEntry.coerceIn(0f, 1f)
+    val reveal = ((lineProgress.coerceIn(0f, 1f) - 0.45f) / 0.40f).coerceIn(0f, 1f)
+    val easedReveal = reveal * reveal * (3f - 2f * reveal)
+    val beatLift = 0.012f * pulse.coerceIn(0f, 1f) * (1f - easedReveal)
+    return (push - (ceiling - 1f) * easedReveal + beatLift).coerceIn(base, ceiling)
 }
 
 /** Smoothly follows the next word's center without a per-cue reset on rapid phrases. */
@@ -190,10 +227,7 @@ internal fun DrawScope.drawKineticScene(
     val contentRight = scene.glyphs.maxOfOrNull { it.origin.x + it.layout.size.width } ?: size.width
     val contentTop = scene.glyphs.minOfOrNull { it.origin.y } ?: 0f
     val contentBottom = scene.glyphs.maxOfOrNull { it.origin.y + it.layout.size.height } ?: size.height
-    val spareX = minOf(contentLeft, size.width - contentRight).coerceAtLeast(0f)
-    val spareY = minOf(contentTop, size.height - contentBottom).coerceAtLeast(0f)
-    val panLimitX = minOf(size.width * 0.075f, spareX)
-    val panLimitY = minOf(size.height * 0.075f, spareY)
+    val maxZoom = kineticSafeZoom(contentLeft, contentRight, contentTop, contentBottom, IntSize(size.width.toInt(), size.height.toInt()))
     val drift = if (motion.followCamera && !motion.powerSaver) kineticDrift(atMs) else Offset.Zero
     val cameraPan: Offset
     val cameraZoom: Float
@@ -201,14 +235,22 @@ internal fun DrawScope.drawKineticScene(
     if (motion.followCamera && !motion.powerSaver) {
         val lineEntry = kineticEntrance(atMs, lineStartMs, 650L)
         val focus = kineticFocus(scene.glyphs, atMs, sceneCenter)
-        val follow = (sceneCenter - focus) * 0.28f
-        val sweep = Offset((lineProgress - 0.5f) * size.width * 0.08f, 0f)
+        val follow = (sceneCenter - focus) * 0.32f
+        val sweep = Offset((lineProgress - 0.5f) * size.width * 0.10f, 0f)
+        val zoomedLeft = sceneCenter.x - (sceneCenter.x - contentLeft) * maxZoom
+        val zoomedRight = sceneCenter.x + (contentRight - sceneCenter.x) * maxZoom
+        val zoomedTop = sceneCenter.y - (sceneCenter.y - contentTop) * maxZoom
+        val zoomedBottom = sceneCenter.y + (contentBottom - sceneCenter.y) * maxZoom
+        val spareX = minOf(zoomedLeft, size.width - zoomedRight).coerceAtLeast(0f)
+        val spareY = minOf(zoomedTop, size.height - zoomedBottom).coerceAtLeast(0f)
+        val panLimitX = minOf(size.width * 0.10f, spareX * 0.85f)
+        val panLimitY = minOf(size.height * 0.10f, spareY * 0.85f)
         val pan = follow + sweep
         cameraPan = Offset(
             pan.x.coerceIn(-panLimitX, panLimitX),
             pan.y.coerceIn(-panLimitY, panLimitY),
         )
-        cameraZoom = kineticCameraZoom(lineEntry, scene.wholeLine, pulse)
+        cameraZoom = kineticCameraZoom(lineEntry, lineProgress, scene.wholeLine, pulse, maxZoom)
         cameraRotation = (lineProgress - 0.5f) * if (energetic) 1.6f else 0.8f
     } else {
         cameraPan = Offset.Zero

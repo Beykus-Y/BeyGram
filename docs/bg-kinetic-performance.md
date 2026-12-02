@@ -13,8 +13,10 @@ active line index is a `derivedStateOf`, so recomposition happens only when the 
 Within one draw the renderer:
 
 1. Finds the accent cue with one indexed pass and blends the accent colour over 90 ms.
-2. Computes the camera pose from the requested zoom, focus pan, line sweep and the measured
-   spare area of the scene; a wide line shrinks the pan limit instead of being clipped.
+2. Computes the camera pose from the safe zoom (bounded by the measured phrase-to-edge
+   distance), focus pan, line sweep and the zoomed spare area; a wide line stays at 1.0 and
+   shrinks the pan limit instead of being clipped. Push-in and pull-out are derived from the
+   absolute line progress.
 3. Optionally draws the outgoing scene and the incoming scene during a 180–380 ms montage.
 4. Draws each pre-measured `TextLayoutResult` with a translate/rotate/scale transform. A scene with
    outline typography uses a second pre-measured stroke layout, not a per-frame stroke conversion.

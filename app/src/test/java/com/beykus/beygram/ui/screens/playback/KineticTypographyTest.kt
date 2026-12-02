@@ -33,6 +33,16 @@ class KineticTypographyTest {
     }
 
     @Test
+    fun adjacentPhrasesShareATypeBlockButNotTheSameTransition() {
+        val styles = (400..403).map { kineticSceneStyle(it, KineticSection.Verse) }
+        assertEquals(1, styles.map { it.main }.toSet().size)
+        assertEquals(1, styles.map { it.outlineWords }.toSet().size)
+        assertEquals(4, styles.map { it.transition }.toSet().size)
+        assertNotEquals(styles[0].transition, styles[1].transition)
+        assertNotEquals(styles[0].main, kineticSceneStyle(404, KineticSection.Verse).main)
+    }
+
+    @Test
     fun refrainAccentsUseTheirOwnPoolWithoutMatchingTheMainStyle() {
         for (seed in 0..30) {
             val style = kineticSceneStyle(seed, KineticSection.Refrain)

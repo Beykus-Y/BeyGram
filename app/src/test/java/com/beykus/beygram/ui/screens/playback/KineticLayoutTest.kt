@@ -28,7 +28,7 @@ class KineticLayoutTest {
             }
             starts
         }
-        assertEquals(8, shapes.distinct().size)
+        assertEquals(10, shapes.distinct().size)
         assertNull(kineticPositions(KineticComposition.Tower, metrics, IntSize(60, 60), 12f))
     }
 
@@ -47,6 +47,18 @@ class KineticLayoutTest {
     }
 
     @Test
+    fun editorialAndRibbonHaveDistinctHierarchy() {
+        val viewport = IntSize(460, 420)
+        val metrics = listOf(IntSize(80, 68), IntSize(43, 38), IntSize(110, 50), IntSize(58, 60), IntSize(91, 48))
+        val editorial = checkNotNull(kineticPositions(KineticComposition.Editorial, metrics, viewport, 12f))
+        assertTrue(editorial[0].x < editorial[2].x)
+        assertTrue(editorial[0].y < editorial[2].y)
+        val ribbon = checkNotNull(kineticPositions(KineticComposition.Ribbon, metrics, viewport, 12f))
+        assertTrue(ribbon.all { it.y == ribbon[0].y })
+        assertTrue(ribbon.zipWithNext().all { (a, b) -> b.x > a.x })
+    }
+
+    @Test
     fun refrainAndVerseUseDistinctDeterministicCompositionPools() {
         val verse = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Verse, refrainAware = true) }.toSet()
         val refrain = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Refrain, refrainAware = true) }.toSet()
@@ -57,6 +69,8 @@ class KineticLayoutTest {
                 KineticComposition.Zigzag,
                 KineticComposition.Diagonal,
                 KineticComposition.Wave,
+                KineticComposition.Editorial,
+                KineticComposition.Ribbon,
             ),
             verse,
         )
@@ -67,6 +81,8 @@ class KineticLayoutTest {
                 KineticComposition.Split,
                 KineticComposition.Diagonal,
                 KineticComposition.Hero,
+                KineticComposition.Editorial,
+                KineticComposition.Ribbon,
             ),
             refrain,
         )

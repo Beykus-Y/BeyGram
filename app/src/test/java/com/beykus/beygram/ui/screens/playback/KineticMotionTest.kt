@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.playback
 
+import androidx.compose.ui.unit.IntSize
 import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
 import com.beykus.beygram.media.bgbeat.BgBeatBeat
 import com.beykus.beygram.media.bgbeat.BgBeatStatus
@@ -88,14 +89,29 @@ class KineticMotionTest {
     }
 
     @Test
-    fun cameraZoomIsNoticeableButNeverCropsTheComposition() {
-        val wholeStart = kineticCameraZoom(0f, wholeLine = true, pulse = 0f)
-        val segmentedStart = kineticCameraZoom(0f, wholeLine = false, pulse = 0f)
+    fun cameraPushesInPastOneThenRevealsTheWholeComposition() {
+        val wholeStart = kineticCameraZoom(0f, 0f, wholeLine = true, pulse = 0f, maxZoom = 1.12f)
+        val segmentedStart = kineticCameraZoom(0f, 0f, wholeLine = false, pulse = 0f, maxZoom = 1.12f)
         assertTrue(wholeStart >= 0.85f)
         assertTrue(segmentedStart >= 0.81f)
-        assertEquals(1f, kineticCameraZoom(1f, wholeLine = false, pulse = 1f), 0.0001f)
-        assertEquals(1f, kineticCameraZoom(1f, wholeLine = true, pulse = 1f), 0.0001f)
-        assertTrue(kineticCameraZoom(0.5f, wholeLine = false, pulse = 0f) > segmentedStart)
+        val pushedIn = kineticCameraZoom(1f, 0.30f, wholeLine = false, pulse = 0f, maxZoom = 1.12f)
+        assertTrue(pushedIn > 1.05f)
+        assertEquals(1f, kineticCameraZoom(1f, 0.95f, wholeLine = false, pulse = 0f, maxZoom = 1.12f), 0.0001f)
+        assertEquals(1f, kineticCameraZoom(1f, 1f, wholeLine = true, pulse = 1f, maxZoom = 1.12f), 0.0001f)
+        assertTrue(
+            kineticCameraZoom(0.5f, 0.20f, wholeLine = false, pulse = 0f, maxZoom = 1.12f) > segmentedStart,
+        )
+    }
+
+    @Test
+    fun safeZoomNeverCropsAMeasuredPhrase() {
+        val viewport = IntSize(400, 600)
+        assertEquals(1.15f, kineticSafeZoom(100f, 300f, 200f, 400f, viewport), 0.0001f)
+        assertEquals(1f, kineticSafeZoom(0f, 400f, 0f, 600f, viewport), 0.0001f)
+        val edgeBound = kineticSafeZoom(20f, 380f, 200f, 400f, viewport)
+        assertTrue(edgeBound in 1f..1.15f)
+        assertTrue(edgeBound < 1.15f)
+        assertEquals(1f, kineticSafeZoom(0f, 0f, 0f, 0f, IntSize(0, 0)), 0.0001f)
     }
 
     @Test
