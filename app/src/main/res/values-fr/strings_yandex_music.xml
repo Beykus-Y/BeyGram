@@ -84,4 +84,9 @@
     <string name="yandex_wheel_card_untitled">Vague</string>
     <string name="yandex_collection_like_album">Ajouter l\'album à mes albums</string>
     <string name="yandex_collection_unlike_album">Retirer l\'album de mes albums</string>
+    <string name="yandex_history_entry">Historique d\'écoute</string>
+    <string name="yandex_history_title">Historique</string>
+    <string name="yandex_history_empty">L\'historique d\'écoute est vide.</string>
+    <string name="yandex_history_error">Impossible de charger l\'historique.</string>
+    <string name="yandex_history_source_other">Écouté</string>
 </resources>

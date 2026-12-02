@@ -88,6 +88,7 @@ internal class YandexMusicProvider(
         generation += 1
         canvasDiagnostics = null
         waveCatalogCache.clear()
+        historyCache.clear()
         synchronized(lyricsLock) { lyricsCache.clear() }
     }
 
@@ -337,6 +338,20 @@ internal class YandexMusicProvider(
     suspend fun wheel(seeds: List<String>): ProviderResult<YandexWheel> =
         withSession { s -> api.wheel(s.accessToken, seeds) }
 
+    suspend fun listeningHistory(force: Boolean = false): ProviderResult<List<YandexHistoryDay>> =
+        withSessionGen { s, _ ->
+            if (!force) {
+                historyCache.get(s.uid)?.let { return@withSessionGen ProviderResult.Success(it) }
+            }
+            when (val result = api.listeningHistory(s.accessToken)) {
+                is ProviderResult.Failure -> result
+                is ProviderResult.Success -> {
+                    historyCache.put(s.uid, result.value)
+                    result
+                }
+            }
+        }
+
     /** DEV debug: one `/plays` request, returning its status and redacted body. Null result means the network failed. */
     suspend fun playsReport(events: List<YandexPlayEvent>, clientNowMs: Long, deviceHeader: String): ProviderResult<YandexPlaysReport?> =
         withSession { s -> ProviderResult.Success(api.playsReport(s.accessToken, events, clientNowMs, deviceHeader)) }
@@ -411,6 +426,7 @@ internal class YandexMusicProvider(
     private val lyricsLock = Any()
     /** The last good radio settings catalog per account; see [waveSettingsCatalog]. */
     private val waveCatalogCache = YandexWaveCatalogCache()
+    private val historyCache = YandexHistoryCache()
     private val lyricsCache = object : LinkedHashMap<String, Pair<Long, ProviderResult<ProviderLyrics>>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, ProviderResult<ProviderLyrics>>>?): Boolean =
             size > LYRICS_CACHE_LIMIT

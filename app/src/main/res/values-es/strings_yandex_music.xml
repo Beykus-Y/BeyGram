@@ -84,4 +84,9 @@
     <string name="yandex_wheel_card_untitled">Ola</string>
     <string name="yandex_collection_like_album">Añadir álbum a mis álbumes</string>
     <string name="yandex_collection_unlike_album">Quitar álbum de mis álbumes</string>
+    <string name="yandex_history_entry">Historial de reproducción</string>
+    <string name="yandex_history_title">Historial</string>
+    <string name="yandex_history_empty">El historial está vacío.</string>
+    <string name="yandex_history_error">No se pudo cargar el historial.</string>
+    <string name="yandex_history_source_other">Escuchado</string>
 </resources>

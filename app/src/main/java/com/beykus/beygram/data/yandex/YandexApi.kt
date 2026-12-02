@@ -136,6 +136,32 @@ internal open class YandexApi(
     fun wheel(token: String, seeds: List<String>): ProviderResult<YandexWheel> =
         call(token, "/wheel/new", json = wheelRequestBody(seeds)) { root -> parseWheel(root) }
 
+    /**
+     * Reads the user's listening history (`GET /music-history?fullModelsCount=50`), resolving missing `fullModel`
+     * entries via `POST /music-history/items` in bounded chunks of 200 (capped at [YANDEX_HISTORY_MAX_TRACKS]).
+     */
+    fun listeningHistory(token: String): ProviderResult<List<YandexHistoryDay>> =
+        call(token, "/music-history", "fullModelsCount=50") { root ->
+            val missing = collectMissingHistoryItems(root, YANDEX_HISTORY_MAX_TRACKS)
+            if (missing.isNotEmpty()) {
+                for (chunk in missing.chunked(200)) {
+                    val body = JSONObject().put("items", JSONArray(chunk))
+                    val response = try {
+                        http.postJson(YandexConfig.API_BASE + "/music-history/items", body.toString(), token)
+                    } catch (_: IOException) {
+                        break
+                    }
+                    if (response.code !in 200..299) break
+                    try {
+                        mergeHistoryFullModels(root, JSONObject(response.body))
+                    } catch (_: JSONException) {
+                        break
+                    }
+                }
+            }
+            parseMusicHistory(root, YANDEX_HISTORY_MAX_TRACKS) { parseTrack(it) }
+        }
+
     fun tracksByIds(token: String, ids: List<String>): ProviderResult<List<ProviderTrack>> {
         val result = mutableListOf<ProviderTrack>()
         for (chunk in ids.chunked(YandexConfig.TRACK_CHUNK)) {
