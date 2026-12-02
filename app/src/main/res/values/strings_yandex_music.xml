@@ -82,4 +82,6 @@
     <string name="yandex_wheel_empty">Колесо пусто на сейчас.</string>
     <string name="yandex_wheel_error">Не удалось загрузить колесо.</string>
     <string name="yandex_wheel_card_untitled">Волна</string>
+    <string name="yandex_collection_like_album">Добавить альбом в мои альбомы</string>
+    <string name="yandex_collection_unlike_album">Убрать альбом из моих альбомов</string>
 </resources>

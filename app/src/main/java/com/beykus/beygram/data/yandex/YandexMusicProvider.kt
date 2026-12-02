@@ -360,6 +360,10 @@ internal class YandexMusicProvider(
     override suspend fun setDisliked(trackId: String, disliked: Boolean, albumId: String?): ProviderResult<Unit> =
         withSession { s -> api.setDisliked(s.accessToken, s.uid, trackId, disliked, albumId) }
 
+    /** Likes or unlikes an album, artist or playlist on the account (DEV). The id is the collection's own id. */
+    suspend fun setCollectionLiked(kind: YandexLikeKind, id: String, liked: Boolean): ProviderResult<Unit> =
+        withSession { s -> api.setLikedCollection(s.accessToken, s.uid, kind, id, liked) }
+
     override suspend fun playlists(): ProviderResult<List<ProviderPlaylist>> =
         withSession { s -> api.playlists(s.accessToken, s.uid) }
 

@@ -82,4 +82,6 @@
     <string name="yandex_wheel_empty">La rueda está vacía por ahora.</string>
     <string name="yandex_wheel_error">No se pudo cargar la rueda.</string>
     <string name="yandex_wheel_card_untitled">Ola</string>
+    <string name="yandex_collection_like_album">Añadir álbum a mis álbumes</string>
+    <string name="yandex_collection_unlike_album">Quitar álbum de mis álbumes</string>
 </resources>
