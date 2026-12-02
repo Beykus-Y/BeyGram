@@ -81,7 +81,7 @@ class MessageReactionsTest {
         val mapper: (TdApi.MessageSender) -> ReactionParticipant? = { person }
         assertTrue(messageReactions(record, mapper).single().recentParticipants.isEmpty())
 
-        record.reactions.canGetAddedReactions = true
+        requireNotNull(record.reactions).canGetAddedReactions = true
         assertEquals(listOf(person), messageReactions(record, mapper).single().recentParticipants)
         raw.totalCount = 2
         assertTrue(messageReactions(record, mapper).single().recentParticipants.isEmpty())
