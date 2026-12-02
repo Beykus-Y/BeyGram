@@ -171,7 +171,8 @@ private fun ReactionChip(
             Modifier.clip(shape)
                 .background(fill)
                 .then(if (reaction.isChosen && !glass) Modifier.border(1.dp, palette.accent, shape) else Modifier)
-                .padding(horizontal = 8.dp, vertical = 3.dp),
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .clearAndSetSemantics { },
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -183,19 +184,19 @@ private fun ReactionChip(
             }
             Spacer(Modifier.width(4.dp))
             if (participants != null && reaction.recentParticipants.isNotEmpty()) {
-                Row(
-                    Modifier.clearAndSetSemantics { },
-                    horizontalArrangement = Arrangement.spacedBy((-4).dp)
-                ) {
+                Row(horizontalArrangement = Arrangement.spacedBy((-4).dp)) {
                     reaction.recentParticipants.forEach { participant ->
-                        TelegramAvatar(
-                            initials = participant.name.take(1),
-                            color = palette.accentSoft,
-                            size = 14.dp,
-                            photo = participant.photo,
-                            observeFile = observeFile,
-                            downloadFile = downloadFile
-                        )
+                        key(participant.key) {
+                            TelegramAvatar(
+                                initials = participant.name.take(1),
+                                color = palette.accentSoft,
+                                size = 14.dp,
+                                photo = participant.photo,
+                                observeFile = observeFile,
+                                downloadFile = downloadFile,
+                                decodeAtDisplaySize = true
+                            )
+                        }
                     }
                 }
             } else {
