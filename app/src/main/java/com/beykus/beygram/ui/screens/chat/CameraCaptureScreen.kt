@@ -5,9 +5,12 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -77,6 +81,10 @@ import com.beykus.beygram.data.media.cameraVideoLimitOptions
 import com.beykus.beygram.data.media.cameraVideoLimitSeconds
 import com.beykus.beygram.security.AppLockManager
 import com.beykus.beygram.ui.accessibility.errorAnnouncement
+import com.beykus.beygram.ui.motion.MotionToken
+import com.beykus.beygram.ui.motion.rememberMotionSpec
+import kotlin.math.abs
+import kotlin.math.exp
 import java.io.File
 
 /**
@@ -140,14 +148,22 @@ internal fun CameraCaptureScreen(
 
     Box(Modifier.fillMaxSize().background(Color.Black).overlayPointerBarrier()) {
         if (cameraGranted) {
+            val focusCenter = stringResource(R.string.camera_focus_center)
             val zoomIn = stringResource(R.string.camera_zoom_in)
             val zoomOut = stringResource(R.string.camera_zoom_out)
             Box(
                 Modifier.fillMaxSize().pointerInput(controller) {
                     detectTransformGestures { _, _, zoom, _ -> controller.zoomBy(zoom) }
+                }.pointerInput(controller) {
+                    detectTapGestures(onTap = controller::focusAt)
                 }.semantics {
                     contentDescription = cameraPreviewDescription
                     customActions = listOf(
+                        CustomAccessibilityAction(focusCenter) {
+                            val view = controller.previewView
+                            controller.focusAt(androidx.compose.ui.geometry.Offset(view.width / 2f, view.height / 2f))
+                            true
+                        },
                         CustomAccessibilityAction(zoomIn) { controller.zoomBy(1.5f); true },
                         CustomAccessibilityAction(zoomOut) { controller.zoomBy(1f / 1.5f); true }
                     )
@@ -156,6 +172,18 @@ internal fun CameraCaptureScreen(
                 val preview = controller.previewView
                 key(preview) {
                     AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+                }
+                CameraPreviewCurtain(
+                    ready = controller.ready,
+                    failed = controller.previewFailed,
+                    onRetry = {
+                        error = null
+                        controller.retryPreview()
+                    }
+                )
+
+                controller.focusIndicator?.let { indicator ->
+                    CameraFocusControls(indicator, controller.exposure, controller::adjustExposure)
                 }
             }
             CameraChrome(
@@ -173,6 +201,24 @@ internal fun CameraCaptureScreen(
                 onRequest = { AppLockManager.get(context).expectExternalActivity(); cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
                 onClose = onClose
             )
+        }
+    }
+}
+
+@Composable
+internal fun CameraPreviewCurtain(ready: Boolean, failed: Boolean, onRetry: () -> Unit) {
+    val motion = rememberMotionSpec(MotionToken.PickerSwitch)
+    val alpha by animateFloatAsState(
+        targetValue = if (ready) 0f else 1f,
+        animationSpec = motion.animationSpec(),
+        label = "Camera preview curtain"
+    )
+    Box(
+        Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = alpha) },
+        contentAlignment = Alignment.Center
+    ) {
+        if (failed) Button(onClick = onRetry) {
+            Text(stringResource(R.string.camera_preview_retry))
         }
     }
 }
@@ -258,6 +304,8 @@ private fun CameraChrome(
                 Spacer(Modifier.height(10.dp))
             }
             if (!controller.recording && !controller.startingRecording && controller.mode == CameraCaptureMode.Video) {
+                CameraVideoProfileChips(controller.compactVideo, controller.boundVideoProfile, controller::selectCompactVideo)
+                Spacer(Modifier.height(6.dp))
                 CameraDurationChips(controller)
                 CameraVideoStorageEstimate(controller.videoBudget?.estimatedSeconds, controller.videoLimitSeconds)
                 Spacer(Modifier.height(8.dp))
@@ -285,13 +333,36 @@ private fun CameraChrome(
                 )
                 Spacer(Modifier.height(8.dp))
             }
+            if (controller.ready && controller.zoomShortcuts.isNotEmpty()) {
+                val motion = rememberMotionSpec(MotionToken.MicroFeedback)
+                CameraZoomChips(controller.zoomShortcuts, controller.zoomRatio) { ratio ->
+                    controller.animateZoomTo(ratio, motion.animationSpec())
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+            if (controller.ready && controller.lenses.size > 1 && !controller.recording && !controller.startingRecording) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    controller.lenses.forEach { lens ->
+                        val label = stringResource(R.string.camera_lens_number, lens.number)
+                        CameraValueChip(label, lens == controller.selectedLens, label) { controller.selectLens(lens) }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
             CameraShutter(controller)
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 Text(
                     stringResource(R.string.recorder_zoom_value, controller.zoomRatio),
                     color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .pointerInput(controller) {
+                            val dragDistance = 180.dp.toPx()
+                            detectVerticalDragGestures { change, amount ->
+                                change.consume()
+                                controller.zoomBy(exp(-amount / dragDistance))
+                            }
+                        }.padding(horizontal = 8.dp, vertical = 6.dp)
                 )
                 Spacer(Modifier.width(12.dp))
                 Text(
@@ -362,6 +433,41 @@ private fun CountdownOverlay(controller: CameraCaptureController) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(controller.countdown.toString(), color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.Bold)
             Text(stringResource(R.string.camera_timer_cancel), color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+internal fun CameraVideoProfileChips(
+    compact: Boolean,
+    boundProfile: CameraCaptureController.VideoProfile?,
+    onSelectCompact: (Boolean) -> Unit
+) {
+    val autoLabel = stringResource(
+        when (boundProfile) {
+            CameraCaptureController.VideoProfile.FullHd -> R.string.camera_video_auto_fhd
+            CameraCaptureController.VideoProfile.Hd -> R.string.camera_video_auto_hd
+            CameraCaptureController.VideoProfile.Compact -> if (compact) {
+                R.string.camera_video_auto
+            } else {
+                R.string.camera_video_auto_compact
+            }
+            null -> R.string.camera_video_auto
+        }
+    )
+    val compactLabel = stringResource(R.string.camera_video_compact)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        CameraValueChip(autoLabel, !compact, autoLabel) { onSelectCompact(false) }
+        CameraValueChip(compactLabel, compact, compactLabel) { onSelectCompact(true) }
+    }
+}
+
+@Composable
+internal fun CameraZoomChips(ratios: List<Float>, current: Float, onSelect: (Float) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ratios.forEach { ratio ->
+            val display = stringResource(R.string.recorder_zoom_value, ratio)
+            CameraValueChip(display, abs(current - ratio) < 0.025f, display) { onSelect(ratio) }
         }
     }
 }
