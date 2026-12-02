@@ -368,20 +368,27 @@ internal class AttachmentState(
     }
 
     /** Sends a sticker with explicit options chosen from the send-options dialog (silent/scheduled). */
-    fun sendStickerWithOptions(media: OutgoingMedia, options: MessageSendOptions) {
+    fun sendStickerWithOptions(media: OutgoingMedia, options: MessageSendOptions, isCurrent: () -> Boolean) {
         if (sending || importing) return
         scope.launch {
+            if (!isCurrent()) return@launch
             sending = true
             errorState.value = null
             try {
                 val result = sendSticker(media, options)
-                if (result.isFailure) stickerFailed(media, options, result.exceptionOrNull())
+                if (result.isFailure) stickerFailed(media, options, result.exceptionOrNull(), isCurrent)
             } finally { sending = false }
         }
     }
 
-    private fun stickerFailed(media: OutgoingMedia, options: MessageSendOptions, failure: Throwable?) {
-        if (stealthFallback.offer(failure) { sendStickerWithOptions(media, options.copy(sendNowConsent = true)) }) return
+    private fun stickerFailed(
+        media: OutgoingMedia,
+        options: MessageSendOptions,
+        failure: Throwable?,
+        isCurrent: () -> Boolean = { true }
+    ) {
+        if (!isCurrent()) return
+        if (stealthFallback.offer(failure) { sendStickerWithOptions(media, options.copy(sendNowConsent = true), isCurrent) }) return
         errorState.value = failure.userMessage(context, R.string.sticker_picker_send_failed)
     }
 
