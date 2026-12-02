@@ -854,6 +854,13 @@
     <string name="music_provider_like_failed">„Gefällt mir“ konnte nicht geändert werden</string>
     <string name="music_source_telegram">Telegram</string>
     <string name="music_library_title">Musik</string>
+    <string name="music_telegram_title">Deine Musik</string>
+    <string name="music_hero_eyebrow_telegram">TELEGRAM</string>
+    <string name="music_filter_toggle">Filter</string>
+    <string name="music_wave_badge_live">LIVE</string>
+    <string name="music_wave_badge_paused">PAUSIERT</string>
+    <string name="music_wave_badge_idle">YANDEX MUSIC</string>
+    <string name="music_show_less">Einklappen</string>
     <string name="music_local_only_note">Die Bibliothek wird nur auf diesem Gerät gespeichert</string>
     <string name="music_move_down">Nach unten verschieben</string>
     <string name="music_move_up">Nach oben verschieben</string>

@@ -3,8 +3,14 @@ package com.beykus.beygram.ui.screens.music.yandex
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -46,14 +53,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.beykus.beygram.ui.screens.music.WaveBackdrop
+import com.beykus.beygram.ui.design.LocalDesignSystem
+import com.beykus.beygram.ui.design.glassCard
+import com.beykus.beygram.ui.design.styledShape
+import com.beykus.beygram.ui.screens.music.MusicAcousticStage
+import com.beykus.beygram.ui.screens.music.MusicCompactAlbumCard
+import com.beykus.beygram.ui.screens.music.MusicEditorialSectionHeader
+import com.beykus.beygram.ui.screens.music.MusicFeaturedLikedCard
+import com.beykus.beygram.ui.screens.music.MusicInlineFilterBar
+import com.beykus.beygram.ui.screens.music.MusicShelfCoverCard
+import com.beykus.beygram.ui.screens.music.compactAlbumColumns
+import com.beykus.beygram.ui.screens.playback.BgRhythmSignal
+import com.beykus.beygram.ui.screens.playback.rememberBgRhythmSignal
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
@@ -307,6 +328,7 @@ class YandexMusicHost : ProviderMusicHost {
     private var waveFailure by mutableStateOf<MusicProviderFailure?>(null)
 
     private var createPlaylistOpen by mutableStateOf(false)
+    private var collectionFilterOpen by mutableStateOf(false)
     private var collectionFilter by mutableStateOf("")
 
     /**
@@ -474,124 +496,133 @@ class YandexMusicHost : ProviderMusicHost {
         columns: Int,
         onPlay: ((List<ProviderTrack>, Int) -> Unit)?,
         onSignIn: () -> Unit,
-        onOpenCollection: ((String) -> Unit)?
+        onOpenCollection: ((String) -> Unit)?,
+        topInset: Dp,
     ) {
         val provider = libraryProvider
         if (provider == null || account == null) {
-            item(key = "yandex-signin") { SignInCard(onSignIn) }
+            item(key = "yandex-signin") {
+                Spacer(Modifier.height(topInset + 8.dp))
+                SignInCard(onSignIn)
+            }
             return
         }
-        item(key = "yandex-top") { Spacer(Modifier.height(8.dp)) }
         if (!account.hasSubscription) item(key = "yandex-no-subscription") {
+            Spacer(Modifier.height(topInset + 8.dp))
             NoticeCard(stringResource(R.string.yandex_library_no_subscription))
         }
+        val devChannel = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
         if (account.hasSubscription) item(key = "yandex-wave") {
             val context = LocalContext.current
             val offered by YandexWaveResume.offered.collectAsStateWithLifecycle()
             val playback by PlaybackEngine.state.collectAsStateWithLifecycle()
             val waveTitle = stringResource(R.string.yandex_wave_title)
-            // The radio is not a flow, so it is read on each playback change; the state flow drives recomposition.
             val waveActive = PlaybackEngine.activeRadio?.title == waveTitle && playback.item != null
-            Column(Modifier.fillMaxWidth()) {
-            val uid = (provider.state.value as? MusicProviderState.SignedIn)?.account?.uid.orEmpty()
-            LaunchedEffect(uid) {
-                waveSettings = YandexWaveSettingsStore.load(context, uid)
-                serverCatalog = null
-                serverChoice = YandexWaveSettingsStore.loadServerChoice(context, uid)
-                waveServerSeeds = emptyList()
+            val wavePlaying = waveActive && (playback.playing || playback.intentPlaying)
+            val currentItem = playback.item
+            val rhythmSignal = if (wavePlaying && currentItem != null) {
+                rememberBgRhythmSignal(
+                    item = currentItem,
+                    playing = playback.playing,
+                    speed = playback.speed,
+                    fallbackDurationMs = currentItem.durationSeconds * 1000L,
+                    active = true,
+                )
+            } else {
+                null
             }
-            // DEV only: the server's settings groups are fetched when the sheet opens (or on sign-in) and cached per account.
-            val devChannel = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
-            LaunchedEffect(waveSettingsOpen, uid) {
-                if (devChannel && (waveSettingsOpen || serverChoice.isNotEmpty()) && serverCatalog == null) {
-                    val catalog = (provider as? YandexMusicProvider)?.waveSettingsCatalog()
-                    if (catalog is ProviderResult.Success) {
-                        serverCatalog = catalog.value
-                        waveServerSeeds = catalog.value.seedsFor(serverChoice)
+            Column(Modifier.fillMaxWidth()) {
+                val uid = (provider.state.value as? MusicProviderState.SignedIn)?.account?.uid.orEmpty()
+                LaunchedEffect(uid) {
+                    waveSettings = YandexWaveSettingsStore.load(context, uid)
+                    serverCatalog = null
+                    serverChoice = YandexWaveSettingsStore.loadServerChoice(context, uid)
+                    waveServerSeeds = emptyList()
+                }
+                LaunchedEffect(waveSettingsOpen, uid) {
+                    if (devChannel && (waveSettingsOpen || serverChoice.isNotEmpty()) && serverCatalog == null) {
+                        val catalog = (provider as? YandexMusicProvider)?.waveSettingsCatalog()
+                        if (catalog is ProviderResult.Success) {
+                            serverCatalog = catalog.value
+                            waveServerSeeds = catalog.value.seedsFor(serverChoice)
+                        }
                     }
                 }
-            }
-            WaveTile(
-                starting = waveStarting,
-                summary = waveSummary(context, waveSettings, serverCatalog, serverChoice),
-                failure = waveFailure,
-                resume = offered,
-                active = waveActive,
-                playing = waveActive && (playback.playing || playback.intentPlaying),
-                onStart = if (onPlay != null) ({ startWave(context, provider) }) else null,
-                onResume = { YandexWaveResume.resume() },
-                onTogglePlayPause = { PlaybackEngine.togglePlayPause() },
-                onSettings = { waveSettingsOpen = true },
-            )
-            Spacer(Modifier.height(12.dp))
-            if (waveSettingsOpen) YandexWaveSettingsSheet(
-                initial = waveSettings,
-                serverGroups = if (devChannel) serverCatalog?.groups.orEmpty() else emptyList(),
-                serverChoice = serverChoice,
-                onListen = { chosen, choice ->
-                    waveSettingsOpen = false
-                    val extra = serverCatalog?.seedsFor(choice).orEmpty()
-                    val covered = serverCatalog?.groups?.map { it.id }.orEmpty().toSet()
-                    val effectiveStatic = chosen.copy(
-                        activity = if ("contexts" in covered || "activity" in covered) YandexWaveSettings.Activity.NONE else chosen.activity,
-                        mood = if ("moodEnergy" in covered || "mood" in covered) YandexWaveSettings.Mood.DEFAULT else chosen.mood,
-                        character = if ("diversity" in covered || "character" in covered) YandexWave.Diversity.DEFAULT else chosen.character,
-                        language = if ("language" in covered) YandexWaveSettings.Language.DEFAULT else chosen.language,
-                    )
-                    val seeds = effectiveStatic.seeds(YandexWave.MY_WAVE_SEED) + extra
-                    val summaryText = waveSummary(context, effectiveStatic, serverCatalog, choice)
-                    if (waveActive) {
-                        // The playing track keeps playing; the upcoming ones change. On failure nothing is saved.
-                        YandexWaveLauncher.changeSeeds(
-                            context = context,
-                            seeds = seeds,
-                            subtitle = summaryText,
-                        ) { changed ->
-                            if (changed) {
-                                waveSettings = chosen
-                                serverChoice = choice
-                                waveServerSeeds = extra
-                                YandexWaveSettingsStore.save(context, uid, chosen)
-                                YandexWaveSettingsStore.saveServerChoice(context, uid, choice)
+                val summary = waveSummary(context, waveSettings, serverCatalog, serverChoice)
+                val subtitle = when {
+                    waveStarting -> stringResource(R.string.yandex_wave_starting)
+                    waveActive && wavePlaying -> stringResource(R.string.yandex_wave_now_playing)
+                    waveActive -> stringResource(R.string.yandex_wave_paused)
+                    offered != null -> stringResource(R.string.yandex_wave_resume, offered!!.track.performer, offered!!.track.title)
+                    waveFailure != null -> stringResource(waveFailureText(waveFailure!!))
+                    else -> summary
+                }
+                val primaryAction: (() -> Unit)? = when {
+                    waveActive -> ({ PlaybackEngine.togglePlayPause() })
+                    offered != null -> ({ YandexWaveResume.resume() })
+                    else -> onPlay?.let { ({ startWave(context, provider) }) }
+                }
+                YandexWaveHeroStage(
+                    topInset = topInset,
+                    starting = waveStarting,
+                    active = waveActive,
+                    playing = wavePlaying,
+                    subtitle = subtitle,
+                    rhythmSignalProvider = { rhythmSignal ?: IdleRhythmSignal },
+                    onPrimaryAction = primaryAction,
+                    onSettings = { waveSettingsOpen = true },
+                )
+                if (waveSettingsOpen) YandexWaveSettingsSheet(
+                    initial = waveSettings,
+                    serverGroups = if (devChannel) serverCatalog?.groups.orEmpty() else emptyList(),
+                    serverChoice = serverChoice,
+                    onListen = { chosen, choice ->
+                        waveSettingsOpen = false
+                        val extra = serverCatalog?.seedsFor(choice).orEmpty()
+                        val covered = serverCatalog?.groups?.map { it.id }.orEmpty().toSet()
+                        val effectiveStatic = chosen.copy(
+                            activity = if ("contexts" in covered || "activity" in covered) YandexWaveSettings.Activity.NONE else chosen.activity,
+                            mood = if ("moodEnergy" in covered || "mood" in covered) YandexWaveSettings.Mood.DEFAULT else chosen.mood,
+                            character = if ("diversity" in covered || "character" in covered) YandexWave.Diversity.DEFAULT else chosen.character,
+                            language = if ("language" in covered) YandexWaveSettings.Language.DEFAULT else chosen.language,
+                        )
+                        val seeds = effectiveStatic.seeds(YandexWave.MY_WAVE_SEED) + extra
+                        val summaryText = waveSummary(context, effectiveStatic, serverCatalog, choice)
+                        if (waveActive) {
+                            YandexWaveLauncher.changeSeeds(
+                                context = context,
+                                seeds = seeds,
+                                subtitle = summaryText,
+                            ) { changed ->
+                                if (changed) {
+                                    waveSettings = chosen
+                                    serverChoice = choice
+                                    waveServerSeeds = extra
+                                    YandexWaveSettingsStore.save(context, uid, chosen)
+                                    YandexWaveSettingsStore.saveServerChoice(context, uid, choice)
+                                }
                             }
+                        } else {
+                            waveSettings = chosen
+                            serverChoice = choice
+                            waveServerSeeds = extra
+                            YandexWaveSettingsStore.save(context, uid, chosen)
+                            YandexWaveSettingsStore.saveServerChoice(context, uid, choice)
+                            if (onPlay != null) startWave(context, provider)
                         }
-                    } else {
-                        waveSettings = chosen
-                        serverChoice = choice
-                        waveServerSeeds = extra
-                        YandexWaveSettingsStore.save(context, uid, chosen)
-                        YandexWaveSettingsStore.saveServerChoice(context, uid, choice)
-                        if (onPlay != null) startWave(context, provider)
-                    }
-                },
-                onDismiss = { waveSettingsOpen = false },
-            )
+                    },
+                    onDismiss = { waveSettingsOpen = false },
+                )
             }
         }
-        // DEV only: the root landing page, read-only. It is the only entry to the landing screen for now.
-        if (account.hasSubscription && updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta) {
-            item(key = "yandex-landing-dev") {
-                LandingEntryRow(onClick = { onOpenCollection?.invoke(YandexLandingRef.landing(YandexLandingRef.MAIN)) })
-            }
-            item(key = "yandex-wheel-dev") {
-                Box(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter).padding(bottom = 10.dp)) {
-                    MusicQuickTile(
-                        icon = Icons.Rounded.Waves,
-                        title = stringResource(R.string.yandex_wheel_entry),
-                        count = null,
-                        onClick = { onOpenCollection?.invoke(YandexWheelRef.MAIN) },
-                    )
-                }
-            }
-            item(key = "yandex-history-dev") {
-                Box(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter).padding(bottom = 10.dp)) {
-                    MusicQuickTile(
-                        icon = Icons.Rounded.History,
-                        title = stringResource(R.string.yandex_history_entry),
-                        count = null,
-                        onClick = { onOpenCollection?.invoke(YandexHistoryRef.MAIN) },
-                    )
-                }
+        // DEV only: compact 3-column action rail replacing the 3 stacked 72dp tiles.
+        if (account.hasSubscription && devChannel) {
+            item(key = "yandex-action-rail-dev") {
+                YandexActionRail(
+                    onOpenLanding = { onOpenCollection?.invoke(YandexLandingRef.landing(YandexLandingRef.MAIN)) },
+                    onOpenWheel = { onOpenCollection?.invoke(YandexWheelRef.MAIN) },
+                    onOpenHistory = { onOpenCollection?.invoke(YandexHistoryRef.MAIN) },
+                )
             }
         }
         val failure = libraryFailure
@@ -603,7 +634,10 @@ class YandexMusicHost : ProviderMusicHost {
         }
         val snapshot = library?.takeIf { it.uid == account.uid }
         when {
-            snapshot == null && libraryLoading -> item(key = "yandex-loading") { MusicLoadingSkeleton() }
+            snapshot == null && libraryLoading -> item(key = "yandex-loading") {
+                if (!account.hasSubscription) Spacer(Modifier.height(topInset + 8.dp))
+                MusicLoadingSkeleton()
+            }
             snapshot == null -> Unit
             snapshot.likedIds.isEmpty() && snapshot.playlists.isEmpty() && snapshot.albums.isEmpty() ->
                 item(key = "yandex-empty") { MusicEmptyText(stringResource(R.string.yandex_library_empty)) }
@@ -640,7 +674,7 @@ class YandexMusicHost : ProviderMusicHost {
         item(key = "yandex-bottom") { Spacer(Modifier.height(16.dp)) }
     }
 
-    /** Likes, playlists, albums and the newest likes. Each row of a cover grid is its own lazy item. */
+    /** Likes, playlists, albums and the newest likes. */
     private fun LazyListScope.libraryContent(
         snapshot: YandexLibrarySnapshot,
         provider: MusicProvider,
@@ -649,269 +683,52 @@ class YandexMusicHost : ProviderMusicHost {
         onOpenCollection: ((String) -> Unit)?
     ) {
         val devWrites = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
-        if (devWrites && (snapshot.playlists.isNotEmpty() || snapshot.albums.isNotEmpty())) {
-            item(key = "yandex-collection-filter") {
-                Box(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter, vertical = 6.dp)) {
-                    SearchField(
-                        query = collectionFilter,
-                        onChange = { collectionFilter = it },
-                        placeholder = stringResource(R.string.yandex_collection_filter_hint),
-                    )
-                }
-            }
-        }
-        val query = if (devWrites) collectionFilter.trim() else ""
-        val visiblePlaylists = if (query.isEmpty()) snapshot.playlists else snapshot.playlists.filter {
-            it.title.contains(query, ignoreCase = true) || (it.ownerName?.contains(query, ignoreCase = true) == true)
-        }
-        val visibleAlbums = if (query.isEmpty()) snapshot.albums else snapshot.albums.filter {
-            it.title.contains(query, ignoreCase = true) || it.performer.contains(query, ignoreCase = true)
-        }
-        val likedCount = snapshot.likedIds.size
-        if (likedCount > 0) item(key = "yandex-liked-tile") {
-            LikedTile(
-                count = likedCount,
-                onOpen = {
-                    if (onOpenCollection != null) onOpenCollection(YandexCollectionRef.LIKED)
-                    else if (onPlay != null) playLiked(provider, snapshot.likedIds, onPlay)
-                },
-                onPlay = onPlay?.let { play -> { playLiked(provider, snapshot.likedIds, play) } }
-            )
-        }
-
-        if (visiblePlaylists.isNotEmpty() || devWrites) {
-            item(key = "yandex-playlists-heading") {
-                Spacer(Modifier.height(8.dp))
-                MusicGroupHeading(
-                    title = stringResource(R.string.yandex_library_playlists),
-                    actionLabel = if (devWrites) stringResource(R.string.yandex_playlist_create_action) else null,
-                    onAction = { if (devWrites) createPlaylistOpen = true },
-                )
-            }
-            if (visiblePlaylists.isNotEmpty()) {
-                musicGridRows(key = "yandex-playlists", count = visiblePlaylists.size, columns = columns) { index ->
-                    val playlist = visiblePlaylists[index]
-                    MusicCoverCard(
-                        title = playlist.title,
-                        subtitle = if (playlist.isOwn || playlist.ownerName == null) {
-                            pluralStringResource(R.plurals.music_track_count, playlist.trackCount, playlist.trackCount)
-                        } else {
-                            playlist.ownerName
-                        },
-                        onClick = {
-                            if (onOpenCollection != null) onOpenCollection(YandexCollectionRef.playlist(playlist))
-                            else if (onPlay != null) playPlaylist(provider, playlist, onPlay)
-                        }
-                    ) { modifier -> CoverSquare(playlist.coverUrl, modifier) }
-                }
-            }
-        }
-
-        if (visibleAlbums.isNotEmpty()) {
-            item(key = "yandex-albums-heading") {
-                Spacer(Modifier.height(8.dp))
-                MusicGroupHeading(title = stringResource(R.string.yandex_library_albums))
-            }
-            musicGridRows(key = "yandex-albums", count = visibleAlbums.size, columns = columns) { index ->
-                val album = visibleAlbums[index]
-                MusicCoverCard(
-                    title = album.title,
-                    subtitle = listOfNotNull(album.performer.takeIf { it.isNotBlank() }, album.year?.toString())
-                        .joinToString(" · ")
-                        .ifBlank { null },
-                    onClick = {
-                        if (onOpenCollection != null) onOpenCollection(YandexCollectionRef.album(album.id))
-                        else if (onPlay != null) playAlbum(provider, album, onPlay)
-                    }
-                ) { modifier -> CoverSquare(album.coverUrl, modifier) }
-            }
-        }
-
-        if (snapshot.likedPreview.isNotEmpty()) {
-            item(key = "yandex-liked-heading") {
-                Spacer(Modifier.height(8.dp))
-                MusicGroupHeading(
-                    title = stringResource(R.string.yandex_library_liked),
-                    actionLabel = if (onOpenCollection != null) stringResource(R.string.music_show_all) else null,
-                    onAction = { onOpenCollection?.invoke(YandexCollectionRef.LIKED) }
-                )
-            }
-            item(key = "yandex-liked-preview") {
-                MusicCardColumn {
-                    snapshot.likedPreview.forEachIndexed { index, track ->
-                        ProviderTrackRow(
-                            track = track,
-                            onClick = if (onPlay != null && track.isAvailable) {
-                                {
-                                    // The preview is the head of the liked list: the queue goes on with the rest of it.
-                                    if (snapshot.likedIds.size > snapshot.likedPreview.size) {
-                                        playLiked(provider, snapshot.likedIds, onPlay, track.trackId)
-                                    } else {
-                                        startPlayback(snapshot.likedPreview, index, onPlay)
-                                    }
-                                }
-                            } else {
-                                null
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    /** The «Моя волна» card at the top of the tab: one tap starts an endless stream of recommendations. */
-    @Composable
-    private fun WaveTile(
-        starting: Boolean,
-        summary: String,
-        failure: MusicProviderFailure?,
-        resume: YandexWaveResume.Saved?,
-        active: Boolean,
-        playing: Boolean,
-        onStart: (() -> Unit)?,
-        onResume: () -> Unit,
-        onTogglePlayPause: () -> Unit,
-        onSettings: () -> Unit,
-    ) {
-        val palette = beyGramPalette()
-        val subtitle = when {
-            starting -> stringResource(R.string.yandex_wave_starting)
-            active && playing -> stringResource(R.string.yandex_wave_now_playing)
-            active -> stringResource(R.string.yandex_wave_paused)
-            resume != null -> stringResource(R.string.yandex_wave_resume, resume.track.performer, resume.track.title)
-            failure != null -> stringResource(waveFailureText(failure))
-            else -> summary
-        }
-        val action: (() -> Unit)? = when {
-            active -> onTogglePlayPause
-            resume != null -> onResume
-            else -> onStart
-        }
-        Box(
-            Modifier.fillMaxWidth()
-                .padding(horizontal = MusicScreenGutter)
-                .height(WaveCardHeight)
-                .musicCard()
-                .background(palette.accentSoft.copy(alpha = 0.35f))
-                .then(
-                    if (action != null && !starting) {
-                        Modifier.clickable(
-                            role = Role.Button,
-                            onClickLabel = stringResource(R.string.yandex_wave_play),
-                            onClick = action
-                        )
+        yandexLibraryContentItems(
+            likedCount = snapshot.likedIds.size,
+            playlists = snapshot.playlists,
+            albums = snapshot.albums,
+            likedPreview = snapshot.likedPreview,
+            showFilterToggle = devWrites && (snapshot.playlists.isNotEmpty() || snapshot.albums.isNotEmpty()),
+            filterOpen = devWrites && collectionFilterOpen,
+            filterQuery = if (devWrites) collectionFilter else "",
+            onToggleFilter = {
+                collectionFilterOpen = !collectionFilterOpen
+                if (!collectionFilterOpen) collectionFilter = ""
+            },
+            onFilterQueryChange = { collectionFilter = it },
+            canCreatePlaylist = devWrites,
+            onCreatePlaylist = { if (devWrites) createPlaylistOpen = true },
+            onOpenLiked = {
+                if (onOpenCollection != null) onOpenCollection(YandexCollectionRef.LIKED)
+                else if (onPlay != null) playLiked(provider, snapshot.likedIds, onPlay)
+            },
+            onPlayLiked = onPlay?.let { play -> { playLiked(provider, snapshot.likedIds, play) } },
+            onOpenPlaylist = { playlist ->
+                if (onOpenCollection != null) onOpenCollection(YandexCollectionRef.playlist(playlist))
+                else if (onPlay != null) playPlaylist(provider, playlist, onPlay)
+            },
+            onOpenAlbum = { album ->
+                if (onOpenCollection != null) onOpenCollection(YandexCollectionRef.album(album.id))
+                else if (onPlay != null) playAlbum(provider, album, onPlay)
+            },
+            onPlayLikedPreview = { index, track ->
+                if (onPlay != null && track.isAvailable) {
+                    if (snapshot.likedIds.size > snapshot.likedPreview.size) {
+                        playLiked(provider, snapshot.likedIds, onPlay, track.trackId)
                     } else {
-                        Modifier
+                        startPlayback(snapshot.likedPreview, index, onPlay)
                     }
-                )
-        ) {
-            WaveBackdrop(
-                color = palette.accent,
-                secondary = palette.accentSoft,
-                modifier = Modifier.matchParentSize(),
-            )
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(14.dp).size(56.dp).clip(CircleShape).background(palette.accent),
-                contentAlignment = Alignment.Center
-            ) {
-                if (starting) {
-                    CircularProgressIndicator(Modifier.size(24.dp), color = palette.onAccent, strokeWidth = 2.5.dp)
-                } else {
-                    Icon(
-                        if (active && playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        null,
-                        tint = palette.onAccent,
-                        modifier = Modifier.size(32.dp),
-                    )
                 }
-            }
-            IconButton(
-                onClick = onSettings,
-                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-            ) {
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(palette.surface.copy(alpha = 0.72f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Tune, stringResource(R.string.yandex_wave_settings_open), tint = palette.textPrimary, modifier = Modifier.size(22.dp))
-                }
-            }
-            Column(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-            ) {
-                Text(
-                    stringResource(R.string.yandex_wave_title),
-                    color = palette.textPrimary,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    subtitle,
-                    color = palette.textSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+            },
+            onShowAllLiked = if (onOpenCollection != null) ({ onOpenCollection(YandexCollectionRef.LIKED) }) else null,
+        )
     }
-
 
     private fun waveFailureText(failure: MusicProviderFailure): Int = when (failure) {
         MusicProviderFailure.Network -> R.string.yandex_error_network
         MusicProviderFailure.Unavailable, MusicProviderFailure.RateLimited -> R.string.yandex_error_unavailable
         MusicProviderFailure.SubscriptionRequired -> R.string.yandex_library_no_subscription
         else -> R.string.yandex_wave_failed
-    }
-
-    /** The wide «Мне нравится» tile: the count and a play button that starts the whole list. */
-    @Composable
-    private fun LikedTile(count: Int, onOpen: () -> Unit, onPlay: (() -> Unit)?) {
-        val palette = beyGramPalette()
-        Row(
-            Modifier.fillMaxWidth()
-                .padding(horizontal = MusicScreenGutter)
-                .heightIn(min = 76.dp)
-                .musicCard()
-                .clickable(role = Role.Button, onClick = onOpen)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier.size(48.dp).clip(CircleShape).background(palette.accentSoft),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Favorite, null, tint = palette.accentInk, modifier = Modifier.size(24.dp))
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    stringResource(R.string.yandex_library_liked),
-                    color = palette.textPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    pluralStringResource(R.plurals.music_track_count, count, count),
-                    color = palette.textSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1
-                )
-            }
-            if (onPlay != null) FilledIconButton(
-                onClick = onPlay,
-                modifier = Modifier.size(48.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = palette.accent)
-            ) {
-                Icon(Icons.Rounded.PlayArrow, stringResource(R.string.yandex_library_play), tint = palette.onAccent)
-            }
-        }
     }
 
     @Composable
@@ -1157,5 +974,494 @@ class YandexMusicHost : ProviderMusicHost {
         const val LIBRARY_MAX_AGE_MS = 10 * 60_000L
         /** Stands in for the provider state when the provider is absent, so the collection stays unconditional. */
         val SignedOutState = MutableStateFlow<MusicProviderState>(MusicProviderState.SignedOut)
+    }
+}
+
+private val IdleRhythmSignal = BgRhythmSignal()
+
+/**
+ * Full-bleed "Моя волна" hero stage: renders [MusicAcousticStage] from the very top edge behind the floating chrome
+ * bar, with crisp live status badge, bold editorial title, mood/track subtitle, and tactile action deck.
+ */
+@Composable
+internal fun YandexWaveHeroStage(
+    topInset: Dp,
+    starting: Boolean,
+    active: Boolean,
+    playing: Boolean,
+    subtitle: String,
+    rhythmSignalProvider: () -> BgRhythmSignal = { IdleRhythmSignal },
+    onPrimaryAction: (() -> Unit)?,
+    onSettings: () -> Unit,
+    deterministicTimeSec: Float? = null,
+) {
+    val palette = beyGramPalette()
+    val darkTheme = palette.screen.luminance() < 0.5f
+    val design = LocalDesignSystem.current
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (onPrimaryAction != null && !starting) {
+                    Modifier.clickable(
+                        role = Role.Button,
+                        onClickLabel = stringResource(R.string.yandex_wave_play),
+                        onClick = onPrimaryAction,
+                    )
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        val auroraTertiary = lerp(palette.accent, if (darkTheme) Color(0xFF38BDF8) else Color(0xFFEC4899), 0.38f)
+        MusicAcousticStage(
+            primary = palette.accent,
+            secondary = palette.accentSoft,
+            tertiary = auroraTertiary,
+            canvasColor = palette.screen,
+            darkTheme = darkTheme,
+            active = active && playing,
+            animate = active && playing,
+            rhythmSignalProvider = rhythmSignalProvider,
+            deterministicTimeSec = deterministicTimeSec,
+            modifier = Modifier.matchParentSize(),
+        )
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = topInset + 18.dp, start = MusicScreenGutter, end = MusicScreenGutter, bottom = 18.dp),
+        ) {
+            // Status badge
+            val badgeLabel = when {
+                active && playing -> stringResource(R.string.music_wave_badge_live)
+                active -> stringResource(R.string.music_wave_badge_paused)
+                else -> stringResource(R.string.music_wave_badge_idle)
+            }
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (active && playing) palette.accentSoft
+                        else palette.surface.copy(alpha = 0.72f)
+                    )
+                    .border(0.75.dp, palette.divider.copy(alpha = 0.55f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (active) {
+                    Box(
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (playing) palette.accent else palette.textSecondary)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    text = badgeLabel,
+                    color = if (active && playing) palette.accentInk else palette.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.9.sp,
+                    maxLines = 1,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = stringResource(R.string.yandex_wave_title),
+                color = palette.textPrimary,
+                fontSize = 32.sp,
+                lineHeight = 36.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.6).sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Spacer(Modifier.height(4.dp))
+
+            Text(
+                text = subtitle,
+                color = palette.textSecondary,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Spacer(Modifier.height(16.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val buttonLabel = when {
+                    active && playing -> stringResource(R.string.common_pause)
+                    else -> stringResource(R.string.yandex_wave_play)
+                }
+                Row(
+                    Modifier
+                        .heightIn(min = 44.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent)
+                        .then(
+                            if (onPrimaryAction != null && !starting) {
+                                Modifier.clickable(role = Role.Button, onClick = onPrimaryAction)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (starting) {
+                        CircularProgressIndicator(Modifier.size(18.dp), color = palette.onAccent, strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            imageVector = if (active && playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = palette.onAccent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = buttonLabel,
+                        color = palette.onAccent,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .glassCard(design, palette.surface.copy(alpha = 0.78f), palette.textSecondary, CircleShape)
+                        .clickable(role = Role.Button, onClick = onSettings),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Tune,
+                        contentDescription = stringResource(R.string.yandex_wave_settings_open),
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact scrollable DEV action rail ("Главная", "Волна-колесо", "История прослушиваний") so every chip shows its
+ * full label without truncation.
+ */
+@Composable
+internal fun YandexActionRail(
+    onOpenLanding: () -> Unit,
+    onOpenWheel: () -> Unit,
+    onOpenHistory: () -> Unit,
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        contentPadding = PaddingValues(horizontal = MusicScreenGutter),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "landing") {
+            YandexActionRailChip(
+                icon = Icons.Rounded.Explore,
+                label = stringResource(R.string.yandex_landing_entry),
+                onClick = onOpenLanding,
+            )
+        }
+        item(key = "wheel") {
+            YandexActionRailChip(
+                icon = Icons.Rounded.Waves,
+                label = stringResource(R.string.yandex_wheel_entry),
+                onClick = onOpenWheel,
+            )
+        }
+        item(key = "history") {
+            YandexActionRailChip(
+                icon = Icons.Rounded.History,
+                label = stringResource(R.string.yandex_history_entry),
+                onClick = onOpenHistory,
+            )
+        }
+    }
+}
+
+@Composable
+private fun YandexActionRailChip(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = beyGramPalette()
+    val design = LocalDesignSystem.current
+    val shape = CircleShape
+    Row(
+        modifier
+            .heightIn(min = 42.dp)
+            .clip(shape)
+            .glassCard(design, palette.surface2.copy(alpha = 0.82f), palette.textSecondary, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, tint = palette.accentInk, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text = label,
+            color = palette.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Pure LazyList items for the Yandex library (playlists shelf, compact albums grid, liked preview),
+ * shared by [YandexMusicHost] and Roborazzi screenshot tests.
+ */
+internal fun LazyListScope.yandexLibraryContentItems(
+    likedCount: Int,
+    playlists: List<ProviderPlaylist>,
+    albums: List<ProviderAlbum>,
+    likedPreview: List<ProviderTrack>,
+    showFilterToggle: Boolean,
+    filterOpen: Boolean,
+    filterQuery: String,
+    onToggleFilter: () -> Unit,
+    onFilterQueryChange: (String) -> Unit,
+    canCreatePlaylist: Boolean,
+    onCreatePlaylist: () -> Unit,
+    onOpenLiked: () -> Unit,
+    onPlayLiked: (() -> Unit)?,
+    onOpenPlaylist: (ProviderPlaylist) -> Unit,
+    onOpenAlbum: (ProviderAlbum) -> Unit,
+    onPlayLikedPreview: (Int, ProviderTrack) -> Unit,
+    onShowAllLiked: (() -> Unit)?,
+    coverForUrl: @Composable (String?) -> String? = { rememberProviderCover(it) },
+) {
+    val query = filterQuery.trim()
+    val visiblePlaylists = if (!filterOpen || query.isEmpty()) playlists else playlists.filter {
+        it.title.contains(query, ignoreCase = true) || (it.ownerName?.contains(query, ignoreCase = true) == true)
+    }
+    val visibleAlbums = if (!filterOpen || query.isEmpty()) albums else albums.filter {
+        it.title.contains(query, ignoreCase = true) || it.performer.contains(query, ignoreCase = true)
+    }
+
+    if (likedCount > 0 || visiblePlaylists.isNotEmpty() || canCreatePlaylist) {
+        item(key = "yandex-playlists-section") {
+            var playlistsExpanded by remember { mutableStateOf(false) }
+            val showExpandedGrid = (playlistsExpanded || (filterOpen && query.isNotEmpty())) && visiblePlaylists.isNotEmpty()
+            Column(Modifier.fillMaxWidth()) {
+                MusicEditorialSectionHeader(
+                    title = stringResource(R.string.yandex_library_playlists),
+                    count = visiblePlaylists.size.takeIf { it > 0 },
+                    filterActive = filterOpen,
+                    onToggleFilter = if (showFilterToggle) onToggleFilter else null,
+                    actionLabel = when {
+                        playlistsExpanded -> stringResource(R.string.music_show_less)
+                        canCreatePlaylist -> stringResource(R.string.yandex_playlist_create_action)
+                        else -> null
+                    },
+                    onAction = {
+                        if (playlistsExpanded) playlistsExpanded = false else onCreatePlaylist()
+                    },
+                )
+                MusicInlineFilterBar(
+                    visible = filterOpen,
+                    query = filterQuery,
+                    onChange = onFilterQueryChange,
+                    placeholder = stringResource(R.string.yandex_collection_filter_hint),
+                )
+                Spacer(Modifier.height(6.dp))
+                if (showExpandedGrid) {
+                    val palette = beyGramPalette()
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter)) {
+                        val cols = compactAlbumColumns(maxWidth)
+                        val rows = (visiblePlaylists.size + cols - 1) / cols
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (r in 0 until rows) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    for (c in 0 until cols) {
+                                        val idx = r * cols + c
+                                        Box(Modifier.weight(1f)) {
+                                            if (idx < visiblePlaylists.size) {
+                                                val playlist = visiblePlaylists[idx]
+                                                val coverPath = coverForUrl(playlist.coverUrl)
+                                                MusicCompactAlbumCard(
+                                                    title = playlist.title,
+                                                    subtitle = if (playlist.isOwn || playlist.ownerName == null) {
+                                                        pluralStringResource(R.plurals.music_track_count, playlist.trackCount, playlist.trackCount)
+                                                    } else {
+                                                        playlist.ownerName
+                                                    },
+                                                    onClick = { onOpenPlaylist(playlist) },
+                                                ) { modifier ->
+                                                    TrackArtwork(
+                                                        artworkPath = coverPath,
+                                                        audioPath = null,
+                                                        modifier = modifier,
+                                                        background = palette.accentSoft,
+                                                        tint = palette.accentInk,
+                                                        symbolSize = 20.dp,
+                                                        cornerRadius = 10.dp,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val palette = beyGramPalette()
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = MusicScreenGutter),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (likedCount > 0) {
+                            item(key = "yandex-featured-liked") {
+                                MusicFeaturedLikedCard(
+                                    title = stringResource(R.string.yandex_library_liked),
+                                    subtitle = pluralStringResource(R.plurals.music_track_count, likedCount, likedCount),
+                                    onOpen = onOpenLiked,
+                                    onPlay = onPlayLiked,
+                                )
+                            }
+                        }
+                        items(visiblePlaylists, key = { "${it.ownerUid}:${it.kind}" }) { playlist ->
+                            val coverPath = coverForUrl(playlist.coverUrl)
+                            MusicShelfCoverCard(
+                                title = playlist.title,
+                                subtitle = if (playlist.isOwn || playlist.ownerName == null) {
+                                    pluralStringResource(R.plurals.music_track_count, playlist.trackCount, playlist.trackCount)
+                                } else {
+                                    playlist.ownerName
+                                },
+                                onClick = { onOpenPlaylist(playlist) },
+                            ) { modifier ->
+                                TrackArtwork(
+                                    artworkPath = coverPath,
+                                    audioPath = null,
+                                    modifier = modifier,
+                                    background = palette.accentSoft,
+                                    tint = palette.accentInk,
+                                    symbolSize = 32.dp,
+                                    cornerRadius = 16.dp,
+                                )
+                            }
+                        }
+                        if (visiblePlaylists.size > 4) {
+                            item(key = "yandex-playlists-expand") {
+                                MusicShelfCoverCard(
+                                    title = stringResource(R.string.music_show_all),
+                                    subtitle = visiblePlaylists.size.toString(),
+                                    onClick = { playlistsExpanded = true },
+                                ) { modifier ->
+                                    Box(
+                                        modifier
+                                            .clip(styledShape(16.dp))
+                                            .background(palette.surface2)
+                                            .border(1.dp, palette.divider, styledShape(16.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.GridView, null, tint = palette.accentInk, modifier = Modifier.size(32.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (visibleAlbums.isNotEmpty()) {
+        item(key = "yandex-albums-heading") {
+            Spacer(Modifier.height(6.dp))
+            MusicEditorialSectionHeader(
+                title = stringResource(R.string.yandex_library_albums),
+                count = visibleAlbums.size,
+            )
+        }
+        item(key = "yandex-albums-compact-grid") {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter)) {
+                val albumCols = compactAlbumColumns(maxWidth)
+                val rows = (visibleAlbums.size + albumCols - 1) / albumCols
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (r in 0 until rows) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            for (c in 0 until albumCols) {
+                                val idx = r * albumCols + c
+                                Box(Modifier.weight(1f)) {
+                                    if (idx < visibleAlbums.size) {
+                                        val album = visibleAlbums[idx]
+                                        val palette = beyGramPalette()
+                                        val coverPath = coverForUrl(album.coverUrl)
+                                        MusicCompactAlbumCard(
+                                            title = album.title,
+                                            subtitle = listOfNotNull(
+                                                album.performer.takeIf { it.isNotBlank() },
+                                                album.year?.toString(),
+                                            ).joinToString(" · ").ifBlank { null },
+                                            onClick = { onOpenAlbum(album) },
+                                        ) { modifier ->
+                                            TrackArtwork(
+                                                artworkPath = coverPath,
+                                                audioPath = null,
+                                                modifier = modifier,
+                                                background = palette.accentSoft,
+                                                tint = palette.accentInk,
+                                                symbolSize = 20.dp,
+                                                cornerRadius = 10.dp,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (likedPreview.isNotEmpty()) {
+        item(key = "yandex-liked-heading") {
+            Spacer(Modifier.height(6.dp))
+            MusicEditorialSectionHeader(
+                title = stringResource(R.string.yandex_library_liked),
+                count = likedCount.takeIf { it > 0 },
+                actionLabel = if (onShowAllLiked != null) stringResource(R.string.music_show_all) else null,
+                onAction = { onShowAllLiked?.invoke() },
+            )
+        }
+        item(key = "yandex-liked-preview") {
+            MusicCardColumn {
+                likedPreview.forEachIndexed { index, track ->
+                    ProviderTrackRow(
+                        track = track,
+                        onClick = if (track.isAvailable) ({ onPlayLikedPreview(index, track) }) else null,
+                    )
+                }
+            }
+        }
     }
 }

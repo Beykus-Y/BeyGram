@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -58,7 +59,14 @@ import com.beykus.beygram.playback.PlaybackLaunchContext
 import com.beykus.beygram.playback.YandexTrackResolver
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
+import com.beykus.beygram.ui.design.LocalGlassBackdrop
+import com.beykus.beygram.ui.design.glassBackdropSource
 import com.beykus.beygram.ui.design.glassScreenBackground
+import com.beykus.beygram.ui.design.recordsGlassBackdrop
+import com.beykus.beygram.ui.design.rememberGlassBackdrop
+import com.beykus.beygram.ui.design.usesGlassPanels
+import com.beykus.beygram.ui.screens.playback.NowPlayingBar
+import com.beykus.beygram.ui.screens.playback.rememberBottomPlayerBarVisible
 import com.beykus.beygram.ui.screens.chat.openInBrowser
 import com.beykus.beygram.ui.screens.music.MusicCollectionActions
 import com.beykus.beygram.ui.screens.music.MusicCollectionHeader
@@ -391,8 +399,13 @@ internal fun YandexCollectionScreen(
         }
     }
 
+    val glassBackdrop = if (design.recordsGlassBackdrop) rememberGlassBackdrop() else null
+    val bottomBarVisible = rememberBottomPlayerBarVisible(hideWhenImeVisible = true)
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
-        modifier = Modifier.glassScreenBackground(design, palette.screen),
+        modifier = Modifier
+            .glassScreenBackground(design, palette.screen)
+            .then(if (glassBackdrop != null) Modifier.glassBackdropSource(glassBackdrop) else Modifier),
         containerColor = Color.Transparent,
         topBar = {
             MusicCollectionTopBar(
@@ -503,7 +516,11 @@ internal fun YandexCollectionScreen(
             )
         }
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding),
+            state = listState,
+            contentPadding = PaddingValues(bottom = if (bottomBarVisible) 96.dp else 24.dp),
+        ) {
             item(key = "header") {
                 val count = head.count ?: tracks.size
                 MusicCollectionHeader(
@@ -582,6 +599,16 @@ internal fun YandexCollectionScreen(
                 MusicRetryRow(stringResource(R.string.music_collection_failed), onRetry = { pageFailed = false })
             }
         }
+    }
+    CompositionLocalProvider(LocalGlassBackdrop provides glassBackdrop) {
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (design.usesGlassPanels) 10.dp else 0.dp)
+        ) {
+            NowPlayingBar(bottomInset = true, floatingDock = design.usesGlassPanels)
+        }
+    }
     }
     pendingShare?.let { ShareProviderLinkDialog(it, onClose = { pendingShare = null }) }
     val yandexProvider = provider as? YandexMusicProvider

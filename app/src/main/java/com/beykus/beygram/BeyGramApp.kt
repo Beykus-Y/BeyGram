@@ -300,7 +300,8 @@ import kotlinx.coroutines.flow.combine
 /** Экраны, где мини-плеер встроен в свою разметку: над нижним меню или над полем ввода. На остальных экранах он стоит снизу. */
 private val playerBarHostRoutes = setOf(
     AppRoute.Chats, AppRoute.Calls, AppRoute.Contacts, AppRoute.Settings, AppRoute.Chat, AppRoute.MessageThread,
-    AppRoute.Stories, AppRoute.StoryPublisher
+    AppRoute.Stories, AppRoute.StoryPublisher,
+    AppRoute.MyMusic, AppRoute.MusicPlaylist, AppRoute.MusicCollection
 )
 
 /** Корни нижнего меню: переход между ними — переключение вкладки, а не push или pop. */
