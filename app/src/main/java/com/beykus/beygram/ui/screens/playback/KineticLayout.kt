@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.sp
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import java.text.Bidi
 
-internal enum class KineticComposition { Hero, Stack, Zigzag, Tower, Arc }
+internal enum class KineticComposition { Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split }
 
 internal data class KineticCue(val text: String, val startMs: Long?, val endMs: Long?)
 
@@ -93,10 +93,14 @@ private val VERSE_COMPOSITIONS = listOf(
     KineticComposition.Hero,
     KineticComposition.Stack,
     KineticComposition.Zigzag,
+    KineticComposition.Diagonal,
+    KineticComposition.Wave,
 )
 private val REFRAIN_COMPOSITIONS = listOf(
     KineticComposition.Arc,
     KineticComposition.Tower,
+    KineticComposition.Split,
+    KineticComposition.Diagonal,
     KineticComposition.Hero,
 )
 
@@ -115,13 +119,33 @@ internal fun kineticPositions(
         KineticComposition.Zigzag -> indices.chunked(2)
         KineticComposition.Tower -> indices.chunked(1)
         KineticComposition.Arc -> indices.chunked(3)
+        KineticComposition.Diagonal -> indices.chunked(1)
+        KineticComposition.Wave -> indices.chunked(2)
+        KineticComposition.Split -> {
+            val half = (indices.size + 1) / 2
+            listOf(indices.take(half), indices.drop(half)).filter { it.isNotEmpty() }
+        }
     }
     val arcDepth = if (composition == KineticComposition.Arc) gap else 0f
+    val waveDepth = if (composition == KineticComposition.Wave) gap * 0.30f else 0f
+    val rowDepth = arcDepth + 2f * waveDepth
+    val rowGap = when (composition) {
+        KineticComposition.Split -> gap * 2.2f
+        KineticComposition.Diagonal -> gap * 0.65f
+        else -> gap
+    }
     val widths = rows.map { row -> row.sumOf { metrics[it].width } + gap * (row.size - 1) }
-    val heights = rows.map { row -> row.maxOf { metrics[it].height } + arcDepth }
-    val totalHeight = heights.sum() + gap * (rows.size - 1)
-    if (widths.any { it > viewport.width } || totalHeight > viewport.height) return null
+    val heights = rows.map { row -> row.maxOf { metrics[it].height } + rowDepth }
+    val totalHeight = heights.sum() + rowGap * (rows.size - 1)
+    val maxWidth = widths.max()
+    if (maxWidth > viewport.width || totalHeight > viewport.height) return null
 
+    // The staircase is bounded by the horizontal spare so it can never leave the viewport.
+    val stairStep = if (composition == KineticComposition.Diagonal && rows.size > 1) {
+        ((viewport.width - maxWidth) * 0.9f / (rows.size - 1)).coerceAtLeast(0f)
+    } else {
+        0f
+    }
     val result = ArrayList<Offset>(metrics.size)
     var top = (viewport.height - totalHeight) / 2f
     for ((rowIndex, row) in rows.withIndex()) {
@@ -131,14 +155,26 @@ internal fun kineticPositions(
             KineticComposition.Tower -> minOf(gap * 0.9f, spare)
             else -> 0f
         }
-        var x = spare + if (rowIndex % 2 == 0) -shift else shift
+        var x = when (composition) {
+            KineticComposition.Diagonal -> {
+                val centered = (viewport.width - widths[rowIndex]) / 2f
+                centered + (rowIndex - (rows.size - 1) / 2f) * stairStep
+            }
+            KineticComposition.Split -> if (rowIndex == 0) 0f else viewport.width - widths[rowIndex]
+            else -> spare + if (rowIndex % 2 == 0) -shift else shift
+        }
         for ((column, index) in row.withIndex()) {
-            val shapeOffset = if (row.size == 3 && column != 1) arcDepth else 0f
-            val y = top + (heights[rowIndex] - arcDepth - metrics[index].height) / 2f + shapeOffset
+            val shapeOffset = when {
+                composition == KineticComposition.Arc && row.size == 3 && column != 1 -> arcDepth
+                composition == KineticComposition.Wave && row.size == 2 && column == 0 -> waveDepth
+                composition == KineticComposition.Wave && row.size == 2 -> -waveDepth
+                else -> 0f
+            }
+            val y = top + (heights[rowIndex] - rowDepth - metrics[index].height) / 2f + shapeOffset
             result += Offset(x, y)
             x += metrics[index].width + gap
         }
-        top += heights[rowIndex] + gap
+        top += heights[rowIndex] + rowGap
     }
     return result
 }
