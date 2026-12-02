@@ -99,4 +99,24 @@ class YandexWheelTest {
         assertNull(wheel.wheelId)
         assertEquals(listOf("ok"), wheel.items.map { it.id })
     }
+
+    @Test
+    fun parsesAccentColorAndBuildsFeedbackBody() {
+        val wheel = parseWheel(
+            JSONObject(
+                """{"wheelId":"w-7","items":[
+                  {"type":"WAVE","id":"c1","data":{"wave":{"name":"Vibe","seeds":["mood:happy"]},
+                    "agent":{"cover":{"uri":"avatars/x/%%","color":"#FF3366"},"entity":{"type":"artist"}}}}
+                ]}""",
+            ),
+        )
+        assertEquals("#FF3366", wheel.items.single().accentColor)
+
+        val fb = wheelFeedbackBody("w-7", "CLICK", "WAVE", "c1", position = 0, timestampMs = 1764000000000L)
+        val entry = fb.getJSONArray("feedbacks").getJSONObject(0)
+        assertEquals("w-7", entry.getString("wheelId"))
+        assertEquals("CLICK", entry.getString("eventType"))
+        assertEquals(0, entry.getInt("position"))
+        assertEquals("c1", entry.getJSONObject("item").getString("id"))
+    }
 }

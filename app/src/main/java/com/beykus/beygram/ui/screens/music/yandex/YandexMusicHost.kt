@@ -394,7 +394,10 @@ class YandexMusicHost : ProviderMusicHost {
             return
         }
         if (ref == YandexWheelRef.MAIN) {
-            YandexWheelScreen(provider = provider, onBack = onBack)
+            val activeSeeds = remember(waveSettings, waveServerSeeds) {
+                waveSettings.seeds(YandexWave.MY_WAVE_SEED) + waveServerSeeds
+            }
+            YandexWheelScreen(provider = provider, onBack = onBack, seeds = activeSeeds)
             return
         }
         YandexArtistRef.parseId(ref)?.let { artistId ->

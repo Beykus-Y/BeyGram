@@ -1,12 +1,19 @@
 package com.beykus.beygram.ui.screens.music.yandex
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -15,11 +22,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
@@ -38,7 +50,10 @@ import com.beykus.beygram.ui.screens.music.MusicCollectionTopBar
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
 import com.beykus.beygram.ui.screens.music.MusicLoadingRow
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
+import com.beykus.beygram.ui.screens.music.rememberProviderCover
+import com.beykus.beygram.ui.screens.playback.TrackArtwork
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The `wheel` reference of the wheel page, a plain string the shared navigation keeps, as for landing pages. */
@@ -47,25 +62,28 @@ internal object YandexWheelRef {
 }
 
 /**
- * The wave wheel (DEV): the cards the server offers for «Моя волна», read with its own seeds. Only wave cards with seeds
- * are listed; control cards («Назад к привычному», «Встряхнуть») are never shown as waves. Tapping a card starts the wave
- * from that card's own seeds. An empty answer is an empty wheel; a failed load shows a neutral message and retry.
+ * The wave wheel (DEV): the cards the server offers for «Моя волна», requested with active wave [seeds]. Only wave
+ * cards with seeds are listed; control cards (`CONTROL_ACCENT`) are filtered out. Tapping a card starts the wave
+ * from that card's own seeds and sends best-effort `CLICK` wheel feedback.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun YandexWheelScreen(
     provider: MusicProvider?,
     onBack: () -> Unit,
+    seeds: List<String> = listOf(YandexWave.MY_WAVE_SEED),
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var attempt by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var wheel by remember { mutableStateOf<YandexWheel?>(null) }
     var failure by remember { mutableStateOf<MusicProviderFailure?>(null) }
+    val requestSeeds = remember(seeds) { seeds.ifEmpty { listOf(YandexWave.MY_WAVE_SEED) } }
 
-    LaunchedEffect(provider, attempt) {
+    LaunchedEffect(provider, requestSeeds, attempt) {
         val yandex = provider as? YandexMusicProvider
         if (yandex == null) {
             wheel = null
@@ -75,7 +93,7 @@ internal fun YandexWheelScreen(
         }
         loading = true
         failure = null
-        when (val result = withContext(Dispatchers.IO) { yandex.wheel(listOf(YandexWave.MY_WAVE_SEED)) }) {
+        when (val result = withContext(Dispatchers.IO) { yandex.wheel(requestSeeds) }) {
             is ProviderResult.Success -> wheel = result.value
             is ProviderResult.Failure -> {
                 wheel = null
@@ -86,6 +104,7 @@ internal fun YandexWheelScreen(
     }
 
     val cards = wheel?.playableWaves.orEmpty()
+    val wheelId = wheel?.wheelId
     val failed = failure
     val untitled = stringResource(R.string.yandex_wheel_card_untitled)
 
@@ -106,12 +125,23 @@ internal fun YandexWheelScreen(
                 cards.isEmpty() -> item(key = "empty") {
                     MusicEmptyText(stringResource(R.string.yandex_wheel_empty))
                 }
-                else -> items(cards, key = { card -> card.id }) { card ->
+                else -> itemsIndexed(cards, key = { _, card -> card.id }) { index, card ->
                     WheelCardRow(
                         card = card,
                         untitled = untitled,
                         onClick = {
                             val yandex = provider as? YandexMusicProvider ?: return@WheelCardRow
+                            if (!wheelId.isNullOrBlank()) {
+                                scope.launch(Dispatchers.IO) {
+                                    yandex.wheelFeedback(
+                                        wheelId = wheelId,
+                                        eventType = "CLICK",
+                                        itemType = card.type,
+                                        itemId = card.id,
+                                        position = index,
+                                    )
+                                }
+                            }
                             YandexWaveLauncher.start(
                                 context = context,
                                 provider = yandex,
@@ -132,13 +162,61 @@ internal fun YandexWheelScreen(
 @Composable
 private fun WheelCardRow(card: YandexWheelItem, untitled: String, onClick: () -> Unit) {
     val palette = beyGramPalette()
-    Column(
+    val accent = remember(card.accentColor) { parseHexColor(card.accentColor) }
+    Row(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(card.title ?: untitled, color = palette.textPrimary, fontSize = 15.sp)
-        card.description?.let { Text(it, color = palette.textSecondary, fontSize = 13.sp) }
+        if (accent != null) {
+            Box(
+                Modifier
+                    .size(width = 4.dp, height = 44.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(accent),
+            )
+            Spacer(Modifier.width(10.dp))
+        }
+        TrackArtwork(
+            artworkPath = rememberProviderCover(card.coverUrl),
+            audioPath = null,
+            modifier = Modifier.size(48.dp),
+            background = palette.accentSoft,
+            tint = palette.accentInk,
+            symbolSize = 22.dp,
+            cornerRadius = if (card.isArtistCover) 24.dp else 10.dp,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                card.title ?: untitled,
+                color = palette.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            card.description?.let {
+                Text(
+                    it,
+                    color = palette.textSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+private fun parseHexColor(raw: String?): Color? {
+    val hex = raw?.trim()?.removePrefix("#") ?: return null
+    val parsed = hex.toLongOrNull(16) ?: return null
+    return when (hex.length) {
+        6 -> Color((0xFF000000L or parsed).toInt())
+        8 -> Color(parsed.toInt())
+        else -> null
     }
 }

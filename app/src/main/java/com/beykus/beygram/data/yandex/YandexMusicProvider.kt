@@ -88,6 +88,7 @@ internal class YandexMusicProvider(
         generation += 1
         canvasDiagnostics = null
         waveCatalogCache.clear()
+        synchronized(wheelLock) { wheelCache.clear() }
         synchronized(lyricsLock) { lyricsCache.clear() }
     }
 
@@ -333,9 +334,33 @@ internal class YandexMusicProvider(
     suspend fun collectionEntities(sourceUri: String, page: Int, pageSize: Int): ProviderResult<YandexCollectionBlock> =
         withSession { s -> api.collectionEntities(s.accessToken, s.uid, sourceUri, page, pageSize) }
 
-    /** The wheel for the given wave seeds (DEV). Read-only; the account comes from the session. */
-    suspend fun wheel(seeds: List<String>): ProviderResult<YandexWheel> =
-        withSession { s -> api.wheel(s.accessToken, seeds) }
+    private val wheelLock = Any()
+    private val wheelCache = object : LinkedHashMap<String, YandexWheel>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, YandexWheel>?): Boolean = size > 8
+    }
+
+    /** The wheel for the given wave seeds (DEV), cached per account and cleared on generation bump. */
+    suspend fun wheel(seeds: List<String>): ProviderResult<YandexWheel> = withSessionGen { s, _ ->
+        val key = "${s.uid}|${seeds.joinToString(",")}"
+        synchronized(wheelLock) { wheelCache[key] }?.let { return@withSessionGen ProviderResult.Success(it) }
+        when (val res = api.wheel(s.accessToken, seeds)) {
+            is ProviderResult.Failure -> res
+            is ProviderResult.Success -> {
+                synchronized(wheelLock) { wheelCache[key] = res.value }
+                res
+            }
+        }
+    }
+
+    suspend fun wheelFeedback(
+        wheelId: String,
+        eventType: String,
+        itemType: String,
+        itemId: String,
+        position: Int,
+    ): ProviderResult<Unit> = withSessionGen { s, _ ->
+        api.wheelFeedback(s.accessToken, wheelId, eventType, itemType, itemId, position)
+    }
 
     /** DEV debug: one `/plays` request, returning its status and redacted body. Null result means the network failed. */
     suspend fun playsReport(events: List<YandexPlayEvent>, clientNowMs: Long, deviceHeader: String): ProviderResult<YandexPlaysReport?> =
