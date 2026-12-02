@@ -133,8 +133,30 @@ internal open class YandexApi(
         call(token, "/landing/block/${encode(blockId)}") { root -> parseNewReleases(root, limit) }
 
     /** The wheel for the given wave seeds (`POST /wheel/new`). An empty card list is a normal answer, not an error. */
-    fun wheel(token: String, seeds: List<String>): ProviderResult<YandexWheel> =
-        call(token, "/wheel/new", json = wheelRequestBody(seeds)) { root -> parseWheel(root) }
+    /** The wave wheel for the given seeds, falling back to `{}` when a seeded answer has no items. */
+    fun wheel(token: String, seeds: List<String>): ProviderResult<YandexWheel> {
+        val primary = call(token, "/wheel/new", json = wheelRequestBody(seeds)) { root -> parseWheel(root) }
+        if (primary is ProviderResult.Success && primary.value.items.isEmpty() && seeds.isNotEmpty()) {
+            val fallback = call(token, "/wheel/new", json = JSONObject()) { root -> parseWheel(root) }
+            if (fallback is ProviderResult.Success && fallback.value.items.isNotEmpty()) return fallback
+        }
+        return primary
+    }
+
+    /** Reports a `VIEW` or `CLICK` feedback event for a wheel card. */
+    fun wheelFeedback(
+        token: String,
+        wheelId: String,
+        eventType: String,
+        itemType: String,
+        itemId: String,
+        position: Int,
+        timestampMs: Long = clock(),
+    ): ProviderResult<Unit> = call(
+        token,
+        "/wheel/feedbacks",
+        json = wheelFeedbackBody(wheelId, eventType, itemType, itemId, position, timestampMs),
+    ) { Unit }
 
     /**
      * Reads the user's listening history (`GET /music-history?fullModelsCount=50`), resolving missing `fullModel`

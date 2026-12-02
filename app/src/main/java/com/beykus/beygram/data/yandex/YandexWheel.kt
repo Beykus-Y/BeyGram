@@ -20,6 +20,7 @@ internal data class YandexWheelItem(
     val seeds: List<String>,
     val coverUrl: String?,
     val isArtistCover: Boolean,
+    val accentColor: String? = null,
 ) {
     /** A control card: filtered by its style, never by its name, and never started as a wave. */
     val isControl: Boolean get() = style == YANDEX_WHEEL_CONTROL_STYLE
@@ -83,5 +84,26 @@ private fun wheelItemOf(item: JSONObject): YandexWheelItem? {
             agent?.optJSONObject("cover")?.optionalString("uri") ?: data.optJSONObject("cover")?.optionalString("uri"),
         ),
         isArtistCover = agent?.optJSONObject("entity")?.optionalString("type") == "artist",
+        accentColor = agent?.optJSONObject("cover")?.optionalString("color"),
     )
 }
+
+/** Builds the `POST /wheel/feedbacks` body for `VIEW` or `CLICK` events (#1287 comment 7319143840). */
+internal fun wheelFeedbackBody(
+    wheelId: String,
+    eventType: String,
+    itemType: String,
+    itemId: String,
+    position: Int,
+    timestampMs: Long,
+): JSONObject = JSONObject().put(
+    "feedbacks",
+    JSONArray().put(
+        JSONObject()
+            .put("wheelId", wheelId)
+            .put("timestamp", timestampMs)
+            .put("eventType", eventType)
+            .put("item", JSONObject().put("type", itemType).put("id", itemId))
+            .put("position", position),
+    ),
+)
