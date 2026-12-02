@@ -72,7 +72,8 @@
     <string name="photo_editor_move_right">Mover recorte a la derecha</string>
     <string name="photo_editor_move_up">Mover recorte hacia arriba</string>
     <string name="photo_editor_move_down">Mover recorte hacia abajo</string>
-    <string name="photo_editor_send_original">Enviar sin recortar</string>
+    <string name="photo_editor_use_optimized">Añadir foto optimizada</string>
+    <string name="photo_editor_use_optimized_hint">Omite los ajustes de edición y comprime la foto.</string>
     <string name="video_quality_chip">Video: %1$s</string>
     <string name="video_quality_compact">compacta</string>
     <string name="video_quality_balanced">equilibrada</string>

@@ -440,7 +440,7 @@ internal class AttachmentState(
         cameraOpen = false
     }
 
-    /** A camera photo opens the editor first; "send original" is one tap away inside it. */
+    /** A camera photo opens the editor before adding the edited or optimized photo. */
     fun capturePhoto(file: File) {
         cameraOpen = false
         editorError = null
@@ -474,8 +474,8 @@ internal class AttachmentState(
         editor = session.copy(rotation = rotation, crop = crop, quality = quality, keepOriginal = keepOriginal)
     }
 
-    /** Sends the untouched camera take without creating an edited copy. */
-    fun sendEditorOriginal() {
+    /** Adds the capture through standard photo import, skipping the editor adjustments. */
+    fun useOptimizedCameraPhoto() {
         val session = editor ?: return
         if (editorSaving) return
         if (pending.size >= MediaLimits.MAX_ATTACHMENTS) {

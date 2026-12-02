@@ -80,7 +80,8 @@
     <string name="photo_editor_move_right">Déplacer le recadrage à droite</string>
     <string name="photo_editor_move_up">Déplacer le recadrage vers le haut</string>
     <string name="photo_editor_move_down">Déplacer le recadrage vers le bas</string>
-    <string name="photo_editor_send_original">Envoyer sans recadrage</string>
+    <string name="photo_editor_use_optimized">Ajouter la photo optimisée</string>
+    <string name="photo_editor_use_optimized_hint">Ignore les retouches et compresse la photo.</string>
 
     <string name="video_quality_chip">Vidéo : %1$s</string>
     <string name="video_quality_compact">compacte</string>

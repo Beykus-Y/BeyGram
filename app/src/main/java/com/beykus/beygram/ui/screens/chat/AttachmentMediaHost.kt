@@ -34,14 +34,14 @@ internal fun AttachmentMediaHost(state: AttachmentState) {
             sourcePath = session.sourcePath,
             saving = state.editorSaving,
             error = state.editorError,
-            canSendOriginal = session.temporary,
+            canUseOptimizedPhoto = session.temporary,
             initialRotation = session.rotation,
             initialCrop = session.crop,
             initialQuality = session.quality,
             initialKeepOriginal = session.keepOriginal,
             onDraftChange = state::updateEditorDraft,
             onCancel = state::cancelPhotoEditor,
-            onSendOriginal = state::sendEditorOriginal,
+            onUseOptimizedPhoto = state::useOptimizedCameraPhoto,
             onSave = state::savePhotoEdit
         )
     }
