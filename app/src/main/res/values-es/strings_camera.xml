@@ -164,6 +164,6 @@
     <string name="camera_exposure">Exposición</string>
     <string name="camera_exposure_reset">Restablecer exposición</string>
     <string name="camera_lens_number">Cámara %1$d</string>
-    <string name="camera_preview_timeout">No se inició la vista previa</string>
+    <string name="camera_preview_timeout">La vista previa de la cámara no está disponible</string>
     <string name="camera_preview_retry">Reintentar cámara</string>
 </resources>
