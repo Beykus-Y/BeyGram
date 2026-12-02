@@ -96,6 +96,14 @@ class KineticLayoutTest {
     }
 
     @Test
+    fun consecutiveLinesNeverRepeatTheSameComposition() {
+        val picks = (0..24).map { kineticComposition(1_000 + it, 4, KineticSection.Verse, refrainAware = true) }
+        assertTrue(picks.zipWithNext().none { (previous, next) -> previous == next })
+        val refrainPicks = (0..24).map { kineticComposition(2_000 + it, 4, KineticSection.Refrain, refrainAware = true) }
+        assertTrue(refrainPicks.zipWithNext().none { (previous, next) -> previous == next })
+    }
+
+    @Test
     fun segmentationUsesRealBoundariesAndFallsBackForSyllablesAndRtl() {
         val line = RichLyricLine(
             startMs = 1_000,

@@ -49,6 +49,7 @@ English, Russian and CJK.
 - [ ] Camera off removes pan/zoom/rotation/drift but keeps the word accent and the scene montage.
 - [ ] Calm/reduce motion removes the montage/camera but keeps the informative word accent.
 - [ ] There is no short wrong-accent flash at line or word boundaries; the accent blends over the cue start.
+- [ ] A cold start shows the current line as plain text immediately, never an empty frame while the first scene is measured.
 - [ ] Outline text appears before a cue and fills at the real source start; no white flash, no false accent.
 - [ ] At least four clearly different type directions appear across the test tracks (brand sans, display black, serif, mono, cursive accent).
 - [ ] Outline interior is transparent, holes in О/А/Р/В are correct, and Cyrillic/Latin remain readable.
