@@ -119,4 +119,10 @@
     <string name="yandex_artist_also_albums">Sencillos y recopilatorios</string>
     <string name="yandex_artist_playlists">Playlists</string>
     <string name="yandex_album_disc">Disco %1$d</string>
+    <string name="yandex_track_info_action">Detalles de la pista</string>
+    <string name="yandex_track_info_credits">Créditos</string>
+    <string name="yandex_track_info_about">Descripción</string>
+    <string name="yandex_track_info_empty">No hay detalles adicionales disponibles.</string>
+    <string name="yandex_track_info_error">No se pudieron cargar los detalles de la pista.</string>
+    <string name="yandex_settings_child_mode">Modo infantil (filtro explícito)</string>
 </resources>

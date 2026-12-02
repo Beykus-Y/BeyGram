@@ -91,6 +91,7 @@ internal class YandexMusicProvider(
         historyCache.clear()
         synchronized(collectionLock) { collectionBlockCache.clear() }
         synchronized(wheelLock) { wheelCache.clear() }
+        trackDetailsCache.clear()
         synchronized(lyricsLock) { lyricsCache.clear() }
     }
 
@@ -528,6 +529,24 @@ internal class YandexMusicProvider(
     /** The last good radio settings catalog per account; see [waveSettingsCatalog]. */
     private val waveCatalogCache = YandexWaveCatalogCache()
     private val historyCache = YandexHistoryCache()
+    private val trackDetailsCache = YandexTrackDetailsCache()
+
+    suspend fun trackDetails(trackId: String): ProviderResult<YandexTrackDetails> = withSessionGen { s, _ ->
+        trackDetailsCache.get(s.uid, trackId)?.let { return@withSessionGen ProviderResult.Success(it) }
+        when (val res = api.trackDetails(s.accessToken, trackId)) {
+            is ProviderResult.Failure -> res
+            is ProviderResult.Success -> {
+                trackDetailsCache.put(s.uid, res.value)
+                res
+            }
+        }
+    }
+
+    suspend fun accountSettings(): ProviderResult<YandexAccountSettings> =
+        withSessionGen { s, _ -> api.accountSettings(s.accessToken) }
+
+    suspend fun setAccountSetting(key: String, value: String): ProviderResult<Unit> =
+        withSessionGen { s, _ -> api.setAccountSetting(s.accessToken, key, value) }
     private val lyricsCache = object : LinkedHashMap<String, Pair<Long, ProviderResult<ProviderLyrics>>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, ProviderResult<ProviderLyrics>>>?): Boolean =
             size > LYRICS_CACHE_LIMIT

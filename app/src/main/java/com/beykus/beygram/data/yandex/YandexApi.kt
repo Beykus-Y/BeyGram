@@ -65,6 +65,27 @@ internal open class YandexApi(
         parseAccountStatus(root)
     }
 
+    /** Fetches extended track credits and supplement description (`GET /tracks/{id}/credits`, `/supplement`). */
+    fun trackDetails(token: String, trackId: String): ProviderResult<YandexTrackDetails> {
+        val id = encode(trackId)
+        val creditsRes = call(token, "/tracks/$id/credits") { root -> parseTrackCredits(root) }
+        val supplementRes = call(token, "/tracks/$id/supplement") { root -> parseTrackSupplement(root) }
+        if (creditsRes is ProviderResult.Failure && supplementRes is ProviderResult.Failure) {
+            return creditsRes
+        }
+        val credits = (creditsRes as? ProviderResult.Success)?.value.orEmpty()
+        val description = (supplementRes as? ProviderResult.Success)?.value
+        return ProviderResult.Success(YandexTrackDetails(trackId = trackId, credits = credits, description = description))
+    }
+
+    /** Reads confirmed Yandex account settings (`GET /account/settings`). */
+    fun accountSettings(token: String): ProviderResult<YandexAccountSettings> =
+        call(token, "/account/settings") { root -> parseAccountSettings(root) }
+
+    /** Updates one Yandex account setting (`POST /account/settings`, form-encoded). */
+    fun setAccountSetting(token: String, key: String, value: String): ProviderResult<Unit> =
+        callStatus(token, "/account/settings", mapOf(key to value))
+
     fun search(token: String, text: String, limit: Int): ProviderResult<List<ProviderTrack>> {
         val query = "text=${encode(text)}&type=track&page=0&nocorrect=false"
         return call(token, "/search", query) { root ->
