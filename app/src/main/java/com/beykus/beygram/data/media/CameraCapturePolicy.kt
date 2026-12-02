@@ -24,10 +24,18 @@ internal fun cameraFlashAvailable(hasFlashUnit: Boolean): Boolean = hasFlashUnit
 
 /** Clamps a pinch gesture to the range CameraX reports for the currently bound lens. */
 internal fun cameraZoomTarget(current: Float, scale: Float, min: Float?, max: Float?): Float {
-    val lower = (min ?: 1f).coerceAtLeast(1f)
-    val upper = (max ?: lower).coerceAtLeast(lower)
-    return (current * scale).coerceIn(lower, upper)
+    val lower = min?.takeIf { it.isFinite() && it > 0f } ?: 1f
+    val upper = max?.takeIf { it.isFinite() && it >= lower } ?: lower
+    val ratio = current.takeIf { it.isFinite() && it > 0f } ?: 1f
+    val multiplier = scale.takeIf { it.isFinite() && it > 0f } ?: 1f
+    return (ratio * multiplier).coerceIn(lower, upper)
 }
+
+/** Points on the active camera's zoom scale. A ratio is independent of lens identity. */
+internal fun cameraZoomShortcuts(min: Float, max: Float): List<Float> =
+    if (!min.isFinite() || !max.isFinite() || min <= 0f || max <= min) emptyList()
+    else listOf(0.5f, 1f, 2f, 3f).filter { it in min..max }
+
 
 internal fun cameraRemainingSeconds(limitSeconds: Int, elapsedMs: Long): Int {
     val remainingMs = limitSeconds * 1000L - elapsedMs.coerceAtLeast(0L)

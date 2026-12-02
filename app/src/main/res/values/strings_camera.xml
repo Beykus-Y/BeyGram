@@ -160,6 +160,19 @@
     <string name="composer_quality_all_title">Качество для всех</string>
     <string name="camera_video_storage_estimate">Оценка для выбранного качества: до %1$s</string>
     <string name="camera_video_storage_low">Недостаточно места для записи видео</string>
+    <string name="camera_video_auto">Авто</string>
+    <string name="camera_video_compact">Компактное</string>
+    <string name="camera_video_auto_compact">Авто · компактное</string>
+    <string name="camera_video_auto_fhd">Авто · 1080p</string>
+    <string name="camera_video_auto_hd">Авто · 720p</string>
+    <string name="camera_focus_center">Фокус по центру</string>
+    <string name="camera_focus_pending">Фокусировка</string>
+    <string name="camera_focus_locked">Фокус установлен</string>
+    <string name="camera_focus_metered">Экспозиция замерена</string>
+    <string name="camera_focus_failed">Фокус не установлен</string>
+    <string name="camera_exposure">Экспозиция</string>
+    <string name="camera_exposure_reset">Сбросить экспозицию</string>
+    <string name="camera_lens_number">Камера %1$d</string>
     <string name="camera_preview_timeout">Предпросмотр не запустился</string>
     <string name="camera_preview_retry">Повторить запуск камеры</string>
 </resources>

@@ -160,6 +160,19 @@
     <string name="composer_quality_all_title">Qualität für alle</string>
     <string name="camera_video_storage_estimate">Geschätzte Dauer bei gewählter Qualität: bis zu %1$s</string>
     <string name="camera_video_storage_low">Nicht genügend Speicherplatz für die Videoaufnahme</string>
+    <string name="camera_video_auto">Auto</string>
+    <string name="camera_video_compact">Kompakt</string>
+    <string name="camera_video_auto_compact">Auto · kompakt</string>
+    <string name="camera_video_auto_fhd">Auto · 1080p</string>
+    <string name="camera_video_auto_hd">Auto · 720p</string>
+    <string name="camera_focus_center">In der Mitte fokussieren</string>
+    <string name="camera_focus_pending">Fokussierung</string>
+    <string name="camera_focus_locked">Fokus fixiert</string>
+    <string name="camera_focus_metered">Belichtung gemessen</string>
+    <string name="camera_focus_failed">Fokus nicht verfügbar</string>
+    <string name="camera_exposure">Belichtung</string>
+    <string name="camera_exposure_reset">Belichtung zurücksetzen</string>
+    <string name="camera_lens_number">Kamera %1$d</string>
     <string name="camera_preview_timeout">Die Kameravorschau wurde nicht gestartet</string>
     <string name="camera_preview_retry">Kamera erneut starten</string>
 </resources>
