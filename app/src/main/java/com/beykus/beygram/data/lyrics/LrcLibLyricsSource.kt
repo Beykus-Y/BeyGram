@@ -48,7 +48,7 @@ class LrcLibLyricsSource(
     override val isExternalNetwork: Boolean = true
 
     override fun supports(identity: TrackIdentity): Boolean =
-        !identity.privacy.isRestrictedCatalog && ExternalMetadataPolicy.checkExternalLookup(
+        ExternalMetadataPolicy.checkExternalLookup(
             identity = identity,
             isMusic = true,
             externalLookupOptIn = isExternalLookupEnabled(),

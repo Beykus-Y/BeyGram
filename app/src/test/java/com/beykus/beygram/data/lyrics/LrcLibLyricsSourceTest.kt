@@ -4,7 +4,9 @@ import com.beykus.beygram.domain.lyrics.LyricsFetchResult
 import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.model.MediaKind
+import com.beykus.beygram.domain.music.TrackAudioSource
 import com.beykus.beygram.domain.music.TrackIdentity
+import com.beykus.beygram.domain.music.TrackPrivacyFlags
 import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.playback.PlaybackOrigin
 import kotlinx.coroutines.runBlocking
@@ -298,5 +300,70 @@ class LrcLibLyricsSourceTest {
     fun boundedReaderRejectsOversizedHttpResponses() {
         val oversized = ByteArray(LrcLibLyricsSource.MAX_RESPONSE_BYTES + 1) { 'a'.code.toByte() }
         LrcLibLyricsSource.readBoundedUtf8(ByteArrayInputStream(oversized))
+    }
+
+    private fun yandexCatalogTrack(
+        systemPrivate: Boolean = false,
+        protectedChat: Boolean? = false,
+        isRestrictedCatalog: Boolean = true,
+    ) = TrackIdentity(
+        playbackKey = "ym:12345",
+        accountId = "ym_acc_secret",
+        audioSource = TrackAudioSource.YandexMusic,
+        providerTrackId = "12345",
+        title = "Midnight City",
+        artist = "M83",
+        album = "Hurry Up",
+        durationMs = 243_000L,
+        localFilePath = null,
+        privacy = TrackPrivacyFlags(
+            systemPrivate = systemPrivate,
+            protectedChat = protectedChat,
+            isRestrictedCatalog = isRestrictedCatalog,
+        ),
+    )
+
+    @Test
+    fun yandexCatalogTrackAllowsLrcLibWhenOptInEnabledAndSendsOnlyPublicMetadata() = runBlocking {
+        var seenUrl = ""
+        val source = LrcLibLyricsSource(
+            isExternalLookupEnabled = { true },
+            http = LrcLibHttpClient { url, _ ->
+                seenUrl = url
+                LrcLibHttpResponse(
+                    200,
+                    """{"trackName":"Midnight City","artistName":"M83","albumName":"Hurry Up","duration":243.0,"instrumental":false,"syncedLyrics":"[00:10.00]Waiting in a car"}""",
+                )
+            },
+        )
+        val track = yandexCatalogTrack(isRestrictedCatalog = true)
+        assertTrue(source.supports(track))
+        val result = source.fetch(track) as LyricsFetchResult.Found
+        assertEquals(LyricsSourceId.LrcLib, result.document.attribution.sourceId)
+        assertTrue(result.document.attribution.isExternalLookup)
+        assertTrue(seenUrl.startsWith("https://lrclib.net/api/get?"))
+        assertFalse(seenUrl.contains("12345"))
+        assertFalse(seenUrl.contains("ym_acc_secret"))
+        assertFalse(seenUrl.contains("ym:"))
+    }
+
+    @Test
+    fun yandexCatalogTrackBlocksLrcLibWhenOptOutOrPrivateOrProtected() = runBlocking {
+        val guarded = LrcLibHttpClient { _, _ -> error("must not call network") }
+
+        val optOutSource = LrcLibLyricsSource(isExternalLookupEnabled = { false }, http = guarded)
+        val publicYandex = yandexCatalogTrack(isRestrictedCatalog = true)
+        assertFalse(optOutSource.supports(publicYandex))
+        assertTrue(optOutSource.fetch(publicYandex) is LyricsFetchResult.NotFound)
+
+        val optInSource = LrcLibLyricsSource(isExternalLookupEnabled = { true }, http = guarded)
+        for (blocked in listOf(
+            yandexCatalogTrack(systemPrivate = true),
+            yandexCatalogTrack(protectedChat = true),
+            yandexCatalogTrack(protectedChat = null),
+        )) {
+            assertFalse(optInSource.supports(blocked))
+            assertTrue(optInSource.fetch(blocked) is LyricsFetchResult.NotFound)
+        }
     }
 }

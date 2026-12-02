@@ -46,6 +46,7 @@ class LyricsRepository(
         data class Miss(
             override val storedAtMs: Long,
             override val ttlMs: Long,
+            val reason: LyricsUnavailableReasonV2,
         ) : MemoryEntry
     }
 
@@ -129,9 +130,11 @@ class LyricsRepository(
             return@channelFlow
         }
 
-        if (!forceRefresh && hasValidNegativeCache(negKey, currentMs)) {
-            send(LyricsLoadState.Unavailable(fallbackUnavailableReason(identity, settings, sawAuth = false, sawRetryable = false)))
-            return@channelFlow
+        if (!forceRefresh) {
+            readNegativeCacheReason(negKey, currentMs)?.let { cachedReason ->
+                send(LyricsLoadState.Unavailable(cachedReason))
+                return@channelFlow
+            }
         }
 
         val eligibleSources = sources.filter { source ->
@@ -219,10 +222,10 @@ class LyricsRepository(
             if (!sawAuth && !sawNonRetryableFailure) {
                 if (sawRetryable) {
                     val backoffTtl = retryBackoffMs.coerceIn(RETRYABLE_BACKOFF_MIN_MS, RETRYABLE_BACKOFF_MAX_MS)
-                    writeMemory(negKey, MemoryEntry.Miss(now(), backoffTtl), startedMemGen)
+                    writeMemory(negKey, MemoryEntry.Miss(now(), backoffTtl, reason), startedMemGen)
                 } else {
                     val negTtl = if (identity.audioSource == TrackAudioSource.YandexMusic) YANDEX_NEGATIVE_TTL_MS else EXTERNAL_NEGATIVE_TTL_MS
-                    writeMemory(negKey, MemoryEntry.Miss(now(), negTtl), startedMemGen)
+                    writeMemory(negKey, MemoryEntry.Miss(now(), negTtl, reason), startedMemGen)
                 }
             }
             send(LyricsLoadState.Unavailable(reason))
@@ -298,13 +301,13 @@ class LyricsRepository(
         entry as? MemoryEntry.Hit
     }
 
-    private fun hasValidNegativeCache(negKey: String, atMs: Long): Boolean = synchronized(cacheLock) {
-        val entry = memoryCache[negKey] ?: return false
+    private fun readNegativeCacheReason(negKey: String, atMs: Long): LyricsUnavailableReasonV2? = synchronized(cacheLock) {
+        val entry = memoryCache[negKey] ?: return null
         if (atMs - entry.storedAtMs >= entry.ttlMs) {
             memoryCache.remove(negKey)
-            return false
+            return null
         }
-        entry is MemoryEntry.Miss
+        (entry as? MemoryEntry.Miss)?.reason
     }
 
     private fun writeMemory(key: String, entry: MemoryEntry, expectedGen: Long) = synchronized(cacheLock) {
@@ -332,7 +335,7 @@ class LyricsRepository(
     }
 
     private val TrackIdentity.allowsExternalLyrics: Boolean
-        get() = privacy.allowsExternalMetadataLookup && !privacy.isRestrictedCatalog
+        get() = privacy.allowsExternalMetadataLookup
 
     private fun fallbackUnavailableReason(
         identity: TrackIdentity,
@@ -342,10 +345,8 @@ class LyricsRepository(
     ): LyricsUnavailableReasonV2 = when {
         sawAuth -> LyricsUnavailableReasonV2.NotSignedIn
         sawRetryable -> LyricsUnavailableReasonV2.Failed
-        identity.audioSource != TrackAudioSource.YandexMusic && !identity.allowsExternalLyrics ->
-            LyricsUnavailableReasonV2.RestrictedPrivacy
-        identity.audioSource != TrackAudioSource.YandexMusic && !settings.externalLookupEnabled ->
-            LyricsUnavailableReasonV2.ExternalLookupDisabled
+        !identity.allowsExternalLyrics -> LyricsUnavailableReasonV2.RestrictedPrivacy
+        !settings.externalLookupEnabled -> LyricsUnavailableReasonV2.ExternalLookupDisabled
         else -> LyricsUnavailableReasonV2.NoText
     }
 
@@ -383,7 +384,7 @@ class LyricsRepository(
     private fun negativeCacheKey(identity: TrackIdentity, settings: LyricsSourceSettings): String =
         "${cacheKey(identity)}|neg|ext=${settings.externalLookupEnabled}" +
             "|emb=${settings.embeddedTagsEnabled}|ym=${settings.yandexEnabled}|lrc=${settings.lrcLibEnabled}" +
-            "|file=${!identity.localFilePath.isNullOrBlank()}|priv=${identity.allowsExternalLyrics}"
+            "|file=${!identity.localFilePath.isNullOrBlank()}|priv=${identity.allowsExternalLyrics}|pol=2"
 
     private data class RankedDoc(val document: LyricsDocument, val score: Float) {
         val rank: Int = when (document.syncMode) {
