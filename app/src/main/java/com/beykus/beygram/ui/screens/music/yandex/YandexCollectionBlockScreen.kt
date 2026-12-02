@@ -1,7 +1,9 @@
 package com.beykus.beygram.ui.screens.music.yandex
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,7 +14,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +55,8 @@ import com.beykus.beygram.ui.screens.music.MusicCollectionTopBar
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
 import com.beykus.beygram.ui.screens.music.MusicLoadingRow
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
+import com.beykus.beygram.ui.screens.music.MusicScreenGutter
+import com.beykus.beygram.ui.screens.music.musicCard
 import com.beykus.beygram.ui.screens.music.rememberProviderCover
 import com.beykus.beygram.ui.screens.playback.TrackArtwork
 import kotlinx.coroutines.Dispatchers
@@ -217,7 +226,11 @@ internal fun YandexCollectionBlockScreen(
             )
         },
     ) { innerPadding ->
-        LazyColumn(Modifier.fillMaxSize().padding(innerPadding), state = listState) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(innerPadding),
+            state = listState,
+            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+        ) {
             when {
                 loading -> item(key = "loading") { MusicLoadingRow() }
                 failed != null -> item(key = "failure") {
@@ -231,9 +244,19 @@ internal fun YandexCollectionBlockScreen(
                 }
                 else -> {
                     itemsIndexed(rows, key = { index, _ -> "row-$index" }) { _, (item, row) ->
+                        val trailingIcon = when (item) {
+                            is YandexCollectionItem.ChartTrack -> Icons.Rounded.PlayArrow
+                            is YandexCollectionItem.Wave -> Icons.Rounded.Waves
+                            is YandexCollectionItem.Album,
+                            is YandexCollectionItem.Playlist,
+                            is YandexCollectionItem.PersonalPlaylist,
+                            is YandexCollectionItem.Artist -> Icons.AutoMirrored.Rounded.KeyboardArrowRight
+                            else -> null
+                        }
                         CollectionRow(
                             row = row,
                             circular = item is YandexCollectionItem.Artist,
+                            trailingIcon = trailingIcon,
                             onClick = when (item) {
                                 is YandexCollectionItem.Album -> ({ onOpenCollection(YandexCollectionRef.album(item.album.id)) })
                                 is YandexCollectionItem.Playlist -> ({ onOpenCollection(YandexCollectionRef.playlist(item.playlist)) })
@@ -277,42 +300,50 @@ internal fun YandexCollectionBlockScreen(
 private fun CollectionRow(
     row: YandexCollectionRowText,
     circular: Boolean = false,
+    trailingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val palette = beyGramPalette()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TrackArtwork(
-            artworkPath = rememberProviderCover(row.coverUrl),
-            audioPath = null,
-            modifier = Modifier.size(44.dp),
-            background = palette.accentSoft,
-            tint = palette.accentInk,
-            symbolSize = 20.dp,
-            cornerRadius = if (circular) 22.dp else 8.dp,
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                row.title,
-                color = palette.textPrimary,
-                fontSize = 15.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+    Box(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter, vertical = 4.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .musicCard()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TrackArtwork(
+                artworkPath = rememberProviderCover(row.coverUrl),
+                audioPath = null,
+                modifier = Modifier.size(48.dp),
+                background = palette.accentSoft,
+                tint = palette.accentInk,
+                symbolSize = 22.dp,
+                cornerRadius = if (circular) 24.dp else 10.dp,
             )
-            row.subtitle?.let {
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
                 Text(
-                    it,
-                    color = palette.textSecondary,
-                    fontSize = 13.sp,
+                    row.title,
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                row.subtitle?.let {
+                    Text(
+                        it,
+                        color = palette.textSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (trailingIcon != null && onClick != null) {
+                Spacer(Modifier.width(8.dp))
+                Icon(trailingIcon, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(20.dp))
             }
         }
     }

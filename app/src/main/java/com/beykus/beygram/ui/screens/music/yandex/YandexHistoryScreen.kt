@@ -2,6 +2,7 @@ package com.beykus.beygram.ui.screens.music.yandex
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,7 +12,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -109,7 +113,10 @@ internal fun YandexHistoryScreen(
         containerColor = Color.Transparent,
         topBar = { MusicCollectionTopBar(title = stringResource(R.string.yandex_history_title), onBack = onBack) },
     ) { innerPadding ->
-        LazyColumn(Modifier.fillMaxSize().padding(innerPadding)) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(innerPadding),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
             when {
                 loading -> item(key = "loading") { MusicLoadingRow() }
                 failed != null -> item(key = "failure") {
@@ -124,7 +131,7 @@ internal fun YandexHistoryScreen(
                 else -> {
                     days.forEach { day ->
                         item(key = "day-${day.date}") {
-                            MusicGroupHeading(day.date)
+                            MusicGroupHeading(formatHistoryDate(day.date))
                         }
                         items(
                             items = day.groups.withIndex().toList(),
@@ -215,6 +222,15 @@ private fun HistoryGroupCard(
                     )
                 }
             }
+            if (canOpen) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
         MusicCardColumn {
             group.tracks.forEachIndexed { index, track ->
@@ -225,4 +241,12 @@ private fun HistoryGroupCard(
             }
         }
     }
+}
+
+private fun formatHistoryDate(raw: String): String = try {
+    java.time.LocalDate.parse(raw).format(
+        java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM),
+    )
+} catch (_: Exception) {
+    raw
 }

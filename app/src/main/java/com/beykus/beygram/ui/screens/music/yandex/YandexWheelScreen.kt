@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,7 +15,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +54,8 @@ import com.beykus.beygram.ui.screens.music.MusicCollectionTopBar
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
 import com.beykus.beygram.ui.screens.music.MusicLoadingRow
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
+import com.beykus.beygram.ui.screens.music.MusicScreenGutter
+import com.beykus.beygram.ui.screens.music.musicCard
 import com.beykus.beygram.ui.screens.music.rememberProviderCover
 import com.beykus.beygram.ui.screens.playback.TrackArtwork
 import kotlinx.coroutines.Dispatchers
@@ -113,7 +119,10 @@ internal fun YandexWheelScreen(
         containerColor = Color.Transparent,
         topBar = { MusicCollectionTopBar(title = stringResource(R.string.yandex_wheel_title), onBack = onBack) },
     ) { innerPadding ->
-        LazyColumn(Modifier.fillMaxSize().padding(innerPadding)) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(innerPadding),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+        ) {
             when {
                 loading -> item(key = "loading") { MusicLoadingRow() }
                 failed != null -> item(key = "failure") {
@@ -163,50 +172,60 @@ internal fun YandexWheelScreen(
 private fun WheelCardRow(card: YandexWheelItem, untitled: String, onClick: () -> Unit) {
     val palette = beyGramPalette()
     val accent = remember(card.accentColor) { parseHexColor(card.accentColor) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (accent != null) {
-            Box(
-                Modifier
-                    .size(width = 4.dp, height = 44.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(accent),
+    Box(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter, vertical = 5.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .musicCard()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (accent != null) {
+                Box(
+                    Modifier
+                        .size(width = 4.dp, height = 48.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(accent),
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+            TrackArtwork(
+                artworkPath = rememberProviderCover(card.coverUrl),
+                audioPath = null,
+                modifier = Modifier.size(52.dp),
+                background = palette.accentSoft,
+                tint = palette.accentInk,
+                symbolSize = 24.dp,
+                cornerRadius = if (card.isArtistCover) 26.dp else 12.dp,
             )
-            Spacer(Modifier.width(10.dp))
-        }
-        TrackArtwork(
-            artworkPath = rememberProviderCover(card.coverUrl),
-            audioPath = null,
-            modifier = Modifier.size(48.dp),
-            background = palette.accentSoft,
-            tint = palette.accentInk,
-            symbolSize = 22.dp,
-            cornerRadius = if (card.isArtistCover) 24.dp else 10.dp,
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                card.title ?: untitled,
-                color = palette.textPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            card.description?.let {
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
                 Text(
-                    it,
-                    color = palette.textSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 2,
+                    card.title ?: untitled,
+                    color = palette.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                card.description?.let {
+                    Text(
+                        it,
+                        color = palette.textSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }

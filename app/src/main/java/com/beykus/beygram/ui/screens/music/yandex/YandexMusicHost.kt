@@ -34,7 +34,6 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -83,6 +82,7 @@ import com.beykus.beygram.data.yandex.YandexWaveSettingsStore
 import com.beykus.beygram.data.yandex.YandexWaveLauncher
 import com.beykus.beygram.data.yandex.YandexWaveFeedback
 import com.beykus.beygram.data.yandex.YandexWaveResume
+import com.beykus.beygram.ui.components.SearchField
 import com.beykus.beygram.ui.components.beyGramPalette
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.IconButton
@@ -651,13 +651,13 @@ class YandexMusicHost : ProviderMusicHost {
         val devWrites = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
         if (devWrites && (snapshot.playlists.isNotEmpty() || snapshot.albums.isNotEmpty())) {
             item(key = "yandex-collection-filter") {
-                OutlinedTextField(
-                    value = collectionFilter,
-                    onValueChange = { collectionFilter = it },
-                    placeholder = { Text(stringResource(R.string.yandex_collection_filter_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter, vertical = 6.dp),
-                )
+                Box(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter, vertical = 6.dp)) {
+                    SearchField(
+                        query = collectionFilter,
+                        onChange = { collectionFilter = it },
+                        placeholder = stringResource(R.string.yandex_collection_filter_hint),
+                    )
+                }
             }
         }
         val query = if (devWrites) collectionFilter.trim() else ""

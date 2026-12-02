@@ -3,11 +3,16 @@ package com.beykus.beygram.ui.screens.music.yandex
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,9 +20,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
@@ -31,6 +38,9 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
 import com.beykus.beygram.ui.screens.music.MusicLoadingRow
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
+import com.beykus.beygram.ui.screens.music.musicCard
+import com.beykus.beygram.ui.screens.music.rememberProviderCover
+import com.beykus.beygram.ui.screens.playback.TrackArtwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -65,13 +75,41 @@ internal fun YandexTrackInfoSheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(track.title, color = palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            if (track.artists.isNotEmpty()) {
-                Text(track.artists.joinToString(", "), color = palette.textSecondary, fontSize = 14.sp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TrackArtwork(
+                    artworkPath = rememberProviderCover(track.coverUrl),
+                    audioPath = null,
+                    modifier = Modifier.size(48.dp),
+                    background = palette.accentSoft,
+                    tint = palette.accentInk,
+                    symbolSize = 22.dp,
+                    cornerRadius = 10.dp,
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        track.title,
+                        color = palette.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (track.artists.isNotEmpty()) {
+                        Text(
+                            track.artists.joinToString(", "),
+                            color = palette.textSecondary,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
             when {
                 loading -> MusicLoadingRow()
@@ -91,10 +129,21 @@ internal fun YandexTrackInfoSheet(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        d.credits.forEach { credit ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(credit.role, color = palette.textSecondary, fontSize = 13.sp, modifier = Modifier.weight(0.45f))
-                                Text(credit.name, color = palette.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(0.55f))
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .musicCard()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            d.credits.forEachIndexed { index, credit ->
+                                if (index > 0) {
+                                    HorizontalDivider(color = palette.divider)
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(credit.role, color = palette.textSecondary, fontSize = 13.sp, modifier = Modifier.weight(0.45f))
+                                    Text(credit.name, color = palette.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(0.55f))
+                                }
                             }
                         }
                     }
@@ -105,7 +154,16 @@ internal fun YandexTrackInfoSheet(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        Text(desc, color = palette.textSecondary, fontSize = 13.sp, lineHeight = 19.sp)
+                        Text(
+                            desc,
+                            color = palette.textSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .musicCard()
+                                .padding(14.dp),
+                        )
                     }
                 }
             }
