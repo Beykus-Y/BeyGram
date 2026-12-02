@@ -854,6 +854,12 @@
     <string name="music_provider_like_failed">Could not change your likes</string>
     <string name="music_source_telegram">Telegram</string>
     <string name="music_library_title">Music</string>
+    <string name="music_telegram_title">Your Music</string>
+    <string name="music_hero_eyebrow_telegram">TELEGRAM</string>
+    <string name="music_filter_toggle">Filter</string>
+    <string name="music_wave_badge_live">LIVE</string>
+    <string name="music_wave_badge_paused">PAUSED</string>
+    <string name="music_wave_badge_idle">MY WAVE</string>
     <string name="music_local_only_note">The library is stored only on this device</string>
     <string name="music_move_down">Move down</string>
     <string name="music_move_up">Move up</string>

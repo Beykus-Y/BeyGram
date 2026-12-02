@@ -522,8 +522,8 @@ private fun MiniPlayerBar(ui: MiniPlayerUi, bottomInset: Boolean, floatingDock: 
         if (floatingDock) {
             // The fade wraps the whole card, glass and shadow included.
             Box(Modifier.graphicsLayer { alpha = PlayerExpansion.miniChromeAlpha(anchor.id) }) {
-                MiniDockCard {
-                    MiniPlayerBarContent(ui, bottomInset, floatingDock = true, compact = compact, anchor = anchor, onOpen = { onOpen(anchor.id) }, onLongOpen = onLongOpen, artworkTokens = artworkTokens)
+                MiniDockCard(bottomInset = bottomInset) {
+                    MiniPlayerBarContent(ui, bottomInset = false, floatingDock = true, compact = compact, anchor = anchor, onOpen = { onOpen(anchor.id) }, onLongOpen = onLongOpen, artworkTokens = artworkTokens)
                 }
             }
         } else {
@@ -543,14 +543,20 @@ private fun WithCoverTint(tokens: com.beykus.beygram.ui.theme.BeyGramTokens?, co
  * material, so the two read as one dock. A pinned bar keeps its full-width strip instead.
  */
 @Composable
-private fun MiniDockCard(content: @Composable () -> Unit) {
+private fun MiniDockCard(content: @Composable () -> Unit) = MiniDockCard(bottomInset = false, content = content)
+
+@Composable
+private fun MiniDockCard(bottomInset: Boolean, content: @Composable () -> Unit) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
     val spec = remember(design) { navigationSpecFor(design) }
     val glass = design.surfaces.glass
     val shape = RoundedCornerShape(spec.dockRadius)
     val tint = navigationBarColor(design, palette.surface, palette.screen)
-    val outer = Modifier.fillMaxWidth().padding(horizontal = spec.horizontalMargin)
+    val outer = Modifier
+        .fillMaxWidth()
+        .then(if (bottomInset) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)) else Modifier)
+        .padding(horizontal = spec.horizontalMargin)
     if (glass != null) {
         GlassPanel(
             design = design,
@@ -561,7 +567,9 @@ private fun MiniDockCard(content: @Composable () -> Unit) {
             shape = shape,
             modifier = outer.shadow(glass.shadowElevation, shape)
         ) {
-            content()
+            Box(Modifier.fillMaxWidth().background(palette.accent.copy(alpha = 0.06f))) {
+                content()
+            }
         }
     } else {
         Box(
@@ -626,8 +634,8 @@ private fun MiniPlayerBarContent(
     val artworkSymbol = if (compact) 16.dp else 20.dp
     val titleSize = if (compact) 13.sp else 14.sp
     val subtitleSize = if (compact) 11.sp else 12.sp
-    val iconModifier = if (compact) Modifier.size(20.dp) else Modifier
-    val buttonModifier = if (compact) Modifier.size(width = 44.dp, height = 48.dp) else Modifier
+    val iconModifier = if (compact) Modifier.size(20.dp) else Modifier.size(22.dp)
+    val buttonModifier = Modifier.size(width = 44.dp, height = 48.dp)
     // The pinned bar fades as one layer here; the floating card fades in its wrapper instead, so the alpha is applied once.
     val containerModifier = miniPlayerChromeModifier(bottomInset = bottomInset, floatingDock = floatingDock)
         .onGloballyPositioned {
@@ -640,7 +648,7 @@ private fun MiniPlayerBarContent(
         // not compete with the glass rim on the top edge and is not cut by the rounded corners.
         if (!floatingDock) WithCoverTint(artworkTokens) { MiniPlayerProgress(anchor = anchor) }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = rowMinHeight).padding(start = 8.dp, end = 2.dp),
+            Modifier.fillMaxWidth().heightIn(min = rowMinHeight).padding(start = 10.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
@@ -806,7 +814,12 @@ private fun MiniPlayerBarContent(
                 Icon(Icons.Rounded.Close, stringResource(R.string.player_stop), tint = palette.textSecondary, modifier = iconModifier)
             }
         }
-        if (floatingDock) WithCoverTint(artworkTokens) { MiniPlayerProgress(Modifier.padding(horizontal = progressInset), anchor = anchor) }
+        if (floatingDock) WithCoverTint(artworkTokens) {
+            MiniPlayerProgress(
+                Modifier.padding(horizontal = progressInset).padding(bottom = 2.dp).clip(CircleShape),
+                anchor = anchor
+            )
+        }
     }
 }
 

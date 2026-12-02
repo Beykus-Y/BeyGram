@@ -2606,6 +2606,12 @@
     <string name="music_provider_like_failed">Не удалось изменить «Мне нравится»</string>
     <string name="music_source_telegram">Telegram</string>
     <string name="music_library_title">Музыка</string>
+    <string name="music_telegram_title">Твоя музыка</string>
+    <string name="music_hero_eyebrow_telegram">TELEGRAM</string>
+    <string name="music_filter_toggle">Фильтр</string>
+    <string name="music_wave_badge_live">В ЭФИРЕ</string>
+    <string name="music_wave_badge_paused">НА ПАУЗЕ</string>
+    <string name="music_wave_badge_idle">МОЯ ВОЛНА</string>
     <string name="music_local_only_note">Библиотека хранится только на этом устройстве</string>
     <string name="music_move_down">Переместить ниже</string>
     <string name="music_move_up">Переместить выше</string>
