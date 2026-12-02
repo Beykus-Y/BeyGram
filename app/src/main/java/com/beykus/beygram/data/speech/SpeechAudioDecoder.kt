@@ -12,7 +12,8 @@ import java.nio.ByteOrder
 import kotlin.coroutines.coroutineContext
 
 /** Decode the selected local audio track, including Ogg/Opus voice notes and MP4 video notes. */
-internal suspend fun decodeSpeechAudio(path: String): SpeechPcm {
+internal suspend fun decodeSpeechAudio(path: String, startMs: Long = 0L, endMs: Long? = null): SpeechPcm {
+    require(startMs >= 0 && (endMs == null || endMs > startMs))
     val extractor = MediaExtractor()
     try {
         extractor.setDataSource(path)
@@ -21,15 +22,16 @@ internal suspend fun decodeSpeechAudio(path: String): SpeechPcm {
         } ?: throw SpeechException(SpeechError.InvalidAudio)
         val format = extractor.getTrackFormat(track)
         val mime = format.getString(MediaFormat.KEY_MIME) ?: throw SpeechException(SpeechError.InvalidAudio)
-        if (format.containsKey(MediaFormat.KEY_DURATION) &&
+        if (endMs == null && format.containsKey(MediaFormat.KEY_DURATION) &&
             format.getLong(MediaFormat.KEY_DURATION) > SpeechService.maxFileSamples * 1_000_000L / SpeechService.sampleRate
         ) throw SpeechException(SpeechError.AudioTooLong)
         extractor.selectTrack(track)
+        if (startMs > 0) extractor.seekTo(startMs * 1_000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         val codec = MediaCodec.createDecoderByType(mime)
         try {
             codec.configure(format, null, null, 0)
             codec.start()
-            return decodeTrack(extractor, codec)
+            return decodeTrack(extractor, codec, startMs * 1_000L, endMs?.times(1_000L))
         } finally {
             codec.release()
         }
@@ -44,7 +46,12 @@ internal suspend fun decodeSpeechAudio(path: String): SpeechPcm {
     }
 }
 
-private suspend fun decodeTrack(extractor: MediaExtractor, codec: MediaCodec): SpeechPcm {
+private suspend fun decodeTrack(
+    extractor: MediaExtractor,
+    codec: MediaCodec,
+    startUs: Long,
+    endUs: Long?,
+): SpeechPcm {
     val info = MediaCodec.BufferInfo()
     val pcm = SpeechPcmAccumulator()
     var inputDone = false
@@ -82,7 +89,9 @@ private suspend fun decodeTrack(extractor: MediaExtractor, codec: MediaCodec): S
                         val buffer = requireNotNull(codec.getOutputBuffer(output)).duplicate().order(ByteOrder.nativeOrder())
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
-                        pcm.append(buffer, codec.getOutputFormat(output), info.presentationTimeUs)
+                        val presentation = info.presentationTimeUs
+                        if (endUs != null && presentation >= endUs) return pcm.finish()
+                        pcm.append(buffer, codec.getOutputFormat(output), presentation, startUs, endUs)
                     }
                 } finally {
                     codec.releaseOutputBuffer(output, false)
@@ -101,7 +110,7 @@ private class SpeechPcmAccumulator {
     private var weightedSum = 0f
     private var sampleRate = 0
 
-    fun append(buffer: ByteBuffer, format: MediaFormat, ptsUs: Long) {
+    fun append(buffer: ByteBuffer, format: MediaFormat, ptsUs: Long, startUs: Long, endUs: Long?) {
         val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
         val encoding = format.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
@@ -112,7 +121,15 @@ private class SpeechPcmAccumulator {
         val frameBytes = channels * sampleBytes
         if (buffer.remaining() % frameBytes != 0) throw SpeechException(SpeechError.InvalidAudio)
 
-        val targetPosition = (ptsUs.coerceAtLeast(0) / 1000) * SpeechService.sampleRate / 1000
+        val frames = buffer.remaining() / frameBytes
+        val skip = if (startUs == 0L) 0 else
+            ((startUs - ptsUs).coerceAtLeast(0) * rate / 1_000_000L).coerceAtMost(frames.toLong()).toInt()
+        val limit = endUs?.let { ((it - ptsUs).coerceAtLeast(0) * rate / 1_000_000L).coerceAtMost(frames.toLong()).toInt() } ?: frames
+        if (skip >= limit) return
+        val base = buffer.position()
+        buffer.position(base + skip * frameBytes)
+        buffer.limit(base + limit * frameBytes)
+        val targetPosition = (ptsUs - startUs).coerceAtLeast(0) * SpeechService.sampleRate / 1_000_000L
         if (targetPosition > count + SpeechService.sampleRate / 20) {
             if (targetPosition > SpeechService.maxFileSamples) throw SpeechException(SpeechError.AudioTooLong)
             while (count < targetPosition) emit(0f)
