@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.QuickReactionSettings
 import com.beykus.beygram.domain.model.ReactionOption
+import com.beykus.beygram.domain.model.identity
 import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.components.SystemEmojiFont
 import com.beykus.beygram.ui.components.beyGramPalette
@@ -59,7 +60,7 @@ internal fun QuickReactionSetting(conversation: ConversationRepository, enabled:
         val current = settings.preferred ?: ReactionOption("❤️")
         LazyRow(Modifier.fillMaxWidth()) {
             items(settings.availableUnicode, key = { it }) { emoji ->
-                val selected = current.customEmojiId == 0L && emoji.removeSuffix("\uFE0F") == current.emoji.removeSuffix("\uFE0F")
+                val selected = current.identity() == ReactionOption(emoji).identity()
                 val label = stringResource(R.string.chat_quick_reaction_choose, emoji)
                 Box(
                     Modifier.size(48.dp).clip(CircleShape)

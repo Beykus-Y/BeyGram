@@ -72,6 +72,7 @@ import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MessageReaction
 import com.beykus.beygram.domain.model.EmojiPickerSearchResults
 import com.beykus.beygram.domain.model.ReactionOption
+import com.beykus.beygram.domain.model.identity
 import com.beykus.beygram.ui.components.SystemEmojiFont
 import com.beykus.beygram.ui.components.TelegramAvatar
 import com.beykus.beygram.ui.components.beyGramPalette
@@ -132,7 +133,7 @@ private fun ReactionChip(
     }
     val participants = onViewParticipants?.takeUnless { reaction.isPaid }
     val flight = LocalReactionFlight.current
-    val target = motionMessageId?.let { ReactionFlightTarget(it, reaction.option) }
+    val target = motionMessageId?.let { ReactionFlightTarget(it, reaction.option.identity()) }
     val motion = rememberMotionSpec(MotionToken.MicroFeedback)
     val scale = remember { Animatable(1f) }
     var previous by remember { mutableStateOf(reaction.count to reaction.isChosen) }
@@ -256,7 +257,7 @@ internal fun MessageReactionPicker(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             items(options, key = ::reactionPickerKey) { option ->
-                ReactionPickerCell(option, option in chosen, observeCustomEmoji, observeFile, downloadFile, onPick)
+                ReactionPickerCell(option, chosen.any { it.identity() == option.identity() }, observeCustomEmoji, observeFile, downloadFile, onPick)
             }
         }
         HorizontalDivider(color = palette.divider)
@@ -335,7 +336,7 @@ internal fun MessageReactionCatalog(
                     }
                 }
                 items(visible.filterNot { it.isPaid }, key = ::reactionPickerKey) { option ->
-                    ReactionPickerCell(option, option in chosen, observeCustomEmoji, observeFile, downloadFile, onPick, onPickAt)
+                    ReactionPickerCell(option, chosen.any { it.identity() == option.identity() }, observeCustomEmoji, observeFile, downloadFile, onPick, onPickAt)
                 }
             }
             searchKeywords && matches == null -> Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {

@@ -81,6 +81,8 @@ class ChatQuickReactionTest {
         assertEquals(custom, preferredQuickReaction(listOf(default, custom), custom))
         assertEquals(default, preferredQuickReaction(listOf(default), custom))
         assertEquals(default, preferredQuickReaction(listOf(allowed, default), ReactionOption("❤")))
+        val heartOnFire = ReactionOption("❤‍🔥")
+        assertEquals(heartOnFire, preferredQuickReaction(listOf(default, heartOnFire), ReactionOption("❤️‍🔥")))
     }
 
     private fun render(selectionMode: Boolean = false) {

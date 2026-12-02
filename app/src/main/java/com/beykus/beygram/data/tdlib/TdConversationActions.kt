@@ -964,7 +964,8 @@ internal class TdConversationActions(
         reactionLocks.withLock(chatId to messageId) {
             val chosen = request(TdApi.GetMessage(chatId, messageId)).interactionInfo?.reactions?.reactions.orEmpty()
                 .filter { it.isChosen && it.type !is TdApi.ReactionTypePaid }
-            val own = chosen.firstOrNull { optionOf(it.type) == reaction }
+            val identity = reaction.identity()
+            val own = chosen.firstOrNull { optionOf(it.type)?.identity() == identity }
             if (own != null) {
                 request(TdApi.RemoveMessageReaction(chatId, messageId, own.type))
             } else {

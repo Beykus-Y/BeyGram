@@ -604,11 +604,11 @@ fun ChatScreen(
         }
         riskGuard.run {
             val capture = source?.takeUnless { reactionFlightMotion.isInstant || chat.isSecret || chat.hasProtectedContent }
-                ?.let { reactionFlight.capture(ReactionFlightTarget(messageId, reaction), it) }
+                ?.let { reactionFlight.capture(ReactionFlightTarget(messageId, reaction.identity()), it) }
             scope.launch {
                 conversation.toggleReaction(chat.id, messageId, reaction, addToRecent)
                     .onSuccess { reactions ->
-                        if (capture != null && reactions.any { it.option == reaction && it.isChosen }) {
+                        if (capture != null && reactions.any { it.isChosen && it.option.identity() == capture.target.option }) {
                             reactionFlight.accept(capture)
                         }
                     }

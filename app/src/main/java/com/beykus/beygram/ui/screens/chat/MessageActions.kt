@@ -80,6 +80,7 @@ import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.EmojiPickerSearchResults
 import com.beykus.beygram.domain.model.ReactionOption
+import com.beykus.beygram.domain.model.identity
 import com.beykus.beygram.ui.design.GlassPanel
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.LocalGlassBackdrop
@@ -477,7 +478,7 @@ internal fun MessageContextPopover(
                         ) {
                             freeReactions.forEach { option ->
                                 ReactionPickerCell(
-                                    option, option in chosenReactions,
+                                    option, chosenReactions.any { it.identity() == option.identity() },
                                     observeCustomEmoji, observeFile, onDownloadFile, onQuickReaction, onQuickReactionAt
                                 )
                             }

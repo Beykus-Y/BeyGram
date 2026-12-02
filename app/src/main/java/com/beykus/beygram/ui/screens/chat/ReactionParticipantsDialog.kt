@@ -37,6 +37,7 @@ import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MessageReaction
 import com.beykus.beygram.domain.model.ReactionOption
+import com.beykus.beygram.domain.model.identity
 import com.beykus.beygram.domain.model.ReactionParticipant
 import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.components.BeyGramDialog
@@ -63,7 +64,7 @@ internal fun ReactionParticipantsDialog(
     val palette = beyGramPalette()
     val filters = remember(reactions) { reactions.filter { !it.isPaid } }
     var selected by remember(conversation, chatId, messageId, initialReaction) { mutableStateOf<ReactionOption?>(initialReaction) }
-    val filter = selected?.takeIf { option -> filters.any { it.option == option } }
+    val filter = selected?.identity()?.let { identity -> filters.firstOrNull { it.option.identity() == identity }?.option }
     val counts = remember(filters, filter) { filters.filter { filter == null || it.option == filter }.map { it.option to it.count } }
     BeyGramDialog(
         onDismissRequest = onDismiss,

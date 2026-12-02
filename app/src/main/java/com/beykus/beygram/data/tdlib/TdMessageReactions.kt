@@ -4,6 +4,7 @@ import com.beykus.beygram.domain.model.MessageReaction
 import com.beykus.beygram.domain.model.PAID_REACTION_EMOJI
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.domain.model.ReactionParticipant
+import com.beykus.beygram.domain.model.identity
 import org.drinkless.tdlib.TdApi
 
 /** Reactions per row asked from TDLib for the reactions a message can take. TDLib accepts 5 to 25, and the largest is asked for. */
@@ -74,9 +75,7 @@ internal fun pickerOptions(
         is TdApi.ChatAvailableReactionsAll -> activeEmojis.map { ReactionOption(it) }
         else -> emptyList()
     }
-    return (paid + offers + extra).distinctBy { option ->
-        Triple(option.isPaid, option.customEmojiId, option.emoji.filterNot { it == '️' })
-    }
+    return (paid + offers + extra).distinctBy(ReactionOption::identity)
 }
 
 /** The reaction a TDLib type stands for; null only for a future type this app does not know yet. */

@@ -130,14 +130,17 @@ data class ReactionParticipantsPage(val people: List<ReactionParticipant>, val n
 /** A Unicode, custom emoji, or paid Stars reaction. Paid options always open the confirmation flow. */
 data class ReactionOption(val emoji: String, val customEmojiId: Long = 0L, val isPaid: Boolean = false)
 
+internal fun ReactionOption.identity(): ReactionOption = when {
+    isPaid -> ReactionOption("", isPaid = true)
+    customEmojiId != 0L -> ReactionOption("", customEmojiId)
+    else -> copy(emoji = emoji.replace("\uFE0F", ""))
+}
+
 internal fun preferredQuickReaction(allowed: List<ReactionOption>, preferred: ReactionOption? = null): ReactionOption? {
     val free = allowed.filterNot { it.isPaid }
-    return preferred?.takeUnless { it.isPaid }?.let { target ->
-        free.firstOrNull {
-            if (target.customEmojiId != 0L) it.customEmojiId == target.customEmojiId
-            else it.customEmojiId == 0L && it.emoji.removeSuffix("\uFE0F") == target.emoji.removeSuffix("\uFE0F")
-        }
-    } ?: free.firstOrNull { it.customEmojiId == 0L && it.emoji.removeSuffix("\uFE0F") == "❤" }
+    val preferredIdentity = (preferred ?: ReactionOption("❤")).identity()
+    return free.firstOrNull { it.identity() == preferredIdentity }
+        ?: free.firstOrNull { it.identity() == ReactionOption("❤") }
         ?: free.firstOrNull()
 }
 
