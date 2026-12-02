@@ -377,7 +377,61 @@ internal class YandexMusicProvider(
 
     /** Likes or unlikes an album, artist or playlist on the account (DEV). The id is the collection's own id. */
     suspend fun setCollectionLiked(kind: YandexLikeKind, id: String, liked: Boolean): ProviderResult<Unit> =
-        withSession { s -> api.setLikedCollection(s.accessToken, s.uid, kind, id, liked) }
+        withSessionGen { s, _ -> api.setLikedCollection(s.accessToken, s.uid, kind, id, liked) }
+
+    suspend fun dislikedTrackIds(): ProviderResult<List<String>> =
+        withSessionGen { s, _ -> api.dislikedTrackIds(s.accessToken, s.uid) }
+
+    suspend fun setArtistDisliked(artistId: String, disliked: Boolean): ProviderResult<Unit> =
+        withSessionGen { s, _ -> api.setArtistDisliked(s.accessToken, s.uid, artistId, disliked) }
+
+    suspend fun createPlaylist(title: String, visibility: String = "private", description: String? = null): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.createPlaylist(s.accessToken, s.uid, title, visibility, description) }
+
+    suspend fun renamePlaylist(kind: String, name: String): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.renamePlaylist(s.accessToken, s.uid, kind, name) }
+
+    suspend fun setPlaylistDescription(kind: String, description: String): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.setPlaylistDescription(s.accessToken, s.uid, kind, description) }
+
+    suspend fun setPlaylistVisibility(kind: String, visibility: String): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.setPlaylistVisibility(s.accessToken, s.uid, kind, visibility) }
+
+    suspend fun deletePlaylist(kind: String): ProviderResult<Unit> =
+        withSessionGen { s, _ -> api.deletePlaylist(s.accessToken, s.uid, kind) }
+
+    suspend fun addTrackToPlaylist(kind: String, track: YandexPlaylistTrack): YandexChangeOutcome {
+        val headerResult = withSessionGen { s, _ -> api.playlistHeader(s.accessToken, s.uid, kind) }
+        val header = when (headerResult) {
+            is ProviderResult.Failure -> return YandexChangeOutcome.Failed(headerResult.failure)
+            is ProviderResult.Success -> headerResult.value
+        }
+        val op = playlistInsertOp(at = header.trackCount.coerceAtLeast(0), tracks = listOf(track))
+        var outcome: YandexChangeOutcome = YandexChangeOutcome.Failed(MusicProviderFailure.NotSignedIn)
+        withSessionGen { s, _ ->
+            outcome = api.changePlaylist(s.accessToken, s.uid, kind, header.revision, listOf(op))
+            ProviderResult.Success(Unit)
+        }
+        return outcome
+    }
+
+    suspend fun removeTrackFromPlaylist(kind: String, trackId: String, expectedIndex: Int): YandexChangeOutcome {
+        val headerResult = withSessionGen { s, _ -> api.playlistHeader(s.accessToken, s.uid, kind) }
+        val header = when (headerResult) {
+            is ProviderResult.Failure -> return YandexChangeOutcome.Failed(headerResult.failure)
+            is ProviderResult.Success -> headerResult.value
+        }
+        if (expectedIndex !in header.trackIds.indices || header.trackIds[expectedIndex] != trackId) {
+            return YandexChangeOutcome.RevisionConflict
+        }
+        val op = playlistDeleteOp(from = expectedIndex, to = expectedIndex + 1)
+        var outcome: YandexChangeOutcome = YandexChangeOutcome.Failed(MusicProviderFailure.NotSignedIn)
+        withSessionGen { s, _ ->
+            outcome = api.changePlaylist(s.accessToken, s.uid, kind, header.revision, listOf(op))
+            ProviderResult.Success(Unit)
+        }
+        return outcome
+    }
 
     override suspend fun playlists(): ProviderResult<List<ProviderPlaylist>> =
         withSession { s -> api.playlists(s.accessToken, s.uid) }

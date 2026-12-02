@@ -20,10 +20,20 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.beykus.beygram.BuildConfig
+import com.beykus.beygram.data.update.UpdateChannel
+import com.beykus.beygram.data.update.updateChannelFor
+import com.beykus.beygram.data.yandex.YandexLikeKind
+import com.beykus.beygram.ui.components.BeyGramPopover
+import com.beykus.beygram.ui.components.BeyGramPopoverItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -149,6 +159,10 @@ internal fun YandexArtistScreen(
     val current = page
     val failed = failure
     val albums = fullAlbums ?: current?.albums.orEmpty()
+    val devWrites = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
+    var artistLikedHere by remember(artistId) { mutableStateOf(false) }
+    var artistDislikedHere by remember(artistId) { mutableStateOf(false) }
+    var artistMenuOpen by remember(artistId) { mutableStateOf(false) }
     // Counts and the failure name only: no ids, tokens or account data reach the share.
     val summary = "Artist page: failure ${failed?.name ?: "none"}, " +
         "popular tracks ${current?.popularTracks?.size ?: 0}, albums ${albums.size}, " +
@@ -161,6 +175,50 @@ internal fun YandexArtistScreen(
             MusicCollectionTopBar(
                 title = current?.name ?: stringResource(R.string.yandex_artist_title),
                 onBack = onBack,
+                actions = {
+                    val yandex = provider as? YandexMusicProvider
+                    if (devWrites && yandex != null && current != null) {
+                        Box {
+                            IconButton(onClick = { artistMenuOpen = true }) {
+                                Icon(Icons.Rounded.MoreVert, stringResource(R.string.feature_more_actions), tint = palette.textPrimary)
+                            }
+                            BeyGramPopover(expanded = artistMenuOpen, onDismissRequest = { artistMenuOpen = false }) {
+                                BeyGramPopoverItem(
+                                    text = stringResource(
+                                        if (artistLikedHere) R.string.yandex_artist_unlike
+                                        else R.string.yandex_artist_like,
+                                    ),
+                                    onClick = {
+                                        artistMenuOpen = false
+                                        val target = !artistLikedHere
+                                        scope.launch {
+                                            val res = withContext(Dispatchers.IO) {
+                                                yandex.setCollectionLiked(YandexLikeKind.ARTIST, artistId, target)
+                                            }
+                                            if (res is ProviderResult.Success) artistLikedHere = target
+                                        }
+                                    },
+                                )
+                                BeyGramPopoverItem(
+                                    text = stringResource(
+                                        if (artistDislikedHere) R.string.yandex_artist_undislike
+                                        else R.string.yandex_artist_dislike,
+                                    ),
+                                    onClick = {
+                                        artistMenuOpen = false
+                                        val target = !artistDislikedHere
+                                        scope.launch {
+                                            val res = withContext(Dispatchers.IO) {
+                                                yandex.setArtistDisliked(artistId, target)
+                                            }
+                                            if (res is ProviderResult.Success) artistDislikedHere = target
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                },
             )
         },
     ) { innerPadding ->

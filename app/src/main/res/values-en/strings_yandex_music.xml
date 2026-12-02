@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="yandex_settings_group">Yandex Music</string>
     <string name="yandex_settings_entry">Sign in with Yandex ID</string>
@@ -89,4 +89,31 @@
     <string name="yandex_history_empty">Listening history is empty.</string>
     <string name="yandex_history_error">Could not load history.</string>
     <string name="yandex_history_source_other">Played</string>
+    <string name="yandex_collection_like_playlist">Add playlist to collection</string>
+    <string name="yandex_collection_unlike_playlist">Remove playlist from collection</string>
+    <string name="yandex_collection_filter_hint">Filter playlists and albums</string>
+    <string name="yandex_artist_like">Like artist</string>
+    <string name="yandex_artist_unlike">Unlike artist</string>
+    <string name="yandex_artist_dislike">Dislike artist</string>
+    <string name="yandex_artist_undislike">Remove artist dislike</string>
+    <string name="yandex_playlist_create_action">Create</string>
+    <string name="yandex_playlist_create_title">New playlist</string>
+    <string name="yandex_playlist_create_confirm">Create</string>
+    <string name="yandex_playlist_edit_action">Edit playlist</string>
+    <string name="yandex_playlist_edit_title">Edit playlist</string>
+    <string name="yandex_playlist_delete_action">Delete</string>
+    <string name="yandex_playlist_delete_title">Delete playlist</string>
+    <string name="yandex_playlist_delete_confirm_body">Delete \"%1$s\"? This cannot be undone.</string>
+    <string name="yandex_playlist_name_hint">Title</string>
+    <string name="yandex_playlist_description_hint">Description</string>
+    <string name="yandex_playlist_public">Public playlist</string>
+    <string name="yandex_playlist_save">Save</string>
+    <string name="yandex_playlist_cancel">Cancel</string>
+    <string name="yandex_playlist_add_track_action">Add to playlist</string>
+    <string name="yandex_playlist_add_track_title">Choose playlist</string>
+    <string name="yandex_playlist_remove_track_action">Remove from playlist</string>
+    <string name="yandex_playlist_none_owned">You have no playlists yet.</string>
+    <string name="yandex_playlist_track_added">Track added to playlist.</string>
+    <string name="yandex_playlist_revision_conflict">Playlist changed on the server, list refreshed.</string>
+    <string name="yandex_playlist_write_error">Could not save changes.</string>
 </resources>

@@ -34,6 +34,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -305,6 +306,9 @@ class YandexMusicHost : ProviderMusicHost {
     private var waveServerSeeds by mutableStateOf<List<String>>(emptyList())
     private var waveFailure by mutableStateOf<MusicProviderFailure?>(null)
 
+    private var createPlaylistOpen by mutableStateOf(false)
+    private var collectionFilter by mutableStateOf("")
+
     /**
      * Starts «Моя волна»: opens a radio session and plays its first batch; the player asks the session for more tracks
      * as the queue runs low, so it never ends. A selection made while the session opens wins over the wave.
@@ -425,7 +429,12 @@ class YandexMusicHost : ProviderMusicHost {
             snapshot = library,
             onBack = onBack,
             onOpenCollection = onOpenCollection,
-            linkedPlaylist = linkedPlaylist
+            linkedPlaylist = linkedPlaylist,
+            onLibraryChanged = {
+                val yandex = provider as? YandexMusicProvider ?: return@YandexCollectionScreen
+                val uid = yandex.accountIdentity()?.uid ?: return@YandexCollectionScreen
+                ensureLibrary(context.applicationContext, yandex, uid, force = true)
+            },
         )
     }
 
@@ -592,6 +601,34 @@ class YandexMusicHost : ProviderMusicHost {
                 item(key = "yandex-empty") { MusicEmptyText(stringResource(R.string.yandex_library_empty)) }
             else -> libraryContent(snapshot, provider, columns, onPlay, onOpenCollection)
         }
+        if (createPlaylistOpen) {
+            item(key = "yandex-create-playlist-dialog") {
+                val ctx = LocalContext.current
+                val yandex = provider as? YandexMusicProvider
+                if (yandex != null) {
+                    YandexCreatePlaylistDialog(
+                        onConfirm = { title, description, isPublic ->
+                            createPlaylistOpen = false
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    yandex.createPlaylist(
+                                        title = title,
+                                        visibility = if (isPublic) "public" else "private",
+                                        description = description.takeIf { it.isNotBlank() },
+                                    )
+                                }
+                                if (res is ProviderResult.Success) {
+                                    ensureLibrary(ctx.applicationContext, yandex, account.uid, force = true)
+                                } else {
+                                    Toast.makeText(ctx, R.string.yandex_playlist_write_error, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        onDismiss = { createPlaylistOpen = false },
+                    )
+                }
+            }
+        }
         item(key = "yandex-bottom") { Spacer(Modifier.height(16.dp)) }
     }
 
@@ -603,6 +640,25 @@ class YandexMusicHost : ProviderMusicHost {
         onPlay: ((List<ProviderTrack>, Int) -> Unit)?,
         onOpenCollection: ((String) -> Unit)?
     ) {
+        val devWrites = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
+        if (devWrites && (snapshot.playlists.isNotEmpty() || snapshot.albums.isNotEmpty())) {
+            item(key = "yandex-collection-filter") {
+                OutlinedTextField(
+                    value = collectionFilter,
+                    onValueChange = { collectionFilter = it },
+                    placeholder = { Text(stringResource(R.string.yandex_collection_filter_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter, vertical = 6.dp),
+                )
+            }
+        }
+        val query = if (devWrites) collectionFilter.trim() else ""
+        val visiblePlaylists = if (query.isEmpty()) snapshot.playlists else snapshot.playlists.filter {
+            it.title.contains(query, ignoreCase = true) || (it.ownerName?.contains(query, ignoreCase = true) == true)
+        }
+        val visibleAlbums = if (query.isEmpty()) snapshot.albums else snapshot.albums.filter {
+            it.title.contains(query, ignoreCase = true) || it.performer.contains(query, ignoreCase = true)
+        }
         val likedCount = snapshot.likedIds.size
         if (likedCount > 0) item(key = "yandex-liked-tile") {
             LikedTile(
@@ -615,35 +671,41 @@ class YandexMusicHost : ProviderMusicHost {
             )
         }
 
-        if (snapshot.playlists.isNotEmpty()) {
+        if (visiblePlaylists.isNotEmpty() || devWrites) {
             item(key = "yandex-playlists-heading") {
                 Spacer(Modifier.height(8.dp))
-                MusicGroupHeading(title = stringResource(R.string.yandex_library_playlists))
+                MusicGroupHeading(
+                    title = stringResource(R.string.yandex_library_playlists),
+                    actionLabel = if (devWrites) stringResource(R.string.yandex_playlist_create_action) else null,
+                    onAction = { if (devWrites) createPlaylistOpen = true },
+                )
             }
-            musicGridRows(key = "yandex-playlists", count = snapshot.playlists.size, columns = columns) { index ->
-                val playlist = snapshot.playlists[index]
-                MusicCoverCard(
-                    title = playlist.title,
-                    subtitle = if (playlist.isOwn || playlist.ownerName == null) {
-                        pluralStringResource(R.plurals.music_track_count, playlist.trackCount, playlist.trackCount)
-                    } else {
-                        playlist.ownerName
-                    },
-                    onClick = {
-                        if (onOpenCollection != null) onOpenCollection(YandexCollectionRef.playlist(playlist))
-                        else if (onPlay != null) playPlaylist(provider, playlist, onPlay)
-                    }
-                ) { modifier -> CoverSquare(playlist.coverUrl, modifier) }
+            if (visiblePlaylists.isNotEmpty()) {
+                musicGridRows(key = "yandex-playlists", count = visiblePlaylists.size, columns = columns) { index ->
+                    val playlist = visiblePlaylists[index]
+                    MusicCoverCard(
+                        title = playlist.title,
+                        subtitle = if (playlist.isOwn || playlist.ownerName == null) {
+                            pluralStringResource(R.plurals.music_track_count, playlist.trackCount, playlist.trackCount)
+                        } else {
+                            playlist.ownerName
+                        },
+                        onClick = {
+                            if (onOpenCollection != null) onOpenCollection(YandexCollectionRef.playlist(playlist))
+                            else if (onPlay != null) playPlaylist(provider, playlist, onPlay)
+                        }
+                    ) { modifier -> CoverSquare(playlist.coverUrl, modifier) }
+                }
             }
         }
 
-        if (snapshot.albums.isNotEmpty()) {
+        if (visibleAlbums.isNotEmpty()) {
             item(key = "yandex-albums-heading") {
                 Spacer(Modifier.height(8.dp))
                 MusicGroupHeading(title = stringResource(R.string.yandex_library_albums))
             }
-            musicGridRows(key = "yandex-albums", count = snapshot.albums.size, columns = columns) { index ->
-                val album = snapshot.albums[index]
+            musicGridRows(key = "yandex-albums", count = visibleAlbums.size, columns = columns) { index ->
+                val album = visibleAlbums[index]
                 MusicCoverCard(
                     title = album.title,
                     subtitle = listOfNotNull(album.performer.takeIf { it.isNotBlank() }, album.year?.toString())

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="yandex_settings_group">Yandex Music</string>
     <string name="yandex_settings_entry">Connexion avec Yandex ID</string>
@@ -89,4 +89,31 @@
     <string name="yandex_history_empty">L\'historique d\'écoute est vide.</string>
     <string name="yandex_history_error">Impossible de charger l\'historique.</string>
     <string name="yandex_history_source_other">Écouté</string>
+    <string name="yandex_collection_like_playlist">Ajouter la playlist à ma collection</string>
+    <string name="yandex_collection_unlike_playlist">Retirer la playlist de ma collection</string>
+    <string name="yandex_collection_filter_hint">Filtrer playlists et albums</string>
+    <string name="yandex_artist_like">Aimer l\'artiste</string>
+    <string name="yandex_artist_unlike">Ne plus aimer l\'artiste</string>
+    <string name="yandex_artist_dislike">Masquer l\'artiste</string>
+    <string name="yandex_artist_undislike">Ne plus masquer l\'artiste</string>
+    <string name="yandex_playlist_create_action">Créer</string>
+    <string name="yandex_playlist_create_title">Nouvelle playlist</string>
+    <string name="yandex_playlist_create_confirm">Créer</string>
+    <string name="yandex_playlist_edit_action">Modifier la playlist</string>
+    <string name="yandex_playlist_edit_title">Modifier la playlist</string>
+    <string name="yandex_playlist_delete_action">Supprimer</string>
+    <string name="yandex_playlist_delete_title">Supprimer la playlist</string>
+    <string name="yandex_playlist_delete_confirm_body">Supprimer « %1$s » ? Cette action est irréversible.</string>
+    <string name="yandex_playlist_name_hint">Nom</string>
+    <string name="yandex_playlist_description_hint">Description</string>
+    <string name="yandex_playlist_public">Playlist publique</string>
+    <string name="yandex_playlist_save">Enregistrer</string>
+    <string name="yandex_playlist_cancel">Annuler</string>
+    <string name="yandex_playlist_add_track_action">Ajouter à une playlist</string>
+    <string name="yandex_playlist_add_track_title">Choisir une playlist</string>
+    <string name="yandex_playlist_remove_track_action">Retirer de la playlist</string>
+    <string name="yandex_playlist_none_owned">Vous n\'avez pas encore de playlists.</string>
+    <string name="yandex_playlist_track_added">Titre ajouté à la playlist.</string>
+    <string name="yandex_playlist_revision_conflict">Playlist modifiée sur le serveur, liste actualisée.</string>
+    <string name="yandex_playlist_write_error">Impossible d\'enregistrer les modifications.</string>
 </resources>
