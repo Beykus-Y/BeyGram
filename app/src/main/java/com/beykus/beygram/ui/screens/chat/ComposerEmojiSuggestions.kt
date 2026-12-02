@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +33,7 @@ import com.beykus.beygram.domain.model.parseInlineQuery
 import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.components.SystemEmojiFont
 import com.beykus.beygram.ui.components.emojiPresentation
+import com.beykus.beygram.ui.components.beyGramPalette
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -52,7 +56,9 @@ internal fun composerEmojiWord(text: String, selection: TextRange?, entities: Li
     var end = caret
     while (start > 0 && !text[start - 1].isWhitespace()) start--
     while (end < text.length && !text[end].isWhitespace()) end++
-    if (start == end || caret == start || !suggestionWord.matches(text.substring(start, end))) return null
+    while (start < end && text[start] in "([{«“"") start++
+    while (end > start && text[end - 1] in ").,!?…:;]}»”"") end--
+    if (caret <= start || caret > end || !suggestionWord.matches(text.substring(start, end))) return null
     if (entities.any { it.kind in excludedEntities && it.offset < end && it.offset + it.length > start }) return null
     return TextRange(start, end)
 }
@@ -116,13 +122,20 @@ internal fun ComposerEmojiSuggestions(
             else edit(current, range)
         }
     }
-    LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp)) {
+    val palette = beyGramPalette()
+    LazyRow(
+        Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         items(suggestions, key = { "unicode-$it" }) { emoji ->
             Box(Modifier.size(48.dp)) {
                 EmojiCell(emoji) {
                     replaceWord { current, target -> insertAtSelection(current, target, emoji).copy(replaced = target) }
                 }
             }
+        }
+        if (custom.isNotEmpty()) item(key = "custom-divider") {
+            VerticalDivider(Modifier.width(1.dp).height(24.dp), color = palette.divider)
         }
         items(custom, key = { "custom-$it" }) { id ->
             val customEmoji by remember(conversation, id) { conversation.observeCustomEmoji(id) }.collectAsStateWithLifecycle()
