@@ -257,6 +257,8 @@ private fun CameraChrome(
                 Spacer(Modifier.height(10.dp))
             }
             if (!controller.recording && !controller.startingRecording && controller.mode == CameraCaptureMode.Video) {
+                CameraVideoProfileChips(controller.compactVideo, controller.boundVideoProfile, controller::setCompactVideo)
+                Spacer(Modifier.height(6.dp))
                 CameraDurationChips(controller)
                 CameraVideoStorageEstimate(controller.videoBudget?.estimatedSeconds, controller.videoLimitSeconds)
                 Spacer(Modifier.height(8.dp))
@@ -350,6 +352,31 @@ private fun CountdownOverlay(controller: CameraCaptureController) {
             Text(controller.countdown.toString(), color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.Bold)
             Text(stringResource(R.string.camera_timer_cancel), color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp)
         }
+    }
+}
+
+@Composable
+internal fun CameraVideoProfileChips(
+    compact: Boolean,
+    boundProfile: CameraCaptureController.VideoProfile?,
+    onSelectCompact: (Boolean) -> Unit
+) {
+    val autoLabel = stringResource(
+        when (boundProfile) {
+            CameraCaptureController.VideoProfile.FullHd -> R.string.camera_video_auto_fhd
+            CameraCaptureController.VideoProfile.Hd -> R.string.camera_video_auto_hd
+            CameraCaptureController.VideoProfile.Compact -> if (compact) {
+                R.string.camera_video_auto
+            } else {
+                R.string.camera_video_auto_compact
+            }
+            null -> R.string.camera_video_auto
+        }
+    )
+    val compactLabel = stringResource(R.string.camera_video_compact)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        CameraValueChip(autoLabel, !compact, autoLabel) { onSelectCompact(false) }
+        CameraValueChip(compactLabel, compact, compactLabel) { onSelectCompact(true) }
     }
 }
 

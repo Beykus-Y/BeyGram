@@ -127,7 +127,10 @@ internal class CameraCaptureController(
     private var clockJob: Job? = null
     private var countdownJob: Job? = null
     private var activeRecording: Recording? = null
-    private var boundVideoProfile: VideoProfile? = null
+    var boundVideoProfile by mutableStateOf<VideoProfile?>(null)
+        private set
+    var compactVideo by mutableStateOf(false)
+        private set
     private val videoTakes = CameraVideoTakeSlot()
     private val activeTake get() = videoTakes.active
     private var takeStartedAt = 0L
@@ -182,6 +185,15 @@ internal class CameraCaptureController(
     fun setVideoLimit(seconds: Int) {
         if (recording || startingRecording) return
         videoLimitSeconds = cameraVideoLimitSeconds(seconds)
+    }
+
+    fun setCompactVideo(compact: Boolean) {
+        if (mode != CameraCaptureMode.Video || activeTake != null || compact == compactVideo) return
+        compactVideo = compact
+        camcorderTorchOff()
+        flashEnabled = false
+        boundMode = null
+        bindCurrentMode()
     }
 
     fun toggleFlash() {
@@ -316,14 +328,15 @@ internal class CameraCaptureController(
                     when (mode) {
                         CameraCaptureMode.Photo -> sequenceOf(createCandidate(front, rotation, null))
                         CameraCaptureMode.Video -> {
-                            val selector = cameraSelector(front)
-                            val supportsFullHd = runCatching {
-                                val info = cameraProvider.getCameraInfo(selector)
-                                Quality.FHD in Recorder.getVideoCapabilities(info)
-                                    .getSupportedQualities(DynamicRange.SDR)
-                            }.getOrDefault(false)
-                            val profiles = if (supportsFullHd) VideoProfile.entries.asSequence()
-                                else sequenceOf(VideoProfile.Compact)
+                            val profiles = if (compactVideo) sequenceOf(VideoProfile.Compact) else {
+                                val qualities = runCatching {
+                                    val info = cameraProvider.getCameraInfo(cameraSelector(front))
+                                    Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR)
+                                }.getOrDefault(emptyList())
+                                VideoProfile.entries.asSequence().filter { profile ->
+                                    profile == VideoProfile.Compact || profile.quality in qualities
+                                }
+                            }
                             profiles.map { profile -> createCandidate(front, rotation, profile) }
                         }
                     }
@@ -333,7 +346,7 @@ internal class CameraCaptureController(
                         cameraProvider.getCameraInfo(candidate.selector)
                     }
                 },
-                allowUnknown = { it.profile != VideoProfile.FullHd },
+                allowUnknown = { it.profile == null || it.profile == VideoProfile.Compact },
             ) { candidate, support ->
                 try {
                     val bound = bindCandidate(cameraProvider, candidate, support)
@@ -378,9 +391,10 @@ internal class CameraCaptureController(
         scaleType = PreviewView.ScaleType.FILL_CENTER
     }
 
-    private enum class VideoProfile(val bitrate: Int, val frameRate: Range<Int>?) {
-        FullHd(10_000_000, Range(30, 30)),
-        Compact(2_500_000, null);
+    enum class VideoProfile(val quality: Quality, val bitrate: Int, val frameRate: Range<Int>?) {
+        FullHd(Quality.FHD, 10_000_000, Range(30, 30)),
+        Hd(Quality.HD, 5_000_000, Range(30, 30)),
+        Compact(Quality.HD, 2_500_000, null)
     }
 
     private fun cameraSelector(front: Boolean) =
@@ -400,11 +414,10 @@ internal class CameraCaptureController(
                 .setTargetRotation(rotation).build()
         } else null
         val video = profile?.let {
-            val quality = when (profile) {
-                VideoProfile.FullHd -> QualitySelector.from(Quality.FHD)
-                VideoProfile.Compact -> QualitySelector.from(
-                    Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)
-                )
+            val quality = if (profile == VideoProfile.Compact) {
+                QualitySelector.from(profile.quality, FallbackStrategy.lowerQualityOrHigherThan(profile.quality))
+            } else {
+                QualitySelector.from(profile.quality)
             }
             val recorder = Recorder.Builder()
                 .setQualitySelector(quality)
