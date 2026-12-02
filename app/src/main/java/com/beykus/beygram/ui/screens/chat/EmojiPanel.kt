@@ -1,7 +1,9 @@
 package com.beykus.beygram.ui.screens.chat
 
 import androidx.compose.foundation.background
+import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.styledShape
+import com.beykus.beygram.ui.design.usesGlassPanels
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionInstant
 import com.beykus.beygram.ui.motion.scrollToItemRespectingMotion
@@ -10,6 +12,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,9 +27,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as rowItems
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -262,17 +266,40 @@ private fun EmojiGroupStrip(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            rowItems(groups, key = { it.id }) { group ->
-                EmojiGroupButton(group = group, selected = group.id == activeId, onClick = { onSelect(group) })
+            item(key = "standard-categories") {
+                val track = if (LocalDesignSystem.current.usesGlassPanels) {
+                    palette.surface2.copy(alpha = 0.42f)
+                } else {
+                    palette.surface2
+                }
+                Row(Modifier.clip(styledShape(24.dp)).background(track)) {
+                    groups.forEach { group ->
+                        EmojiGroupButton(
+                            group = group,
+                            selected = group.id == activeId,
+                            onClick = { onSelect(group) }
+                        )
+                    }
+                }
             }
             if (customEmoji != null) {
+                if (recentCustomIndex != null || customEmoji.packs.isNotEmpty()) {
+                    item(key = "custom-separator") {
+                        Spacer(
+                            Modifier.padding(horizontal = 6.dp)
+                                .width(1.dp).height(24.dp).background(palette.divider)
+                        )
+                    }
+                }
                 if (recentCustomIndex != null) {
                     item(key = "custom-recents") {
                         CustomDockShortcut(
                             label = stringResource(R.string.emoji_custom_recent),
                             selected = recentCustomSelected,
                             onClick = { onSelectCustom(recentCustomIndex) }
-                        ) { Text("🕘", fontSize = 20.sp) }
+                        ) {
+                            Icon(Icons.Rounded.History, null, tint = palette.textSecondary, modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
                 rowItems(customEmoji.packs, key = { "custom-pack-${it.id}" }) { pack ->
@@ -311,12 +338,11 @@ private fun EmojiGroupButton(group: EmojiGroup, selected: Boolean, onClick: () -
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            emojiPresentation(group.icon),
-            fontSize = 20.sp,
-            lineHeight = 20.sp,
-            fontFamily = SystemEmojiFont,
-            maxLines = 1
+        Icon(
+            group.icon,
+            contentDescription = null,
+            tint = if (selected) palette.accent else palette.textSecondary,
+            modifier = Modifier.size(20.dp)
         )
     }
 }
