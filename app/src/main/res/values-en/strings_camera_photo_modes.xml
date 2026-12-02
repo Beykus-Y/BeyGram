@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="camera_photo_standard">Standard</string>
+    <string name="camera_photo_detail">Detail</string>
+    <string name="camera_photo_instant">Instant</string>
+    <string name="camera_photo_hdr">HDR</string>
+    <string name="camera_photo_night">Night</string>
+    <string name="camera_photo_portrait">Portrait</string>
+    <string name="camera_photo_retouch">Retouch</string>
+    <string name="camera_photo_mode_unavailable">Photo mode unavailable. Switched to Standard</string>
+    <string name="camera_photo_cancel">Cancel capture</string>
+</resources>
