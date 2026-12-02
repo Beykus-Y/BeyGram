@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal class TdConversationActions(
     client: () -> Client, private val history: MessageHistoryStore,
     private val map: (TdApi.Message) -> ChatMessage,
+    private val mapReactions: (TdApi.Message) -> List<MessageReaction> = { messageReactions(it.interactionInfo) },
     private val mapLastMessage: (TdApi.Message) -> ForumTopicLastMessage? = { null },
     private val onTopicDraft: (Long, Int, TdApi.DraftMessage?) -> Unit = { _, _, _ -> },
     stealthDelaySeconds: () -> Int? = { null },
@@ -975,7 +976,7 @@ internal class TdConversationActions(
                     restore = { request(TdApi.AddMessageReaction(chatId, messageId, it, false, false)) },
                 )
             }
-            val reactions = messageReactions(request(TdApi.GetMessage(chatId, messageId)).interactionInfo)
+            val reactions = mapReactions(request(TdApi.GetMessage(chatId, messageId)))
             history.update(chatId, messageId) { it.copy(reactions = reactions) }
             reactions
         }

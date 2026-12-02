@@ -488,11 +488,14 @@ internal fun ChatTimelineList(
     }
     }
     participants?.let { (messageId, option) ->
-        if (showParticipants != null && !selectionMode && messages.any { it.id == messageId && it.canViewReactionParticipants }) {
-            ReactionParticipantsDialog(conversation, chat.id, messageId, option) { participants = null }
+        val target = messages.firstOrNull { it.id == messageId && it.canViewReactionParticipants }
+        if (showParticipants != null && !selectionMode && target != null) {
+            ReactionParticipantsDialog(
+                conversation, chat.id, messageId, option, target.reactions,
+                observeFile, onDownloadFile, onOpenProfile = onServiceUser
+            ) { participants = null }
         } else {
             LaunchedEffect(messageId, option) { participants = null }
         }
     }
-
 }

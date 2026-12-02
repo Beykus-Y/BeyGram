@@ -367,7 +367,7 @@ interface ConversationRepository {
     suspend fun reactionParticipants(
         chatId: Long,
         messageId: Long,
-        reaction: ReactionOption,
+        reaction: ReactionOption?,
         offset: String
     ): Result<ReactionParticipantsPage?> = Result.success(null)
 

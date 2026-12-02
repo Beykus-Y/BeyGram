@@ -36,7 +36,6 @@ import com.beykus.beygram.domain.model.GlobalSearchFilter
 import com.beykus.beygram.domain.model.GlobalSearchPage
 import com.beykus.beygram.domain.model.PublicChatOpenResult
 import com.beykus.beygram.domain.model.ReactionOption
-import com.beykus.beygram.domain.model.ReactionParticipant
 import com.beykus.beygram.domain.model.ReactionParticipantsPage
 import com.beykus.beygram.domain.model.MessageSendState
 import com.beykus.beygram.domain.model.MediaFileState
@@ -1606,6 +1605,7 @@ class TdLibTelegramRepository private constructor(
     }
     private val conversationActions = TdConversationActions({ client }, messageHistory,
         map = { it.toChatMessage() },
+        mapReactions = { it.toChatReactions() },
         mapLastMessage = { it.toForumTopicLastMessage() },
         onTopicDraft = { chatId, topicId, raw -> messageDrafts.receiveTopic(chatId, topicId.toLong(), raw) },
         stealthDelaySeconds = { stealthSettings.current.scheduledSendDelay },
@@ -1743,26 +1743,22 @@ class TdLibTelegramRepository private constructor(
     override suspend fun reactionParticipants(
         chatId: Long,
         messageId: Long,
-        reaction: ReactionOption,
+        reaction: ReactionOption?,
         offset: String
     ): Result<ReactionParticipantsPage?> = requestResult {
-        if (reaction.isPaid) return@requestResult null
+        if (reaction?.isPaid == true) return@requestResult null
         val chat = tdRequests(TdApi.GetChat(chatId))
         if (chat.type is TdApi.ChatTypeSecret || chat.hasProtectedContent) return@requestResult null
         val message = tdRequests(TdApi.GetMessage(chatId, messageId))
         if (!message.canBeSaved || message.selfDestructType != null ||
             message.interactionInfo?.reactions?.canGetAddedReactions != true
         ) return@requestResult null
-        val page = tdRequests(TdApi.GetMessageAddedReactions(chatId, messageId, reactionTypeOf(reaction), offset, 40))
+        val page = tdRequests(TdApi.GetMessageAddedReactions(chatId, messageId, reaction?.let(::reactionTypeOf), offset, 40))
         val people = page.reactions.orEmpty().mapNotNull { added ->
-            val sender = added?.senderId
-            val key = when (sender) {
-                is TdApi.MessageSenderUser -> "user:${sender.userId}"
-                is TdApi.MessageSenderChat -> "chat:${sender.chatId}"
-                else -> return@mapNotNull null
-            }
-            ReactionParticipant(key, profiles.senderName(sender))
-        }.distinctBy { it.key }
+            val sender = added?.senderId ?: return@mapNotNull null
+            val option = added.type?.let(::optionOf)?.takeUnless { it.isPaid } ?: return@mapNotNull null
+            profiles.reactionParticipant(sender)?.copy(option = option)
+        }.distinctBy { it.key to it.option }
         ReactionParticipantsPage(people, page.nextOffset.orEmpty())
     }
 
@@ -3065,14 +3061,24 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                 val replyCount = update.interactionInfo?.replyInfo?.replyCount
                 messageHistory.update(update.chatId, update.messageId) {
                     it.copy(
-                        reactions = messageReactions(update.interactionInfo),
+                        reactions = messageReactions(
+                            update.interactionInfo,
+                            (profiles::reactionParticipant).takeIf { _ ->
+                                it.canViewReactionParticipants && chatCache[update.chatId]?.hasProtectedContent != true
+                            }
+                        ),
                         canViewReactionParticipants = update.interactionInfo?.reactions?.canGetAddedReactions == true,
                         replyCount = replyCount ?: it.replyCount
                     )
                 }
                 updateForumMessage(update.chatId, update.messageId) {
                     it.copy(
-                        reactions = messageReactions(update.interactionInfo),
+                        reactions = messageReactions(
+                            update.interactionInfo,
+                            (profiles::reactionParticipant).takeIf { _ ->
+                                it.canViewReactionParticipants && chatCache[update.chatId]?.hasProtectedContent != true
+                            }
+                        ),
                         canViewReactionParticipants = update.interactionInfo?.reactions?.canGetAddedReactions == true,
                         replyCount = replyCount ?: it.replyCount
                     )
@@ -3978,7 +3984,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
         isEdited = editDate > 0,
         entities = messageFormattedText(content)?.domainEntities().orEmpty(),
         inlineKeyboard = inlineKeyboard(replyMarkup),
-        reactions = messageReactions(interactionInfo),
+        reactions = toChatReactions(),
         canViewReactionParticipants = canBeSaved && interactionInfo?.reactions?.canGetAddedReactions == true,
         serviceText = service,
         gift = gift,
@@ -4002,6 +4008,15 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
         }
     )
     }
+
+    private fun TdApi.Message.toChatReactions(): List<com.beykus.beygram.domain.model.MessageReaction> =
+        messageReactions(
+            interactionInfo,
+            (profiles::reactionParticipant).takeIf {
+                canBeSaved && selfDestructType == null && !isSecretChat(chatId) &&
+                    chatCache[chatId]?.hasProtectedContent != true
+            }
+        )
 
     /** Export projection avoids registering media files in MediaFileStore, so a huge history adds no UI state. */
     private fun TdApi.Message.toExportMessage(): ChatExportMessage {

@@ -106,24 +106,28 @@ data class MessageReaction(
     val count: Int,
     val isChosen: Boolean = false,
     val customEmojiId: Long = 0L,
-    val isPaid: Boolean = false
+    val isPaid: Boolean = false,
+    val recentParticipants: List<ReactionParticipant> = emptyList()
 ) {
     val option: ReactionOption get() = ReactionOption(emoji, customEmojiId, isPaid)
 }
 
-/**
- * A reaction: a standard [emoji], the custom emoji with [customEmojiId], which has no emoji text, or the paid [isPaid]
- * Stars reaction. A paid option is never added by a plain tap: it opens the Stars confirmation, which asks for the amount.
- */
 data class QuickReactionSettings(
     val preferred: ReactionOption? = null,
     val availableUnicode: List<String> = emptyList()
 )
 
-data class ReactionParticipant(val key: String, val name: String)
+data class ReactionParticipant(
+    val key: String,
+    val name: String,
+    val photo: AvatarPhoto? = null,
+    val accessibleUserId: Long? = null,
+    val option: ReactionOption? = null
+)
 
 data class ReactionParticipantsPage(val people: List<ReactionParticipant>, val nextOffset: String)
 
+/** A Unicode, custom emoji, or paid Stars reaction. Paid options always open the confirmation flow. */
 data class ReactionOption(val emoji: String, val customEmojiId: Long = 0L, val isPaid: Boolean = false)
 
 internal fun preferredQuickReaction(allowed: List<ReactionOption>, preferred: ReactionOption? = null): ReactionOption? {

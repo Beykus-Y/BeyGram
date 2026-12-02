@@ -809,7 +809,10 @@ internal fun MessageThreadScreen(
         val target = post?.takeIf { it.id == messageId && owningChatId == channelChatId }
             ?: messages.firstOrNull { it.id == messageId && it.chatId == owningChatId }
         if (target?.canViewReactionParticipants == true) {
-            ReactionParticipantsDialog(conversation, owningChatId, messageId, option) { reactionParticipants = null }
+            ReactionParticipantsDialog(
+                conversation, owningChatId, messageId, option, target.reactions,
+                observeFile, downloadFile, onOpenProfile = onOpenProfile
+            ) { reactionParticipants = null }
         } else {
             LaunchedEffect(owningChatId, messageId, option) { reactionParticipants = null }
         }

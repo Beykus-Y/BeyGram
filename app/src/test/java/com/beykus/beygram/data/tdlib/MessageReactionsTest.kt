@@ -1,9 +1,11 @@
 package com.beykus.beygram.data.tdlib
 
+import com.beykus.beygram.domain.model.AvatarPhoto
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.MessageReaction
 import com.beykus.beygram.domain.model.PAID_REACTION_EMOJI
 import com.beykus.beygram.domain.model.ReactionOption
+import com.beykus.beygram.domain.model.ReactionParticipant
 import com.beykus.beygram.domain.model.reactionMessage
 import org.drinkless.tdlib.TdApi
 import org.junit.Assert.assertEquals
@@ -69,6 +71,23 @@ class MessageReactionsTest {
             paidReactors = arrayOf(paidReactor(4L), paidReactor(3L))
         ))
         assertEquals(listOf(MessageReaction(PAID_REACTION_EMOJI, 7, isPaid = true)), chips)
+    }
+
+    @Test fun `small reaction avatars require server visibility and complete known identities`() {
+        val sender = TdApi.MessageSenderUser(7L)
+        val raw = reaction(TdApi.ReactionTypeEmoji("👍"), 1).apply { recentSenderIds = arrayOf(sender) }
+        val record = interaction(raw)
+        val person = ReactionParticipant("user:7", "Test", AvatarPhoto(1, 2))
+        val mapper: (TdApi.MessageSender) -> ReactionParticipant? = { person }
+        assertTrue(messageReactions(record, mapper).single().recentParticipants.isEmpty())
+
+        record.reactions.canGetAddedReactions = true
+        assertEquals(listOf(person), messageReactions(record, mapper).single().recentParticipants)
+        raw.totalCount = 2
+        assertTrue(messageReactions(record, mapper).single().recentParticipants.isEmpty())
+        raw.totalCount = 1
+        raw.type = TdApi.ReactionTypePaid()
+        assertTrue(messageReactions(record, mapper).single().recentParticipants.isEmpty())
     }
 
     @Test fun `every current TDLib reaction type maps to an option, including paid`() {

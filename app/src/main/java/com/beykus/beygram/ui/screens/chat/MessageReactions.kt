@@ -56,6 +56,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -72,6 +73,7 @@ import com.beykus.beygram.domain.model.MessageReaction
 import com.beykus.beygram.domain.model.EmojiPickerSearchResults
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.ui.components.SystemEmojiFont
+import com.beykus.beygram.ui.components.Avatar
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.components.emojiPresentation
 import com.beykus.beygram.ui.design.LocalDesignSystem
@@ -175,8 +177,28 @@ private fun ReactionChip(
                 ReactionGlyph(reaction.option, 18.dp, 15.sp, observeCustomEmoji, observeFile, downloadFile)
             }
             Spacer(Modifier.width(4.dp))
-            Text(reaction.count.toString(), color = if (reaction.isChosen) palette.accentInk else palette.textSecondary,
-                fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (participants != null && reaction.recentParticipants.isNotEmpty()) {
+                Row(
+                    Modifier.clearAndSetSemantics { },
+                    horizontalArrangement = Arrangement.spacedBy((-4).dp)
+                ) {
+                    reaction.recentParticipants.forEach { participant ->
+                        val fileId = participant.photo?.smallFileId ?: return@forEach
+                        val file by remember(fileId) { observeFile(fileId) }.collectAsStateWithLifecycle()
+                        Box(Modifier.size(14.dp).clip(CircleShape)) {
+                            val path = file.localPath
+                            if (path == null) Avatar(participant.name.take(1), palette.accentSoft, 14.dp)
+                            else LocalMediaImage(path, Modifier.size(14.dp))
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    reaction.count.toString(),
+                    color = if (reaction.isChosen) palette.accentInk else palette.textSecondary,
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }
