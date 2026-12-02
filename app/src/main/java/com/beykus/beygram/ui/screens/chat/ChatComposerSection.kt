@@ -390,7 +390,10 @@ internal fun ChatComposerSection(
         !stickerPanelOpen && !chat.isSecret && !chat.hasProtectedContent
     ) {
         key(accountId, conversation, chat.id, forumTopicId, editMessage?.id) {
-            ComposerEmojiSuggestions(fieldText, fieldEntities, composerCursor, conversation, editComposerText)
+            ComposerEmojiSuggestions(
+                fieldText, fieldEntities, composerCursor, conversation, chat.id, chat.isSavedMessages,
+                observeFile, onDownloadFile, editComposerText
+            )
         }
     }
     val embeddedAttachments = !editing && attachments.active && !attachments.menuOpen && !stickerPanelOpen

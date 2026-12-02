@@ -184,6 +184,9 @@ interface ConversationRepository {
     suspend fun suggestUnicodeEmoji(word: String, languages: List<String>): Result<List<String>> =
         Result.success(emptyList())
 
+    suspend fun suggestCustomEmoji(chatId: Long, unicode: List<String>): Result<List<Long>> =
+        Result.success(emptyList())
+
     suspend fun searchPickerEmoji(query: String, languages: List<String>): Result<EmojiPickerSearchResults> =
         Result.success(EmojiPickerSearchResults())
     suspend fun recommendedCustomEmojiSets(): Result<List<CustomEmojiSetBrief>> = Result.success(emptyList())

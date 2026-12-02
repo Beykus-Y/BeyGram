@@ -403,6 +403,13 @@ internal class TdConversationActions(
             .mapNotNull { it?.emoji?.takeIf(String::isNotBlank) }.distinct().take(12)
     }
 
+    suspend fun suggestCustomEmoji(chatId: Long, unicode: List<String>): Result<List<Long>> = requestResult {
+        if (unicode.isEmpty()) return@requestResult emptyList()
+        val query = unicode.take(4).joinToString(" ")
+        request(TdApi.GetStickers(TdApi.StickerTypeCustomEmoji(), query, 8, chatId))
+            .stickers.orEmpty().mapNotNull { it?.customEmojiIdOrNull() }.distinct().take(8)
+    }
+
     suspend fun searchPickerEmoji(query: String, languages: List<String>): Result<EmojiPickerSearchResults> = requestResult {
         if (query.isBlank()) return@requestResult EmojiPickerSearchResults()
         val codes = languages.toTypedArray()

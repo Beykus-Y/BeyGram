@@ -1,28 +1,39 @@
 package com.beykus.beygram.ui.screens.chat
 
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.TextStyleKind
 import com.beykus.beygram.domain.model.parseInlineQuery
 import com.beykus.beygram.domain.repository.ConversationRepository
+import com.beykus.beygram.ui.components.SystemEmojiFont
+import com.beykus.beygram.ui.components.emojiPresentation
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.coroutines.coroutineContext
 
 private val suggestionWord = Regex("""\p{L}[\p{L}\p{M}]{1,39}""")
@@ -52,6 +63,10 @@ internal fun ComposerEmojiSuggestions(
     entities: List<MessageTextEntity>,
     cursor: ComposerCursor,
     conversation: ConversationRepository,
+    chatId: Long,
+    savedMessages: Boolean,
+    observeFile: (Int) -> StateFlow<MediaFileState>,
+    downloadFile: (Int) -> Unit,
     editText: ((String, TextRange) -> ComposerTextEdit) -> Unit
 ) {
     val context = LocalContext.current
@@ -74,19 +89,53 @@ internal fun ComposerEmojiSuggestions(
         cache[word] = found
         suggestions = found
     }
+    val premium by remember(conversation) { conversation.observeIsPremium() }.collectAsStateWithLifecycle(initialValue = null)
+    var knownPremium by remember(conversation) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(conversation, savedMessages, suggestions.isNotEmpty(), premium) {
+        if (!savedMessages && suggestions.isNotEmpty() && premium == null && knownPremium == null) {
+            knownPremium = conversation.isPremiumAccount().getOrNull()
+        }
+    }
+    val allowCustom = customEmojiAllowed(premium ?: knownPremium ?: false, savedMessages)
+    val customCache = remember(languages, allowCustom) { LinkedHashMap<List<String>, List<Long>>() }
+    var custom by remember(suggestions, allowCustom) { mutableStateOf(customCache[suggestions].orEmpty()) }
+    LaunchedEffect(suggestions, allowCustom) {
+        if (!allowCustom || suggestions.isEmpty() || suggestions in customCache) return@LaunchedEffect
+        val found = conversation.suggestCustomEmoji(chatId, suggestions).getOrNull() ?: return@LaunchedEffect
+        coroutineContext.ensureActive()
+        if (customCache.size >= 32) customCache.remove(customCache.keys.first())
+        customCache[suggestions] = found
+        custom = found
+    }
     if (range == null || suggestions.isEmpty()) return
+    fun replaceWord(edit: (String, TextRange) -> ComposerTextEdit) {
+        editText { current, selection ->
+            if (current != text || cursor.suggestionSelection(current) != selection ||
+                composerEmojiWord(current, selection, entities) != range
+            ) ComposerTextEdit(current, selection)
+            else edit(current, range)
+        }
+    }
     LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp)) {
-        items(suggestions, key = { it }) { emoji ->
-            androidx.compose.foundation.layout.Box(Modifier.size(48.dp)) {
+        items(suggestions, key = { "unicode-$it" }) { emoji ->
+            Box(Modifier.size(48.dp)) {
                 EmojiCell(emoji) {
-                    editText { current, selection ->
-                        if (current != text || cursor.suggestionSelection(current) != selection ||
-                            composerEmojiWord(current, selection, entities) != range
-                        ) {
-                            ComposerTextEdit(current, selection)
-                        } else {
-                            insertAtSelection(current, range, emoji).copy(replaced = range)
-                        }
+                    replaceWord { current, target -> insertAtSelection(current, target, emoji).copy(replaced = target) }
+                }
+            }
+        }
+        items(custom, key = { "custom-$it" }) { id ->
+            val customEmoji by remember(conversation, id) { conversation.observeCustomEmoji(id) }.collectAsStateWithLifecycle()
+            val emoji = customEmoji?.takeIf { it.customEmojiId == id && it.emoji.isNotBlank() }
+            Box(
+                Modifier.size(48.dp).then(if (emoji == null) Modifier else Modifier.clickable(role = Role.Button) {
+                    replaceWord { current, target -> insertCustomEmojiAtSelection(current, target, emoji) }
+                }),
+                contentAlignment = Alignment.Center
+            ) {
+                if (emoji != null) {
+                    CustomEmojiImage(emoji, 28.dp, observeFile, downloadFile, animated = false) {
+                        Text(emojiPresentation(emoji.emoji), fontSize = 24.sp, fontFamily = SystemEmojiFont)
                     }
                 }
             }

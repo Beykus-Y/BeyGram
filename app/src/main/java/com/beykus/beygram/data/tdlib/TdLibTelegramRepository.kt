@@ -2836,6 +2836,9 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
     override suspend fun suggestUnicodeEmoji(word: String, languages: List<String>) =
         conversationActions.suggestUnicodeEmoji(word, languages)
 
+    override suspend fun suggestCustomEmoji(chatId: Long, unicode: List<String>) =
+        conversationActions.suggestCustomEmoji(chatId, unicode)
+
     override suspend fun searchPickerEmoji(query: String, languages: List<String>) =
         conversationActions.searchPickerEmoji(query, languages)
     override suspend fun recommendedCustomEmojiSets() = conversationActions.recommendedCustomEmojiSets()
