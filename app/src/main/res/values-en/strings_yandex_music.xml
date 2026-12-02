@@ -84,4 +84,9 @@
     <string name="yandex_wheel_card_untitled">Wave</string>
     <string name="yandex_collection_like_album">Add album to my albums</string>
     <string name="yandex_collection_unlike_album">Remove album from my albums</string>
+    <string name="yandex_history_entry">Listening history</string>
+    <string name="yandex_history_title">History</string>
+    <string name="yandex_history_empty">Listening history is empty.</string>
+    <string name="yandex_history_error">Could not load history.</string>
+    <string name="yandex_history_source_other">Played</string>
 </resources>

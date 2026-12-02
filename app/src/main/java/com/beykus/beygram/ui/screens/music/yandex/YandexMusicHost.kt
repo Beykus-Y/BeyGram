@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Waves
@@ -404,6 +405,10 @@ class YandexMusicHost : ProviderMusicHost {
             YandexWheelScreen(provider = provider, onBack = onBack)
             return
         }
+        if (ref == YandexHistoryRef.MAIN) {
+            YandexHistoryScreen(provider = provider, onBack = onBack, onOpenCollection = onOpenCollection)
+            return
+        }
         YandexArtistRef.parseId(ref)?.let { artistId ->
             YandexArtistScreen(artistId = artistId, provider = provider, onBack = onBack, onOpenCollection = onOpenCollection)
             return
@@ -558,6 +563,16 @@ class YandexMusicHost : ProviderMusicHost {
                         title = stringResource(R.string.yandex_wheel_entry),
                         count = null,
                         onClick = { onOpenCollection?.invoke(YandexWheelRef.MAIN) },
+                    )
+                }
+            }
+            item(key = "yandex-history-dev") {
+                Box(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter).padding(bottom = 10.dp)) {
+                    MusicQuickTile(
+                        icon = Icons.Rounded.History,
+                        title = stringResource(R.string.yandex_history_entry),
+                        count = null,
+                        onClick = { onOpenCollection?.invoke(YandexHistoryRef.MAIN) },
                     )
                 }
             }

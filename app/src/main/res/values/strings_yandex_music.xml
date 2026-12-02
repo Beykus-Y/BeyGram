@@ -84,4 +84,9 @@
     <string name="yandex_wheel_card_untitled">Волна</string>
     <string name="yandex_collection_like_album">Добавить альбом в мои альбомы</string>
     <string name="yandex_collection_unlike_album">Убрать альбом из моих альбомов</string>
+    <string name="yandex_history_entry">История прослушиваний</string>
+    <string name="yandex_history_title">История</string>
+    <string name="yandex_history_empty">История прослушиваний пуста.</string>
+    <string name="yandex_history_error">Не удалось загрузить историю.</string>
+    <string name="yandex_history_source_other">Прослушано</string>
 </resources>
