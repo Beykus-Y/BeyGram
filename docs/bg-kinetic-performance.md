@@ -23,9 +23,10 @@ Within one frame the renderer:
    `graphicsLayer` canvases. The previous layer fades after the current phrase starts; the next is
    pre-visible at low alpha. A short inter-phrase gap reuses the prepared scene; a long pause fades
    it in the draw phase.
-4. Draws each pre-measured `TextLayoutResult` with translate/rotate/scale, per-word entry arcs and a
-   one-to-one shared-word carry. A scene with outline typography uses a second pre-measured stroke
-   layout; Tilted/Ransom geometry is precomputed. No text measurement or layout happens in a frame.
+4. Draws each pre-measured `TextLayoutResult` with translate/rotate/scale, per-cue entry arcs,
+   cue-dependent durations, a small overshoot and a one-to-one shared-word carry. A scene with outline
+   typography uses a second pre-measured stroke layout; Tilted/Ransom geometry is precomputed. No text
+   measurement or layout happens in a frame.
 
 The frame path creates no `FloatArray` inside `drawKineticScene`: each Canvas owns a
 `KineticDrawScratch` reused for emphasis and word motion. Glyph centers and carry keys are cached at

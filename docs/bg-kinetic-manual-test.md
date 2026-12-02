@@ -1,4 +1,4 @@
-# BG Kinetic manual test checklist
+﻿# BG Kinetic manual test checklist
 
 Use a DEV prerelease from the DEV channel (tag `dev-*`) on the target phone. Do not install it over
 a production package. Report each row as pass, fail or not tested; attach a screen recording for
@@ -50,7 +50,7 @@ English, Russian and CJK.
 - [ ] The world shows a bounded number of phrases (current, previous, next) without piling up old text.
 - [ ] Camera yaw/perspective and curved travel are visible between spatially separated phrases; the current phrase stays upright.
 - [ ] Camera focus does not crop the active word; Editorial/Ribbon/Hero/Split keep their full composition.
-- [ ] Words have visibly different entry arcs/rotation inside one phrase, not only the whole block moving.
+- [ ] Words have visibly different entry arcs, durations, overshoot and rotation inside one phrase, not only the whole block moving.
 - [ ] A word repeated in the next phrase travels from its previous world position; it is not drawn twice.
 - [ ] Tilted rows are visibly rotated and stay readable; Ransom mixes faces without losing the text.
 - [ ] Background blobs parallax subtly and react to energy without hurting readability.
