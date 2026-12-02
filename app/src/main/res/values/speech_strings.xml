@@ -12,4 +12,12 @@
     <string name="bg_speech_storage">Недостаточно места или не удалось сохранить модель.</string>
     <string name="bg_speech_corrupt">Пакет повреждён или несовместим с движком.</string>
     <string name="bg_speech_download_error">Не удалось загрузить модель.</string>
+    <string name="bg_speech_transcribe">Расшифровать на устройстве</string>
+    <string name="bg_speech_model_missing">Загрузите выбранную модель в настройках BG Speech.</string>
+    <string name="bg_speech_audio_long">Запись длиннее двух минут.</string>
+    <string name="bg_speech_recognition_error">Не удалось расшифровать запись.</string>
+    <string name="bg_speech_no_words">Речь не обнаружена.</string>
+    <string name="bg_speech_hide">Свернуть</string>
+    <string name="bg_speech_show">Развернуть</string>
+    <string name="bg_speech_highlight">Подсветка слов при прослушивании</string>
 </resources>

@@ -136,6 +136,7 @@ import com.beykus.beygram.ui.screens.playback.receiptsAllowedOf
 import com.beykus.beygram.ui.text.resolve
 import com.beykus.beygram.ui.text.userMessage
 import kotlin.math.roundToInt
+import com.beykus.beygram.data.speech.SpeechService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -451,6 +452,15 @@ fun ChatScreen(
         }
     }
     val scope = rememberCoroutineScope()
+    val speech = remember(context) { SpeechService.get(context) }
+    val localSpeechSettings by speech.settings.settings.collectAsStateWithLifecycle()
+    val messageSpeech = remember(accountId, chat.id, localSpeechSettings.enabled, localSpeechSettings.language) {
+        LocalMessageSpeech(context, accountId, scope, speech)
+    }
+    val localTranscriptions by messageSpeech.states.collectAsStateWithLifecycle()
+    DisposableEffect(messageSpeech) {
+        onDispose { messageSpeech.close() }
+    }
     val context = LocalContext.current
     val search = rememberChatSearchController(
         chatId = chat.id,
@@ -1809,6 +1819,16 @@ fun ChatScreen(
             onRetryTranslation = ::retryTranslation,
             onCancelTranslation = ::cancelTranslation,
             onDismissTranslation = { translationLanguages = translationLanguages - it },
+            localSpeechEnabled = localSpeechSettings.enabled,
+            localSpeechHighlight = localSpeechSettings.highlight,
+            localTranscriptions = localTranscriptions,
+            onLocalSpeech = { message, retry ->
+                if (localSpeechSettings.enabled) {
+                    val persist = !chat.isSecret && !chat.hasProtectedContent && message.media?.isSecret != true
+                    messageSpeech.run(message, localSpeechSettings.language, persist, observeFile, onDownloadFile, retry)
+                }
+            },
+            onCancelLocalSpeech = messageSpeech::cancel,
             onTranscribe = ::transcribe,
             onRateTranscription = ::rateTranscription,
             onStickerOpen = { openStickerSetId = it },

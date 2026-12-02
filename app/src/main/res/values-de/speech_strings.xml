@@ -12,4 +12,12 @@
     <string name="bg_speech_storage">Zu wenig Speicherplatz oder das Modell konnte nicht gespeichert werden.</string>
     <string name="bg_speech_corrupt">Das Paket ist beschädigt oder inkompatibel.</string>
     <string name="bg_speech_download_error">Das Modell konnte nicht geladen werden.</string>
+    <string name="bg_speech_transcribe">Auf dem Gerät transkribieren</string>
+    <string name="bg_speech_model_missing">Das gewählte Modell in den BG-Speech-Einstellungen laden.</string>
+    <string name="bg_speech_audio_long">Die Aufnahme ist länger als zwei Minuten.</string>
+    <string name="bg_speech_recognition_error">Die Aufnahme konnte nicht transkribiert werden.</string>
+    <string name="bg_speech_no_words">Keine Sprache erkannt.</string>
+    <string name="bg_speech_hide">Einklappen</string>
+    <string name="bg_speech_show">Ausklappen</string>
+    <string name="bg_speech_highlight">Wörter bei der Wiedergabe hervorheben</string>
 </resources>

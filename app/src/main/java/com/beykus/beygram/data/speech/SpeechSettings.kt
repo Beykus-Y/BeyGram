@@ -8,6 +8,7 @@ internal data class SpeechSettings(
     val enabled: Boolean,
     val unmeteredOnly: Boolean,
     val language: SpeechLanguage,
+    val highlight: Boolean = true,
 )
 
 internal class SpeechSettingsStore(context: Context) {
@@ -16,6 +17,7 @@ internal class SpeechSettingsStore(context: Context) {
         SpeechSettings(
             enabled = preferences.getBoolean("enabled", false),
             unmeteredOnly = preferences.getBoolean("unmeteredOnly", true),
+            highlight = preferences.getBoolean("highlight", true),
             language = SpeechLanguage(
                 preferences.getString("model", "en-ru-uk") ?: "en-ru-uk",
                 preferences.getString("language", "ru") ?: "ru",
@@ -29,6 +31,7 @@ internal class SpeechSettingsStore(context: Context) {
         val updated = transform(settings.value)
         preferences.edit().putBoolean("enabled", updated.enabled)
             .putBoolean("unmeteredOnly", updated.unmeteredOnly)
+            .putBoolean("highlight", updated.highlight)
             .putString("model", updated.language.modelId)
             .putString("language", updated.language.code)
             .apply()

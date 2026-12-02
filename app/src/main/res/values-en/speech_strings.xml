@@ -12,4 +12,12 @@
     <string name="bg_speech_storage">Not enough space or the model could not be saved.</string>
     <string name="bg_speech_corrupt">The package is damaged or incompatible with the engine.</string>
     <string name="bg_speech_download_error">Could not download the model.</string>
+    <string name="bg_speech_transcribe">Transcribe on device</string>
+    <string name="bg_speech_model_missing">Download the selected model in BG Speech settings.</string>
+    <string name="bg_speech_audio_long">The recording exceeds two minutes.</string>
+    <string name="bg_speech_recognition_error">Could not transcribe the recording.</string>
+    <string name="bg_speech_no_words">No speech detected.</string>
+    <string name="bg_speech_hide">Collapse</string>
+    <string name="bg_speech_show">Expand</string>
+    <string name="bg_speech_highlight">Highlight words during playback</string>
 </resources>
