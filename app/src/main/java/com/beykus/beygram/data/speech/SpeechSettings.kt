@@ -1,0 +1,37 @@
+package com.beykus.beygram.data.speech
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+internal data class SpeechSettings(
+    val enabled: Boolean,
+    val unmeteredOnly: Boolean,
+    val language: SpeechLanguage,
+)
+
+internal class SpeechSettingsStore(context: Context) {
+    private val preferences = context.getSharedPreferences("bg-speech", Context.MODE_PRIVATE)
+    private val mutableSettings = MutableStateFlow(
+        SpeechSettings(
+            enabled = preferences.getBoolean("enabled", false),
+            unmeteredOnly = preferences.getBoolean("unmeteredOnly", true),
+            language = SpeechLanguage(
+                preferences.getString("model", "en-ru-uk") ?: "en-ru-uk",
+                preferences.getString("language", "ru") ?: "ru",
+            ),
+        ),
+    )
+    val settings = mutableSettings.asStateFlow()
+
+    @Synchronized
+    fun update(transform: (SpeechSettings) -> SpeechSettings) {
+        val updated = transform(settings.value)
+        preferences.edit().putBoolean("enabled", updated.enabled)
+            .putBoolean("unmeteredOnly", updated.unmeteredOnly)
+            .putString("model", updated.language.modelId)
+            .putString("language", updated.language.code)
+            .apply()
+        mutableSettings.value = updated
+    }
+}

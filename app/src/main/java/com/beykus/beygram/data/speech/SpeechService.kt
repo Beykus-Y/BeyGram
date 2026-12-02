@@ -41,6 +41,7 @@ internal data class SpeechPcm(val samples: FloatArray, val count: Int = samples.
 
 internal class SpeechService private constructor(context: Context) {
     val models = SpeechModelStore(context, TinyAsrModelSource)
+    val settings = SpeechSettingsStore(context)
     private val engine = Mutex()
 
     suspend fun isSupported(): Boolean = withContext(Dispatchers.IO) { NativeSpeech.available }
