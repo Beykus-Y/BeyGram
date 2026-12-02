@@ -50,7 +50,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
     /** Chat bubbles start multi-select on long press; other callers keep their own long-press action. */
     longPressSelects: Boolean = false, onReplyClick: (MessageReply) -> Unit = {}, onPlayed: () -> Unit = {}, onRetry: () -> Unit = {}, onReply: ((Long) -> Unit)? = null, onReaction: (Long, ReactionOption) -> Unit, observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, inlineContent: @Composable () -> Unit = {},
     onSenderClick: (() -> Unit)? = null,
-    loadQuickReactions: (suspend (Long, Long) -> Result<List<ReactionOption>>)? = null,
+    loadQuickReactions: (suspend (Long, Long) -> Result<ReactionOption?>)? = null,
     quickReactionAcrossRow: Boolean = false,
     /** Callers pass the chat/grouping decision; the sender name itself stays available for replies, search and profiles. */
     showSenderHeader: Boolean = true,

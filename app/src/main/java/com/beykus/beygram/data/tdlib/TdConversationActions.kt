@@ -34,6 +34,13 @@ internal class TdConversationActions(
     private val _limits = MutableStateFlow(MessageLimits())
     val limits = _limits.asStateFlow()
     private val _activeReactions = MutableStateFlow<List<String>>(emptyList())
+    private val defaultReaction = MutableStateFlow<ReactionOption?>(null)
+
+    fun defaultReactionType(type: TdApi.ReactionType?) { defaultReaction.value = type?.let(::optionOf) }
+
+    suspend fun quickReaction(chatId: Long, messageId: Long): Result<ReactionOption?> =
+        availableReactions(chatId, messageId).map { preferredQuickReaction(it, defaultReaction.value) }
+
     fun activeEmojiReactions(emojis: List<String>) { _activeReactions.value = emojis }
     fun option(name: String, value: TdApi.OptionValue) {
         val limit = (value as? TdApi.OptionValueInteger)?.value?.toInt()?.coerceIn(1, 65536) ?: return

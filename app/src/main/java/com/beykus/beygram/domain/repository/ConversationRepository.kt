@@ -360,6 +360,9 @@ interface ConversationRepository {
      * emoji are listed only for users with Telegram Premium. A Stars reaction is listed only where Telegram allows one here.
      */
     suspend fun availableReactions(chatId: Long, messageId: Long): Result<List<ReactionOption>>
+
+    suspend fun quickReaction(chatId: Long, messageId: Long): Result<ReactionOption?> =
+        availableReactions(chatId, messageId).map { preferredQuickReaction(it) }
     /**
      * Adds [reaction], or removes it when the user has already chosen it. [addToRecent] is set only for a reaction picked from the
      * extended menu, as Telegram requires. Returns the message's reactions after the change.

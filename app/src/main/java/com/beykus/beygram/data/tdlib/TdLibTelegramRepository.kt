@@ -1735,6 +1735,8 @@ class TdLibTelegramRepository private constructor(
     ) = conversationActions.forwardMessages(fromChatId, messageIds, toChatId, asCopy, messageThreadId, options)
     override suspend fun messageLink(chatId: Long, messageId: Long, inMessageThread: Boolean) =
         conversationActions.messageLink(chatId, messageId, inMessageThread)
+    override suspend fun quickReaction(chatId: Long, messageId: Long) = conversationActions.quickReaction(chatId, messageId)
+
     override suspend fun availableReactions(chatId: Long, messageId: Long) = conversationActions.availableReactions(chatId, messageId)
     override suspend fun toggleReaction(chatId: Long, messageId: Long, reaction: ReactionOption, addToRecent: Boolean) =
         conversationActions.toggleReaction(chatId, messageId, reaction, addToRecent)
@@ -3041,6 +3043,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
             }
             is TdApi.UpdateOption -> conversationActions.option(update.name, update.value)
             is TdApi.UpdateSpeechRecognitionTrial -> speechTrialStore.update(update)
+            is TdApi.UpdateDefaultReactionType -> conversationActions.defaultReactionType(update.reactionType)
             is TdApi.UpdateActiveEmojiReactions -> conversationActions.activeEmojiReactions(update.emojis.orEmpty().toList())
             is TdApi.UpdateChatTitle          -> handleChatTitleChange(update.chatId, update.title)
             is TdApi.UpdateSupergroup, is TdApi.UpdateBasicGroup -> chatCache.keys.toList().forEach(::refreshPostingRight)

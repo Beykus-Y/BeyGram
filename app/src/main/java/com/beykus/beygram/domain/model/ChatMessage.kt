@@ -116,6 +116,17 @@ data class MessageReaction(
  */
 data class ReactionOption(val emoji: String, val customEmojiId: Long = 0L, val isPaid: Boolean = false)
 
+internal fun preferredQuickReaction(allowed: List<ReactionOption>, preferred: ReactionOption? = null): ReactionOption? {
+    val free = allowed.filterNot { it.isPaid }
+    return preferred?.takeUnless { it.isPaid }?.let { target ->
+        free.firstOrNull {
+            if (target.customEmojiId != 0L) it.customEmojiId == target.customEmojiId
+            else it.customEmojiId == 0L && it.emoji.removeSuffix("\uFE0F") == target.emoji.removeSuffix("\uFE0F")
+        }
+    } ?: free.firstOrNull { it.customEmojiId == 0L && it.emoji.removeSuffix("\uFE0F") == "❤" }
+        ?: free.firstOrNull()
+}
+
 /** The glyph used for a paid reaction when a text fallback is needed; the chips draw a real star icon instead. */
 const val PAID_REACTION_EMOJI = "⭐"
 

@@ -198,7 +198,7 @@ internal fun ChatTimelineList(
                                             }
                                         },
                                         onReply = if (swipeReplyAllowed) onSwipeReply else null,
-                                        onReaction = onReaction, loadQuickReactions = conversation::availableReactions,
+                                        onReaction = onReaction, loadQuickReactions = conversation::quickReaction,
                                         observeCustomEmoji = conversation::observeCustomEmoji,
                                         onRetry = { onRetryFailedMessages(listItem.messages.filter { it.sendState == MessageSendState.Failed }.map { it.id }) },
                                         selectionMode = selectionMode,
@@ -324,7 +324,7 @@ internal fun ChatTimelineList(
                                             onShowFailureDetails = if (message.isOutgoing && message.sendState == MessageSendState.Failed) {
                                                 { onShowFailedSendTarget(FailedSendTarget(message, localAttempt?.attemptId)) }
                                             } else null,
-                                            onReaction = onReaction, loadQuickReactions = conversation::availableReactions,
+                                            onReaction = onReaction, loadQuickReactions = conversation::quickReaction,
                                             quickReactionAcrossRow = true, observeCustomEmoji = conversation::observeCustomEmoji,
                                             inlineContent = { InlineBotButtons(message, conversation, riskGuard, onRequestBotWebApp, onOpenEntity = onOpenMessageEntity) },
                                             onBubblePositioned = bubblePosition,

@@ -187,7 +187,7 @@ internal fun MessageAlbumBubble(
     /** Loads the earlier texts that Chat Memory kept for a member; without it the album shows no versions link. */
     onLoadVersions: (suspend (chatId: Long, messageId: Long) -> List<ChatMemoryVersion>)? = null,
     composerMediaLaunches: Map<Long, ComposerMediaLaunch> = emptyMap(),
-    loadQuickReactions: (suspend (Long, Long) -> Result<List<ReactionOption>>)? = null,
+    loadQuickReactions: (suspend (Long, Long) -> Result<ReactionOption?>)? = null,
     onComposerMediaLaunchFinished: (ComposerMediaLaunch) -> Unit = {}
 ) {
     if (messages.isEmpty()) return

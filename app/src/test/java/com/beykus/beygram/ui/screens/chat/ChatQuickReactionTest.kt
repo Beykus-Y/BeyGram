@@ -17,6 +17,7 @@ import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.ReactionOption
+import com.beykus.beygram.domain.model.preferredQuickReaction
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -75,7 +76,11 @@ class ChatQuickReactionTest {
         val paid = ReactionOption("", isPaid = true)
         assertEquals(default, preferredQuickReaction(listOf(allowed, default)))
         assertEquals(allowed, preferredQuickReaction(listOf(paid, allowed)))
-        assertNull(preferredQuickReaction(listOf(paid)))
+        assertNull(preferredQuickReaction(listOf(paid), paid))
+        val custom = ReactionOption("", customEmojiId = 42L)
+        assertEquals(custom, preferredQuickReaction(listOf(default, custom), custom))
+        assertEquals(default, preferredQuickReaction(listOf(default), custom))
+        assertEquals(default, preferredQuickReaction(listOf(allowed, default), ReactionOption("❤")))
     }
 
     private fun render(selectionMode: Boolean = false) {
@@ -92,7 +97,7 @@ class ChatQuickReactionTest {
                             onOpen = {},
                             onReaction = { id, option -> reactions += id to option },
                             observeCustomEmoji = { emoji },
-                            loadQuickReactions = { _, _ -> Result.success(listOf(allowed)) },
+                            loadQuickReactions = { _, _ -> Result.success(allowed) },
                             quickReactionAcrossRow = true,
                             selectionMode = selectionMode
                         )
