@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.model.MessageReactionOptions
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.components.BeyGramDialog
@@ -44,10 +45,10 @@ internal fun ThreadReactionPicker(
     var attempt by remember(conversation, chatId, message.id) { mutableIntStateOf(0) }
     var query by remember(conversation, chatId, message.id) { mutableStateOf("") }
     var options by remember(conversation, chatId, message.id, attempt) {
-        mutableStateOf<Result<List<ReactionOption>>?>(null)
+        mutableStateOf<Result<MessageReactionOptions>?>(null)
     }
     LaunchedEffect(conversation, chatId, message.id, attempt) {
-        val result = conversation.availableReactions(chatId, message.id)
+        val result = conversation.messageReactionOptions(chatId, message.id)
         coroutineContext.ensureActive()
         options = result
     }
@@ -69,10 +70,11 @@ internal fun ThreadReactionPicker(
                     Text(result.exceptionOrNull()?.userMessage(context, R.string.chat_reaction_failed).orEmpty())
                     TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.common_retry)) }
                 }
-                result.getOrThrow().isEmpty() -> PanelEmpty(stringResource(R.string.sticker_panel_empty_search))
+                !result.getOrThrow().hasPickerContent -> PanelEmpty(stringResource(R.string.sticker_panel_empty_search))
                 else -> MessageReactionCatalog(
-                    result.getOrThrow(), chosen, query, { query = it }, conversation,
-                    conversation::observeCustomEmoji, observeFile, downloadFile, onPick
+                    result.getOrThrow().options, chosen, query, { query = it }, conversation,
+                    conversation::observeCustomEmoji, observeFile, downloadFile, onPick,
+                    customAccess = result.getOrThrow().customEmojiAccess
                 )
             }
         },

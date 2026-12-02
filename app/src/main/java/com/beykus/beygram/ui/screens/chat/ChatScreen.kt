@@ -1655,7 +1655,8 @@ fun ChatScreen(
                 actions = MessageContextCallbacks(
                     capabilities = capabilities,
                     error = capabilitiesError,
-                    reactionOptions = reactionOptions,
+                    reactionOptions = reactionOptions.options,
+                    customReactionAccess = reactionOptions.customEmojiAccess,
                     chosenReactions = chosenReactions,
                     canPin = canTogglePin(capabilities?.canPin == true),
                     isPinned = actionMessage.isPinned,
@@ -1695,7 +1696,7 @@ fun ChatScreen(
                     },
                     reactionsExpanded = reactionPickerOpen,
                     reactionCatalog = conversation,
-                    onReactions = if (reactionOwner != null && reactionOptions.isNotEmpty()) {
+                    onReactions = if (reactionOwner != null && reactionOptions.hasPickerContent) {
                         { reactionPickerOpen = !reactionPickerOpen }
                     } else null,
                     onCopyEntity = if (actionMessage.isViewOnce || chat.hasProtectedContent) null else copyableMessageLinks(actionMessage.text, actionMessage.entities)

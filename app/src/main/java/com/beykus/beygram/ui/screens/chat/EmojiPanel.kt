@@ -30,7 +30,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -39,8 +42,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,10 +75,12 @@ internal fun EmojiPanel(
     onBackspace: () -> Unit,
     modifier: Modifier = Modifier,
     customEmoji: DockCustomEmoji? = null,
-    /** Clears Unicode and custom recents; the panel also suppresses recovering them from history afterwards. */
-    onClearRecent: (() -> Unit)? = null
+    onClearRecent: (() -> Unit)? = null,
+    onRestoreRecent: (() -> Unit)? = null,
+    restoringRecent: Boolean = false
 ) {
-    val groups = remember(recents) { EmojiCatalog.withRecent(recents) }
+    val hasRecentOptions = onRestoreRecent != null
+    val groups = remember(recents, hasRecentOptions) { EmojiCatalog.withRecent(recents, showEmpty = hasRecentOptions) }
     val headerIndexes = remember(groups) { groupHeaderIndexes(groups) }
     val packRows = customEmoji?.rows.orEmpty()
     val recentCustom = customEmoji?.recentIds.orEmpty()
@@ -123,12 +130,16 @@ internal fun EmojiPanel(
             ) {
             groups.forEach { group ->
                 item(span = { GridItemSpan(maxLineSpan) }, key = "header-${group.id}") {
-                    if (group.id == RECENT_EMOJI_GROUP_ID && onClearRecent != null) {
+                    if (group.id == RECENT_EMOJI_GROUP_ID && onRestoreRecent != null) {
+                        RecentEmojiHeader(
+                            onRestore = onRestoreRecent,
+                            onClear = onClearRecent?.takeIf { recents.isNotEmpty() || recentCustom.isNotEmpty() },
+                            restoring = restoringRecent
+                        )
+                    } else if (group.id == RECENT_EMOJI_GROUP_ID && onClearRecent != null) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) { EmojiGroupHeader(stringResource(group.titleRes)) }
-                            TextButton(onClick = onClearRecent) {
-                                Text(stringResource(R.string.emoji_clear_recent_short))
-                            }
+                            TextButton(onClick = onClearRecent) { Text(stringResource(R.string.emoji_clear_recent_short)) }
                         }
                     } else {
                         EmojiGroupHeader(stringResource(group.titleRes))
@@ -144,7 +155,7 @@ internal fun EmojiPanel(
                     item(key = "custom-recent-header", span = { GridItemSpan(maxLineSpan) }) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) { EmojiGroupHeader(stringResource(R.string.emoji_custom_recent)) }
-                            if (onClearRecent != null) {
+                            if (onClearRecent != null && !hasRecentOptions) {
                                 TextButton(onClick = onClearRecent) {
                                     Text(stringResource(R.string.emoji_clear_recent_short))
                                 }
@@ -199,6 +210,42 @@ internal fun EmojiPanel(
                 scope.launch { gridState.scrollToItemRespectingMotion(index, motionInstant = listMotionInstant) }
             }
         )
+    }
+}
+
+@Composable
+private fun RecentEmojiHeader(onRestore: () -> Unit, onClear: (() -> Unit)?, restoring: Boolean) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { EmojiGroupHeader(stringResource(R.string.emoji_category_recent)) }
+        Box {
+            IconButton(onClick = { expanded = true }) {
+                Icon(
+                    Icons.Rounded.MoreVert,
+                    contentDescription = stringResource(R.string.emoji_recent_options),
+                    tint = beyGramPalette().textSecondary
+                )
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.emoji_restore_recent)) },
+                    enabled = !restoring,
+                    onClick = {
+                        expanded = false
+                        onRestore()
+                    }
+                )
+                if (onClear != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.emoji_clear_recent)) },
+                        onClick = {
+                            expanded = false
+                            onClear()
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 

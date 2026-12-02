@@ -1,11 +1,32 @@
 package com.beykus.beygram.data.tdlib
 
 import com.beykus.beygram.domain.model.MessageReaction
+import com.beykus.beygram.domain.model.MessageReactionOptions
+import com.beykus.beygram.domain.model.CustomReactionAccess
+import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.PAID_REACTION_EMOJI
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.domain.model.ReactionParticipant
 import com.beykus.beygram.domain.model.identity
 import org.drinkless.tdlib.TdApi
+
+internal fun ChatPreview?.allowsReactionChipAvatars(): Boolean =
+    this != null && isGroup && !isChannel && !hasProtectedContent
+
+internal fun reactionCatalogOptions(
+    available: TdApi.AvailableReactions,
+    chat: TdApi.ChatAvailableReactions?,
+    activeEmojis: List<String>,
+    premium: Boolean
+): MessageReactionOptions {
+    if (available.unavailabilityReason != null) return MessageReactionOptions(emptyList())
+    val access = when {
+        !available.allowCustomEmoji -> CustomReactionAccess.Unavailable
+        premium -> CustomReactionAccess.Allowed
+        else -> CustomReactionAccess.Locked
+    }
+    return MessageReactionOptions(pickerOptions(available, chat, activeEmojis, premium), access)
+}
 
 /** Reactions per row asked from TDLib for the reactions a message can take. TDLib accepts 5 to 25, and the largest is asked for. */
 internal const val PICKER_ROW_SIZE = 25

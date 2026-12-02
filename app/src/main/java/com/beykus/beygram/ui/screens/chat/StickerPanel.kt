@@ -39,6 +39,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import com.beykus.beygram.ui.motion.rememberMotionInstant
 import com.beykus.beygram.ui.motion.scrollToItemRespectingMotion
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,7 +59,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +85,8 @@ import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import com.beykus.beygram.ui.text.userMessage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
@@ -167,7 +172,7 @@ internal fun StickerPanelHost(
     val context = LocalContext.current
     val accountId = LocalPlaybackAccountId.current
     val packUsage = remember(context, accountId) { PackUsageStore(context, accountId, PackKind.Sticker) }
-    key(conversation, chatId) {
+    key(conversation, accountId, chatId) {
         var sending by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         StickerPanel(
@@ -321,7 +326,10 @@ private fun StickerPanel(
         .collectAsStateWithLifecycle(StickerShelfVersions())
     var recentEmoji by remember(emojiStore) { mutableStateOf(emojiStore.peekUnicode().orEmpty()) }
     var recentCustomEmoji by remember(emojiStore) { mutableStateOf(emojiStore.peekCustom().orEmpty()) }
-    var emojiClearGeneration by remember(emojiStore) { mutableIntStateOf(0) }
+    val restoreScope = rememberCoroutineScope()
+    var emojiRestoreJob by remember { mutableStateOf<Job?>(null) }
+    var restoringEmoji by remember { mutableStateOf(false) }
+    var restoreNotice by remember { mutableStateOf<Int?>(null) }
     var confirmClearEmoji by remember { mutableStateOf(false) }
 
     LaunchedEffect(stickerUsage, emojiUsage, emojiStore) {
@@ -329,8 +337,8 @@ private fun StickerPanel(
         emojiUsage.warmUp()
         dynamicPacks = stickerUsage.isDynamic()
         val (unicode, custom) = emojiStore.warmUp()
-        recentEmoji = unicode
-        recentCustomEmoji = custom
+        recentEmoji = emojiStore.peekUnicode() ?: unicode
+        recentCustomEmoji = emojiStore.peekCustom() ?: custom
     }
 
     val premiumNotice = stringResource(R.string.sticker_panel_premium_locked)
@@ -358,25 +366,35 @@ private fun StickerPanel(
     val displayError = notice ?: error
 
     StickerPanelLoadsA(st, conversation, accountId, view, shelfVersions)
-    // Telegram keeps recent emoji locally, so a fresh install can only rebuild them from own sent messages. The scan
-    // starts only when the Emoji tab is actually opened, is bounded in the repository, and is suppressed for good by
-    // an explicit clear. A cancelled/failed attempt is retried after the store's pause, not on every dock opening.
-    LaunchedEffect(conversation, accountId, view.tab) {
-        if (view.tab != StickerPanelTab.Emoji) return@LaunchedEffect
-        val now = System.currentTimeMillis()
-        if (!emojiStore.mayAttemptRestore(now)) return@LaunchedEffect
-        val generation = emojiClearGeneration
-        emojiStore.markRestoreAttempt(now)
-        conversation.recoverRecentEmoji().onSuccess { history ->
-            if (generation != emojiClearGeneration || emojiStore.restoreSuppressed()) return@LaunchedEffect
-            recentEmoji = emojiStore.mergeRecovered(history)
-            recentCustomEmoji = emojiStore.mergeRecoveredCustom(history.customEmojiIds)
-            emojiStore.markRestoreDone()
-        }
-    }
     StickerPanelLoadsB(st, conversation, accountId, view, shelfVersions)
     LaunchedEffect(view.searchOpen) {
         if (view.searchOpen) runCatching { focusRequester.requestFocus() } else keyboard?.hide()
+    }
+
+    fun restoreRecentEmoji() {
+        if (restoringEmoji) return
+        restoringEmoji = true
+        restoreNotice = null
+        emojiRestoreJob = restoreScope.launch {
+            try {
+                val result = conversation.recoverRecentEmoji()
+                ensureActive()
+                result.onSuccess { history ->
+                    val (unicode, custom) = emojiStore.mergeRecovered(history)
+                    restoreNotice = if (unicode == recentEmoji && custom == recentCustomEmoji) {
+                        R.string.emoji_restore_recent_empty
+                    } else {
+                        R.string.emoji_restore_recent_done
+                    }
+                    recentEmoji = unicode
+                    recentCustomEmoji = custom
+                }.onFailure {
+                    restoreNotice = R.string.emoji_restore_recent_failed
+                }
+            } finally {
+                restoringEmoji = false
+            }
+        }
     }
 
     fun closePanel() {
@@ -641,12 +659,27 @@ private fun StickerPanel(
                 )
             }
         }
-        if (sending) LinearProgressIndicator(
+        if (sending || (restoringEmoji && view.tab == StickerPanelTab.Emoji)) LinearProgressIndicator(
             Modifier.fillMaxWidth().height(2.dp),
             color = palette.accent,
             trackColor = palette.surface2
         )
         if (displayError != null) PanelNotice(displayError)
+        if (view.tab == StickerPanelTab.Emoji && !view.searchActive) {
+            restoreNotice?.let { message ->
+                if (message == R.string.emoji_restore_recent_failed) {
+                    PanelNotice(stringResource(message))
+                } else {
+                    Text(
+                        stringResource(message),
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                }
+            }
+        }
         val panelCovered = overlay != null || confirmClearEmoji || confirmClearRecent || packOrderDialog
         val parentEmojiPolicy = LocalEmojiAnimationPolicy.current
         Column(
@@ -695,6 +728,8 @@ locked = customEmojiLocked(premium, savedMessages),
                                 customEmoji = dock,
                                 onBackspace = onDeleteBackward,
                                 onClearRecent = { confirmClearEmoji = true },
+                                onRestoreRecent = ::restoreRecentEmoji,
+                                restoringRecent = restoringEmoji,
                                 modifier = Modifier.fillMaxWidth().weight(1f)
                             )
                         }
@@ -911,7 +946,7 @@ locked = customEmojiLocked(premium, savedMessages),
             }
         )
     }
-if (confirmClearEmoji) {
+    if (confirmClearEmoji) {
         BeyGramDialog(
             onDismissRequest = { confirmClearEmoji = false },
             title = stringResource(R.string.emoji_clear_recent),
@@ -921,7 +956,8 @@ if (confirmClearEmoji) {
             onDismiss = { confirmClearEmoji = false },
             onConfirm = {
                 confirmClearEmoji = false
-                emojiClearGeneration++
+                emojiRestoreJob?.cancel()
+                restoreNotice = null
                 val (unicode, custom) = emojiStore.clearAll()
                 recentEmoji = unicode
                 recentCustomEmoji = custom

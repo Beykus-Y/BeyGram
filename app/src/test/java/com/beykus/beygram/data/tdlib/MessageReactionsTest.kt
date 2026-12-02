@@ -1,6 +1,9 @@
 package com.beykus.beygram.data.tdlib
 
+import com.beykus.beygram.domain.UiText
 import com.beykus.beygram.domain.model.AvatarPhoto
+import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.CustomReactionAccess
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.MessageReaction
 import com.beykus.beygram.domain.model.PAID_REACTION_EMOJI
@@ -88,6 +91,27 @@ class MessageReactionsTest {
         raw.totalCount = 1
         raw.type = TdApi.ReactionTypePaid()
         assertTrue(messageReactions(record, mapper).single().recentParticipants.isEmpty())
+    }
+
+    @Test fun `mini avatars only appear in unprotected groups`() {
+        val privateChat = ChatPreview(1L, "", "", UiText.Raw(""), "", 0, 0)
+        val group = privateChat.copy(isGroup = true)
+        assertTrue(group.allowsReactionChipAvatars())
+        assertTrue(!privateChat.allowsReactionChipAvatars())
+        assertTrue(!group.copy(isChannel = true).allowsReactionChipAvatars())
+        assertTrue(!group.copy(hasProtectedContent = true).allowsReactionChipAvatars())
+        assertTrue(!null.allowsReactionChipAvatars())
+    }
+
+    @Test fun `any custom emoji can be offered even without a single custom reaction in the rows`() {
+        val chat = TdApi.ChatAvailableReactionsAll(3)
+        val reactions = available(top = listOf(offer("🔥"))).apply { allowCustomEmoji = true }
+        val premium = reactionCatalogOptions(reactions, chat, emptyList(), premium = true)
+        assertEquals(CustomReactionAccess.Allowed, premium.customEmojiAccess)
+        assertEquals(listOf(ReactionOption("🔥")), premium.options)
+        assertEquals(CustomReactionAccess.Locked, reactionCatalogOptions(reactions, chat, emptyList(), false).customEmojiAccess)
+        reactions.allowCustomEmoji = false
+        assertEquals(CustomReactionAccess.Unavailable, reactionCatalogOptions(reactions, chat, emptyList(), true).customEmojiAccess)
     }
 
     @Test fun `every current TDLib reaction type maps to an option, including paid`() {

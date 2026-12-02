@@ -11,6 +11,7 @@ import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MessageCapabilities
 import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.domain.model.ReactionOption
+import com.beykus.beygram.domain.model.CustomReactionAccess
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -62,6 +63,7 @@ internal data class MessageContextCallbacks(
     val onQuickReactionAt: ((ReactionOption, Offset) -> Unit)? = null,
     val reactionsExpanded: Boolean = false,
     val reactionCatalog: ConversationRepository? = null,
+    val customReactionAccess: CustomReactionAccess = CustomReactionAccess.Unavailable,
     val onReactions: (() -> Unit)? = null,
     val onForward: () -> Unit = {},
     val onForwardCopy: () -> Unit = {},
@@ -149,6 +151,7 @@ internal fun MessageContextSceneHost(
         onCopyEntity = actions.onCopyEntity,
         reactionsExpanded = actions.reactionsExpanded,
         reactionCatalog = actions.reactionCatalog,
+        customReactionAccess = actions.customReactionAccess,
         onReactions = actions.onReactions,
         onForward = actions.onForward,
         onForwardCopy = actions.onForwardCopy,

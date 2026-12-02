@@ -962,7 +962,10 @@ internal class TdConversationActions(
             }
             val custom: Deferred<List<Long>>? = if (includeCustom) async {
                 requestResult {
-                    request(TdApi.SearchStickers(TdApi.StickerTypeCustomEmoji(), "", query, codes, 0, 40))
+                    val isKeyword = query.any(Char::isLetter)
+                    val emoji = if (isKeyword) "" else query
+                    val keyword = if (isKeyword) query else ""
+                    request(TdApi.SearchStickers(TdApi.StickerTypeCustomEmoji(), emoji, keyword, codes, 0, 40))
                         .stickers.orEmpty().mapNotNull { it?.customEmojiIdOrNull() }.distinct()
                 }.getOrDefault(emptyList())
             } else null
@@ -970,10 +973,15 @@ internal class TdConversationActions(
         }
     }
 
-    suspend fun availableReactions(chatId: Long, messageId: Long): Result<List<ReactionOption>> = conversationResult<List<ReactionOption>> {
+    suspend fun availableReactions(chatId: Long, messageId: Long): Result<List<ReactionOption>> =
+        messageReactionOptions(chatId, messageId).map { it.options }
+
+    suspend fun messageReactionOptions(chatId: Long, messageId: Long): Result<MessageReactionOptions> = conversationResult {
         val available = request(TdApi.GetMessageAvailableReactions(chatId, messageId, PICKER_ROW_SIZE))
-        if (available.unavailabilityReason != null) emptyList()
-        else pickerOptions(available, request(TdApi.GetChat(chatId)).availableReactions, _activeReactions.value, premium = request(TdApi.GetMe()).isPremium)
+        if (available.unavailabilityReason != null) MessageReactionOptions(emptyList())
+        else reactionCatalogOptions(
+            available, request(TdApi.GetChat(chatId)).availableReactions, _activeReactions.value, request(TdApi.GetMe()).isPremium
+        )
     }
 
     /**

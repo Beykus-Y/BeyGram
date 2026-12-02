@@ -293,9 +293,10 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         compose.onNode(hasText(message.text) and hasAnyAncestor(isPopup()), useUnmergedTree = true).assertIsDisplayed()
 
         val allowed = context.getString(R.string.chat_reaction_pick_description, quickReaction.emoji)
-        compose.onNodeWithText(search).assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(isPopup())).assertDoesNotExist()
+        compose.onNodeWithText(search).assertIsDisplayed().performClick()
         compose.onNode(hasSetTextAction() and hasAnyAncestor(isPopup())).performTextInput(quickReaction.emoji)
-        compose.onAllNodesWithContentDescription(allowed).assertCountEquals(2)
+        compose.onAllNodesWithContentDescription(allowed).assertCountEquals(1)
 
         compose.onNodeWithContentDescription(context.getString(R.string.common_back)).performClick()
         compose.onNodeWithText(search).assertDoesNotExist()

@@ -8,7 +8,12 @@
     <string name="sticker_panel_clear_recent">Borrar stickers recientes</string>
     <string name="sticker_panel_clear_recent_confirm">¿Borrar el historial de stickers recientes de esta cuenta?</string>
     <string name="emoji_clear_recent">Borrar emojis recientes</string>
-    <string name="emoji_clear_recent_confirm">¿Borrar los emojis recientes de esta cuenta? Después no se recuperarán del historial de mensajes.</string>
+    <string name="emoji_recent_options">Opciones de emojis recientes</string>
+    <string name="emoji_restore_recent">Restaurar desde Telegram</string>
+    <string name="emoji_restore_recent_done">Emojis recientes restaurados</string>
+    <string name="emoji_restore_recent_empty">No hay emojis nuevos en el historial</string>
+    <string name="emoji_restore_recent_failed">No se pudieron restaurar los emojis. Inténtalo de nuevo.</string>
+    <string name="emoji_clear_recent_confirm">¿Borrar los emojis recientes de esta cuenta? Puedes restaurarlos manualmente desde el historial de mensajes.</string>
     <string name="emoji_clear_recent_short">Borrar</string>
     <string name="pack_order_title">Orden de los paquetes</string>
     <string name="pack_order_dynamic">Ordenar por uso</string>

@@ -29,7 +29,7 @@ class RecentEmojiStoreTest {
         val store = RecentEmojiStore(context, "1")
         store.record("🎉")
         store.record("❤️")
-        val merged = store.mergeRecovered(RecentEmojiHistory(unicode = listOf("❤️", "🔥", "🎉")))
+        val (merged, _) = store.mergeRecovered(RecentEmojiHistory(unicode = listOf("❤️", "🔥", "🎉")))
         // Local order is kept; only unseen recovered entries are appended.
         assertEquals(listOf("❤️", "🎉", "🔥"), merged)
         assertEquals(merged, store.load())
@@ -41,33 +41,24 @@ class RecentEmojiStoreTest {
         store.recordCustom(10L)
         store.recordCustom(20L)
         assertEquals(listOf(20L, 10L), store.loadCustom())
-        assertEquals(listOf(20L, 10L, 30L), store.mergeRecoveredCustom(listOf(10L, 30L)))
+        assertEquals(listOf(20L, 10L, 30L), store.mergeRecovered(RecentEmojiHistory(customEmojiIds = listOf(10L, 30L))).second)
     }
 
     @Test
-    fun anExplicitClearSuppressesRecovery() {
+    fun explicitRestoreCanRepopulateAListAfterItWasCleared() {
         val store = RecentEmojiStore(context, "1")
         store.record("🎉")
         store.recordCustom(10L)
-        val (unicode, custom) = store.clearAll()
-        assertTrue(unicode.isEmpty())
-        assertTrue(custom.isEmpty())
+        assertEquals(emptyList<String>() to emptyList<Long>(), store.clearAll())
+        RecentEmojiStore.clearMemoryCache()
         assertTrue(store.load().isEmpty())
         assertTrue(store.loadCustom().isEmpty())
-        assertTrue(store.restoreSuppressed())
-        // Old history must not come back after the user cleared it on purpose.
-        assertFalse(store.mayAttemptRestore(System.currentTimeMillis()))
-    }
 
-    @Test
-    fun aFailedAttemptIsRetriedOnlyAfterThePause() {
-        val store = RecentEmojiStore(context, "1")
-        val start = 1_000L
-        store.markRestoreAttempt(start)
-        assertFalse(store.mayAttemptRestore(start + 1_000L))
-        assertTrue(store.mayAttemptRestore(start + 16 * 60_000L))
-        store.markRestoreDone()
-        assertFalse(store.mayAttemptRestore(start + 60 * 60_000L))
+        store.record("🔥")
+        val merged = store.mergeRecovered(RecentEmojiHistory(listOf("🎉", "🔥"), listOf(10L)))
+        assertEquals(listOf("🔥", "🎉") to listOf(10L), merged)
+        RecentEmojiStore.clearMemoryCache()
+        assertEquals(merged, store.load() to store.loadCustom())
     }
 
     @Test
@@ -93,31 +84,15 @@ class RecentEmojiStoreTest {
     }
 
     @Test
-    fun suppressedClearBlocksLateMergeAndMarkDone() {
-        val store = RecentEmojiStore(context, "1")
-        store.clearAll()
-        assertTrue(store.mergeRecovered(RecentEmojiHistory(unicode = listOf("🔥"))).isEmpty())
-        assertTrue(store.mergeRecoveredCustom(listOf(42L)).isEmpty())
-        store.markRestoreDone()
-        assertFalse(store.restoreDone())
-        assertTrue(store.load().isEmpty())
-        assertTrue(store.loadCustom().isEmpty())
-    }
-
-    @Test
-    fun clearAccountResetsRecentsAndRestoreFlagsForSlotReuse() {
+    fun clearAccountResetsRecentsForSlotReuse() {
         val store = RecentEmojiStore(context, "1")
         store.record("🎉")
         store.recordCustom(10L)
-        store.markRestoreDone()
 
         RecentEmojiStore.clearAccount(context, "1")
 
         val reused = RecentEmojiStore(context, "1")
         assertTrue(reused.load().isEmpty())
         assertTrue(reused.loadCustom().isEmpty())
-        assertFalse(reused.restoreDone())
-        assertFalse(reused.restoreSuppressed())
-        assertTrue(reused.mayAttemptRestore(1_000L))
     }
 }

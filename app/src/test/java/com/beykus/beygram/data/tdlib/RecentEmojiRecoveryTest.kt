@@ -24,6 +24,8 @@ class RecentEmojiRecoveryTest {
             this.id = id
             this.date = date
             isOutgoing = outgoing
+            senderId = TdApi.MessageSenderUser(7L)
+            canBeSaved = true
             content = TdApi.MessageText().apply { this.text = TdApi.FormattedText(text, entities.toTypedArray()) }
         }
 
@@ -61,7 +63,7 @@ class RecentEmojiRecoveryTest {
                 )
             )
         )
-        val history = RecentEmojiRecovery(source) { 0L }.recover()
+        val history = RecentEmojiRecovery(source, clock = { 0L }, unixSeconds = { 0L }).recover()
         assertEquals(listOf("\uD83C\uDF89"), history.unicode)
     }
 
@@ -74,22 +76,22 @@ class RecentEmojiRecoveryTest {
                 2L to listOf(message("\uD83D\uDE00 \uD83C\uDF89"))
             )
         )
-        val history = RecentEmojiRecovery(source) { 0L }.recover(unicodeLimit = 2, customLimit = 0)
+        val history = RecentEmojiRecovery(source, clock = { 0L }, unixSeconds = { 0L }).recover(unicodeLimit = 2, customLimit = 0)
         assertEquals(listOf("\uD83C\uDF89", "\u2764\uFE0F"), history.unicode)
     }
 
     @Test
-    fun allFailedChatsThrowSoRecoveryIsNotMarkedDone() = runBlocking {
+    fun allFailedChatsThrow() = runBlocking {
         val source = object : RecentEmojiSource {
             override suspend fun meId(): Long = 7L
             override suspend fun chatIds(limit: Int): List<Long> = listOf(1L, 2L)
-            override suspend fun chatIsSecret(chatId: Long): Boolean = false
+            override suspend fun skipChat(chatId: Long): Boolean = false
             override suspend fun ownMessages(chatId: Long, senderId: Long, limit: Int): List<TdApi.Message> =
                 throw IllegalStateException("offline")
         }
         var failed = false
         try {
-            RecentEmojiRecovery(source) { 0L }.recover()
+            RecentEmojiRecovery(source, clock = { 0L }, unixSeconds = { 0L }).recover()
         } catch (_: IllegalStateException) {
             failed = true
         }
@@ -101,12 +103,12 @@ class RecentEmojiRecoveryTest {
         val source = object : RecentEmojiSource {
             override suspend fun meId(): Long = 7L
             override suspend fun chatIds(limit: Int): List<Long> = listOf(1L, 2L)
-            override suspend fun chatIsSecret(chatId: Long): Boolean = false
+            override suspend fun skipChat(chatId: Long): Boolean = false
             override suspend fun ownMessages(chatId: Long, senderId: Long, limit: Int): List<TdApi.Message> =
                 if (chatId == 1L) throw IllegalStateException("timeout")
                 else listOf(message("\uD83C\uDF89", date = 100, id = 1L))
         }
-        val history = RecentEmojiRecovery(source) { 0L }.recover()
+        val history = RecentEmojiRecovery(source, clock = { 0L }, unixSeconds = { 0L }).recover()
         assertEquals(listOf("\uD83C\uDF89"), history.unicode)
     }
 
@@ -119,7 +121,7 @@ class RecentEmojiRecoveryTest {
                 2L to listOf(message("\uD83D\uDD25", date = 200, id = 2L))
             )
         )
-        val history = RecentEmojiRecovery(source) { 0L }.recover()
+        val history = RecentEmojiRecovery(source, clock = { 0L }, unixSeconds = { 0L }).recover()
         assertEquals(listOf("\uD83D\uDD25", "\u2764\uFE0F"), history.unicode)
     }
 
@@ -129,7 +131,7 @@ class RecentEmojiRecoveryTest {
         val source = object : RecentEmojiSource {
             override suspend fun meId(): Long = 7L
             override suspend fun chatIds(limit: Int): List<Long> = (1L..10L).toList()
-            override suspend fun chatIsSecret(chatId: Long): Boolean {
+            override suspend fun skipChat(chatId: Long): Boolean {
                 now += 2_000L
                 return false
             }
@@ -137,8 +139,33 @@ class RecentEmojiRecoveryTest {
                 listOf(message(listOf("\uD83C\uDF89", "\uD83D\uDE00", "\u2764\uFE0F", "\uD83D\uDD25")[chatId.toInt() - 1]))
         }
         // After four chats the 8 s budget is spent; later chats are not read, but the answer is still useful.
-        val history = RecentEmojiRecovery(source) { now }.recover()
+        val history = RecentEmojiRecovery(source, clock = { now }, unixSeconds = { 0L }).recover()
         assertEquals(4, history.unicode.size)
+    }
+
+    @Test
+    fun skipsProtectedChatsAndExcludesMessagesThatAreNotRecentAuthoredContent() = runBlocking {
+        val source = object : RecentEmojiSource {
+            override suspend fun meId(): Long = 7L
+            override suspend fun chatIds(limit: Int): List<Long> = listOf(1L, 2L)
+            override suspend fun skipChat(chatId: Long): Boolean = chatId == 1L
+            override suspend fun ownMessages(chatId: Long, senderId: Long, limit: Int): List<TdApi.Message> {
+                check(chatId == 2L)
+                assertEquals(50, limit)
+                return listOf(
+                    message("🎉", date = 3_000_000),
+                    message("❤️", date = 3_000_000).apply { this.senderId = TdApi.MessageSenderChat(7L) },
+                    message("❤️", date = 3_000_000).apply { forwardInfo = TdApi.MessageForwardInfo() },
+                    message("❤️", date = 3_000_000).apply { canBeSaved = false },
+                    message("❤️", date = 3_000_000).apply { selfDestructType = TdApi.MessageSelfDestructTypeImmediately() },
+                    message("❤️", date = 3_000_000).apply { viaBotUserId = 8L },
+                    message("❤️", date = 1),
+                    message("", date = 3_000_000).apply { content = TdApi.MessageAnimatedEmoji(null, "🔥") }
+                )
+            }
+        }
+        val history = RecentEmojiRecovery(source, clock = { 0L }, unixSeconds = { 3_000_000L }).recover()
+        assertEquals(listOf("🎉", "🔥"), history.unicode)
     }
 
     private class FakeSource(
@@ -148,7 +175,7 @@ class RecentEmojiRecoveryTest {
     ) : RecentEmojiSource {
         override suspend fun meId(): Long = 7L
         override suspend fun chatIds(limit: Int): List<Long> = chats.take(limit)
-        override suspend fun chatIsSecret(chatId: Long): Boolean = chatId in secret
+        override suspend fun skipChat(chatId: Long): Boolean = chatId in secret
         override suspend fun ownMessages(chatId: Long, senderId: Long, limit: Int): List<TdApi.Message> =
             messages[chatId].orEmpty().take(limit)
     }
