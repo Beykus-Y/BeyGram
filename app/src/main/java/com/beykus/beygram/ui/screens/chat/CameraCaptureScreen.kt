@@ -257,7 +257,7 @@ private fun CameraChrome(
                 Spacer(Modifier.height(10.dp))
             }
             if (!controller.recording && !controller.startingRecording && controller.mode == CameraCaptureMode.Video) {
-                CameraVideoProfileChips(controller.compactVideo, controller.boundVideoProfile, controller::setCompactVideo)
+                CameraVideoProfileChips(controller.compactVideo, controller.boundVideoProfile, controller::selectCompactVideo)
                 Spacer(Modifier.height(6.dp))
                 CameraDurationChips(controller)
                 CameraVideoStorageEstimate(controller.videoBudget?.estimatedSeconds, controller.videoLimitSeconds)

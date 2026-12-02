@@ -187,7 +187,7 @@ internal class CameraCaptureController(
         videoLimitSeconds = cameraVideoLimitSeconds(seconds)
     }
 
-    fun setCompactVideo(compact: Boolean) {
+    fun selectCompactVideo(compact: Boolean) {
         if (mode != CameraCaptureMode.Video || activeTake != null || compact == compactVideo) return
         compactVideo = compact
         camcorderTorchOff()
