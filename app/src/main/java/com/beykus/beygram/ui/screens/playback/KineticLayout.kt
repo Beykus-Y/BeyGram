@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.playback
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -10,6 +11,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.sp
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import java.text.Bidi
 
@@ -21,6 +23,7 @@ internal data class KineticGlyphs(
     val cue: KineticCue,
     val layout: TextLayoutResult,
     val origin: Offset,
+    val outlineLayout: TextLayoutResult? = null,
 ) {
     /** Cached so the draw path does not allocate a new Offset per glyph per frame. */
     val center: Offset = origin + Offset(layout.size.width / 2f, layout.size.height / 2f)
@@ -32,6 +35,7 @@ internal data class KineticScene(
     val seed: Int = 0,
     val wholeLine: Boolean = false,
     val layoutNote: String = "segmented",
+    val style: KineticSceneStyle = KineticSceneStyle.Default,
 )
 
 /** Keep shaping in a full line when source segments divide a word or run right-to-left. */
@@ -149,17 +153,40 @@ internal fun measureKineticScene(
     gap: Float,
     section: KineticSection = KineticSection.Verse,
     refrainAware: Boolean = false,
+    strokeWidthPx: Float = 2f,
 ): KineticScene? {
     if (viewport.width <= 0 || viewport.height <= 0 || line.text.isBlank()) return null
     val cues = kineticCues(line)
+    val sceneStyle = kineticSceneStyle(seed, section)
+    val glyphSafeStyle = if (sceneStyle.accent.typeface == KineticTypeface.Cursive && line.text.hasNonCursiveScript()) {
+        sceneStyle.copy(
+            accent = KineticTypeSpec(KineticTypeface.Serif, FontWeight.Black, italic = true),
+        )
+    } else {
+        sceneStyle
+    }
+    val effectiveStyle = if (glyphSafeStyle.outlineWords && line.text.hasColorGlyphRisk()) {
+        glyphSafeStyle.copy(outlineWords = false)
+    } else {
+        glyphSafeStyle
+    }
     if (cues.size > 1) {
         for (attempt in SEGMENTED_ATTEMPTS) {
-            measureSegmented(measurer, index, cues, seed, viewport, style, gap, section, refrainAware, attempt)
-                ?.let { return it }
+            measureSegmented(
+                measurer, index, cues, seed, viewport, style, gap, section, refrainAware, attempt, effectiveStyle, strokeWidthPx,
+            )?.let { return it }
         }
     }
-    return measureWholeLine(measurer, index, line, seed, viewport, style, gap)
+    return measureWholeLine(measurer, index, line, seed, viewport, style, gap, effectiveStyle, strokeWidthPx)
 }
+
+/** Colour emoji and joined glyphs are not guaranteed to stroke; keep them filled. */
+private fun String.hasColorGlyphRisk(): Boolean =
+    any { it.isSurrogate() || it == '\u200D' || it == '\uFE0F' }
+
+/** The system cursive face is usually Latin-only; fall back to a serif accent for Cyrillic and CJK. */
+private fun String.hasNonCursiveScript(): Boolean =
+    any { it.code in 0x0400..0x04FF || isCjkOrHangul(it) }
 
 private fun measureSegmented(
     measurer: TextMeasurer,
@@ -172,25 +199,57 @@ private fun measureSegmented(
     section: KineticSection,
     refrainAware: Boolean,
     attempt: SegmentedAttempt,
+    sceneStyle: KineticSceneStyle,
+    strokeWidthPx: Float,
 ): KineticScene? {
     val composition = kineticComposition(seed, cues.size, section, refrainAware)
     val layouts = cues.mapIndexed { tokenIndex, cue ->
         val hero = composition == KineticComposition.Hero && tokenIndex == 0
+        val spec = if (hero) sceneStyle.accent else sceneStyle.main
         val sizedStyle = style.copy(
+            fontFamily = spec.family,
+            fontWeight = spec.weight,
+            fontStyle = spec.fontStyle,
+            letterSpacing = spec.trackingSp.sp,
             fontSize = style.fontSize * attempt.scale * if (hero) 1.28f else 1f,
-            fontWeight = if (hero) FontWeight.Black else FontWeight.Bold,
             textAlign = TextAlign.Center,
         )
-        measurer.measure(AnnotatedString(cue.text), style = sizedStyle, maxLines = 1, softWrap = false)
+        val stroke = if (sceneStyle.outlineWords) {
+            strokeWidthPx * (sizedStyle.fontSize.value / style.fontSize.value)
+        } else {
+            null
+        }
+        measureSegment(measurer, cue.text, sizedStyle, stroke)
     }
-    val positions = kineticPositions(composition, layouts.map { it.size }, viewport, gap) ?: return null
+    val positions = kineticPositions(composition, layouts.map { it.first.size }, viewport, gap) ?: return null
     return KineticScene(
         index = index,
-        glyphs = cues.indices.map { KineticGlyphs(cues[it], layouts[it], positions[it]) },
+        glyphs = cues.indices.map {
+            KineticGlyphs(cues[it], layouts[it].first, positions[it], layouts[it].second)
+        },
         seed = seed,
         wholeLine = false,
-        layoutNote = "segmented-${composition.name.lowercase()}-${attempt.label}",
+        layoutNote = "segmented-${composition.name.lowercase()}-${attempt.label}-${sceneStyle.main.typeface.name.lowercase()}",
+        style = sceneStyle,
     )
+}
+
+private fun measureSegment(
+    measurer: TextMeasurer,
+    text: String,
+    style: TextStyle,
+    strokeWidthPx: Float?,
+): Pair<TextLayoutResult, TextLayoutResult?> {
+    val fill = measurer.measure(AnnotatedString(text), style = style, maxLines = 1, softWrap = false)
+    val outline = strokeWidthPx?.let {
+        measurer.measure(
+            AnnotatedString(text),
+            style = style.copy(drawStyle = Stroke(width = it)),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+    return fill to outline
 }
 
 /**
@@ -206,12 +265,18 @@ private fun measureWholeLine(
     viewport: IntSize,
     style: TextStyle,
     gap: Float,
+    sceneStyle: KineticSceneStyle,
+    strokeWidthPx: Float,
 ): KineticScene? {
     val maxWidth = viewport.width.coerceAtLeast(1)
     for (attempt in WHOLE_LINE_ATTEMPTS) {
+        val spec = sceneStyle.main
         val sizedStyle = style.copy(
-            fontSize = style.fontSize * attempt.scale,
+            fontFamily = spec.family,
             fontWeight = FontWeight.Black,
+            fontStyle = spec.fontStyle,
+            letterSpacing = spec.trackingSp.sp,
+            fontSize = style.fontSize * attempt.scale,
             textAlign = TextAlign.Center,
         )
         val layout = measurer.measure(
@@ -225,6 +290,18 @@ private fun measureWholeLine(
         if (layout.hasVisualOverflow) continue
         if (layout.size.width > viewport.width || layout.size.height > viewport.height) continue
         val positions = kineticPositions(KineticComposition.Hero, listOf(layout.size), viewport, gap) ?: continue
+        val outline = if (sceneStyle.outlineWords) {
+            measurer.measure(
+                text = AnnotatedString(line.text),
+                style = sizedStyle.copy(drawStyle = Stroke(width = strokeWidthPx * attempt.scale)),
+                overflow = TextOverflow.Visible,
+                softWrap = attempt.softWrap,
+                maxLines = attempt.maxLines,
+                constraints = Constraints(maxWidth = maxWidth),
+            )
+        } else {
+            null
+        }
         return KineticScene(
             index = index,
             glyphs = listOf(
@@ -232,11 +309,13 @@ private fun measureWholeLine(
                     cue = KineticCue(line.text, line.startMs, line.endMs),
                     layout = layout,
                     origin = positions.single(),
+                    outlineLayout = outline,
                 ),
             ),
             seed = seed,
             wholeLine = true,
-            layoutNote = "whole-line-${attempt.label}",
+            layoutNote = "whole-line-${attempt.label}-${spec.typeface.name.lowercase()}",
+            style = sceneStyle,
         )
     }
     return null

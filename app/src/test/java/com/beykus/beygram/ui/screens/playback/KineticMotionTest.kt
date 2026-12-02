@@ -76,6 +76,29 @@ class KineticMotionTest {
     }
 
     @Test
+    fun accentOutlineAndEndOfCueTransitionsAreContinuous() {
+        assertEquals(0f, kineticAccentMix(1_000, 1_000), 0.0001f)
+        assertEquals(1f, kineticAccentMix(1_090, 1_000), 0.0001f)
+        assertTrue(kineticAccentMix(1_045, 1_000) in 0.4f..0.6f)
+        assertEquals(0f, kineticOutlineFillMix(2_000, 2_000), 0.0001f)
+        assertEquals(1f, kineticOutlineFillMix(2_110, 2_000), 0.0001f)
+        assertEquals(1f, kineticAfterEndMultiplier(3_000, 3_000), 0.0001f)
+        assertEquals(0.72f, kineticAfterEndMultiplier(3_260, 3_000), 0.0001f)
+        assertTrue(kineticAfterEndMultiplier(3_500, 3_000) in 0.71f..0.73f)
+    }
+
+    @Test
+    fun cameraZoomIsNoticeableButNeverCropsTheComposition() {
+        val wholeStart = kineticCameraZoom(0f, wholeLine = true, pulse = 0f)
+        val segmentedStart = kineticCameraZoom(0f, wholeLine = false, pulse = 0f)
+        assertTrue(wholeStart >= 0.85f)
+        assertTrue(segmentedStart >= 0.81f)
+        assertEquals(1f, kineticCameraZoom(1f, wholeLine = false, pulse = 1f), 0.0001f)
+        assertEquals(1f, kineticCameraZoom(1f, wholeLine = true, pulse = 1f), 0.0001f)
+        assertTrue(kineticCameraZoom(0.5f, wholeLine = false, pulse = 0f) > segmentedStart)
+    }
+
+    @Test
     fun wholeLineEntranceIsVisibleAndTheDriftIsDeterministicAndBounded() {
         val start = kineticEmphasis(0f, energetic = false, wholeLine = true, index = 0)
         val end = kineticEmphasis(1f, energetic = false, wholeLine = true, index = 0)

@@ -1,4 +1,4 @@
-package com.beykus.beygram.ui.screens.playback
+﻿package com.beykus.beygram.ui.screens.playback
 
 import android.os.Trace
 import android.util.Log
@@ -17,6 +17,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -78,6 +79,7 @@ internal fun BgKineticStage(
     }
     val style = remember(font) { TextStyle(fontSize = font, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
     val gap = with(density) { 12.dp.toPx() }
+    val strokeWidthPx = with(density) { (font.toPx() * 0.04f).coerceIn(1.5f, 4f) }
     BoxWithConstraints(
         modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 28.dp).clipToBounds(),
         contentAlignment = Alignment.Center,
@@ -103,6 +105,7 @@ internal fun BgKineticStage(
                 gap,
                 sections.sectionAt(target),
                 sections.hasRefrain,
+                strokeWidthPx,
             )
             return if (scene == null) KineticStageState.Unfit else KineticStageState.Ready(scene)
         }
@@ -124,15 +127,35 @@ internal fun BgKineticStage(
             }
         }
         val current = (stageState as? KineticStageState.Ready)?.scene?.takeIf { it.index == index }
+        val previous = (cache[index - 1] as? KineticStageState.Ready)?.scene
+            ?.takeIf { it.index == index - 1 }
+        val lineStart = current?.glyphs?.firstOrNull()?.cue?.startMs
+        val lineDuration = document.lines.getOrNull(index)?.endMs
+            ?.let { end -> lineStart?.let { (end - it).coerceAtLeast(1L) } }
+            ?: 3_000L
+        val contentWidth = listOfNotNull(current, previous).maxOfOrNull { scene ->
+            val left = scene.glyphs.minOfOrNull { it.origin.x } ?: 0f
+            val right = scene.glyphs.maxOfOrNull { it.origin.x + it.layout.size.width } ?: 0f
+            right - left
+        } ?: 0f
+        val effectiveTransition = current?.style?.transition?.let {
+            kineticEffectiveTransition(it, contentWidth, viewport.width)
+        } ?: KineticTransition.Crossfade
+        val transitionEnabled = current != null && previous != null &&
+            kineticMotionActive(motion) && !motion.powerSaver && lineStart != null
+        val transitionDuration = kineticTransitionDurationMs(lineDuration)
+        val showPlaceholder = current == null && previous != null && stageState != KineticStageState.Unfit
         if (tracing) {
-            LaunchedEffect(document, index, section, stageState) {
+            LaunchedEffect(document, index, section, stageState, transitionEnabled) {
                 val scene = (stageState as? KineticStageState.Ready)?.scene
                 Log.d(
                     "BgKinetic",
                     "cue source=${document.attribution.sourceId} mode=${document.syncMode} section=$section " +
                         "refrainConfidence=${sections.confidence} line=$index state=${stageState.label()} " +
                         "wholeLine=${scene?.wholeLine} glyphs=${scene?.glyphs?.size} seed=${scene?.seed} " +
-                        "layout=${scene?.layoutNote ?: "none"} " +
+                        "layout=${scene?.layoutNote ?: "none"} typeface=${scene?.style?.main?.typeface} " +
+                        "accentTypeface=${scene?.style?.accent?.typeface} outline=${scene?.style?.outlineWords} " +
+                        "transition=$effectiveTransition enabled=$transitionEnabled duration=$transitionDuration " +
                         "viewport=${viewport.width}x${viewport.height} motion=${motion} positionMs=${position.value}",
                 )
             }
@@ -148,11 +171,64 @@ internal fun BgKineticStage(
             fontSize = 12.sp,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
-        if (current != null && line != null) {
+        if ((current != null || showPlaceholder) && line != null) {
             Canvas(Modifier.fillMaxSize().testTag("bg-kinetic-canvas").semantics { text = AnnotatedString(line.text) }) {
                 if (tracing) Trace.beginSection("BG Kinetic draw")
                 try {
-                    drawKineticScene(current, position.value, motion, beatSignal, palette.textPrimary, palette.accent)
+                    val at = position.value
+                    val progress = if (transitionEnabled) {
+                        kineticTransitionProgress(at, lineStart!!, transitionDuration)
+                    } else {
+                        1f
+                    }
+                    val outgoing = if (transitionEnabled && progress < 1f) {
+                        outgoingTransform(effectiveTransition, progress, viewport)
+                    } else {
+                        KineticSceneTransform(Offset.Zero, 1f, 0f)
+                    }
+                    val incoming = if (transitionEnabled) {
+                        incomingTransform(effectiveTransition, progress, viewport)
+                    } else {
+                        KineticSceneTransform(Offset.Zero, 1f, 0f)
+                    }
+                    if (previous != null && progress < 1f) {
+                        drawKineticScene(
+                            scene = previous,
+                            atMs = at,
+                            motion = motion,
+                            beatSignal = beatSignal,
+                            foreground = palette.textPrimary,
+                            accent = palette.textPrimary,
+                            globalAlpha = 1f - progress,
+                            accentEnabled = false,
+                            extra = outgoing,
+                        )
+                    } else if (current == null && previous != null && showPlaceholder) {
+                        // A prepared outgoing scene stays as a neutral, non-vocal placeholder for one frame.
+                        drawKineticScene(
+                            scene = previous,
+                            atMs = at,
+                            motion = motion,
+                            beatSignal = beatSignal,
+                            foreground = palette.textPrimary,
+                            accent = palette.textPrimary,
+                            globalAlpha = 0.35f,
+                            accentEnabled = false,
+                        )
+                    }
+                    if (current != null) {
+                        drawKineticScene(
+                            scene = current,
+                            atMs = at,
+                            motion = motion,
+                            beatSignal = beatSignal,
+                            foreground = palette.textPrimary,
+                            accent = palette.accent,
+                            globalAlpha = incomingAlpha(progress, previous != null),
+                            accentEnabled = true,
+                            extra = incoming,
+                        )
+                    }
                 } finally {
                     if (tracing) Trace.endSection()
                 }
@@ -167,3 +243,4 @@ internal fun BgKineticStage(
         }
     }
 }
+

@@ -22,7 +22,8 @@ val SourceSans3 = FontFamily(
     sourceSans(FontWeight.Normal),
     sourceSans(FontWeight.Medium),
     sourceSans(FontWeight.SemiBold),
-    sourceSans(FontWeight.Bold)
+    sourceSans(FontWeight.Bold),
+    sourceSans(FontWeight.Black)
 )
 
 private fun style(size: Int, weight: FontWeight, line: Int, spacing: Double = 0.0) =
