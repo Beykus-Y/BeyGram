@@ -74,6 +74,7 @@ internal fun YandexLandingScreen(
     landingId: String,
     provider: MusicProvider?,
     onBack: () -> Unit,
+    onOpenCollection: (String) -> Unit = {},
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -109,7 +110,12 @@ internal fun YandexLandingScreen(
     }
 
     openBlock?.let { block ->
-        YandexCollectionBlockScreen(block = block, provider = provider, onBack = { openBlock = null })
+        YandexCollectionBlockScreen(
+            block = block,
+            provider = provider,
+            onBack = { openBlock = null },
+            onOpenCollection = onOpenCollection,
+        )
         return
     }
     val current = skeleton

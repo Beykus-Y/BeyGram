@@ -100,6 +100,35 @@ class YandexCollectionsTest {
     }
 
     @Test
+    fun parsesChartTracksAndWavesBlocks() {
+        val chartBlock = api.parseCollectionEntities(
+            JSONObject(
+                """{"result":{"title":"Чарт","chart":{"tracks":[
+                  {"track":{"id":101,"title":"Hit","available":true,"artists":[{"name":"Singer"}],"albums":[{"id":5,"title":"A"}]},"chart":{"position":1}}
+                ]}}}""",
+            ),
+            uid = "1",
+            limit = 10,
+        )
+        val chartItem = chartBlock.items.single() as YandexCollectionItem.ChartTrack
+        assertEquals(1, chartItem.position)
+        assertEquals("Hit", chartItem.track.title)
+
+        val wavesBlock = api.parseCollectionEntities(
+            JSONObject(
+                """{"result":{"waves":[{"title":"По настроению","items":[
+                  {"title":"Весёлая","header":"Моя волна","stationId":"mood:happy","backgroundImageUrl":"avatars/w/%%"}
+                ]}]}}""",
+            ),
+            uid = "1",
+            limit = 10,
+        )
+        val waveItem = wavesBlock.items.single() as YandexCollectionItem.Wave
+        assertEquals("mood:happy", waveItem.stationId)
+        assertEquals("Весёлая", waveItem.title)
+    }
+
+    @Test
     fun missingItemsIsAnEmptyBlockAndLimitCapsTheList() {
         val empty = api.parseCollectionEntities(JSONObject("""{"result":{"title":"Пусто"}}"""), uid = "1", limit = 10)
         assertEquals("Пусто", empty.title)
