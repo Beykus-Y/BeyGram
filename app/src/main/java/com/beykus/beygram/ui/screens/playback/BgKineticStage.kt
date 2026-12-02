@@ -233,7 +233,9 @@ internal fun BgKineticStage(
                     if (tracing) Trace.endSection()
                 }
             }
-        } else if (line != null && stageState == KineticStageState.Unfit) {
+        } else if (line != null) {
+            // No prepared scene and no outgoing scene: keep the current line readable instead of
+            // showing an empty frame while the first measurement completes or an unfit line stays.
             Text(
                 text = line.text,
                 style = style,

@@ -55,7 +55,7 @@ class BgKineticWordTimingScreenshotTest {
                 Surface(Modifier.fillMaxSize()) {
                     Box {
                         BgKineticStage(
-                            "outline-golden",
+                            "outline-stars",
                             document,
                             position,
                             LyricsTextSize.Normal,
@@ -85,3 +85,4 @@ class BgKineticWordTimingScreenshotTest {
         }
     }
 }
+

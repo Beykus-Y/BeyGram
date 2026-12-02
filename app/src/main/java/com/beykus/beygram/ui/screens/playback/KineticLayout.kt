@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.sp
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import java.text.Bidi
 
-internal enum class KineticComposition { Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split }
+internal enum class KineticComposition { Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split, Editorial, Ribbon }
 
 internal data class KineticCue(val text: String, val startMs: Long?, val endMs: Long?)
 
@@ -95,6 +95,8 @@ private val VERSE_COMPOSITIONS = listOf(
     KineticComposition.Zigzag,
     KineticComposition.Diagonal,
     KineticComposition.Wave,
+    KineticComposition.Editorial,
+    KineticComposition.Ribbon,
 )
 private val REFRAIN_COMPOSITIONS = listOf(
     KineticComposition.Arc,
@@ -102,6 +104,8 @@ private val REFRAIN_COMPOSITIONS = listOf(
     KineticComposition.Split,
     KineticComposition.Diagonal,
     KineticComposition.Hero,
+    KineticComposition.Editorial,
+    KineticComposition.Ribbon,
 )
 
 /** Packs measured glyph rectangles into separate rows. Every row has a disjoint vertical slot. */
@@ -125,6 +129,8 @@ internal fun kineticPositions(
             val half = (indices.size + 1) / 2
             listOf(indices.take(half), indices.drop(half)).filter { it.isNotEmpty() }
         }
+        KineticComposition.Editorial -> listOf(indices.take(1)) + indices.drop(1).chunked(2)
+        KineticComposition.Ribbon -> listOf(indices)
     }
     val arcDepth = if (composition == KineticComposition.Arc) gap else 0f
     val waveDepth = if (composition == KineticComposition.Wave) gap * 0.30f else 0f
@@ -132,6 +138,7 @@ internal fun kineticPositions(
     val rowGap = when (composition) {
         KineticComposition.Split -> gap * 2.2f
         KineticComposition.Diagonal -> gap * 0.65f
+        KineticComposition.Editorial -> gap * 2.4f
         else -> gap
     }
     val widths = rows.map { row -> row.sumOf { metrics[it].width } + gap * (row.size - 1) }
@@ -161,6 +168,11 @@ internal fun kineticPositions(
                 centered + (rowIndex - (rows.size - 1) / 2f) * stairStep
             }
             KineticComposition.Split -> if (rowIndex == 0) 0f else viewport.width - widths[rowIndex]
+            KineticComposition.Editorial -> {
+                val inset = minOf(gap * 1.4f, spare)
+                val target = if (rowIndex == 0) inset else viewport.width - widths[rowIndex] - inset
+                target.coerceIn(0f, (viewport.width - widths[rowIndex]).coerceAtLeast(0f))
+            }
             else -> spare + if (rowIndex % 2 == 0) -shift else shift
         }
         for ((column, index) in row.withIndex()) {
@@ -170,7 +182,7 @@ internal fun kineticPositions(
                 composition == KineticComposition.Wave && row.size == 2 -> -waveDepth
                 else -> 0f
             }
-            val y = top + (heights[rowIndex] - rowDepth - metrics[index].height) / 2f + shapeOffset
+            val y = top + shapeOffset
             result += Offset(x, y)
             x += metrics[index].width + gap
         }
@@ -240,14 +252,25 @@ private fun measureSegmented(
 ): KineticScene? {
     val composition = kineticComposition(seed, cues.size, section, refrainAware)
     val layouts = cues.mapIndexed { tokenIndex, cue ->
+        val editorialLead = composition == KineticComposition.Editorial && tokenIndex == 0
+        val editorialSupport = composition == KineticComposition.Editorial && tokenIndex > 0
         val hero = composition == KineticComposition.Hero && tokenIndex == 0
-        val spec = if (hero) sceneStyle.accent else sceneStyle.main
+        val spec = when {
+            editorialLead || hero -> sceneStyle.accent
+            else -> sceneStyle.main
+        }
+        val factor = when {
+            editorialLead -> 1.42f
+            editorialSupport -> 0.62f
+            hero -> 1.28f
+            else -> 1f
+        }
         val sizedStyle = style.copy(
             fontFamily = spec.family,
             fontWeight = spec.weight,
             fontStyle = spec.fontStyle,
             letterSpacing = spec.trackingSp.sp,
-            fontSize = style.fontSize * attempt.scale * if (hero) 1.28f else 1f,
+            fontSize = style.fontSize * attempt.scale * factor,
             textAlign = TextAlign.Center,
         )
         val stroke = if (sceneStyle.outlineWords) {

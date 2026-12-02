@@ -65,12 +65,20 @@ class BgKineticTransitionScreenshotTest {
             }
         }
         waitForCanvas()
+        compose.runOnIdle { position.longValue = 4_020 }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_transition_start.png")
         compose.runOnIdle { position.longValue = 4_120 }
         waitForCanvas()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_transition.png")
+        compose.runOnIdle { position.longValue = 4_360 }
+        waitForCanvas()
+        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_transition_end.png")
     }
 
     private fun waitForCanvas() {

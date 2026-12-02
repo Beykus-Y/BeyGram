@@ -66,16 +66,20 @@ private val REFRAIN_ACCENTS = listOf(
  * The same seed always gives the same result, so a seek restores the same look.
  */
 internal fun kineticSceneStyle(seed: Int, section: KineticSection): KineticSceneStyle {
-    val main = MAIN_STYLES[Math.floorMod(seed, MAIN_STYLES.size)]
+    // Families change every four lines; transitions change every line. Adjacent phrases stay
+    // visually related without the whole track collapsing to one typeface or one effect.
+    val block = Math.floorDiv(seed, 4)
+    val main = MAIN_STYLES[Math.floorMod(block, MAIN_STYLES.size)]
     val accents = if (section == KineticSection.Refrain) REFRAIN_ACCENTS else VERSE_ACCENTS
-    var accent = accents[Math.floorMod(seed / 3, accents.size)]
+    val accentSlot = Math.floorMod(block, accents.size)
+    var accent = accents[accentSlot]
     if (accent.typeface == main.typeface && accent.weight == main.weight) {
-        accent = accents[(Math.floorMod(seed / 3, accents.size) + 1) % accents.size]
+        accent = accents[(accentSlot + 1) % accents.size]
     }
     return KineticSceneStyle(
         main = main,
         accent = accent,
-        outlineWords = Math.floorMod(seed / 5, 3) != 0,
+        outlineWords = Math.floorMod(Math.floorDiv(seed, 8), 3) != 0,
         transition = KineticTransition.entries[Math.floorMod(seed, KineticTransition.entries.size)],
     )
 }
