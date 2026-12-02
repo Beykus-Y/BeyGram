@@ -11,7 +11,9 @@ import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import com.beykus.beygram.domain.model.MediaKind
+import com.beykus.beygram.domain.music.TrackAudioSource
 import com.beykus.beygram.domain.music.TrackIdentity
+import com.beykus.beygram.domain.music.TrackPrivacyFlags
 import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.playback.PlaybackOrigin
 import kotlinx.coroutines.delay
@@ -295,5 +297,207 @@ class LyricsRepositoryTest {
         val expired = repo2.observeLyrics(track, onSettings).toList().last() as LyricsLoadState.Ready
         assertEquals("Refreshed 2", expired.document.lines[0].text)
         assertEquals(2, calls.get())
+    }
+
+    private fun yandexCatalogTrack(
+        accountId: String = "ym1",
+        trackId: String = "998877",
+        systemPrivate: Boolean = false,
+        protectedChat: Boolean? = false,
+    ) = TrackIdentity(
+        playbackKey = "ym:$trackId",
+        accountId = accountId,
+        audioSource = TrackAudioSource.YandexMusic,
+        providerTrackId = trackId,
+        title = "Midnight City",
+        artist = "M83",
+        album = "Hurry Up",
+        durationMs = 243_000L,
+        localFilePath = null,
+        privacy = TrackPrivacyFlags(
+            systemPrivate = systemPrivate,
+            protectedChat = protectedChat,
+            isRestrictedCatalog = true,
+        ),
+    )
+
+    @Test
+    fun yandexCatalogTrackFallsBackToLrcLibWhenYandexHasNoTextOrFails() = runBlocking {
+        val track = yandexCatalogTrack()
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        for (ymOutcome in listOf(
+            LyricsFetchResult.NotFound,
+            LyricsFetchResult.Unavailable(retryable = true),
+            LyricsFetchResult.AuthRequired,
+        )) {
+            val lrcCalls = AtomicInteger(0)
+            val yandex = object : LyricsSource {
+                override val id = LyricsSourceId.YandexMusic
+                override val isExternalNetwork = false
+                override fun supports(identity: TrackIdentity) = true
+                override suspend fun fetch(identity: TrackIdentity) = ymOutcome
+            }
+            val lrcLib = object : LyricsSource {
+                override val id = LyricsSourceId.LrcLib
+                override val isExternalNetwork = true
+                override fun supports(identity: TrackIdentity) = true
+                override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                    lrcCalls.incrementAndGet()
+                    return LyricsFetchResult.Found(doc(id, LyricsSyncMode.LineSynced, "From LRCLIB", true), 0.9f)
+                }
+            }
+            val repo = LyricsRepository(listOf(yandex, lrcLib), diskCache = LyricsDiskCache(tempFolder.newFolder()))
+            val state = repo.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
+            assertEquals(LyricsSourceId.LrcLib, state.document.attribution.sourceId)
+            assertEquals("From LRCLIB", state.document.lines.single().text)
+            assertEquals(1, lrcCalls.get())
+        }
+    }
+
+    @Test
+    fun yandexCatalogTrackPreservesRankingUpgradeAndUnavailableReasons() = runBlocking {
+        val track = yandexCatalogTrack()
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+
+        // Yandex Plain + LRCLIB WordSynced -> emits Plain then upgrades to WordSynced
+        val yandexPlain = object : LyricsSource {
+            override val id = LyricsSourceId.YandexMusic
+            override val isExternalNetwork = false
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                delay(10)
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.Plain, "Yandex plain", false), 1f)
+            }
+        }
+        val lrcWord = object : LyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                delay(40)
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.WordSynced, "LRCLIB word", true), 0.9f)
+            }
+        }
+        val upgradeRepo = LyricsRepository(listOf(yandexPlain, lrcWord))
+        val ready = upgradeRepo.observeLyrics(track, settings).toList().filterIsInstance<LyricsLoadState.Ready>()
+        assertEquals(2, ready.size)
+        assertEquals(LyricsSourceId.YandexMusic, ready[0].document.attribution.sourceId)
+        assertEquals(LyricsSourceId.LrcLib, ready[1].document.attribution.sourceId)
+
+        // Both fail: AuthRequired + NotFound -> NotSignedIn; Retryable + NotFound -> Failed (and stays Failed in backoff)
+        val authRepo = LyricsRepository(
+            listOf(
+                object : LyricsSource {
+                    override val id = LyricsSourceId.YandexMusic
+                    override val isExternalNetwork = false
+                    override fun supports(identity: TrackIdentity) = true
+                    override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.AuthRequired
+                },
+                object : LyricsSource {
+                    override val id = LyricsSourceId.LrcLib
+                    override val isExternalNetwork = true
+                    override fun supports(identity: TrackIdentity) = true
+                    override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+                },
+            ),
+        )
+        assertEquals(
+            LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.NotSignedIn),
+            authRepo.observeLyrics(track, settings).toList().last(),
+        )
+
+        var clock = 10_000L
+        val retryCalls = AtomicInteger(0)
+        val retryRepo = LyricsRepository(
+            sources = listOf(
+                object : LyricsSource {
+                    override val id = LyricsSourceId.YandexMusic
+                    override val isExternalNetwork = false
+                    override fun supports(identity: TrackIdentity) = true
+                    override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                        retryCalls.incrementAndGet()
+                        return LyricsFetchResult.Unavailable(retryable = true)
+                    }
+                },
+                object : LyricsSource {
+                    override val id = LyricsSourceId.LrcLib
+                    override val isExternalNetwork = true
+                    override fun supports(identity: TrackIdentity) = true
+                    override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+                },
+            ),
+            now = { clock },
+        )
+        assertEquals(
+            LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed),
+            retryRepo.observeLyrics(track, settings).toList().last(),
+        )
+        clock += 5_000L
+        assertEquals(
+            LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed),
+            retryRepo.observeLyrics(track, settings).toList().last(),
+        )
+        assertEquals(1, retryCalls.get())
+    }
+
+    @Test
+    fun yandexCatalogRespectsOptOutSourceTogglePrivacyAndCache() = runBlocking {
+        val track = yandexCatalogTrack()
+        val disk = LyricsDiskCache(tempFolder.newFolder())
+        val lrcCalls = AtomicInteger(0)
+        val yandexNotFound = object : LyricsSource {
+            override val id = LyricsSourceId.YandexMusic
+            override val isExternalNetwork = false
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+        }
+        val lrcLib = object : LyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                val n = lrcCalls.incrementAndGet()
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.LineSynced, "Cached $n", true), 0.9f)
+            }
+        }
+        val repo = LyricsRepository(listOf(yandexNotFound, lrcLib), diskCache = disk, now = { 100_000L })
+
+        // 1) Populate external cache with opt-in enabled
+        val populated = repo.observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList().last() as LyricsLoadState.Ready
+        assertEquals("Cached 1", populated.document.lines.single().text)
+        assertEquals(1, lrcCalls.get())
+
+        // 2) Opt-out must NOT read external cache or call LRCLIB
+        assertEquals(
+            LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.ExternalLookupDisabled),
+            repo.observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = false)).toList().last(),
+        )
+        assertEquals(1, lrcCalls.get())
+
+        // 3) lrcLibEnabled = false must NOT read LRCLIB cache or call LRCLIB
+        assertEquals(
+            LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.NoText),
+            repo.observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true, lrcLibEnabled = false)).toList().last(),
+        )
+        assertEquals(1, lrcCalls.get())
+
+        // 4) Warm disk cache hit when opt-in re-enabled (fresh repo instance)
+        val warmRepo = LyricsRepository(listOf(yandexNotFound, lrcLib), diskCache = disk, now = { 100_000L })
+        val warm = warmRepo.observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList().last() as LyricsLoadState.Ready
+        assertEquals("Cached 1", warm.document.lines.single().text)
+        assertEquals(1, lrcCalls.get())
+
+        // 5) Private / protected / unknown-privacy Yandex tracks stay blocked from LRCLIB
+        for (blocked in listOf(
+            yandexCatalogTrack(trackId = "p1", systemPrivate = true),
+            yandexCatalogTrack(trackId = "p2", protectedChat = true),
+            yandexCatalogTrack(trackId = "p3", protectedChat = null),
+        )) {
+            assertEquals(
+                LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.RestrictedPrivacy),
+                warmRepo.observeLyrics(blocked, LyricsSourceSettings(externalLookupEnabled = true)).toList().last(),
+            )
+        }
+        assertEquals(1, lrcCalls.get())
     }
 }

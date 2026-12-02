@@ -1,6 +1,6 @@
 # BG Lyrics 3.0 source audit
 
-Baseline DEV revision: `c9808afb2`. BG Lyrics already coordinates Embedded Tags, Yandex Music and LRCLIB through `LyricsRepository`. The external lookup setting stays opt-in. Restricted catalog tracks cannot use external lyrics lookup or reuse external results.
+Baseline DEV revision: `c9808afb2` (updated for #1506 on 2 December 2026). BG Lyrics coordinates Embedded Tags, Yandex Music and LRCLIB through `LyricsRepository`. The external lookup setting stays opt-in. `isRestrictedCatalog` governs audio-file redistribution/export/forwarding only; public-metadata external lyrics lookup (LRCLIB) is allowed for Yandex Music public catalog tracks when external lookup opt-in is enabled.
 
 | Source | Verified contract and decision |
 | --- | --- |
@@ -57,7 +57,4 @@ upgrade hazard:
   now read once, promoted to the new key and reused, so an upgrade does not hide previously cached text while a
   fresh network request is failing. Negative cache entries are not reused across the key change.
 
-The privacy gate is unchanged: restricted catalog media, protected chats and disabled external lookup are still
-blocked before any request or cache read. No user text, chat, account or token is sent to LRCLIB. The fix is
-covered by multi-artist, broad-search and legacy-cache tests; the actual device retest is still required and the
-specific track's network response has not been observed on the device.
+The privacy gate continues to block private, secret, view-once, protected-chat, and unknown-privacy media as well as disabled external lookup before any request or cache read. Per the repository owner's explicit decision on 2 December 2026 (#1506), `isRestrictedCatalog` remains enforced for audio export/forwarding/sharing restrictions and no longer blocks public-metadata LRCLIB lyrics lookup for Yandex Music catalog tracks when opt-in is enabled. No user text, chat, account, playback URL, or token is sent to LRCLIB. The fix is covered by multi-artist, broad-search, legacy-cache, and Yandex-catalog LRCLIB regression tests; actual physical device retest is still required.
