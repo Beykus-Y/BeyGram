@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="camera_photo_flash_off">Flash off</string>
+    <string name="camera_photo_flash_auto">Auto flash</string>
+    <string name="camera_photo_flash_on">Flash on</string>
+    <string name="camera_photo_flash_screen">Screen light</string>
+    <string name="camera_torch_on">Turn torch on</string>
+    <string name="camera_torch_off">Turn torch off</string>
+</resources>

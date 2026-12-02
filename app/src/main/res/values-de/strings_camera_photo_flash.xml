@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="camera_photo_flash_off">Blitz aus</string>
+    <string name="camera_photo_flash_auto">Automatischer Blitz</string>
+    <string name="camera_photo_flash_on">Blitz an</string>
+    <string name="camera_photo_flash_screen">Bildschirmlicht</string>
+    <string name="camera_torch_on">Dauerlicht einschalten</string>
+    <string name="camera_torch_off">Dauerlicht ausschalten</string>
+</resources>
