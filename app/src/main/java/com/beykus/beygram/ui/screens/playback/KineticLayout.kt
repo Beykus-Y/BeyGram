@@ -100,25 +100,29 @@ internal fun kineticComposition(
     return pool[Math.floorMod(seed, pool.size)]
 }
 
+// Tilted appears at two points in each nine-line pool. Any five consecutive lines therefore
+// include a visibly rotated row, without repeating the same composition on adjacent lines.
 private val VERSE_COMPOSITIONS = listOf(
+    KineticComposition.Tilted,
     KineticComposition.Hero,
     KineticComposition.Stack,
+    KineticComposition.Editorial,
+    KineticComposition.Tilted,
+    KineticComposition.Ribbon,
     KineticComposition.Zigzag,
     KineticComposition.Diagonal,
     KineticComposition.Wave,
-    KineticComposition.Editorial,
-    KineticComposition.Ribbon,
-    KineticComposition.Tilted,
 )
 private val REFRAIN_COMPOSITIONS = listOf(
+    KineticComposition.Tilted,
     KineticComposition.Arc,
     KineticComposition.Tower,
+    KineticComposition.Editorial,
+    KineticComposition.Tilted,
+    KineticComposition.Ribbon,
     KineticComposition.Split,
     KineticComposition.Diagonal,
     KineticComposition.Hero,
-    KineticComposition.Editorial,
-    KineticComposition.Ribbon,
-    KineticComposition.Tilted,
 )
 
 /** Packs measured glyph rectangles into separate rows. Every row has a disjoint vertical slot. */

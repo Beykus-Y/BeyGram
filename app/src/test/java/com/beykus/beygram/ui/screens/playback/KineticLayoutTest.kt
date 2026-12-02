@@ -122,6 +122,13 @@ class KineticLayoutTest {
         assertTrue(picks.zipWithNext().none { (previous, next) -> previous == next })
         val refrainPicks = (0..24).map { kineticComposition(2_000 + it, 4, KineticSection.Refrain, refrainAware = true) }
         assertTrue(refrainPicks.zipWithNext().none { (previous, next) -> previous == next })
+        // Every five-line window contains a visibly rotated composition.
+        for (start in 0..20) {
+            val window = (start until start + 5).map {
+                kineticComposition(3_000 + it, 4, KineticSection.Verse, refrainAware = true)
+            }
+            assertTrue(window.contains(KineticComposition.Tilted))
+        }
     }
 
     @Test
