@@ -144,6 +144,7 @@ internal fun BgKineticStage(
         val transitionEnabled = current != null && previous != null &&
             kineticMotionActive(motion) && !motion.powerSaver && lineStart != null
         val transitionDuration = kineticTransitionDurationMs(lineDuration)
+        val showPlaceholder = current == null && previous != null && stageState != KineticStageState.Unfit
         if (tracing) {
             LaunchedEffect(document, index, section, stageState, transitionEnabled) {
                 val scene = (stageState as? KineticStageState.Ready)?.scene
@@ -170,7 +171,7 @@ internal fun BgKineticStage(
             fontSize = 12.sp,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
-        if ((current != null || previous != null) && line != null) {
+        if ((current != null || showPlaceholder) && line != null) {
             Canvas(Modifier.fillMaxSize().testTag("bg-kinetic-canvas").semantics { text = AnnotatedString(line.text) }) {
                 if (tracing) Trace.beginSection("BG Kinetic draw")
                 try {
@@ -202,7 +203,7 @@ internal fun BgKineticStage(
                             accentEnabled = false,
                             extra = outgoing,
                         )
-                    } else if (current == null && previous != null && stageState == KineticStageState.Loading) {
+                    } else if (current == null && previous != null && showPlaceholder) {
                         // A prepared outgoing scene stays as a neutral, non-vocal placeholder for one frame.
                         drawKineticScene(
                             scene = previous,
