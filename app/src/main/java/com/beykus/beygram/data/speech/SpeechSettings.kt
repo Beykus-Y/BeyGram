@@ -10,6 +10,9 @@ internal data class SpeechSettings(
     val language: SpeechLanguage,
     val highlight: Boolean = true,
     val dictation: Boolean = false,
+    val generateLyrics: Boolean = false,
+    val verifyLyrics: Boolean = false,
+    val alignLyrics: Boolean = false,
 )
 
 internal class SpeechSettingsStore(context: Context) {
@@ -20,6 +23,9 @@ internal class SpeechSettingsStore(context: Context) {
             unmeteredOnly = preferences.getBoolean("unmeteredOnly", true),
             highlight = preferences.getBoolean("highlight", true),
             dictation = preferences.getBoolean("dictation", false),
+            generateLyrics = preferences.getBoolean("generateLyrics", false),
+            verifyLyrics = preferences.getBoolean("verifyLyrics", false),
+            alignLyrics = preferences.getBoolean("alignLyrics", false),
             language = SpeechLanguage(
                 preferences.getString("model", "en-ru-uk") ?: "en-ru-uk",
                 preferences.getString("language", "ru") ?: "ru",
@@ -35,6 +41,9 @@ internal class SpeechSettingsStore(context: Context) {
             .putBoolean("unmeteredOnly", updated.unmeteredOnly)
             .putBoolean("highlight", updated.highlight)
             .putBoolean("dictation", updated.dictation)
+            .putBoolean("generateLyrics", updated.generateLyrics)
+            .putBoolean("verifyLyrics", updated.verifyLyrics)
+            .putBoolean("alignLyrics", updated.alignLyrics)
             .putString("model", updated.language.modelId)
             .putString("language", updated.language.code)
             .apply()

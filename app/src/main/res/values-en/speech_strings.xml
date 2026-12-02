@@ -27,4 +27,16 @@
     <string name="bg_speech_use_text">Insert text</string>
     <string name="bg_speech_send_voice">Send voice message</string>
     <string name="bg_speech_voice_encode_error">Could not create the voice message. You can still insert the recognized text.</string>
+    <string name="bg_speech_lyrics_generate">Generate lyrics</string>
+    <string name="bg_speech_lyrics_verify">Verify lyric timings</string>
+    <string name="bg_speech_lyrics_align">Align lyrics to audio</string>
+    <string name="bg_speech_lyrics_experiment">On-device BG Speech experiment. Results depend on the recording.</string>
+    <string name="bg_speech_lyrics_confirmed">Original timings match the audio.</string>
+    <string name="bg_speech_lyrics_mismatch">Too few matches. The original timings are kept.</string>
+    <string name="bg_speech_lyrics_error">Could not analyze the audio.</string>
+    <string name="bg_speech_lyrics_pause">Pause music to analyze this track.</string>
+    <string name="bg_speech_lyrics_approximate">Approximate lyrics from BG Speech</string>
+    <string name="bg_speech_lyrics_adjusted">Timings adjusted by BG Speech</string>
+    <string name="bg_speech_lyrics_show_analysis">Show BG Speech result</string>
+    <string name="bg_speech_lyrics_show_source">Show original result</string>
 </resources>

@@ -62,18 +62,18 @@ internal class KineticSpeech(context: Context) {
         var start = 0L
         while (start < duration) {
             coroutineContext.ensureActive()
-            val until = minOf(duration, start + windowMs)
+            val end = minOf(duration, start + windowMs)
             val readFrom = (start - overlapMs).coerceAtLeast(0L)
-            val readUntil = minOf(duration, until + overlapMs)
+            val readUntil = minOf(duration, end + overlapMs)
             val result = speech.recognize(language, background = true) { decodeSpeechAudio(path, readFrom, readUntil) }
             for (relative in result.words) {
                 val word = relative.copy(startMs = relative.startMs + readFrom, endMs = relative.endMs + readFrom)
                 val center = (word.startMs + word.endMs) / 2
-                if (center !in start until until || word.endMs > duration || word.startMs >= word.endMs) continue
+                if (center !in start until end || word.endMs > duration || word.startMs >= word.endMs) continue
                 val last = words.lastOrNull()
                 if (last == null || word.startMs >= last.endMs || word.text != last.text) words += word
             }
-            start = until
+            start = end
             progress(start.toFloat() / duration)
         }
         if (audio.length() != length || audio.lastModified() != modified) throw SpeechException(SpeechError.InvalidAudio)

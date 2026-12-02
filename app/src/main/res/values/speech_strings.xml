@@ -27,4 +27,16 @@
     <string name="bg_speech_use_text">Вставить текст</string>
     <string name="bg_speech_send_voice">Отправить голосовое</string>
     <string name="bg_speech_voice_encode_error">Не удалось создать голосовое. Можно вставить распознанный текст.</string>
+    <string name="bg_speech_lyrics_generate">Сгенерировать текст песни</string>
+    <string name="bg_speech_lyrics_verify">Проверить тайминги песни</string>
+    <string name="bg_speech_lyrics_align">Сопоставить текст с аудио</string>
+    <string name="bg_speech_lyrics_experiment">Локальный эксперимент BG Speech. Результат зависит от записи.</string>
+    <string name="bg_speech_lyrics_confirmed">Исходные тайминги совпадают с аудио.</string>
+    <string name="bg_speech_lyrics_mismatch">Совпадений мало. Используются исходные тайминги.</string>
+    <string name="bg_speech_lyrics_error">Не удалось проанализировать аудио.</string>
+    <string name="bg_speech_lyrics_pause">Приостановите музыку для анализа.</string>
+    <string name="bg_speech_lyrics_approximate">Приблизительный текст BG Speech</string>
+    <string name="bg_speech_lyrics_adjusted">Тайминги скорректированы BG Speech</string>
+    <string name="bg_speech_lyrics_show_analysis">Показать результат BG Speech</string>
+    <string name="bg_speech_lyrics_show_source">Показать исходный результат</string>
 </resources>
