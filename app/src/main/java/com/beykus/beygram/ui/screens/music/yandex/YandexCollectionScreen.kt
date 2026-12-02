@@ -44,6 +44,9 @@ import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.data.music.provider.YANDEX_TRACK_KEY_PREFIX
+import com.beykus.beygram.BuildConfig
+import com.beykus.beygram.data.update.UpdateChannel
+import com.beykus.beygram.data.update.updateChannelFor
 import com.beykus.beygram.data.yandex.YandexLikeKind
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexWave
@@ -353,17 +356,19 @@ internal fun YandexCollectionScreen(
                     if (ref is YandexCollectionRef.Album) {
                         val menuTitle = head.title
                         val yandex = provider as? YandexMusicProvider
+                        // The account like is a DEV-only write: prod builds never see the item or send the call.
+                        val devLikes = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
                         YandexCollectionMenu(
                             menuKey = ref.id,
                             webLink = ProviderTracks.albumWebLink(ref.id),
                             waveLabel = if (yandex != null) stringResource(R.string.yandex_wave_album) else null,
-                            likeLabel = if (yandex != null) {
+                            likeLabel = if (yandex != null && devLikes) {
                                 stringResource(
                                     if (albumLikedHere) R.string.yandex_collection_unlike_album
                                     else R.string.yandex_collection_like_album,
                                 )
                             } else null,
-                            onLike = yandex?.let { source ->
+                            onLike = yandex?.takeIf { devLikes }?.let { source ->
                                 { _: android.content.Context ->
                                     val target = !albumLikedHere
                                     scope.launch {
