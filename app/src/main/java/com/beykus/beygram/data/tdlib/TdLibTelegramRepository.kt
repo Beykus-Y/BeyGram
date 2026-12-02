@@ -2840,6 +2840,10 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
     override suspend fun editForumTopic(chatId: Long, forumTopicId: Long, name: String, iconCustomEmojiId: Long?): Result<Unit> =
         conversationActions.editTopic(chatId, forumTopicId, name, iconCustomEmojiId)
     override suspend fun forumTopicDefaultIcons(): Result<List<Long>> = conversationActions.forumTopicDefaultIcons()
+    override suspend fun pickerEmojiCategories(stickers: Boolean) = conversationActions.pickerEmojiCategories(stickers)
+
+    override suspend fun stickersForEmojiCategory(emojis: List<String>) = stickerCatalog.stickersForEmojiCategory(emojis)
+
     override suspend fun suggestUnicodeEmoji(word: String, languages: List<String>) =
         conversationActions.suggestUnicodeEmoji(word, languages)
 

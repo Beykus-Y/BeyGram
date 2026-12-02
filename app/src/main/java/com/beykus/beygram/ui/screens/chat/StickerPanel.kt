@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import com.beykus.beygram.ui.motion.rememberMotionInstant
@@ -71,6 +72,7 @@ import com.beykus.beygram.domain.model.AnimationItem
 import com.beykus.beygram.domain.model.AnimationPage
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.StickerItem
+import com.beykus.beygram.domain.model.PickerEmojiCategory
 import com.beykus.beygram.domain.model.StickerSearchPage
 import com.beykus.beygram.domain.model.StickerSetContent
 import com.beykus.beygram.domain.model.StickerSetSummary
@@ -170,6 +172,7 @@ internal fun StickerPanelHost(
         var error by remember { mutableStateOf<String?>(null) }
         StickerPanel(
             conversation = conversation,
+            chatId = chatId,
             observeFile = observeFile,
             downloadFile = downloadFile,
             sending = sending,
@@ -246,6 +249,7 @@ internal fun StickerPanelHost(
 @Composable
 private fun StickerPanel(
     conversation: ConversationRepository,
+    chatId: Long,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit,
     sending: Boolean,
@@ -272,6 +276,8 @@ private fun StickerPanel(
     val focusRequester = remember { FocusRequester() }
     val tabState = rememberSaveableStateHolder()
     var view by rememberSaveable(stateSaver = StickerPanelViewSaver) { mutableStateOf(StickerPanelView()) }
+    val categoryCache = remember(conversation) { mutableStateMapOf<StickerPanelTab, List<PickerEmojiCategory>>() }
+    var selectedCategory by remember(conversation, view.tab, view.searchActive) { mutableStateOf<PickerEmojiCategory?>(null) }
 
     val accountId = LocalPlaybackAccountId.current
     val st = rememberStickerPanelState(conversation, accountId)
@@ -593,7 +599,11 @@ private fun StickerPanel(
                 query = view.query,
                 placeholder = searchPlaceholder,
                 focusRequester = focusRequester,
-                onQueryChange = { notice = null; view = view.updateQuery(it) },
+                onQueryChange = {
+                    notice = null
+                    selectedCategory = null
+                    view = view.updateQuery(it)
+                },
                 onBack = {
                     notice = null
                     view = view.closeSearch()
@@ -601,6 +611,19 @@ private fun StickerPanel(
                 },
                 onClose = ::closePanel
             )
+            if (view.tab != StickerPanelTab.Gifs) {
+                val tab = view.tab
+                LaunchedEffect(conversation, tab) {
+                    conversation.pickerEmojiCategories(tab == StickerPanelTab.Stickers).onSuccess {
+                        categoryCache[tab] = it
+                    }
+                }
+                EmojiCategoryStrip(categoryCache[tab].orEmpty(), conversation, selectedCategory, observeFile, downloadFile) { category ->
+                    selectedCategory = category.takeUnless { it == selectedCategory }
+                    view = view.updateQuery("")
+                    keyboard?.hide()
+                }
+            }
         } else {
             StickerPanelHeader(
                 selectedTab = view.tab,
@@ -660,8 +683,11 @@ locked = customEmojiLocked(premium, savedMessages),
                             },
                             onPicked = { id -> recentCustomEmoji = emojiStore.recordCustom(id) }
                         )
-                        if (view.searchActive && view.query.isNotBlank()) {
-                            DockEmojiSearch(conversation, view.query, dock, ::insertEmoji, Modifier.fillMaxWidth().weight(1f))
+                        if (view.searchActive && (view.query.isNotBlank() || selectedCategory != null)) {
+                            DockEmojiSearch(
+                                conversation, view.query, dock, ::insertEmoji, Modifier.fillMaxWidth().weight(1f),
+                                category = selectedCategory, chatId = chatId
+                            )
                         } else {
                             EmojiPanel(
                                 recents = recentEmoji,
@@ -747,7 +773,13 @@ locked = customEmojiLocked(premium, savedMessages),
                             )
                         }
                         Box(Modifier.fillMaxWidth().weight(1f)) {
-                            if (view.query.isNotBlank()) {
+                            val category = selectedCategory
+                            if (view.searchActive && category != null) {
+                                StickerEmojiCategoryResults(
+                                    conversation, category, observeFile, downloadFile, ::requestSend,
+                                    onOptions = { item -> openOverlay(StickerPanelOverlay.Sticker(item)) }
+                                )
+                            } else if (view.query.isNotBlank()) {
                                 StickerContent(
                                     view = view,
                                     recentState = recentState,

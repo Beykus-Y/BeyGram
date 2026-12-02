@@ -38,6 +38,7 @@ import com.beykus.beygram.R
 import com.beykus.beygram.playback.LocalPlaybackAccountId
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.EmojiPickerSearchResults
+import com.beykus.beygram.domain.model.PickerEmojiCategory
 import com.beykus.beygram.domain.model.CustomEmojiSetBrief
 import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.components.SystemEmojiFont
@@ -45,6 +46,7 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.components.emojiPresentation
 import com.beykus.beygram.ui.text.userMessage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -275,17 +277,26 @@ internal fun DockEmojiSearch(
     query: String,
     dock: DockCustomEmoji,
     onUnicode: (String) -> Unit,
-    modifier: Modifier
+    modifier: Modifier,
+    category: PickerEmojiCategory? = null,
+    chatId: Long = 0L
 ) {
     val context = LocalContext.current
     val languages = context.resources.configuration.locales
     val languageCodes = remember(languages) { List(languages.size()) { languages[it].language }.distinct() }
-    var results by remember(conversation, query) { mutableStateOf<Result<EmojiPickerSearchResults>?>(null) }
-    var attempt by remember(conversation, query) { mutableIntStateOf(0) }
-    LaunchedEffect(conversation, query, languageCodes, attempt) {
+    var results by remember(conversation, query, category) { mutableStateOf<Result<EmojiPickerSearchResults>?>(null) }
+    var attempt by remember(conversation, query, category) { mutableIntStateOf(0) }
+    LaunchedEffect(conversation, query, languageCodes, category, chatId, attempt) {
         results = null
-        delay(300)
-        results = conversation.searchPickerEmoji(query.trim(), languageCodes)
+        if (category == null) {
+            delay(300)
+            results = conversation.searchPickerEmoji(query.trim(), languageCodes)
+        } else {
+            results = Result.success(EmojiPickerSearchResults(unicode = category.emojis))
+            val custom = conversation.suggestCustomEmoji(chatId, category.emojis).getOrDefault(emptyList())
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            results = Result.success(EmojiPickerSearchResults(unicode = category.emojis, custom = custom))
+        }
     }
     val found = results?.getOrNull()
     LazyVerticalGrid(

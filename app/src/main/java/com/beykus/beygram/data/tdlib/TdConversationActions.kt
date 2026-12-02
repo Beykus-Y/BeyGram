@@ -398,6 +398,17 @@ internal class TdConversationActions(
         }
     }
 
+    suspend fun pickerEmojiCategories(stickers: Boolean): Result<List<PickerEmojiCategory>> = requestResult {
+        val type = if (stickers) TdApi.EmojiCategoryTypeRegularStickers() else TdApi.EmojiCategoryTypeDefault()
+        request(TdApi.GetEmojiCategories(type)).categories.orEmpty().filterNotNull().mapNotNull { category ->
+            val source = category.source as? TdApi.EmojiCategorySourceSearch ?: return@mapNotNull null
+            val emojis = source.emojis.orEmpty().filterNotNull().filter(String::isNotBlank).distinct()
+            val title = category.name.orEmpty()
+            if (title.isBlank() || emojis.isEmpty()) return@mapNotNull null
+            PickerEmojiCategory(title, emojis, category.icon?.customEmojiIdOrNull(), category.icon?.emoji.orEmpty())
+        }.distinct()
+    }
+
     suspend fun suggestUnicodeEmoji(word: String, languages: List<String>): Result<List<String>> = requestResult {
         request(TdApi.SearchEmojis(word, languages.toTypedArray())).emojiKeywords.orEmpty()
             .mapNotNull { it?.emoji?.takeIf(String::isNotBlank) }.distinct().take(12)

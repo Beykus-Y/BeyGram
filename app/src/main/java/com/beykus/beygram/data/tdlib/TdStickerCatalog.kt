@@ -73,6 +73,11 @@ internal class TdStickerCatalog(
         Unit
     }
 
+    suspend fun stickersForEmojiCategory(emojis: List<String>): Result<List<StickerItem>> = requestResult {
+        request(TdApi.SearchStickers(TdApi.StickerTypeRegular(), emojis.joinToString(" "), "", emptyArray(), 0, 60))
+            .stickers.orEmpty().mapNotNull { it?.toStickerItem(::register) }.distinctBy { it.key }
+    }
+
     suspend fun suggestStickers(chatId: Long, emoji: String, searchPublic: Boolean): Result<List<StickerItem>> = requestResult {
         val type = TdApi.StickerTypeRegular()
         if (searchPublic) {
