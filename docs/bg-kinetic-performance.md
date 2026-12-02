@@ -14,12 +14,14 @@ Within one draw the renderer:
 
 1. Finds the accent cue with one indexed pass and blends the accent colour over 90 ms.
 2. Computes the camera pose from the safe zoom (bounded by the measured phrase-to-edge
-   distance), focus pan, line sweep and the zoomed spare area; a wide line stays at 1.0 and
-   shrinks the pan limit instead of being clipped. Push-in and pull-out are derived from the
-   absolute line progress.
-3. Optionally draws the outgoing scene and the incoming scene during a 180–380 ms montage.
+   distance), focus pan, line sweep, a bank toward the current focus (bounded by the zoomed spare
+   area) and the zoomed pan limits; a wide line stays at 1.0 and shrinks the rotation/pan instead
+   of being clipped. Push-in and pull-out are derived from the absolute line progress.
+3. Optionally draws the outgoing scene and the incoming scene during a 180–380 ms montage. A short
+   inter-line gap reuses the last prepared scene; a long pause fades it out in the draw phase.
 4. Draws each pre-measured `TextLayoutResult` with a translate/rotate/scale transform. A scene with
    outline typography uses a second pre-measured stroke layout, not a per-frame stroke conversion.
+   Tilted rows use precomputed row angles; no re-layout happens per frame.
 
 The frame path no longer creates an `IndexedValue` per glyph or a new center per glyph: both loops
 use an index, the draw-scope center is read once, glyph centers are cached at measurement time, and
@@ -40,6 +42,13 @@ an accumulating animation clock.
 - A track, account or queue-index change creates a new occurrence, clock and stage cache.
 - The scene cache is bounded to four entries; kinetic cues are limited to 2..12 words and otherwise
   fall back to one measured line.
+- A short inter-line gap draws the already prepared outgoing scene without new measurement. The
+  long-gap fade is computed inside the draw lambda; only the visible/hidden boolean recomposes.
+- A line change is captured once, at the index change. If the incoming scene was not ready, the
+  outgoing scene is dropped and the new line uses the plain-text fallback, so a late scene cannot
+  replay the old phrase.
+- Tilted row angles are constants stored with the measured glyphs; rotation is a draw matrix, not a
+  new text layout.
 - BG Beat data is copied once per track into flat arrays off the UI thread. A beat pulse is read by
   binary search; no FFT, decoding or analyzer work happens in the draw path.
 - Reduced motion and Calm skip all per-glyph motion math and draw only static text with the current

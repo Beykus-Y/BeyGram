@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.IntSize
 import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -127,6 +128,30 @@ internal fun kineticCameraZoom(
     val easedReveal = reveal * reveal * (3f - 2f * reveal)
     val beatLift = 0.012f * pulse.coerceIn(0f, 1f) * (1f - easedReveal)
     return (push - (ceiling - 1f) * easedReveal + beatLift).coerceIn(base, ceiling)
+}
+
+/**
+ * The camera banks toward the current focus point. The angle is limited by the measured spare
+ * area, so a tight or full-width line is not rotated into the viewport edge.
+ */
+internal fun kineticCameraRotation(
+    focusX: Float,
+    sceneCenterX: Float,
+    viewportWidth: Int,
+    viewportHeight: Int,
+    spareX: Float,
+    spareY: Float,
+    lineProgress: Float,
+    energetic: Boolean,
+): Float {
+    if (viewportWidth <= 0 || viewportHeight <= 0) return 0f
+    val normalized = ((focusX - sceneCenterX) / (viewportWidth / 2f)).coerceIn(-1f, 1f)
+    val focusTilt = normalized * if (energetic) 4.5f else 3.0f
+    val sweep = (lineProgress.coerceIn(0f, 1f) - 0.5f) * 0.8f
+    val byHeight = (atan2(spareY.coerceAtLeast(0f), viewportWidth / 2f) * 180.0 / PI).toFloat()
+    val byWidth = (atan2(spareX.coerceAtLeast(0f), viewportHeight / 2f) * 180.0 / PI).toFloat()
+    val limit = minOf(byHeight, byWidth, 6f).coerceAtLeast(0f)
+    return (focusTilt + sweep).coerceIn(-limit, limit)
 }
 
 /** Smoothly follows the next word's center without a per-cue reset on rapid phrases. */
@@ -251,7 +276,16 @@ internal fun DrawScope.drawKineticScene(
             pan.y.coerceIn(-panLimitY, panLimitY),
         )
         cameraZoom = kineticCameraZoom(lineEntry, lineProgress, scene.wholeLine, pulse, maxZoom)
-        cameraRotation = (lineProgress - 0.5f) * if (energetic) 1.6f else 0.8f
+        cameraRotation = kineticCameraRotation(
+            focusX = focus.x,
+            sceneCenterX = sceneCenter.x,
+            viewportWidth = size.width.toInt(),
+            viewportHeight = size.height.toInt(),
+            spareX = spareX,
+            spareY = spareY,
+            lineProgress = lineProgress,
+            energetic = energetic,
+        )
     } else {
         cameraPan = Offset.Zero
         cameraZoom = 1f
@@ -298,8 +332,9 @@ internal fun DrawScope.drawKineticScene(
                 1f
             }
             val glyphCenter = glyph.center
+            val totalRotation = glyph.baseRotation + emphasis[2]
             withTransform({
-                if (emphasis[2] != 0f) rotate(emphasis[2], glyphCenter)
+                if (totalRotation != 0f) rotate(totalRotation, glyphCenter)
                 if (glyphScale != 1f) scale(glyphScale, glyphScale, glyphCenter)
             }) {
                 if (fillMix > 0f) {

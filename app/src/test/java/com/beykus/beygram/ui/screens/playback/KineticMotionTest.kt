@@ -1,4 +1,4 @@
-package com.beykus.beygram.ui.screens.playback
+﻿package com.beykus.beygram.ui.screens.playback
 
 import androidx.compose.ui.unit.IntSize
 import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
@@ -115,6 +115,41 @@ class KineticMotionTest {
     }
 
     @Test
+    fun cameraBanksTowardTheFocusButNeverPastTheSpareArea() {
+        val right = kineticCameraRotation(
+            focusX = 390f,
+            sceneCenterX = 200f,
+            viewportWidth = 400,
+            viewportHeight = 600,
+            spareX = 60f,
+            spareY = 80f,
+            lineProgress = 0.5f,
+            energetic = true,
+        )
+        val left = kineticCameraRotation(
+            focusX = 10f,
+            sceneCenterX = 200f,
+            viewportWidth = 400,
+            viewportHeight = 600,
+            spareX = 60f,
+            spareY = 80f,
+            lineProgress = 0.5f,
+            energetic = true,
+        )
+        assertTrue(right > 3f)
+        assertTrue(left < -3f)
+        assertEquals(-right, left, 0.0001f)
+        assertEquals(
+            0f,
+            kineticCameraRotation(390f, 200f, 400, 600, spareX = 0f, spareY = 0f, lineProgress = 0.5f, energetic = true),
+            0.0001f,
+        )
+        val gentle = kineticCameraRotation(390f, 200f, 400, 600, 60f, 80f, 0.5f, energetic = false)
+        assertTrue(gentle < right)
+        assertTrue(abs(right) <= 6f)
+    }
+
+    @Test
     fun wholeLineEntranceIsVisibleAndTheDriftIsDeterministicAndBounded() {
         val start = kineticEmphasis(0f, energetic = false, wholeLine = true, index = 0)
         val end = kineticEmphasis(1f, energetic = false, wholeLine = true, index = 0)
@@ -145,3 +180,4 @@ class KineticMotionTest {
         )
     }
 }
+

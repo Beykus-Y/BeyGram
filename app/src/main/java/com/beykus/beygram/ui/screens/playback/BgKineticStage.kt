@@ -10,11 +10,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -52,6 +56,15 @@ private fun KineticStageState.label(): String = when (this) {
     KineticStageState.Unfit -> "unfit"
 }
 
+/** Next real vocal line start after [afterIndex], skipping instrumental and blank rows. */
+private fun nextKineticVocalStart(document: LyricsDocument, afterIndex: Int): Long? {
+    for (index in afterIndex + 1 until document.lines.size) {
+        val line = document.lines[index]
+        if (line.startMs != null && !line.isInstrumental && line.text.isNotBlank()) return line.startMs
+    }
+    return null
+}
+
 @Composable
 internal fun BgKineticStage(
     trackKey: String,
@@ -64,6 +77,9 @@ internal fun BgKineticStage(
 ) {
     val timeline = remember(document) { LyricsTimeline(document) }
     val index by remember(timeline, position) { derivedStateOf { timeline.activeLineAt(position.value) } }
+    val latestStarted by remember(timeline, position) {
+        derivedStateOf { document.activeLineIndex(position.value) }
+    }
     val line = document.lines.getOrNull(index)?.takeUnless { it.isInstrumental || it.text.isBlank() }
     val sections = remember(document) { KineticSectionDetector.analyze(document) }
     val section = sections.sectionAt(index)
@@ -85,7 +101,7 @@ internal fun BgKineticStage(
         contentAlignment = Alignment.Center,
     ) {
         val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - with(density) { 28.dp.roundToPx() }).coerceAtLeast(0))
-        val cache = remember(document, viewport, style, measurer, gap) {
+        val cache = remember(document, trackKey, viewport, style, measurer, gap, strokeWidthPx) {
             object : LinkedHashMap<Int, KineticStageState>(5, .75f, true) {
                 override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, KineticStageState>?): Boolean = size > 4
             }
@@ -127,12 +143,90 @@ internal fun BgKineticStage(
             }
         }
         val current = (stageState as? KineticStageState.Ready)?.scene?.takeIf { it.index == index }
-        val previous = (cache[index - 1] as? KineticStageState.Ready)?.scene
-            ?.takeIf { it.index == index - 1 }
+        // Remembers which phrase was really on screen. This rejects a stale cached scene after a seek
+        // and tells a real line change apart from a jump over an instrumental line.
+        val lastShownIndex = remember(document, trackKey, viewport, style) { mutableIntStateOf(-1) }
+        var lastShownScene by remember(document, trackKey, viewport, style) { mutableStateOf<KineticScene?>(null) }
         val lineStart = current?.glyphs?.firstOrNull()?.cue?.startMs
+            ?: document.lines.getOrNull(index)?.startMs
         val lineDuration = document.lines.getOrNull(index)?.endMs
             ?.let { end -> lineStart?.let { (end - it).coerceAtLeast(1L) } }
             ?: 3_000L
+        // The outgoing scene is captured once per line, at the moment the line changes. If the new
+        // scene was not prepared yet, there is no outgoing scene at all: the new line appears as
+        // plain text and later fades in, so the old phrase can never reappear after a loading gap.
+        val previous = remember(index, document, trackKey, cache) {
+            if (index <= 0) {
+                null
+            } else {
+                val currentAtChange = (cache[index] as? KineticStageState.Ready)?.scene
+                val previousAtChange = (cache[index - 1] as? KineticStageState.Ready)?.scene
+                val previousEnd = previousAtChange?.let { scene ->
+                    document.lines.getOrNull(scene.index)?.endMs
+                        ?: scene.glyphs.maxOfOrNull { it.cue.endMs ?: Long.MIN_VALUE }
+                }?.takeIf { it != Long.MIN_VALUE }
+                val currentStart = document.lines.getOrNull(index)?.startMs
+                val gap = if (previousEnd != null && currentStart != null) {
+                    currentStart - previousEnd
+                } else {
+                    0L
+                }
+                val continuous = lastShownIndex.intValue == index - 1
+                if (currentAtChange != null && previousAtChange != null && continuous &&
+                    !kineticGapSuppressesTransition(gap)
+                ) {
+                    previousAtChange
+                } else {
+                    null
+                }
+            }
+        }
+        // During an inter-line gap the previous phrase is held on screen until the next montage.
+        // A real pause fades it out; after that it is never brought back as an outgoing scene.
+        val gapIndex = if (index < 0) latestStarted else -1
+        val gapScene = if (gapIndex >= 0) {
+            (cache[gapIndex] as? KineticStageState.Ready)?.scene
+                ?: lastShownScene?.takeIf { it.index == gapIndex }
+        } else {
+            null
+        }
+        val gapEnd = gapScene?.let { scene ->
+            document.lines.getOrNull(scene.index)?.endMs
+                ?: scene.glyphs.maxOfOrNull { it.cue.endMs ?: Long.MIN_VALUE }
+        }?.takeIf { it != Long.MIN_VALUE }
+        val gapNextStart = remember(document, gapIndex) {
+            if (gapIndex >= 0) nextKineticVocalStart(document, gapIndex) else null
+        }
+        // The boolean only flips when the gap ends, while the fading alpha is read in the draw
+        // phase from the same playback position. This keeps a long gap from recomposing per frame.
+        val showGap by remember(gapScene, gapEnd, gapNextStart, position) {
+            derivedStateOf {
+                gapScene != null &&
+                    (gapEnd == null || kineticGapAlpha(position.value, gapEnd, gapNextStart) > 0.01f)
+            }
+        }
+        SideEffect {
+            when {
+                current != null -> {
+                    lastShownIndex.intValue = index
+                    lastShownScene = current
+                }
+                showGap && gapScene != null -> {
+                    lastShownIndex.intValue = gapScene.index
+                    lastShownScene = gapScene
+                }
+                index < 0 && !showGap -> {
+                    lastShownIndex.intValue = -1
+                    lastShownScene = null
+                }
+            }
+        }
+        val displayedScene = current ?: gapScene?.takeIf { showGap }
+        val displayedLine = when {
+            current != null -> line
+            showGap && gapScene != null -> document.lines.getOrNull(gapScene.index)
+            else -> null
+        }?.takeUnless { it.isInstrumental || it.text.isBlank() }
         val contentWidth = listOfNotNull(current, previous).maxOfOrNull { scene ->
             val left = scene.glyphs.minOfOrNull { it.origin.x } ?: 0f
             val right = scene.glyphs.maxOfOrNull { it.origin.x + it.layout.size.width } ?: 0f
@@ -144,7 +238,6 @@ internal fun BgKineticStage(
         val transitionEnabled = current != null && previous != null &&
             kineticMotionActive(motion) && !motion.powerSaver && lineStart != null
         val transitionDuration = kineticTransitionDurationMs(lineDuration)
-        val showPlaceholder = current == null && previous != null && stageState != KineticStageState.Unfit
         if (tracing) {
             LaunchedEffect(document, index, section, stageState, transitionEnabled) {
                 val scene = (stageState as? KineticStageState.Ready)?.scene
@@ -171,52 +264,56 @@ internal fun BgKineticStage(
             fontSize = 12.sp,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
-        if ((current != null || showPlaceholder) && line != null) {
-            Canvas(Modifier.fillMaxSize().testTag("bg-kinetic-canvas").semantics { text = AnnotatedString(line.text) }) {
+        if (displayedScene != null && displayedLine != null) {
+            Canvas(
+                Modifier.fillMaxSize().testTag("bg-kinetic-canvas")
+                    .semantics { text = AnnotatedString(displayedLine.text) },
+            ) {
                 if (tracing) Trace.beginSection("BG Kinetic draw")
                 try {
                     val at = position.value
-                    val progress = if (transitionEnabled) {
-                        kineticTransitionProgress(at, lineStart!!, transitionDuration)
-                    } else {
-                        1f
-                    }
-                    val outgoing = if (transitionEnabled && progress < 1f) {
-                        outgoingTransform(effectiveTransition, progress, viewport)
-                    } else {
-                        KineticSceneTransform(Offset.Zero, 1f, 0f)
-                    }
-                    val incoming = if (transitionEnabled) {
-                        incomingTransform(effectiveTransition, progress, viewport)
-                    } else {
-                        KineticSceneTransform(Offset.Zero, 1f, 0f)
-                    }
-                    if (previous != null && progress < 1f) {
+                    if (current == null && gapScene != null) {
+                        // Between phrases the last prepared scene holds its final pose and fades
+                        // only for a real pause, so the stage never blinks empty between lines.
                         drawKineticScene(
-                            scene = previous,
+                            scene = gapScene,
                             atMs = at,
                             motion = motion,
                             beatSignal = beatSignal,
                             foreground = palette.textPrimary,
                             accent = palette.textPrimary,
-                            globalAlpha = 1f - progress,
-                            accentEnabled = false,
-                            extra = outgoing,
-                        )
-                    } else if (current == null && previous != null && showPlaceholder) {
-                        // A prepared outgoing scene stays as a neutral, non-vocal placeholder for one frame.
-                        drawKineticScene(
-                            scene = previous,
-                            atMs = at,
-                            motion = motion,
-                            beatSignal = beatSignal,
-                            foreground = palette.textPrimary,
-                            accent = palette.textPrimary,
-                            globalAlpha = 0.35f,
+                            globalAlpha = if (gapEnd == null) 1f else kineticGapAlpha(at, gapEnd, gapNextStart),
                             accentEnabled = false,
                         )
-                    }
-                    if (current != null) {
+                    } else if (current != null) {
+                        val progress = if (transitionEnabled) {
+                            kineticTransitionProgress(at, lineStart!!, transitionDuration)
+                        } else {
+                            1f
+                        }
+                        val outgoing = if (transitionEnabled && progress < 1f) {
+                            outgoingTransform(effectiveTransition, progress, viewport)
+                        } else {
+                            KineticSceneTransform(Offset.Zero, 1f, 0f)
+                        }
+                        val incoming = if (transitionEnabled) {
+                            incomingTransform(effectiveTransition, progress, viewport)
+                        } else {
+                            KineticSceneTransform(Offset.Zero, 1f, 0f)
+                        }
+                        if (previous != null && transitionEnabled && progress < 1f) {
+                            drawKineticScene(
+                                scene = previous,
+                                atMs = at,
+                                motion = motion,
+                                beatSignal = beatSignal,
+                                foreground = palette.textPrimary,
+                                accent = palette.textPrimary,
+                                globalAlpha = 1f - progress,
+                                accentEnabled = false,
+                                extra = outgoing,
+                            )
+                        }
                         drawKineticScene(
                             scene = current,
                             atMs = at,
@@ -234,8 +331,8 @@ internal fun BgKineticStage(
                 }
             }
         } else if (line != null) {
-            // No prepared scene and no outgoing scene: keep the current line readable instead of
-            // showing an empty frame while the first measurement completes or an unfit line stays.
+            // No prepared scene yet: keep the current line readable instead of showing an empty
+            // frame or the previous phrase while the first measurement completes.
             Text(
                 text = line.text,
                 style = style,

@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.sp
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import java.text.Bidi
 
-internal enum class KineticComposition { Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split, Editorial, Ribbon }
+internal enum class KineticComposition { Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split, Editorial, Ribbon, Tilted }
 
 internal data class KineticCue(val text: String, val startMs: Long?, val endMs: Long?)
 
@@ -24,10 +24,21 @@ internal data class KineticGlyphs(
     val layout: TextLayoutResult,
     val origin: Offset,
     val outlineLayout: TextLayoutResult? = null,
+    val baseRotation: Float = 0f,
 ) {
     /** Cached so the draw path does not allocate a new Offset per glyph per frame. */
     val center: Offset = origin + Offset(layout.size.width / 2f, layout.size.height / 2f)
 }
+
+/** Stable row angles for the Tilted composition: a visible editorial slant, not a random wobble. */
+private val KINETIC_TILT_DEGREES = floatArrayOf(-4f, 3.5f, -3f, 4f)
+
+internal fun kineticBaseRotation(composition: KineticComposition, tokenIndex: Int): Float =
+    if (composition == KineticComposition.Tilted) {
+        KINETIC_TILT_DEGREES[(tokenIndex / 2) % KINETIC_TILT_DEGREES.size]
+    } else {
+        0f
+    }
 
 internal data class KineticScene(
     val index: Int,
@@ -97,6 +108,7 @@ private val VERSE_COMPOSITIONS = listOf(
     KineticComposition.Wave,
     KineticComposition.Editorial,
     KineticComposition.Ribbon,
+    KineticComposition.Tilted,
 )
 private val REFRAIN_COMPOSITIONS = listOf(
     KineticComposition.Arc,
@@ -106,6 +118,7 @@ private val REFRAIN_COMPOSITIONS = listOf(
     KineticComposition.Hero,
     KineticComposition.Editorial,
     KineticComposition.Ribbon,
+    KineticComposition.Tilted,
 )
 
 /** Packs measured glyph rectangles into separate rows. Every row has a disjoint vertical slot. */
@@ -131,6 +144,7 @@ internal fun kineticPositions(
         }
         KineticComposition.Editorial -> listOf(indices.take(1)) + indices.drop(1).chunked(2)
         KineticComposition.Ribbon -> listOf(indices)
+        KineticComposition.Tilted -> indices.chunked(2)
     }
     val arcDepth = if (composition == KineticComposition.Arc) gap else 0f
     val waveDepth = if (composition == KineticComposition.Wave) gap * 0.30f else 0f
@@ -139,6 +153,7 @@ internal fun kineticPositions(
         KineticComposition.Split -> gap * 2.2f
         KineticComposition.Diagonal -> gap * 0.65f
         KineticComposition.Editorial -> gap * 2.4f
+        KineticComposition.Tilted -> gap * 2.6f
         else -> gap
     }
     val widths = rows.map { row -> row.sumOf { metrics[it].width } + gap * (row.size - 1) }
@@ -146,6 +161,12 @@ internal fun kineticPositions(
     val totalHeight = heights.sum() + rowGap * (rows.size - 1)
     val maxWidth = widths.max()
     if (maxWidth > viewport.width || totalHeight > viewport.height) return null
+    // Rotated rows need a readable margin so their corners never touch the viewport edge.
+    if (composition == KineticComposition.Tilted &&
+        (maxWidth > viewport.width * 0.9f || totalHeight > viewport.height * 0.9f)
+    ) {
+        return null
+    }
 
     // The staircase is bounded by the horizontal spare so it can never leave the viewport.
     val stairStep = if (composition == KineticComposition.Diagonal && rows.size > 1) {
@@ -284,7 +305,13 @@ private fun measureSegmented(
     return KineticScene(
         index = index,
         glyphs = cues.indices.map {
-            KineticGlyphs(cues[it], layouts[it].first, positions[it], layouts[it].second)
+            KineticGlyphs(
+                cue = cues[it],
+                layout = layouts[it].first,
+                origin = positions[it],
+                outlineLayout = layouts[it].second,
+                baseRotation = kineticBaseRotation(composition, it),
+            )
         },
         seed = seed,
         wholeLine = false,

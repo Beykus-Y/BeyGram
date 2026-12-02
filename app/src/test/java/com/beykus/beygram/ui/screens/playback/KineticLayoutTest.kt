@@ -1,4 +1,4 @@
-package com.beykus.beygram.ui.screens.playback
+﻿package com.beykus.beygram.ui.screens.playback
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
@@ -28,7 +28,7 @@ class KineticLayoutTest {
             }
             starts
         }
-        assertEquals(10, shapes.distinct().size)
+        assertEquals(11, shapes.distinct().size)
         assertNull(kineticPositions(KineticComposition.Tower, metrics, IntSize(60, 60), 12f))
     }
 
@@ -59,6 +59,25 @@ class KineticLayoutTest {
     }
 
     @Test
+    fun tiltedRowsRotateAlternatelyAndKeepAReadableMargin() {
+        val viewport = IntSize(460, 420)
+        val metrics = listOf(IntSize(80, 68), IntSize(43, 38), IntSize(110, 50), IntSize(58, 60), IntSize(91, 48))
+        val starts = checkNotNull(kineticPositions(KineticComposition.Tilted, metrics, viewport, 12f))
+        assertTrue(starts.zip(metrics).all { (point, size) ->
+            point.x >= 0f && point.y >= 0f &&
+                point.x + size.width <= viewport.width && point.y + size.height <= viewport.height
+        })
+        assertEquals(-4f, kineticBaseRotation(KineticComposition.Tilted, 0), 0.001f)
+        assertEquals(-4f, kineticBaseRotation(KineticComposition.Tilted, 1), 0.001f)
+        assertEquals(3.5f, kineticBaseRotation(KineticComposition.Tilted, 2), 0.001f)
+        assertEquals(-3f, kineticBaseRotation(KineticComposition.Tilted, 4), 0.001f)
+        assertEquals(0f, kineticBaseRotation(KineticComposition.Stack, 0), 0.001f)
+        assertNull(
+            kineticPositions(KineticComposition.Tilted, List(5) { IntSize(120, 70) }, IntSize(460, 120), 12f),
+        )
+    }
+
+    @Test
     fun refrainAndVerseUseDistinctDeterministicCompositionPools() {
         val verse = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Verse, refrainAware = true) }.toSet()
         val refrain = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Refrain, refrainAware = true) }.toSet()
@@ -71,6 +90,7 @@ class KineticLayoutTest {
                 KineticComposition.Wave,
                 KineticComposition.Editorial,
                 KineticComposition.Ribbon,
+                KineticComposition.Tilted,
             ),
             verse,
         )
@@ -83,6 +103,7 @@ class KineticLayoutTest {
                 KineticComposition.Hero,
                 KineticComposition.Editorial,
                 KineticComposition.Ribbon,
+                KineticComposition.Tilted,
             ),
             refrain,
         )
@@ -152,3 +173,5 @@ class KineticLayoutTest {
         assertEquals(listOf(KineticCue(tooMany.text, 1_000, 2_500)), kineticCues(tooMany))
     }
 }
+
+
