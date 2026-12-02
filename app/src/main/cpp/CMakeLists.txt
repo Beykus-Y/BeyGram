@@ -151,3 +151,5 @@ if(BEYGRAM_VIDEO_NOTE_PILOT)
     target_link_libraries(bgvideo_note_jni PRIVATE bgmedia_video)
     set_target_properties(bgmedia_video PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
+
+include(cmake/BgSpeech.cmake)
