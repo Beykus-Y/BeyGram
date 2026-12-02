@@ -150,4 +150,9 @@
     <string name="composer_quality_all_title">Calidad para todos</string>
     <string name="camera_video_storage_estimate">Estimación para la calidad seleccionada: hasta %1$s</string>
     <string name="camera_video_storage_low">No hay espacio suficiente para grabar vídeo</string>
+    <string name="camera_video_auto">Auto</string>
+    <string name="camera_video_compact">Compacto</string>
+    <string name="camera_video_auto_compact">Auto · compacto</string>
+    <string name="camera_video_auto_fhd">Auto · 1080p</string>
+    <string name="camera_video_auto_hd">Auto · 720p</string>
 </resources>

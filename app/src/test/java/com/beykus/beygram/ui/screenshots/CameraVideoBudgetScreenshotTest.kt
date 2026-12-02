@@ -7,10 +7,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
+import com.beykus.beygram.ui.screens.chat.CameraCaptureController
+import com.beykus.beygram.ui.screens.chat.CameraVideoProfileChips
 import com.beykus.beygram.ui.screens.chat.CameraVideoStorageEstimate
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
@@ -37,6 +43,28 @@ class CameraVideoBudgetScreenshotTest {
         if (System.getProperty("roborazzi.test.compare") == "true") {
             compose.onRoot().captureRoboImage("build/outputs/roborazzi/CameraVideoStorageEstimate.png")
         }
+    }
+
+    @Test
+    fun showsTheAutomaticFallbackAndLetsTheUserSelectCompact() {
+        val compact = mutableStateOf(false)
+        compose.setContent {
+            Box(Modifier.size(360.dp, 72.dp).background(Color.Black), contentAlignment = Alignment.Center) {
+                CameraVideoProfileChips(compact.value, CameraCaptureController.VideoProfile.Compact) {
+                    compact.value = it
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Auto · compact").assertIsSelected()
+        when {
+            System.getProperty("roborazzi.test.record") == "true" ->
+                compose.onRoot().captureRoboImage("src/test/screenshots/camera_video_profiles.png")
+            System.getProperty("roborazzi.test.compare") == "true" ->
+                compose.onRoot().captureRoboImage("build/outputs/roborazzi/CameraVideoProfiles.png")
+        }
+        compose.onNodeWithContentDescription("Compact").performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("Auto").performClick()
+        compose.onNodeWithContentDescription("Auto · compact").assertIsSelected()
     }
 
     @Test
