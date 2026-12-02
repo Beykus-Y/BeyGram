@@ -1,6 +1,7 @@
 package com.beykus.beygram.data.yandex
 
 import android.content.Context
+import org.json.JSONObject
 
 /**
  * The four groups of «Моя волна» settings: activity, mood, character and language. Each non-default value adds one
@@ -85,5 +86,46 @@ internal object YandexWaveSettingsStore {
         }
     }
 
+    fun loadServerChoice(context: Context, uid: String): Map<String, String> = try {
+        decodeServerChoice(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(serverKey(uid), null))
+    } catch (e: RuntimeException) {
+        emptyMap()
+    }
+
+    fun saveServerChoice(context: Context, uid: String, choice: Map<String, String>) {
+        try {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (choice.isEmpty()) {
+                prefs.edit().remove(serverKey(uid)).apply()
+            } else {
+                prefs.edit().putString(serverKey(uid), encodeServerChoice(choice)).apply()
+            }
+        } catch (e: RuntimeException) {
+            // Best-effort preference persistence.
+        }
+    }
+
+    internal fun encodeServerChoice(choice: Map<String, String>): String {
+        val obj = JSONObject()
+        choice.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) obj.put(k, v) }
+        return obj.toString()
+    }
+
+    internal fun decodeServerChoice(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { key ->
+                    val value = obj.optString(key)
+                    if (key.isNotBlank() && value.isNotBlank() && !obj.isNull(key)) put(key, value)
+                }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
     private fun key(uid: String) = "settings_$uid"
+    private fun serverKey(uid: String) = "server_choice_$uid"
 }

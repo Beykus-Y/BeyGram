@@ -26,8 +26,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.yandex.YandexWave
+import com.beykus.beygram.data.yandex.YandexWaveCatalog
 import com.beykus.beygram.data.yandex.YandexWaveSettingGroup
 import com.beykus.beygram.data.yandex.YandexWaveSettings
+import com.beykus.beygram.data.yandex.titlesFor
 import com.beykus.beygram.ui.components.BeyGramSheet
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.music.MusicChoiceChip
@@ -60,19 +62,36 @@ internal fun YandexWave.Diversity.labelRes(): Int = when (this) {
 }
 
 /** The one-line summary of the settings on the card and in the player; with every group at its default it reads «По вашему вкусу». */
-internal fun waveSummary(context: Context, settings: YandexWaveSettings): String {
+internal fun waveSummary(
+    context: Context,
+    settings: YandexWaveSettings,
+    serverCatalog: YandexWaveCatalog? = null,
+    serverChoice: Map<String, String> = emptyMap(),
+): String {
+    val covered = serverCatalog?.groups?.map { it.id }.orEmpty().toSet()
     val parts = buildList {
-        if (settings.activity != YandexWaveSettings.Activity.NONE) add(context.getString(settings.activity.labelRes()))
-        if (settings.mood != YandexWaveSettings.Mood.DEFAULT) add(context.getString(settings.mood.labelRes()))
-        if (settings.character != YandexWave.Diversity.DEFAULT) add(context.getString(settings.character.labelRes()))
-        if (settings.language != YandexWaveSettings.Language.DEFAULT) add(context.getString(settings.language.labelRes()))
+        if ("contexts" !in covered && "activity" !in covered && settings.activity != YandexWaveSettings.Activity.NONE) {
+            add(context.getString(settings.activity.labelRes()))
+        }
+        if ("moodEnergy" !in covered && "mood" !in covered && settings.mood != YandexWaveSettings.Mood.DEFAULT) {
+            add(context.getString(settings.mood.labelRes()))
+        }
+        if ("diversity" !in covered && "character" !in covered && settings.character != YandexWave.Diversity.DEFAULT) {
+            add(context.getString(settings.character.labelRes()))
+        }
+        if ("language" !in covered && settings.language != YandexWaveSettings.Language.DEFAULT) {
+            add(context.getString(settings.language.labelRes()))
+        }
+        if (serverCatalog != null) {
+            addAll(serverCatalog.titlesFor(serverChoice))
+        }
     }
     return if (parts.isEmpty()) context.getString(R.string.yandex_wave_summary_default) else parts.joinToString(" · ")
 }
 
 /**
- * The settings of «Моя волна»: four groups of chips, «Сбросить» and «Слушать». Nothing is saved before «Слушать»,
- * which saves the choice and starts the radio with it.
+ * The settings of «Моя волна»: dynamic server groups when available (DEV) with static fallback for uncovered groups,
+ * «Сбросить» and «Слушать». Nothing is saved before «Слушать», which saves the choice and starts the radio with it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,6 +106,7 @@ internal fun YandexWaveSettingsSheet(
     val palette = beyGramPalette()
     var draft by remember(initial) { mutableStateOf(initial) }
     var choice by remember(serverChoice) { mutableStateOf(serverChoice) }
+    val coveredIds = remember(serverGroups) { serverGroups.map { it.id }.toSet() }
     BeyGramSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
@@ -98,39 +118,66 @@ internal fun YandexWaveSettingsSheet(
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
             )
-            SettingGroup(stringResource(R.string.yandex_wave_settings_activity)) {
-                YandexWaveSettings.Activity.entries.forEach { value ->
-                    SettingChip(stringResource(value.labelRes()), selected = draft.activity == value) {
-                        draft = draft.copy(activity = value)
+            if ("contexts" !in coveredIds && "activity" !in coveredIds) {
+                SettingGroup(stringResource(R.string.yandex_wave_settings_activity)) {
+                    YandexWaveSettings.Activity.entries.forEach { value ->
+                        SettingChip(stringResource(value.labelRes()), selected = draft.activity == value) {
+                            draft = draft.copy(activity = value)
+                        }
                     }
                 }
             }
-            SettingGroup(stringResource(R.string.yandex_wave_settings_mood)) {
-                YandexWaveSettings.Mood.entries.forEach { value ->
-                    SettingChip(stringResource(value.labelRes()), selected = draft.mood == value) {
-                        draft = draft.copy(mood = value)
+            if ("moodEnergy" !in coveredIds && "mood" !in coveredIds) {
+                SettingGroup(stringResource(R.string.yandex_wave_settings_mood)) {
+                    YandexWaveSettings.Mood.entries.forEach { value ->
+                        SettingChip(stringResource(value.labelRes()), selected = draft.mood == value) {
+                            draft = draft.copy(mood = value)
+                        }
                     }
                 }
             }
-            SettingGroup(stringResource(R.string.yandex_wave_settings_character)) {
-                YandexWave.Diversity.entries.forEach { value ->
-                    SettingChip(stringResource(value.labelRes()), selected = draft.character == value) {
-                        draft = draft.copy(character = value)
+            if ("diversity" !in coveredIds && "character" !in coveredIds) {
+                SettingGroup(stringResource(R.string.yandex_wave_settings_character)) {
+                    YandexWave.Diversity.entries.forEach { value ->
+                        SettingChip(stringResource(value.labelRes()), selected = draft.character == value) {
+                            draft = draft.copy(character = value)
+                        }
                     }
                 }
             }
-            SettingGroup(stringResource(R.string.yandex_wave_settings_language)) {
-                YandexWaveSettings.Language.entries.forEach { value ->
-                    SettingChip(stringResource(value.labelRes()), selected = draft.language == value) {
-                        draft = draft.copy(language = value)
+            if ("language" !in coveredIds) {
+                SettingGroup(stringResource(R.string.yandex_wave_settings_language)) {
+                    YandexWaveSettings.Language.entries.forEach { value ->
+                        SettingChip(stringResource(value.labelRes()), selected = draft.language == value) {
+                            draft = draft.copy(language = value)
+                        }
                     }
                 }
             }
             serverGroups.forEach { group ->
-                SettingGroup(group.title) {
+                val title = if (group.id == "contexts" && group.title == "contexts") {
+                    stringResource(R.string.yandex_wave_settings_activity)
+                } else {
+                    group.title
+                }
+                SettingGroup(title) {
+                    val hasUnspecified = group.values.any { it.unspecified }
+                    if (!hasUnspecified) {
+                        SettingChip(
+                            label = stringResource(R.string.yandex_wave_settings_default),
+                            selected = choice[group.id] == null,
+                        ) {
+                            choice = choice - group.id
+                        }
+                    }
                     group.values.forEach { value ->
-                        SettingChip(value.title, selected = choice[group.id] == value.id) {
-                            choice = if (choice[group.id] == value.id) choice - group.id else choice + (group.id to value.id)
+                        val selected = choice[group.id] == value.id || (value.unspecified && choice[group.id] == null)
+                        SettingChip(value.title, selected = selected) {
+                            choice = if (value.unspecified || choice[group.id] == value.id) {
+                                choice - group.id
+                            } else {
+                                choice + (group.id to value.id)
+                            }
                         }
                     }
                 }

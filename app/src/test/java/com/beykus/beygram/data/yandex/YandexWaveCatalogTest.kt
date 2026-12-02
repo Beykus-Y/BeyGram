@@ -53,8 +53,45 @@ class YandexWaveCatalogTest {
     }
 
     @Test
-    fun missingRestrictionsIsNull() {
+    fun missingRestrictionsAndBlocksIsNull() {
         assertNull(parseWaveCatalog(JSONObject("""{"result":{"serializedSeed":"x"}}""")))
+    }
+
+    @Test
+    fun parsesBlocksContextsAndSerializedSeedWithUnspecified() {
+        val root = JSONObject(
+            """{"result":{
+                "blocks":[{"type":"contexts","items":[
+                  {"name":"В дороге","id":{"type":"activity","tag":"road-trip"},"fullImageUrl":"https://avatars/1"},
+                  {"name":"Без тега","id":{"type":"activity"}}
+                ]}],
+                "settingRestrictions":{
+                  "moodEnergy":{"name":"Настроение","possibleValues":[
+                    {"name":"Любое","unspecified":true,"serializedSeed":"settingMoodEnergy:any"},
+                    {"name":"Бодрое","serializedSeed":"settingMoodEnergy:active"}
+                  ]}
+                }}}""",
+        )
+        val catalog = parseWaveCatalog(root)!!
+        assertEquals(listOf("contexts", "moodEnergy"), catalog.groups.map { it.id })
+        assertEquals(listOf(YandexWaveSettingValue("activity:road-trip", "В дороге", "activity:road-trip", false)), catalog.groups[0].values)
+        val moodValues = catalog.groups[1].values
+        assertEquals(2, moodValues.size)
+        assertEquals(true, moodValues[0].unspecified)
+        assertNull(moodValues[0].seed)
+        assertEquals("settingMoodEnergy:active", moodValues[1].seed)
+        assertEquals(
+            listOf("activity:road-trip", "settingMoodEnergy:active"),
+            catalog.seedsFor(mapOf("contexts" to "activity:road-trip", "moodEnergy" to "settingMoodEnergy:active")),
+        )
+        assertEquals(
+            listOf("В дороге", "Бодрое"),
+            catalog.titlesFor(mapOf("contexts" to "activity:road-trip", "moodEnergy" to "settingMoodEnergy:active")),
+        )
+        assertEquals(
+            emptyList<String>(),
+            catalog.seedsFor(mapOf("moodEnergy" to "Любое")),
+        )
     }
 
     @Test

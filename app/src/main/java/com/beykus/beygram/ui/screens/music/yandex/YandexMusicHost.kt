@@ -314,10 +314,17 @@ class YandexMusicHost : ProviderMusicHost {
         val mine = ++selectionGeneration
         waveStarting = true
         waveFailure = null
+        val covered = serverCatalog?.groups?.map { it.id }.orEmpty().toSet()
+        val effectiveStatic = waveSettings.copy(
+            activity = if ("contexts" in covered || "activity" in covered) YandexWaveSettings.Activity.NONE else waveSettings.activity,
+            mood = if ("moodEnergy" in covered || "mood" in covered) YandexWaveSettings.Mood.DEFAULT else waveSettings.mood,
+            character = if ("diversity" in covered || "character" in covered) YandexWave.Diversity.DEFAULT else waveSettings.character,
+            language = if ("language" in covered) YandexWaveSettings.Language.DEFAULT else waveSettings.language,
+        )
         YandexWaveLauncher.start(
             context = context,
             provider = yandex,
-            seeds = waveSettings.seeds(YandexWave.MY_WAVE_SEED) + waveServerSeeds,
+            seeds = effectiveStatic.seeds(YandexWave.MY_WAVE_SEED) + waveServerSeeds,
             subtitle = context.getString(R.string.yandex_wave_source_personal),
             startTrack = null,
             isCurrent = { mine == selectionGeneration },
@@ -468,21 +475,23 @@ class YandexMusicHost : ProviderMusicHost {
             LaunchedEffect(uid) {
                 waveSettings = YandexWaveSettingsStore.load(context, uid)
                 serverCatalog = null
-                serverChoice = emptyMap()
+                serverChoice = YandexWaveSettingsStore.loadServerChoice(context, uid)
                 waveServerSeeds = emptyList()
             }
-            // DEV only, and read-only: the server's settings groups are fetched when the sheet opens and cached per account.
-            // Nothing shows them yet, so the sheet and the seeds are unchanged.
+            // DEV only: the server's settings groups are fetched when the sheet opens (or on sign-in) and cached per account.
             val devChannel = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
             LaunchedEffect(waveSettingsOpen, uid) {
-                if (waveSettingsOpen && devChannel) {
+                if (devChannel && (waveSettingsOpen || serverChoice.isNotEmpty()) && serverCatalog == null) {
                     val catalog = (provider as? YandexMusicProvider)?.waveSettingsCatalog()
-                    if (catalog is ProviderResult.Success) serverCatalog = catalog.value
+                    if (catalog is ProviderResult.Success) {
+                        serverCatalog = catalog.value
+                        waveServerSeeds = catalog.value.seedsFor(serverChoice)
+                    }
                 }
             }
             WaveTile(
                 starting = waveStarting,
-                summary = waveSummary(context, waveSettings),
+                summary = waveSummary(context, waveSettings, serverCatalog, serverChoice),
                 failure = waveFailure,
                 resume = offered,
                 active = waveActive,
@@ -500,19 +509,28 @@ class YandexMusicHost : ProviderMusicHost {
                 onListen = { chosen, choice ->
                     waveSettingsOpen = false
                     val extra = serverCatalog?.seedsFor(choice).orEmpty()
-                    val seeds = chosen.seeds(YandexWave.MY_WAVE_SEED) + extra
+                    val covered = serverCatalog?.groups?.map { it.id }.orEmpty().toSet()
+                    val effectiveStatic = chosen.copy(
+                        activity = if ("contexts" in covered || "activity" in covered) YandexWaveSettings.Activity.NONE else chosen.activity,
+                        mood = if ("moodEnergy" in covered || "mood" in covered) YandexWaveSettings.Mood.DEFAULT else chosen.mood,
+                        character = if ("diversity" in covered || "character" in covered) YandexWave.Diversity.DEFAULT else chosen.character,
+                        language = if ("language" in covered) YandexWaveSettings.Language.DEFAULT else chosen.language,
+                    )
+                    val seeds = effectiveStatic.seeds(YandexWave.MY_WAVE_SEED) + extra
+                    val summaryText = waveSummary(context, effectiveStatic, serverCatalog, choice)
                     if (waveActive) {
                         // The playing track keeps playing; the upcoming ones change. On failure nothing is saved.
                         YandexWaveLauncher.changeSeeds(
                             context = context,
                             seeds = seeds,
-                            subtitle = waveSummary(context, chosen),
+                            subtitle = summaryText,
                         ) { changed ->
                             if (changed) {
                                 waveSettings = chosen
                                 serverChoice = choice
                                 waveServerSeeds = extra
                                 YandexWaveSettingsStore.save(context, uid, chosen)
+                                YandexWaveSettingsStore.saveServerChoice(context, uid, choice)
                             }
                         }
                     } else {
@@ -520,6 +538,7 @@ class YandexMusicHost : ProviderMusicHost {
                         serverChoice = choice
                         waveServerSeeds = extra
                         YandexWaveSettingsStore.save(context, uid, chosen)
+                        YandexWaveSettingsStore.saveServerChoice(context, uid, choice)
                         if (onPlay != null) startWave(context, provider)
                     }
                 },
