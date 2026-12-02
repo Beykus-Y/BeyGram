@@ -69,7 +69,8 @@ data class ChatMessage(
     /** Original sender's display name, never the sender of this forwarded copy. Empty when TDLib has no accessible label. */
     val forwardedFromName: String = "",
     /** The public chat identity TDLib reports for a message sent as a chat, including anonymous admins. */
-    val senderChatId: Long = 0L
+    val senderChatId: Long = 0L,
+    val canViewReactionParticipants: Boolean = false
 ) {
     /** View-once media is the per-message "open once" type, not every attachment in a secret chat. */
     val isViewOnce: Boolean get() = selfDestruct is MessageSelfDestruct.Immediately
@@ -114,6 +115,10 @@ data class MessageReaction(
  * A reaction: a standard [emoji], the custom emoji with [customEmojiId], which has no emoji text, or the paid [isPaid]
  * Stars reaction. A paid option is never added by a plain tap: it opens the Stars confirmation, which asks for the amount.
  */
+data class ReactionParticipant(val key: String, val name: String)
+
+data class ReactionParticipantsPage(val people: List<ReactionParticipant>, val nextOffset: String)
+
 data class ReactionOption(val emoji: String, val customEmojiId: Long = 0L, val isPaid: Boolean = false)
 
 internal fun preferredQuickReaction(allowed: List<ReactionOption>, preferred: ReactionOption? = null): ReactionOption? {

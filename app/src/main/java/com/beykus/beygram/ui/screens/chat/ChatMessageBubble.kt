@@ -51,6 +51,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
     longPressSelects: Boolean = false, onReplyClick: (MessageReply) -> Unit = {}, onPlayed: () -> Unit = {}, onRetry: () -> Unit = {}, onReply: ((Long) -> Unit)? = null, onReaction: (Long, ReactionOption) -> Unit, observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, inlineContent: @Composable () -> Unit = {},
     onSenderClick: (() -> Unit)? = null,
     loadQuickReactions: (suspend (Long, Long) -> Result<ReactionOption?>)? = null,
+    onViewReactionParticipants: ((Long, ReactionOption) -> Unit)? = null,
     quickReactionAcrossRow: Boolean = false,
     /** Callers pass the chat/grouping decision; the sender name itself stays available for replies, search and profiles. */
     showSenderHeader: Boolean = true,
@@ -360,6 +361,9 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                         if (!selectionMode) MessageReactionChips(
                             message.reactions, observeCustomEmoji, observeFile, onDownloadFile,
                             onToggle = { onReaction(message.id, it) },
+                            onViewParticipants = onViewReactionParticipants
+                                ?.takeIf { message.canViewReactionParticipants && message.selfDestruct == null }
+                                ?.let { open -> { option -> open(message.id, option) } },
                             modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp)
                         )
                     }

@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,18 +70,24 @@ import kotlinx.coroutines.flow.StateFlow
 @Composable
 internal fun MessageReactionChips(
     reactions: List<MessageReaction>, observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, observeFile: (Int) -> StateFlow<MediaFileState>,
-    downloadFile: (Int) -> Unit, onToggle: (ReactionOption) -> Unit, modifier: Modifier = Modifier
+    downloadFile: (Int) -> Unit, onToggle: (ReactionOption) -> Unit, modifier: Modifier = Modifier,
+    onViewParticipants: ((ReactionOption) -> Unit)? = null
 ) {
     if (reactions.isEmpty()) return
     FlowRow(modifier.widthIn(max = 292.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        reactions.forEach { reaction -> key(reaction.option) { ReactionChip(reaction, observeCustomEmoji, observeFile, downloadFile, onToggle) } }
+        reactions.forEach { reaction ->
+            key(reaction.option) {
+                ReactionChip(reaction, observeCustomEmoji, observeFile, downloadFile, onToggle, onViewParticipants)
+            }
+        }
     }
 }
 
 @Composable
 private fun ReactionChip(
     reaction: MessageReaction, observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, observeFile: (Int) -> StateFlow<MediaFileState>,
-    downloadFile: (Int) -> Unit, onToggle: (ReactionOption) -> Unit
+    downloadFile: (Int) -> Unit, onToggle: (ReactionOption) -> Unit,
+    onViewParticipants: ((ReactionOption) -> Unit)?
 ) {
     val palette = beyGramPalette()
     val shape = RoundedCornerShape(50)
@@ -97,11 +104,17 @@ private fun ReactionChip(
         reaction.customEmojiId == 0L -> stringResource(R.string.chat_reaction_description, reaction.emoji, reaction.count)
         else -> stringResource(R.string.chat_reaction_custom_description, reaction.count)
     }
+    val participants = onViewParticipants?.takeUnless { reaction.isPaid }
     // Compact vertical geometry; Compose expands small click targets for touch input.
     Box(
         Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
             .semantics { contentDescription = description; selected = reaction.isChosen }
-            .clickable { onToggle(reaction.option) },
+            .combinedClickable(
+                role = Role.Button,
+                onClick = { onToggle(reaction.option) },
+                onLongClickLabel = if (participants != null) stringResource(R.string.chat_reaction_participants) else null,
+                onLongClick = participants?.let { open -> { open(reaction.option) } }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Row(

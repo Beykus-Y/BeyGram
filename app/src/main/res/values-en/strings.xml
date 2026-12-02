@@ -1153,4 +1153,6 @@
     <string name="profile_hours_closed">Closed</string>
     <string name="profile_hours_all_day">Open 24 hours</string>
     <string name="yandex_landing_tab_fallback">Tab %1$d</string>
+    <string name="chat_reaction_participants">Who reacted</string>
+    <string name="chat_reaction_participants_unavailable">The participant list is unavailable</string>
 </resources>

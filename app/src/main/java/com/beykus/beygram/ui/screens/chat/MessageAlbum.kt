@@ -188,6 +188,7 @@ internal fun MessageAlbumBubble(
     onLoadVersions: (suspend (chatId: Long, messageId: Long) -> List<ChatMemoryVersion>)? = null,
     composerMediaLaunches: Map<Long, ComposerMediaLaunch> = emptyMap(),
     loadQuickReactions: (suspend (Long, Long) -> Result<ReactionOption?>)? = null,
+    onViewReactionParticipants: ((Long, ReactionOption) -> Unit)? = null,
     onComposerMediaLaunchFinished: (ComposerMediaLaunch) -> Unit = {}
 ) {
     if (messages.isEmpty()) return
@@ -360,6 +361,9 @@ internal fun MessageAlbumBubble(
                         if (!selectionMode) MessageReactionChips(
                             reactionOwner.reactions, observeCustomEmoji, observeFile, onDownloadFile,
                             onToggle = { onReaction(reactionOwner.id, it) },
+                            onViewParticipants = onViewReactionParticipants
+                                ?.takeIf { reactionOwner.canViewReactionParticipants && chronological.none { it.selfDestruct != null } }
+                                ?.let { open -> { option -> open(reactionOwner.id, option) } },
                             modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp)
                         )
                     }

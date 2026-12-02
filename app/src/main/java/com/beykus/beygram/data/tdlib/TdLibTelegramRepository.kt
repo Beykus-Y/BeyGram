@@ -1735,6 +1735,32 @@ class TdLibTelegramRepository private constructor(
     ) = conversationActions.forwardMessages(fromChatId, messageIds, toChatId, asCopy, messageThreadId, options)
     override suspend fun messageLink(chatId: Long, messageId: Long, inMessageThread: Boolean) =
         conversationActions.messageLink(chatId, messageId, inMessageThread)
+    override suspend fun reactionParticipants(
+        chatId: Long,
+        messageId: Long,
+        reaction: ReactionOption,
+        offset: String
+    ): Result<ReactionParticipantsPage?> = requestResult {
+        if (reaction.isPaid) return@requestResult null
+        val chat = tdRequests(TdApi.GetChat(chatId))
+        if (chat.type is TdApi.ChatTypeSecret || chat.hasProtectedContent) return@requestResult null
+        val message = tdRequests(TdApi.GetMessage(chatId, messageId))
+        if (!message.canBeSaved || message.selfDestructType != null ||
+            message.interactionInfo?.reactions?.canGetAddedReactions != true
+        ) return@requestResult null
+        val page = tdRequests(TdApi.GetMessageAddedReactions(chatId, messageId, reactionTypeOf(reaction), offset, 40))
+        val people = page.reactions.orEmpty().mapNotNull { added ->
+            val sender = added?.senderId
+            val key = when (sender) {
+                is TdApi.MessageSenderUser -> "user:${sender.userId}"
+                is TdApi.MessageSenderChat -> "chat:${sender.chatId}"
+                else -> return@mapNotNull null
+            }
+            ReactionParticipant(key, profiles.senderName(sender))
+        }.distinctBy { it.key }
+        ReactionParticipantsPage(people, page.nextOffset.orEmpty())
+    }
+
     override suspend fun quickReaction(chatId: Long, messageId: Long) = conversationActions.quickReaction(chatId, messageId)
 
     override suspend fun availableReactions(chatId: Long, messageId: Long) = conversationActions.availableReactions(chatId, messageId)
@@ -3029,10 +3055,18 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
             is TdApi.UpdateMessageInteractionInfo -> {
                 val replyCount = update.interactionInfo?.replyInfo?.replyCount
                 messageHistory.update(update.chatId, update.messageId) {
-                    it.copy(reactions = messageReactions(update.interactionInfo), replyCount = replyCount ?: it.replyCount)
+                    it.copy(
+                        reactions = messageReactions(update.interactionInfo),
+                        canViewReactionParticipants = update.interactionInfo?.reactions?.canGetAddedReactions == true,
+                        replyCount = replyCount ?: it.replyCount
+                    )
                 }
                 updateForumMessage(update.chatId, update.messageId) {
-                    it.copy(reactions = messageReactions(update.interactionInfo), replyCount = replyCount ?: it.replyCount)
+                    it.copy(
+                        reactions = messageReactions(update.interactionInfo),
+                        canViewReactionParticipants = update.interactionInfo?.reactions?.canGetAddedReactions == true,
+                        replyCount = replyCount ?: it.replyCount
+                    )
                 }
             }
             // Bots receive anonymous reactions as a raw list without interaction info; keep such messages current too.
@@ -3936,6 +3970,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
         entities = messageFormattedText(content)?.domainEntities().orEmpty(),
         inlineKeyboard = inlineKeyboard(replyMarkup),
         reactions = messageReactions(interactionInfo),
+        canViewReactionParticipants = canBeSaved && interactionInfo?.reactions?.canGetAddedReactions == true,
         serviceText = service,
         gift = gift,
         isCallEvent = content is TdApi.MessageCall,

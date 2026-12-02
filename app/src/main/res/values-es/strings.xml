@@ -1153,4 +1153,6 @@
     <string name="profile_hours_closed">Cerrado</string>
     <string name="profile_hours_all_day">Abierto 24 horas</string>
     <string name="yandex_landing_tab_fallback">Pestaña %1$d</string>
+    <string name="chat_reaction_participants">Quién reaccionó</string>
+    <string name="chat_reaction_participants_unavailable">La lista de participantes no está disponible</string>
 </resources>

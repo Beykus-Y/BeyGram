@@ -12,6 +12,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -119,6 +123,11 @@ internal fun ChatTimelineList(
     onError: (String) -> Unit
 ) {
     val palette = beyGramPalette()
+    var participants by remember(accountId, conversation, chat.id, forumTopicId) {
+        mutableStateOf<Pair<Long, ReactionOption>?>(null)
+    }
+    val showParticipants: ((Long, ReactionOption) -> Unit)? =
+        if (chat.isSecret || chat.hasProtectedContent) null else { messageId, option -> participants = messageId to option }
     LazyColumn(
         state = listState,
         reverseLayout = true,
@@ -199,6 +208,7 @@ internal fun ChatTimelineList(
                                         },
                                         onReply = if (swipeReplyAllowed) onSwipeReply else null,
                                         onReaction = onReaction, loadQuickReactions = conversation::quickReaction,
+                                        onViewReactionParticipants = showParticipants,
                                         observeCustomEmoji = conversation::observeCustomEmoji,
                                         onRetry = { onRetryFailedMessages(listItem.messages.filter { it.sendState == MessageSendState.Failed }.map { it.id }) },
                                         selectionMode = selectionMode,
@@ -325,6 +335,7 @@ internal fun ChatTimelineList(
                                                 { onShowFailedSendTarget(FailedSendTarget(message, localAttempt?.attemptId)) }
                                             } else null,
                                             onReaction = onReaction, loadQuickReactions = conversation::quickReaction,
+                                            onViewReactionParticipants = showParticipants,
                                             quickReactionAcrossRow = true, observeCustomEmoji = conversation::observeCustomEmoji,
                                             inlineContent = { InlineBotButtons(message, conversation, riskGuard, onRequestBotWebApp, onOpenEntity = onOpenMessageEntity) },
                                             onBubblePositioned = bubblePosition,
@@ -469,4 +480,12 @@ internal fun ChatTimelineList(
             }
         }
     }
+    participants?.let { (messageId, option) ->
+        if (showParticipants != null && !selectionMode && messages.any { it.id == messageId && it.canViewReactionParticipants }) {
+            ReactionParticipantsDialog(conversation, chat.id, messageId, option) { participants = null }
+        } else {
+            LaunchedEffect(messageId, option) { participants = null }
+        }
+    }
+
 }

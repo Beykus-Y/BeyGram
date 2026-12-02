@@ -361,6 +361,13 @@ interface ConversationRepository {
      */
     suspend fun availableReactions(chatId: Long, messageId: Long): Result<List<ReactionOption>>
 
+    suspend fun reactionParticipants(
+        chatId: Long,
+        messageId: Long,
+        reaction: ReactionOption,
+        offset: String
+    ): Result<ReactionParticipantsPage?> = Result.success(null)
+
     suspend fun quickReaction(chatId: Long, messageId: Long): Result<ReactionOption?> =
         availableReactions(chatId, messageId).map { preferredQuickReaction(it) }
     /**
