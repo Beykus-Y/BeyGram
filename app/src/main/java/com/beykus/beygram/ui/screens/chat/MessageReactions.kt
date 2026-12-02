@@ -73,7 +73,7 @@ import com.beykus.beygram.domain.model.MessageReaction
 import com.beykus.beygram.domain.model.EmojiPickerSearchResults
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.ui.components.SystemEmojiFont
-import com.beykus.beygram.ui.components.Avatar
+import com.beykus.beygram.ui.components.TelegramAvatar
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.components.emojiPresentation
 import com.beykus.beygram.ui.design.LocalDesignSystem
@@ -183,13 +183,14 @@ private fun ReactionChip(
                     horizontalArrangement = Arrangement.spacedBy((-4).dp)
                 ) {
                     reaction.recentParticipants.forEach { participant ->
-                        val fileId = participant.photo?.smallFileId ?: return@forEach
-                        val file by remember(fileId) { observeFile(fileId) }.collectAsStateWithLifecycle()
-                        Box(Modifier.size(14.dp).clip(CircleShape)) {
-                            val path = file.localPath
-                            if (path == null) Avatar(participant.name.take(1), palette.accentSoft, 14.dp)
-                            else LocalMediaImage(path, Modifier.size(14.dp))
-                        }
+                        TelegramAvatar(
+                            initials = participant.name.take(1),
+                            color = palette.accentSoft,
+                            size = 14.dp,
+                            photo = participant.photo,
+                            observeFile = observeFile,
+                            downloadFile = downloadFile
+                        )
                     }
                 }
             } else {
