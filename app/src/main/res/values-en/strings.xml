@@ -861,6 +861,14 @@
     <string name="music_wave_badge_paused">PAUSED</string>
     <string name="music_wave_badge_idle">YANDEX MUSIC</string>
     <string name="music_show_less">Collapse</string>
+    <string name="music_wheel_eyebrow">GENRE ORBIT</string>
+    <string name="music_wheel_launch">Start wave</string>
+    <string name="music_wheel_all_moods">All moods &amp; genres</string>
+    <string name="music_landing_collections">Collections &amp; charts</string>
+    <string name="music_history_kind_album">ALBUM</string>
+    <string name="music_history_kind_playlist">PLAYLIST</string>
+    <string name="music_history_kind_artist">ARTIST</string>
+    <string name="music_history_kind_wave">WAVE</string>
     <string name="music_local_only_note">The library is stored only on this device</string>
     <string name="music_move_down">Move down</string>
     <string name="music_move_up">Move up</string>

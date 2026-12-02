@@ -51,11 +51,11 @@ import com.beykus.beygram.playback.PlaybackLaunchContext
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.glassScreenBackground
-import com.beykus.beygram.ui.screens.music.MusicCollectionTopBar
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
 import com.beykus.beygram.ui.screens.music.MusicLoadingRow
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
 import com.beykus.beygram.ui.screens.music.MusicScreenGutter
+import com.beykus.beygram.ui.screens.music.MusicSubscreenScaffold
 import com.beykus.beygram.ui.screens.music.musicCard
 import com.beykus.beygram.ui.screens.music.rememberProviderCover
 import com.beykus.beygram.ui.screens.playback.TrackArtwork
@@ -216,20 +216,16 @@ internal fun YandexCollectionBlockScreen(
     }
     val failed = failure
 
-    Scaffold(
-        modifier = Modifier.glassScreenBackground(design, palette.screen),
-        containerColor = Color.Transparent,
-        topBar = {
-            MusicCollectionTopBar(
-                title = block.title ?: blockTitle ?: stringResource(R.string.yandex_landing_block_untitled),
-                onBack = onBack,
-            )
-        },
-    ) { innerPadding ->
+    MusicSubscreenScaffold(
+        title = block.title ?: blockTitle ?: stringResource(R.string.yandex_landing_block_untitled),
+        onBack = onBack,
+        listState = listState,
+        alwaysShowTitle = true,
+    ) { insets ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(innerPadding),
+            Modifier.fillMaxSize(),
             state = listState,
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(top = insets.top + 8.dp, bottom = insets.bottom + 24.dp),
         ) {
             when {
                 loading -> item(key = "loading") { MusicLoadingRow() }

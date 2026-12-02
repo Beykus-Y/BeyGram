@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -59,6 +61,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -107,6 +110,7 @@ import com.beykus.beygram.ui.design.styledShape
 import com.beykus.beygram.ui.design.usesGlassPanels
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
+import com.beykus.beygram.ui.screens.playback.NowPlayingBar
 import com.beykus.beygram.ui.screens.playback.TrackArtwork
 
 /*
@@ -1211,4 +1215,135 @@ internal fun MusicCompactAlbumCard(
 }
 
 internal fun compactAlbumColumns(width: Dp): Int = (width / 172.dp).toInt().coerceIn(2, 4)
+
+/**
+ * Shared Music 2.0 scaffold for secondary/sub-screens (Wave Wheel, Landing Showcase, Listening History, Artist,
+ * Collection Block): full-bleed scrolling body recorded into [GlassBackdrop], transparent-to-glass floating top bar,
+ * and floating [NowPlayingBar] at the bottom.
+ */
+@Composable
+internal fun MusicSubscreenScaffold(
+    title: String,
+    onBack: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
+    alwaysShowTitle: Boolean = false,
+    actions: @Composable RowScope.() -> Unit = {},
+    bottomBar: (@Composable () -> Unit)? = null,
+    content: @Composable BoxScope.(insets: MusicScaffoldInsets) -> Unit,
+) {
+    val palette = beyGramPalette()
+    val design = LocalDesignSystem.current
+    val scrolledFraction by remember(listState) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / 110f).coerceIn(0f, 1f)
+        }
+    }
+    val resolvedBottomBar: @Composable () -> Unit = bottomBar ?: {
+        Box(Modifier.padding(bottom = if (design.usesGlassPanels) 10.dp else 0.dp)) {
+            NowPlayingBar(bottomInset = true, floatingDock = design.usesGlassPanels)
+        }
+    }
+    MusicGlassScaffold(
+        modifier = Modifier.fillMaxSize().background(palette.screen),
+        topBar = { onGlass ->
+            MusicSubscreenFloatingBar(
+                title = title,
+                scrolledFraction = scrolledFraction,
+                alwaysShowTitle = alwaysShowTitle,
+                onBack = onBack,
+                onGlass = onGlass,
+                actions = actions,
+            )
+        },
+        bottomBar = resolvedBottomBar,
+        content = content,
+    )
+}
+
+@Composable
+internal fun MusicSubscreenFloatingBar(
+    title: String,
+    scrolledFraction: Float,
+    alwaysShowTitle: Boolean,
+    onBack: () -> Unit,
+    onGlass: Boolean,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    val palette = beyGramPalette()
+    val design = LocalDesignSystem.current
+    val backdrop = LocalGlassBackdrop.current
+    val settledScroll = scrolledFraction.coerceIn(0f, 1f)
+    val barAlpha by animateFloatAsState(
+        targetValue = if (settledScroll > 0.06f) 1f else 0f,
+        label = "subscreenChromeFade",
+    )
+    val titleAlpha by animateFloatAsState(
+        targetValue = if (alwaysShowTitle || settledScroll > 0.35f) 1f else 0f,
+        label = "subscreenTitleFade",
+    )
+
+    Box(Modifier.fillMaxWidth()) {
+        if (barAlpha > 0.01f) {
+            if (onGlass && backdrop != null && design.usesGlassPanels) {
+                GlassPanel(
+                    design = design,
+                    tint = palette.surface.copy(alpha = (palette.surface.alpha * barAlpha).coerceIn(0.62f, 0.94f)),
+                    rim = palette.textSecondary,
+                    backdropBase = palette.screen,
+                    shape = RoundedCornerShape(0.dp),
+                    edge = GlassEdge.BottomHairline,
+                    lensOnFreeEdge = true,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .alpha(barAlpha),
+                ) {}
+            } else {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .alpha(barAlpha)
+                        .background(palette.surface.copy(alpha = 0.94f))
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .alpha(barAlpha)
+                        .background(palette.divider)
+                )
+            }
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MusicChromeOrbButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = stringResource(R.string.common_back),
+                onClick = onBack,
+            )
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.2).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp)
+                    .alpha(titleAlpha),
+            )
+            actions()
+        }
+    }
+}
 

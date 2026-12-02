@@ -2613,6 +2613,14 @@
     <string name="music_wave_badge_paused">НА ПАУЗЕ</string>
     <string name="music_wave_badge_idle">ЯНДЕКС МУЗЫКА</string>
     <string name="music_show_less">Свернуть</string>
+    <string name="music_wheel_eyebrow">ОРБИТА ЖАНРОВ</string>
+    <string name="music_wheel_launch">Запустить волну</string>
+    <string name="music_wheel_all_moods">Все настроения и жанры</string>
+    <string name="music_landing_collections">Подборки и чарты</string>
+    <string name="music_history_kind_album">АЛЬБОМ</string>
+    <string name="music_history_kind_playlist">ПЛЕЙЛИСТ</string>
+    <string name="music_history_kind_artist">АРТИСТ</string>
+    <string name="music_history_kind_wave">ВОЛНА</string>
     <string name="music_local_only_note">Библиотека хранится только на этом устройстве</string>
     <string name="music_move_down">Переместить ниже</string>
     <string name="music_move_up">Переместить выше</string>

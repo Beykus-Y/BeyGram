@@ -887,6 +887,14 @@
     <string name="music_wave_badge_paused">EN PAUSE</string>
     <string name="music_wave_badge_idle">YANDEX MUSIC</string>
     <string name="music_show_less">Réduire</string>
+    <string name="music_wheel_eyebrow">ORBITE DES GENRES</string>
+    <string name="music_wheel_launch">Lancer l\'onde</string>
+    <string name="music_wheel_all_moods">Toutes les ambiances</string>
+    <string name="music_landing_collections">Sélections et classements</string>
+    <string name="music_history_kind_album">ALBUM</string>
+    <string name="music_history_kind_playlist">PLAYLIST</string>
+    <string name="music_history_kind_artist">ARTISTE</string>
+    <string name="music_history_kind_wave">ONDE</string>
     <string name="music_local_only_note">La bibliothèque n’est stockée que sur cet appareil</string>
     <string name="music_move_down">Descendre</string>
     <string name="music_move_up">Monter</string>
