@@ -56,8 +56,11 @@ class CameraVideoBudgetScreenshotTest {
             }
         }
         compose.onNodeWithContentDescription("Auto · compact").assertIsSelected()
-        if (System.getProperty("roborazzi.test.compare") == "true") {
-            compose.onRoot().captureRoboImage("build/outputs/roborazzi/CameraVideoProfiles.png")
+        when {
+            System.getProperty("roborazzi.test.record") == "true" ->
+                compose.onRoot().captureRoboImage("src/test/screenshots/camera_video_profiles.png")
+            System.getProperty("roborazzi.test.compare") == "true" ->
+                compose.onRoot().captureRoboImage("build/outputs/roborazzi/CameraVideoProfiles.png")
         }
         compose.onNodeWithContentDescription("Compact").performClick().assertIsSelected()
         compose.onNodeWithContentDescription("Auto").performClick()
