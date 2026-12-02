@@ -1,4 +1,4 @@
-package com.beykus.beygram.ui.screenshots
+﻿package com.beykus.beygram.ui.screenshots
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
@@ -48,7 +48,7 @@ class BgKineticCompositionScreenshotTest {
                 LyricWord(3_600, 4_500, 15, 20),
             ),
         )
-        showDocument(line, "outline-stars")
+        showDocument(line, "ribbon-2")
         compose.runOnIdle { position.longValue = 2_200 }
         waitForLine(line.text)
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_editorial.png")
@@ -66,10 +66,29 @@ class BgKineticCompositionScreenshotTest {
                 LyricWord(1_800, 2_200, 7, 9),
             ),
         )
-        showDocument(line, "ribbon-2")
+        showDocument(line, "row-golden")
         compose.runOnIdle { position.longValue = 1_600 }
         waitForLine(line.text)
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_ribbon.png")
+    }
+
+    @Test
+    fun tiltedRowsShowAVisibleEditorialSlant() {
+        val line = RichLyricLine(
+            startMs = 1_000,
+            endMs = 4_000,
+            text = "Turn the whole sky",
+            words = listOf(
+                LyricWord(1_000, 1_300, 0, 4),
+                LyricWord(1_400, 1_700, 5, 8),
+                LyricWord(1_800, 2_300, 9, 14),
+                LyricWord(2_400, 3_000, 15, 18),
+            ),
+        )
+        showDocument(line, "tilted-1")
+        compose.runOnIdle { position.longValue = 2_200 }
+        waitForLine(line.text)
+        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_tilted.png")
     }
 
     private fun showDocument(line: RichLyricLine, trackKey: String) {

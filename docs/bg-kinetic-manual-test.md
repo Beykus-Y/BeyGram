@@ -42,13 +42,17 @@ English, Russian and CJK.
 - [ ] Repeated two-to-four-line sections use refrain styling; unique verses do not.
 - [ ] A single repeated line and a long song with one small repeated couplet stay verse.
 - [ ] Instrumental gaps display no arbitrary text.
-- [ ] Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split, Editorial and Ribbon all appear across a few tracks.
-- [ ] Camera pan, push-in past 100% and pull-out at the end of a phrase are visible between words and phrases.
+- [ ] Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave, Split, Editorial, Ribbon and Tilted all appear across a few tracks.
+- [ ] Camera pan, push-in past 100%, banking toward the current word and pull-out at the end of a phrase are visible between words and phrases.
+- [ ] Tilted rows are visibly rotated and stay readable; no row corner is clipped.
 - [ ] A wide/full line stays at 100% instead of being cropped by the safe-zoom limit.
-- [ ] Camera pan never pushes a wide line out of the safe area.
+- [ ] Camera pan/banking never pushes or rotates a wide line out of the safe area.
 - [ ] Camera off removes pan/zoom/rotation/drift but keeps the word accent and the scene montage.
 - [ ] Calm/reduce motion removes the montage/camera but keeps the informative word accent.
 - [ ] There is no short wrong-accent flash at line or word boundaries; the accent blends over the cue start.
+- [ ] A short gap between phrases holds the outgoing line until the montage starts; the stage never blinks empty.
+- [ ] A real pause fades the old line out; the next line does not replay that old phrase.
+- [ ] When the next scene was not prepared, the new line appears as plain text and never reveals the old line.
 - [ ] A cold start shows the current line as plain text immediately, never an empty frame while the first scene is measured.
 - [ ] Outline text appears before a cue and fills at the real source start; no white flash, no false accent.
 - [ ] At least four clearly different type directions appear across the test tracks (brand sans, display black, serif, mono, cursive accent).

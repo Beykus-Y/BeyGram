@@ -53,6 +53,29 @@ class KineticTransitionTest {
     }
 
     @Test
+    fun shortInterLineGapsHoldAndLongPausesFadeOutCompletely() {
+        // The next phrase starts after 600 ms: the old scene stays fully visible until the montage.
+        assertEquals(1f, kineticGapAlpha(3_200, 3_000, 3_600), 0.0001f)
+        assertEquals(1f, kineticGapAlpha(3_550, 3_000, 3_600), 0.0001f)
+        // A real pause fades after a short hold and disappears before the next line.
+        assertEquals(1f, kineticGapAlpha(3_300, 3_000, null), 0.0001f)
+        assertEquals(0.5f, kineticGapAlpha(3_650, 3_000, 7_000), 0.0001f)
+        assertEquals(0f, kineticGapAlpha(3_850, 3_000, 7_000), 0.0001f)
+        // A moderate pause holds the phrase and fades it just before the next line.
+        assertEquals(1f, kineticGapAlpha(3_500, 3_000, 4_000), 0.0001f)
+        assertEquals(0.5f, kineticGapAlpha(3_800, 3_000, 4_000), 0.0001f)
+        assertEquals(0f, kineticGapAlpha(4_000, 3_000, 4_000), 0.0001f)
+        assertEquals(1f, kineticGapAlpha(2_900, 3_000, 3_600), 0.0001f)
+    }
+
+    @Test
+    fun onlyAShortGapKeepsTheOutgoingSceneForTheNextLine() {
+        assertEquals(false, kineticGapSuppressesTransition(0))
+        assertEquals(false, kineticGapSuppressesTransition(KINETIC_GAP_HOLD_MS))
+        assertEquals(true, kineticGapSuppressesTransition(KINETIC_GAP_HOLD_MS + 1))
+    }
+
+    @Test
     fun wideLinesPreferAVerticalMontageOverASideCollision() {
         assertEquals(
             KineticTransition.SlideLeft,
