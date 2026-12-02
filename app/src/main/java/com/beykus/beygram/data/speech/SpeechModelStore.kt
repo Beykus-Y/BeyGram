@@ -22,9 +22,11 @@ import kotlin.coroutines.coroutineContext
 internal class SpeechModelStore(
     private val context: Context,
     private val source: SpeechModelSource,
+    private val engine: Mutex,
 ) {
     private val directory = File(context.noBackupFilesDir, "bg-speech-models")
     private val mutations = Mutex()
+    private val installation = Mutex()
     val models: List<SpeechModel> get() = source.models
 
     suspend fun installed(): Set<String> = withContext(Dispatchers.IO) {
@@ -71,13 +73,16 @@ internal class SpeechModelStore(
                         if (!compressed.delete()) throw SpeechException(SpeechError.Storage)
                         downloaded += artifact.compressedBytes
                     }
-                    val handle = openNative(model, temporary)
-                    NativeSpeech.closeModel(handle)
-                    coroutineContext.ensureActive()
-                    if (versionDirectory.exists() && !versionDirectory.deleteRecursively()) {
-                        throw SpeechException(SpeechError.Storage)
+                    engine.withLock {
+                        NativeSpeech.closeModel(openNative(model, temporary))
                     }
-                    Files.move(temporary.toPath(), versionDirectory.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                    installation.withLock {
+                        coroutineContext.ensureActive()
+                        if (versionDirectory.exists() && !versionDirectory.deleteRecursively()) {
+                            throw SpeechException(SpeechError.Storage)
+                        }
+                        Files.move(temporary.toPath(), versionDirectory.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                    }
                     progress(1f)
                 } catch (failure: IOException) {
                     throw SpeechException(SpeechError.Download, failure)
@@ -90,14 +95,21 @@ internal class SpeechModelStore(
     suspend fun delete(model: SpeechModel) = withContext(Dispatchers.IO) {
         mutations.withLock {
             require(model in models)
-            if (!File(directory, model.id).deleteRecursively()) throw SpeechException(SpeechError.Storage)
+            installation.withLock {
+                if (!File(directory, model.id).deleteRecursively()) throw SpeechException(SpeechError.Storage)
+            }
         }
     }
 
-    suspend fun open(model: SpeechModel): Long = mutations.withLock {
-        if (!isInstalled(model)) throw SpeechException(SpeechError.ModelMissing)
-        if (!isInstalled(model, verifyHash = true)) throw SpeechException(SpeechError.Integrity)
-        openNative(model, versionDirectory(model))
+    suspend fun open(model: SpeechModel): Long = installation.withLock {
+        try {
+            if (!isInstalled(model)) throw SpeechException(SpeechError.ModelMissing)
+            if (!isInstalled(model, verifyHash = true)) throw SpeechException(SpeechError.Integrity)
+            coroutineContext.ensureActive()
+            openNative(model, versionDirectory(model))
+        } catch (failure: IOException) {
+            throw SpeechException(SpeechError.Storage, failure)
+        }
     }
 
     private fun openNative(model: SpeechModel, directory: File): Long {
