@@ -78,6 +78,7 @@ import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.model.EmojiPickerSearchResults
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.ui.design.GlassPanel
 import com.beykus.beygram.ui.design.LocalDesignSystem
@@ -286,6 +287,7 @@ internal fun MessageContextPopover(
     onCopyLink: () -> Unit = {},
     onCopyEntity: (() -> Unit)? = null,
     reactionsExpanded: Boolean = false,
+    searchReactions: (suspend (String, List<String>, Boolean) -> Result<EmojiPickerSearchResults>)? = null,
     onReactions: (() -> Unit)? = null,
     onForward: () -> Unit = {},
     onForwardCopy: () -> Unit = {},
@@ -305,6 +307,7 @@ internal fun MessageContextPopover(
     var moreOpen by remember(capabilities, canPin) { mutableStateOf(false) }
     var rootBounds by remember { mutableStateOf<Rect?>(null) }
     var menuSize by remember { mutableStateOf(IntSize.Zero) }
+    var reactionQuery by remember(reactionsExpanded) { mutableStateOf("") }
     val freeReactions = remember(reactionOptions) { reactionOptions.filter { !it.isPaid }.take(6) }
     // Latch the unconstrained desired height per menu content state so clamping never feeds a smaller
     // height back into placement and causes a 600 -> 430 -> 600 measurement oscillation.
@@ -410,6 +413,7 @@ internal fun MessageContextPopover(
         onDismissRequest = {
             when {
                 selectedText != null -> selection?.clear()
+                reactionsExpanded && reactionQuery.isNotEmpty() -> { reactionQuery = "" }
                 reactionsExpanded && onReactions != null -> onReactions()
                 else -> dismiss()
             }
@@ -528,8 +532,8 @@ internal fun MessageContextPopover(
 
                     if (reactionsExpanded && onQuickReaction != null && reactionOptions.isNotEmpty()) {
                         MessageReactionCatalog(
-                            reactionOptions, chosenReactions, observeCustomEmoji,
-                            observeFile, onDownloadFile, onQuickReaction
+                            reactionOptions, chosenReactions, reactionQuery, { reactionQuery = it }, searchReactions,
+                            observeCustomEmoji, observeFile, onDownloadFile, onQuickReaction
                         )
                         return@Column
                     }

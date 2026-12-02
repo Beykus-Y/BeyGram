@@ -1181,4 +1181,5 @@
     <string name="yandex_landing_tab_fallback">Onglet %1$d</string>
     <string name="chat_reaction_participants">Qui a réagi</string>
     <string name="chat_reaction_participants_unavailable">La liste des participants est indisponible</string>
+    <string name="chat_reaction_search">Rechercher des réactions</string>
 </resources>

@@ -1155,4 +1155,5 @@
     <string name="yandex_landing_tab_fallback">Tab %1$d</string>
     <string name="chat_reaction_participants">Wer reagiert hat</string>
     <string name="chat_reaction_participants_unavailable">Die Teilnehmerliste ist nicht verfügbar</string>
+    <string name="chat_reaction_search">Reaktionen suchen</string>
 </resources>

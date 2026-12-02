@@ -919,6 +919,23 @@ internal class TdConversationActions(
      * and so are custom emoji, which only Premium users can add. A Stars reaction is listed only where TDLib lists one for the message;
      * choosing it opens the Stars confirmation rather than adding it.
      */
+    suspend fun searchReactionEmoji(query: String, languages: List<String>, includeCustom: Boolean): Result<EmojiPickerSearchResults> = requestResult {
+        val codes = languages.toTypedArray()
+        coroutineScope {
+            val unicode = async {
+                request(TdApi.SearchEmojis(query, codes)).emojiKeywords.orEmpty()
+                    .mapNotNull { it?.emoji?.takeIf(String::isNotBlank) }.distinct()
+            }
+            val custom = if (includeCustom) async {
+                requestResult {
+                    request(TdApi.SearchStickers(TdApi.StickerTypeCustomEmoji(), "", query, codes, 0, 40))
+                        .stickers.orEmpty().mapNotNull { it?.customEmojiIdOrNull() }.distinct()
+                }.getOrDefault(emptyList())
+            } else null
+            EmojiPickerSearchResults(unicode = unicode.await(), custom = custom?.await().orEmpty())
+        }
+    }
+
     suspend fun availableReactions(chatId: Long, messageId: Long): Result<List<ReactionOption>> = conversationResult<List<ReactionOption>> {
         val available = request(TdApi.GetMessageAvailableReactions(chatId, messageId, PICKER_ROW_SIZE))
         if (available.unavailabilityReason != null) emptyList()

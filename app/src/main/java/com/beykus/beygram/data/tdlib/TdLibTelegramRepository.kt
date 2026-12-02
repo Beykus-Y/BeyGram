@@ -1735,6 +1735,9 @@ class TdLibTelegramRepository private constructor(
     ) = conversationActions.forwardMessages(fromChatId, messageIds, toChatId, asCopy, messageThreadId, options)
     override suspend fun messageLink(chatId: Long, messageId: Long, inMessageThread: Boolean) =
         conversationActions.messageLink(chatId, messageId, inMessageThread)
+    override suspend fun searchReactionEmoji(query: String, languages: List<String>, includeCustom: Boolean) =
+        conversationActions.searchReactionEmoji(query, languages, includeCustom)
+
     override suspend fun reactionParticipants(
         chatId: Long,
         messageId: Long,

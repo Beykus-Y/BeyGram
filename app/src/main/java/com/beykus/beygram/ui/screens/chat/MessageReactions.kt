@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -27,17 +29,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,13 +63,17 @@ import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MessageReaction
+import com.beykus.beygram.domain.model.EmojiPickerSearchResults
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.ui.components.SystemEmojiFont
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.components.emojiPresentation
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.SurfaceTreatment
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.coroutines.coroutineContext
 
 /**
  * Reaction chips under a bubble. The user's own reaction is filled with the accent colour; a tap passes its option to [onToggle].
@@ -191,22 +205,85 @@ internal fun MessageReactionPicker(
     }
 }
 
+internal fun filterReactionCatalog(
+    options: List<ReactionOption>,
+    query: String,
+    matches: EmojiPickerSearchResults?
+): List<ReactionOption> {
+    if (query.isBlank()) return options
+    val normalized = query.replace("\uFE0F", "")
+    val unicode = matches?.unicode.orEmpty().mapTo(hashSetOf()) { it.replace("\uFE0F", "") }
+    val custom = matches?.custom.orEmpty().toSet()
+    return options.filter { option ->
+        when {
+            option.isPaid -> false
+            option.customEmojiId != 0L -> option.customEmojiId in custom
+            else -> option.emoji.replace("\uFE0F", "").let { it == normalized || it in unicode }
+        }
+    }
+}
+
 @Composable
 internal fun MessageReactionCatalog(
     options: List<ReactionOption>,
     chosen: Set<ReactionOption>,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    search: (suspend (String, List<String>, Boolean) -> Result<EmojiPickerSearchResults>)?,
     observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit,
     onPick: (ReactionOption) -> Unit
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(48.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(max = 216.dp).padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.Center
-    ) {
-        items(options, key = ::reactionPickerKey) { option ->
-            ReactionPickerCell(option, option in chosen, observeCustomEmoji, observeFile, downloadFile, onPick)
+    val locales = LocalConfiguration.current.locales
+    val languages = remember(locales) { (List(locales.size()) { locales[it].language } + "en").distinct() }
+    val needle = query.trim()
+    val searchKeywords = search != null && needle.any(Char::isLetter)
+    val includeCustom = options.any { it.customEmojiId != 0L }
+    var matches by remember(needle, search, languages, includeCustom) { mutableStateOf<Result<EmojiPickerSearchResults>?>(null) }
+    var attempt by remember(needle) { mutableIntStateOf(0) }
+    LaunchedEffect(needle, search, languages, includeCustom, attempt) {
+        if (search == null || !searchKeywords) return@LaunchedEffect
+        matches = null
+        delay(300)
+        val found = search(needle, languages, includeCustom)
+        coroutineContext.ensureActive()
+        matches = found
+    }
+    val visible = remember(options, needle, matches) { filterReactionCatalog(options, needle, matches?.getOrNull()) }
+    Column(Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { onQueryChange(it.take(80)) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            singleLine = true,
+            placeholder = { Text(stringResource(R.string.chat_reaction_search)) }
+        )
+        when {
+            visible.isNotEmpty() -> LazyVerticalGrid(
+                columns = GridCells.Adaptive(48.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 216.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                val paid = visible.firstOrNull { it.isPaid }
+                if (paid != null) {
+                    item(key = "paid-action", span = { GridItemSpan(maxLineSpan) }) {
+                        TextButton(onClick = { onPick(paid) }) {
+                            Icon(Icons.Rounded.Star, null, tint = PaidReactionTint, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.paid_reaction_pick_description))
+                        }
+                    }
+                }
+                items(visible.filterNot { it.isPaid }, key = ::reactionPickerKey) { option ->
+                    ReactionPickerCell(option, option in chosen, observeCustomEmoji, observeFile, downloadFile, onPick)
+                }
+            }
+            searchKeywords && matches == null -> Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(20.dp))
+            }
+            matches?.isFailure == true -> TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.common_retry)) }
+            else -> PanelEmpty(stringResource(R.string.sticker_panel_empty_search))
         }
     }
 }

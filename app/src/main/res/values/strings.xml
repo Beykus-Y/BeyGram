@@ -2920,4 +2920,5 @@
     <string name="yandex_landing_tab_fallback">Вкладка %1$d</string>
     <string name="chat_reaction_participants">Кто поставил реакцию</string>
     <string name="chat_reaction_participants_unavailable">Список участников недоступен</string>
+    <string name="chat_reaction_search">Поиск реакций</string>
 </resources>
