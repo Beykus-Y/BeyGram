@@ -28,7 +28,7 @@ class KineticLayoutTest {
             }
             starts
         }
-        assertEquals(11, shapes.distinct().size)
+        assertEquals(12, shapes.distinct().size)
         assertNull(kineticPositions(KineticComposition.Tower, metrics, IntSize(60, 60), 12f))
     }
 
@@ -78,9 +78,30 @@ class KineticLayoutTest {
     }
 
     @Test
+    fun ransomMixesFacesSizesAndTiltsWithinReadableBounds() {
+        val viewport = IntSize(460, 420)
+        val metrics = listOf(IntSize(80, 68), IntSize(43, 38), IntSize(110, 50), IntSize(58, 60), IntSize(91, 48), IntSize(70, 52))
+        val starts = checkNotNull(kineticPositions(KineticComposition.Ransom, metrics, viewport, 12f))
+        assertTrue(starts.zip(metrics).all { (point, size) ->
+            point.x >= 0f && point.y >= 0f &&
+                point.x + size.width <= viewport.width && point.y + size.height <= viewport.height
+        })
+        val specs = (0..5).map { kineticRansomSpec(1234, it) }
+        assertTrue(specs.map { it.typeface }.toSet().size >= 3)
+        assertTrue(specs.map { it.weight }.toSet().size >= 2)
+        val scales = (0..5).map { kineticRansomScale(1234, it) }
+        assertTrue(scales.all { it in 0.70f..1.06f })
+        assertTrue(scales.toSet().size >= 3)
+        val rotations = (0..5).map { kineticRansomRotation(1234, it) }
+        assertTrue(rotations.all { it in -6f..5f })
+        assertTrue(rotations.any { it != 0f })
+        assertEquals(-2.5f, kineticBaseRotation(KineticComposition.Ransom, 1, 0), 0.001f)
+    }
+
+    @Test
     fun refrainAndVerseUseDistinctDeterministicCompositionPools() {
-        val verse = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Verse, refrainAware = true) }.toSet()
-        val refrain = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Refrain, refrainAware = true) }.toSet()
+        val verse = (0..9).map { kineticComposition(it * 31, 4, KineticSection.Verse, refrainAware = true) }.toSet()
+        val refrain = (0..9).map { kineticComposition(it * 31, 4, KineticSection.Refrain, refrainAware = true) }.toSet()
         assertEquals(
             setOf(
                 KineticComposition.Hero,
@@ -91,6 +112,7 @@ class KineticLayoutTest {
                 KineticComposition.Editorial,
                 KineticComposition.Ribbon,
                 KineticComposition.Tilted,
+                KineticComposition.Ransom,
             ),
             verse,
         )
@@ -104,6 +126,7 @@ class KineticLayoutTest {
                 KineticComposition.Editorial,
                 KineticComposition.Ribbon,
                 KineticComposition.Tilted,
+                KineticComposition.Ransom,
             ),
             refrain,
         )
@@ -180,5 +203,7 @@ class KineticLayoutTest {
         assertEquals(listOf(KineticCue(tooMany.text, 1_000, 2_500)), kineticCues(tooMany))
     }
 }
+
+
 
 

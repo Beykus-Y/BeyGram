@@ -94,6 +94,128 @@ internal const val KINETIC_GAP_HOLD_MS = 900L
 internal const val KINETIC_GAP_LONG_MS = 2_500L
 internal const val KINETIC_GAP_FADE_MS = 400L
 
+/** The next scene starts entering before its first word so the montage lands on the vocal. */
+internal const val KINETIC_ENTRY_LEAD_MS = 360L
+
+internal fun kineticEntryLeadMs(previousEndMs: Long?, lineStartMs: Long): Long {
+    if (lineStartMs <= 0L) return 0L
+    if (previousEndMs == null) return KINETIC_ENTRY_LEAD_MS
+    return if (lineStartMs - previousEndMs >= KINETIC_ENTRY_LEAD_MS) {
+        KINETIC_ENTRY_LEAD_MS
+    } else {
+        0L
+    }
+}
+
+/** Per-word travel on top of the scene montage. It makes words fly, not just the whole block. */
+internal data class KineticWordMotion(
+    val offset: Offset = Offset.Zero,
+    val rotation: Float = 0f,
+    val scale: Float = 1f,
+)
+
+internal fun kineticIncomingWordMotion(
+    transition: KineticTransition,
+    progress: Float,
+    index: Int,
+    viewport: IntSize,
+): KineticWordMotion {
+    val out = FloatArray(4)
+    writeKineticWordMotion(transition, progress, index, viewport, exiting = false, out = out)
+    return KineticWordMotion(Offset(out[0], out[1]), out[2], out[3])
+}
+
+internal fun kineticOutgoingWordMotion(
+    transition: KineticTransition,
+    progress: Float,
+    index: Int,
+    viewport: IntSize,
+): KineticWordMotion {
+    val out = FloatArray(4)
+    writeKineticWordMotion(transition, progress, index, viewport, exiting = true, out = out)
+    return KineticWordMotion(Offset(out[0], out[1]), out[2], out[3])
+}
+
+/** Writes x, y, rotation, scale into [out] so the draw path allocates nothing per glyph. */
+internal fun writeKineticWordMotion(
+    transition: KineticTransition,
+    progress: Float,
+    index: Int,
+    viewport: IntSize,
+    exiting: Boolean,
+    out: FloatArray,
+) {
+    out[0] = 0f
+    out[1] = 0f
+    out[2] = 0f
+    out[3] = 1f
+    val width = viewport.width.toFloat()
+    val height = viewport.height.toFloat()
+    val stagger = 1f + (if (exiting) 0.14f else 0.18f) * (index % 4)
+    val side = if (index % 2 == 0) -1f else 1f
+    if (exiting) {
+        val p = progress.coerceIn(0f, 1f)
+        when (transition) {
+            KineticTransition.SlideLeft -> {
+                out[0] = -width * 0.08f * p * stagger; out[1] = 0f
+            }
+            KineticTransition.SlideRight -> {
+                out[0] = width * 0.08f * p * stagger; out[1] = 0f
+            }
+            KineticTransition.Lift -> {
+                out[0] = 0f; out[1] = -height * 0.10f * p * stagger
+            }
+            KineticTransition.PushZoom -> {
+                out[0] = 0f; out[1] = 0f; out[3] = 1f - 0.12f * p
+            }
+            KineticTransition.Tilt -> {
+                out[0] = 0f; out[1] = -height * 0.02f * p; out[2] = side * 10f * p
+            }
+            KineticTransition.Crossfade -> {
+                out[0] = 0f; out[1] = side * height * 0.03f * p
+            }
+        }
+        return
+    }
+    val away = 1f - progress.coerceIn(0f, 1f)
+    if (away <= 0f) return
+    when (transition) {
+        KineticTransition.SlideLeft -> {
+            out[0] = width * 0.10f * away * stagger; out[1] = 0f
+        }
+        KineticTransition.SlideRight -> {
+            out[0] = -width * 0.10f * away * stagger; out[1] = 0f
+        }
+        KineticTransition.Lift -> {
+            out[0] = 0f; out[1] = height * 0.14f * away * stagger
+        }
+        KineticTransition.PushZoom -> {
+            out[0] = 0f; out[1] = side * height * 0.05f * away; out[3] = 1f - 0.25f * away
+        }
+        KineticTransition.Tilt -> {
+            out[0] = 0f; out[1] = height * 0.03f * away; out[2] = side * 8f * away
+        }
+        KineticTransition.Crossfade -> {
+            out[0] = 0f; out[1] = side * height * 0.04f * away; out[3] = 1f - 0.08f * away
+        }
+    }
+}
+
+internal fun kineticCarryKey(text: String): String =
+    text.lowercase().filter { it.isLetterOrDigit() || it == '\'' || it == ' ' }.trim()
+
+internal fun kineticCarryMatches(current: KineticScene, previous: KineticScene): Int {
+    if (current.wholeLine || previous.wholeLine) return 0
+    val previousKeys = previous.glyphs.map { it.carryKey }.toSet()
+    return current.glyphs.count { it.carryKey in previousKeys }
+}
+
+/** A repeated line or a mostly repeated line should get a fresh entrance, not a carry. */
+internal fun kineticCarryAllowed(current: KineticScene, previous: KineticScene): Boolean {
+    val matches = kineticCarryMatches(current, previous)
+    return matches > 0 && matches * 5 <= current.glyphs.size * 3
+}
+
 internal fun kineticGapAlpha(positionMs: Long, endMs: Long, nextStartMs: Long?): Float {
     if (positionMs < endMs) return 1f
     val gap = positionMs - endMs

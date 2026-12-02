@@ -150,6 +150,31 @@ class KineticMotionTest {
     }
 
     @Test
+    fun focusZoomEnlargesAWordOnlyWhileItStaysInsideTheFrame() {
+        val viewport = IntSize(400, 600)
+        assertEquals(1.32f, kineticFocusZoom(80f, 60f, viewport), 0.0001f)
+        assertEquals(1f, kineticFocusZoom(400f, 600f, viewport), 0.0001f)
+        val wide = kineticFocusZoom(340f, 60f, viewport)
+        assertTrue(wide in 1f..1.32f)
+        assertTrue(wide < 1.32f)
+        assertEquals(1f, kineticFocusZoom(0f, 0f, viewport), 0.0001f)
+        assertEquals(0f, kineticRevealEased(0f), 0.0001f)
+        assertEquals(1f, kineticRevealEased(0.85f), 0.0001f)
+        assertEquals(1f, kineticRevealEased(1f), 0.0001f)
+    }
+
+    @Test
+    fun focusTravelIsLimitedToCompactCompositions() {
+        assertTrue(kineticCinematicComposition(KineticComposition.Stack))
+        assertTrue(kineticCinematicComposition(KineticComposition.Tilted))
+        assertTrue(kineticCinematicComposition(KineticComposition.Ransom))
+        assertTrue(!kineticCinematicComposition(KineticComposition.Editorial))
+        assertTrue(!kineticCinematicComposition(KineticComposition.Ribbon))
+        assertTrue(!kineticCinematicComposition(KineticComposition.Hero))
+        assertTrue(!kineticCinematicComposition(null))
+    }
+
+    @Test
     fun wholeLineEntranceIsVisibleAndTheDriftIsDeterministicAndBounded() {
         val start = kineticEmphasis(0f, energetic = false, wholeLine = true, index = 0)
         val end = kineticEmphasis(1f, energetic = false, wholeLine = true, index = 0)

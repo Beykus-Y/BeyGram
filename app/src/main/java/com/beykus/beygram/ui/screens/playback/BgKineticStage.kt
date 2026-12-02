@@ -65,6 +65,26 @@ private fun nextKineticVocalStart(document: LyricsDocument, afterIndex: Int): Lo
     return null
 }
 
+/** Enters the next line a little before its first word when there is a real gap to do it in. */
+internal fun kineticDisplayLineAt(
+    document: LyricsDocument,
+    timeline: LyricsTimeline,
+    positionMs: Long,
+): Int {
+    val active = timeline.activeLineAt(positionMs)
+    val early = timeline.activeLineAt(positionMs + KINETIC_ENTRY_LEAD_MS)
+    if (early < 0 || early <= active) return active
+    val line = document.lines.getOrNull(early) ?: return active
+    val start = line.startMs ?: return active
+    if (line.isInstrumental || line.text.isBlank()) return active
+    if (positionMs < start - KINETIC_ENTRY_LEAD_MS) return active
+    val previousEnd = document.lines.getOrNull(early - 1)?.endMs
+    if (previousEnd != null && previousEnd > positionMs) return active
+    val gap = if (previousEnd != null) start - previousEnd else Long.MAX_VALUE
+    if (gap < KINETIC_ENTRY_LEAD_MS) return active
+    return early
+}
+
 @Composable
 internal fun BgKineticStage(
     trackKey: String,
@@ -76,7 +96,9 @@ internal fun BgKineticStage(
     beatSignal: KineticBeatSignal? = null,
 ) {
     val timeline = remember(document) { LyricsTimeline(document) }
-    val index by remember(timeline, position) { derivedStateOf { timeline.activeLineAt(position.value) } }
+    val index by remember(timeline, position) {
+        derivedStateOf { kineticDisplayLineAt(document, timeline, position.value) }
+    }
     val latestStarted by remember(timeline, position) {
         derivedStateOf { document.activeLineIndex(position.value) }
     }
@@ -181,6 +203,10 @@ internal fun BgKineticStage(
                 }
             }
         }
+        // A shared word travels from its old position only when the lines are not mostly the same.
+        val carryPrevious = remember(current, previous) {
+            if (current != null && previous != null && kineticCarryAllowed(current, previous)) previous else null
+        }
         // During an inter-line gap the previous phrase is held on screen until the next montage.
         // A real pause fades it out; after that it is never brought back as an outgoing scene.
         val gapIndex = if (index < 0) latestStarted else -1
@@ -237,7 +263,13 @@ internal fun BgKineticStage(
         } ?: KineticTransition.Crossfade
         val transitionEnabled = current != null && previous != null &&
             kineticMotionActive(motion) && !motion.powerSaver && lineStart != null
-        val transitionDuration = kineticTransitionDurationMs(lineDuration)
+        val entryLeadMs = if (index >= 0 && lineStart != null) {
+            kineticEntryLeadMs(document.lines.getOrNull(index - 1)?.endMs, lineStart)
+        } else {
+            0L
+        }
+        val transitionStart = lineStart?.minus(entryLeadMs)
+        val transitionDuration = if (entryLeadMs > 0L) entryLeadMs else kineticTransitionDurationMs(lineDuration)
         if (tracing) {
             LaunchedEffect(document, index, section, stageState, transitionEnabled) {
                 val scene = (stageState as? KineticStageState.Ready)?.scene
@@ -248,7 +280,7 @@ internal fun BgKineticStage(
                         "wholeLine=${scene?.wholeLine} glyphs=${scene?.glyphs?.size} seed=${scene?.seed} " +
                         "layout=${scene?.layoutNote ?: "none"} typeface=${scene?.style?.main?.typeface} " +
                         "accentTypeface=${scene?.style?.accent?.typeface} outline=${scene?.style?.outlineWords} " +
-                        "transition=$effectiveTransition enabled=$transitionEnabled duration=$transitionDuration " +
+                        "transition=$effectiveTransition enabled=$transitionEnabled duration=$transitionDuration lead=$entryLeadMs " +
                         "viewport=${viewport.width}x${viewport.height} motion=${motion} positionMs=${position.value}",
                 )
             }
@@ -287,7 +319,7 @@ internal fun BgKineticStage(
                         )
                     } else if (current != null) {
                         val progress = if (transitionEnabled) {
-                            kineticTransitionProgress(at, lineStart!!, transitionDuration)
+                            kineticTransitionProgress(at, transitionStart!!, transitionDuration)
                         } else {
                             1f
                         }
@@ -312,6 +344,9 @@ internal fun BgKineticStage(
                                 globalAlpha = 1f - progress,
                                 accentEnabled = false,
                                 extra = outgoing,
+                                entryTransition = effectiveTransition,
+                                entryProgress = progress,
+                                entryExiting = true,
                             )
                         }
                         drawKineticScene(
@@ -324,6 +359,9 @@ internal fun BgKineticStage(
                             globalAlpha = incomingAlpha(progress, previous != null),
                             accentEnabled = true,
                             extra = incoming,
+                            entryTransition = effectiveTransition,
+                            entryProgress = progress,
+                            carryFrom = carryPrevious,
                         )
                     }
                 } finally {
@@ -342,4 +380,5 @@ internal fun BgKineticStage(
         }
     }
 }
+
 
