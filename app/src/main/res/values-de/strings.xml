@@ -1153,6 +1153,9 @@
     <string name="profile_hours_closed">Geschlossen</string>
     <string name="profile_hours_all_day">24 Stunden geöffnet</string>
     <string name="yandex_landing_tab_fallback">Tab %1$d</string>
+    <string name="chat_quick_reaction_title">Reaktion bei Doppeltippen</string>
+    <string name="chat_quick_reaction_scope">Gilt für alle Chats dieses Kontos</string>
+    <string name="chat_quick_reaction_choose">%1$s als Schnellreaktion wählen</string>
     <string name="chat_reaction_participants">Wer reagiert hat</string>
     <string name="chat_reaction_participants_unavailable">Die Teilnehmerliste ist nicht verfügbar</string>
     <string name="chat_reaction_search">Reaktionen suchen</string>
