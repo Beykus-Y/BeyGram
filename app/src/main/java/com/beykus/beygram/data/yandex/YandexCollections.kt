@@ -2,6 +2,7 @@ package com.beykus.beygram.data.yandex
 
 import com.beykus.beygram.data.music.provider.ProviderAlbum
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
+import com.beykus.beygram.data.music.provider.ProviderTrack
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,6 +27,10 @@ internal sealed interface YandexCollectionItem {
     /** A mix card; its covers are read whether the answer sends them as objects with `uri` or as plain strings. */
     data class Mix(val id: String, val title: String, val coverUrl: String?) : YandexCollectionItem
 
+    data class ChartTrack(val track: ProviderTrack, val position: Int?) : YandexCollectionItem
+
+    data class Wave(val title: String, val header: String?, val stationId: String, val coverUrl: String?) : YandexCollectionItem
+
     data class Unknown(val type: String) : YandexCollectionItem
 }
 
@@ -39,10 +44,40 @@ internal data class YandexCollectionBlock(val title: String?, val items: List<Ya
  */
 internal fun YandexApi.parseCollectionEntities(root: JSONObject, uid: String, limit: Int): YandexCollectionBlock {
     val result = root.result()
-    val array = result.optJSONArray("items") ?: JSONArray()
-    val items = (0 until array.length()).mapNotNull { index ->
-        array.optJSONObject(index)?.let { collectionItemOf(it, uid) }
-    }.take(limit.coerceAtLeast(0))
+    val cap = limit.coerceAtLeast(0)
+    val array = result.optJSONArray("items")
+    val items = if (array != null) {
+        (0 until array.length()).mapNotNull { index ->
+            array.optJSONObject(index)?.let { collectionItemOf(it, uid) }
+        }
+    } else {
+        val chartTracks = result.optJSONObject("chart")?.optJSONArray("tracks")
+        val waves = result.optJSONArray("waves")
+        when {
+            chartTracks != null -> (0 until chartTracks.length()).mapNotNull { i ->
+                val entry = chartTracks.optJSONObject(i) ?: return@mapNotNull null
+                val track = entry.optJSONObject("track")?.let { parseTrack(it) } ?: return@mapNotNull null
+                val pos = entry.optJSONObject("chart")?.optInt("position", 0)?.takeIf { it > 0 }
+                YandexCollectionItem.ChartTrack(track, pos)
+            }
+            waves != null -> (0 until waves.length()).flatMap { g ->
+                val group = waves.optJSONObject(g) ?: return@flatMap emptyList()
+                val groupItems = group.optJSONArray("items") ?: return@flatMap emptyList()
+                (0 until groupItems.length()).mapNotNull { i ->
+                    val w = groupItems.optJSONObject(i) ?: return@mapNotNull null
+                    val stationId = w.optionalString("stationId") ?: return@mapNotNull null
+                    val title = w.optionalString("title") ?: w.optionalString("header") ?: return@mapNotNull null
+                    YandexCollectionItem.Wave(
+                        title = title,
+                        header = w.optionalString("header"),
+                        stationId = stationId,
+                        coverUrl = coverUrl(w.optionalString("backgroundImageUrl")),
+                    )
+                }
+            }
+            else -> emptyList()
+        }
+    }.take(cap)
     return YandexCollectionBlock(title = result.optionalString("title"), items = items)
 }
 
@@ -85,6 +120,9 @@ private fun YandexApi.collectionItemOf(item: JSONObject, uid: String): YandexCol
             val id = data.idOf("id") ?: return null
             val title = data.optionalString("title") ?: return null
             YandexCollectionItem.Mix(id = id, title = title, coverUrl = firstCoverUri(data.optJSONArray("covers")))
+        }
+        "track_item" -> data.optJSONObject("track")?.let { parseTrack(it) }?.let {
+            YandexCollectionItem.ChartTrack(it, position = null)
         }
         else -> YandexCollectionItem.Unknown(type)
     }

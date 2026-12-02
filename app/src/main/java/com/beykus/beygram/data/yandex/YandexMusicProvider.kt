@@ -88,6 +88,7 @@ internal class YandexMusicProvider(
         generation += 1
         canvasDiagnostics = null
         waveCatalogCache.clear()
+        synchronized(collectionLock) { collectionBlockCache.clear() }
         synchronized(lyricsLock) { lyricsCache.clear() }
     }
 
@@ -329,9 +330,27 @@ internal class YandexMusicProvider(
     suspend fun landingSkeleton(landingId: String, limit: Int): ProviderResult<YandexLandingSkeleton> =
         withSession { s -> api.landingSkeleton(s.accessToken, landingId, limit) }
 
-    /** One page of a collection block by its source uri (DEV). Read-only; the account comes from the session. */
+    private val collectionLock = Any()
+    private val collectionBlockCache = object : LinkedHashMap<String, YandexCollectionBlock>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, YandexCollectionBlock>?): Boolean =
+            size > 32
+    }
+
+    /** One page of a collection block by its source uri (DEV), cached per account and cleared on generation bump. */
     suspend fun collectionEntities(sourceUri: String, page: Int, pageSize: Int): ProviderResult<YandexCollectionBlock> =
-        withSession { s -> api.collectionEntities(s.accessToken, s.uid, sourceUri, page, pageSize) }
+        withSessionGen { s, _ ->
+            val cacheKey = "${s.uid}|$sourceUri|$page|$pageSize"
+            synchronized(collectionLock) { collectionBlockCache[cacheKey] }?.let {
+                return@withSessionGen ProviderResult.Success(it)
+            }
+            when (val res = api.collectionEntities(s.accessToken, s.uid, sourceUri, page, pageSize)) {
+                is ProviderResult.Failure -> res
+                is ProviderResult.Success -> {
+                    synchronized(collectionLock) { collectionBlockCache[cacheKey] = res.value }
+                    res
+                }
+            }
+        }
 
     /** The wheel for the given wave seeds (DEV). Read-only; the account comes from the session. */
     suspend fun wheel(seeds: List<String>): ProviderResult<YandexWheel> =

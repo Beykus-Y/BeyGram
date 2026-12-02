@@ -390,7 +390,12 @@ class YandexMusicHost : ProviderMusicHost {
         val context = LocalContext.current
         val provider = remember(context) { MusicProviders.yandex(context) }
         YandexLandingRef.parseId(ref)?.let { landingId ->
-            YandexLandingScreen(landingId = landingId, provider = provider, onBack = onBack)
+            YandexLandingScreen(
+                landingId = landingId,
+                provider = provider,
+                onBack = onBack,
+                onOpenCollection = onOpenCollection,
+            )
             return
         }
         if (ref == YandexWheelRef.MAIN) {
