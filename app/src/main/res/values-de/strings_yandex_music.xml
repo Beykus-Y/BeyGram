@@ -77,4 +77,9 @@
     <string name="yandex_artist_show_less">Weniger anzeigen</string>
     <string name="yandex_collection_error">Die Sammlung konnte nicht geladen werden.</string>
     <string name="yandex_collection_empty">Noch nichts in dieser Sammlung.</string>
+    <string name="yandex_wheel_entry">Wellenrad</string>
+    <string name="yandex_wheel_title">Wellenrad</string>
+    <string name="yandex_wheel_empty">Das Rad ist im Moment leer.</string>
+    <string name="yandex_wheel_error">Das Rad konnte nicht geladen werden.</string>
+    <string name="yandex_wheel_card_untitled">Welle</string>
 </resources>
