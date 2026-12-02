@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.chat
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -45,8 +47,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -70,6 +76,8 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.components.emojiPresentation
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.SurfaceTreatment
+import com.beykus.beygram.ui.motion.MotionToken
+import com.beykus.beygram.ui.motion.rememberMotionSpec
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -85,13 +93,14 @@ import kotlin.coroutines.coroutineContext
 internal fun MessageReactionChips(
     reactions: List<MessageReaction>, observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit, onToggle: (ReactionOption) -> Unit, modifier: Modifier = Modifier,
-    onViewParticipants: ((ReactionOption) -> Unit)? = null
+    onViewParticipants: ((ReactionOption) -> Unit)? = null,
+    motionMessageId: Long? = null
 ) {
     if (reactions.isEmpty()) return
     FlowRow(modifier.widthIn(max = 292.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         reactions.forEach { reaction ->
             key(reaction.option) {
-                ReactionChip(reaction, observeCustomEmoji, observeFile, downloadFile, onToggle, onViewParticipants)
+                ReactionChip(reaction, observeCustomEmoji, observeFile, downloadFile, onToggle, onViewParticipants, motionMessageId)
             }
         }
     }
@@ -101,7 +110,8 @@ internal fun MessageReactionChips(
 private fun ReactionChip(
     reaction: MessageReaction, observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit, onToggle: (ReactionOption) -> Unit,
-    onViewParticipants: ((ReactionOption) -> Unit)?
+    onViewParticipants: ((ReactionOption) -> Unit)?,
+    motionMessageId: Long?
 ) {
     val palette = beyGramPalette()
     val shape = RoundedCornerShape(50)
@@ -119,6 +129,25 @@ private fun ReactionChip(
         else -> stringResource(R.string.chat_reaction_custom_description, reaction.count)
     }
     val participants = onViewParticipants?.takeUnless { reaction.isPaid }
+    val flight = LocalReactionFlight.current
+    val target = motionMessageId?.let { ReactionFlightTarget(it, reaction.option) }
+    val motion = rememberMotionSpec(MotionToken.MicroFeedback)
+    val scale = remember { Animatable(1f) }
+    var previous by remember { mutableStateOf(reaction.count to reaction.isChosen) }
+    LaunchedEffect(reaction.count, reaction.isChosen, motion) {
+        val next = reaction.count to reaction.isChosen
+        if (previous != next && !reaction.isPaid && !motion.isInstant) {
+            previous = next
+            scale.snapTo(1f + 0.14f * motion.intensity)
+            scale.animateTo(1f, motion.animationSpec())
+        } else {
+            previous = next
+            scale.snapTo(1f)
+        }
+    }
+    if (flight != null && target != null) {
+        DisposableEffect(flight, target) { onDispose { flight.anchors.remove(target) } }
+    }
     // Compact vertical geometry; Compose expands small click targets for touch input.
     Box(
         Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
@@ -138,7 +167,13 @@ private fun ReactionChip(
                 .padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ReactionGlyph(reaction.option, 18.dp, 15.sp, observeCustomEmoji, observeFile, downloadFile)
+            Box(
+                Modifier
+                    .then(if (flight == null || target == null) Modifier else Modifier.onGloballyPositioned { flight.anchors[target] = it })
+                    .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+            ) {
+                ReactionGlyph(reaction.option, 18.dp, 15.sp, observeCustomEmoji, observeFile, downloadFile)
+            }
             Spacer(Modifier.width(4.dp))
             Text(reaction.count.toString(), color = if (reaction.isChosen) palette.accentInk else palette.textSecondary,
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -148,7 +183,7 @@ private fun ReactionChip(
 
 /** A reaction as it is drawn: its emoji text, a custom emoji's sticker, or the paid Stars star. */
 @Composable
-private fun ReactionGlyph(
+internal fun ReactionGlyph(
     option: ReactionOption, size: Dp, fontSize: TextUnit,
     observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit, animated: Boolean = true
@@ -233,7 +268,8 @@ internal fun MessageReactionCatalog(
     observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit,
-    onPick: (ReactionOption) -> Unit
+    onPick: (ReactionOption) -> Unit,
+    onPickAt: ((ReactionOption, Offset) -> Unit)? = null
 ) {
     val locales = LocalConfiguration.current.locales
     val languages = remember(locales) { (List(locales.size()) { locales[it].language } + "en").distinct() }
@@ -276,7 +312,7 @@ internal fun MessageReactionCatalog(
                     }
                 }
                 items(visible.filterNot { it.isPaid }, key = ::reactionPickerKey) { option ->
-                    ReactionPickerCell(option, option in chosen, observeCustomEmoji, observeFile, downloadFile, onPick)
+                    ReactionPickerCell(option, option in chosen, observeCustomEmoji, observeFile, downloadFile, onPick, onPickAt)
                 }
             }
             searchKeywords && matches == null -> Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
@@ -301,7 +337,8 @@ internal fun ReactionPickerCell(
     observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit,
-    onPick: (ReactionOption) -> Unit
+    onPick: (ReactionOption) -> Unit,
+    onPickAt: ((ReactionOption, Offset) -> Unit)? = null
 ) {
     val palette = beyGramPalette()
     val description = when {
@@ -313,13 +350,19 @@ internal fun ReactionPickerCell(
             if (isChosen) R.string.chat_reaction_remove_description else R.string.chat_reaction_pick_description, option.emoji
         )
     }
+    val coordinates = remember(option) { arrayOfNulls<LayoutCoordinates>(1) }
     Box(
         Modifier.size(48.dp).clip(CircleShape)
             .background(if (isChosen) palette.accentSoft else Color.Transparent)
             .semantics { contentDescription = description; selected = isChosen }
-            .clickable(role = Role.Button) { onPick(option) },
+            .clickable(role = Role.Button) {
+                val source = coordinates[0]?.mediaScreenBounds()?.center
+                if (onPickAt != null && source != null) onPickAt(option, source) else onPick(option)
+            },
         contentAlignment = Alignment.Center
     ) {
-        ReactionGlyph(option, 26.dp, 23.sp, observeCustomEmoji, observeFile, downloadFile, animated = false)
+        Box(if (onPickAt == null) Modifier else Modifier.onGloballyPositioned { coordinates[0] = it }) {
+            ReactionGlyph(option, 26.dp, 23.sp, observeCustomEmoji, observeFile, downloadFile, animated = false)
+        }
     }
 }

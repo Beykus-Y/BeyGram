@@ -44,6 +44,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -594,14 +595,24 @@ fun ChatScreen(
         if (text.isBlank()) conversation.endChatActivity(chat.id, ChatActivity.Typing)
         else conversation.startChatActivity(chat.id, ChatActivity.Typing)
     }
-    fun setReaction(messageId: Long, reaction: ReactionOption, addToRecent: Boolean) {
+    val reactionFlight = remember(accountId, conversation, chat.id, forumTopicId) { ReactionFlightState() }
+    val reactionFlightMotion = rememberMotionSpec(MotionToken.ReactionFlight)
+    fun setReaction(messageId: Long, reaction: ReactionOption, addToRecent: Boolean, source: Offset? = null) {
         if (reaction.isPaid) {
             paidReactions.open(chat.id, messageId)
             return
         }
         riskGuard.run {
+            val capture = source?.takeUnless { reactionFlightMotion.isInstant || chat.isSecret || chat.hasProtectedContent }
+                ?.let { reactionFlight.capture(ReactionFlightTarget(messageId, reaction), it) }
             scope.launch {
-                conversation.toggleReaction(chat.id, messageId, reaction, addToRecent).onFailure { error = it.userMessage(context, R.string.chat_reaction_failed) }
+                conversation.toggleReaction(chat.id, messageId, reaction, addToRecent)
+                    .onSuccess { reactions ->
+                        if (capture != null && reactions.any { it.option == reaction && it.isChosen }) {
+                            reactionFlight.accept(capture)
+                        }
+                    }
+                    .onFailure { error = it.userMessage(context, R.string.chat_reaction_failed) }
             }
         }
     }
@@ -1673,6 +1684,12 @@ fun ChatScreen(
                             closeActions()
                         }
                     } else null,
+                    onQuickReactionAt = reactionOwner?.takeIf { !it.isViewOnce }?.let { owner ->
+                        { option, source ->
+                            setReaction(owner.id, option, addToRecent = true, source = source)
+                            closeActions()
+                        }
+                    },
                     reactionsExpanded = reactionPickerOpen,
                     searchReactions = conversation::searchReactionEmoji,
                     onReactions = if (reactionOwner != null && reactionOptions.isNotEmpty()) {
@@ -1778,6 +1795,11 @@ fun ChatScreen(
             onJump = ::jump,
             onSwipeReply = ::swipeReply,
             onReaction = ::react,
+            reactionFlight = reactionFlight,
+            onQuickReaction = { messageId, option ->
+                val source = (bubbleCoordinates[messageId] ?: mediaCoordinates[messageId])?.mediaScreenBounds()?.center
+                setReaction(messageId, option, addToRecent = false, source = source)
+            },
             onToggleSelection = selection::toggleSelection,
             onRequestBotWebApp = ::requestBotWebApp,
             onRetryTranslation = ::retryTranslation,
@@ -1930,6 +1952,7 @@ fun ChatScreen(
         })
     }
     ChatComposerLaunchOverlay(composerLaunch, chat.id)
+    ReactionFlightOverlay(reactionFlight, conversation::observeCustomEmoji, observeFile, onDownloadFile)
     AttachmentMediaHost(attachments)
     }
     // Each unacknowledged video draft remains in the app center. Only the oldest is shown;

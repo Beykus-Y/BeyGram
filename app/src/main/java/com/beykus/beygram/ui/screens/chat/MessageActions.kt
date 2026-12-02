@@ -110,6 +110,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -276,6 +277,7 @@ internal fun MessageContextPopover(
     observeFile: (Int) -> StateFlow<MediaFileState>,
     onDownloadFile: (Int) -> Unit,
     onQuickReaction: ((ReactionOption) -> Unit)? = null,
+    onQuickReactionAt: ((ReactionOption, Offset) -> Unit)? = null,
     onClose: () -> Unit,
     onRetry: () -> Unit,
     onReply: () -> Unit,
@@ -476,7 +478,7 @@ internal fun MessageContextPopover(
                             freeReactions.forEach { option ->
                                 ReactionPickerCell(
                                     option, option in chosenReactions,
-                                    observeCustomEmoji, observeFile, onDownloadFile, onQuickReaction
+                                    observeCustomEmoji, observeFile, onDownloadFile, onQuickReaction, onQuickReactionAt
                                 )
                             }
                         }
@@ -533,7 +535,7 @@ internal fun MessageContextPopover(
                     if (reactionsExpanded && onQuickReaction != null && reactionOptions.isNotEmpty()) {
                         MessageReactionCatalog(
                             reactionOptions, chosenReactions, reactionQuery, { reactionQuery = it }, searchReactions,
-                            observeCustomEmoji, observeFile, onDownloadFile, onQuickReaction
+                            observeCustomEmoji, observeFile, onDownloadFile, onQuickReaction, onQuickReactionAt
                         )
                         return@Column
                     }

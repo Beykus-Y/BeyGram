@@ -52,6 +52,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
     onSenderClick: (() -> Unit)? = null,
     loadQuickReactions: (suspend (Long, Long) -> Result<ReactionOption?>)? = null,
     onViewReactionParticipants: ((Long, ReactionOption) -> Unit)? = null,
+    onQuickReaction: ((Long, ReactionOption) -> Unit)? = null,
     quickReactionAcrossRow: Boolean = false,
     /** Callers pass the chat/grouping decision; the sender name itself stays available for replies, search and profiles. */
     showSenderHeader: Boolean = true,
@@ -162,7 +163,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
     }
     val mediaFlightModifier = composerMediaLaunchModifier(composerMediaLaunch, onComposerMediaLaunchFinished)
     val quickReaction = if (loadQuickReactions != null && !selectionMode && message.sendState == MessageSendState.Sent) {
-        rememberBubbleQuickReaction(message, loadQuickReactions, onReaction)
+        rememberBubbleQuickReaction(message, loadQuickReactions, onQuickReaction ?: onReaction)
     } else null
     Column(
         Modifier.fillMaxWidth()
@@ -360,6 +361,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                         // Compact pills keep their Compose-expanded touch targets.
                         if (!selectionMode) MessageReactionChips(
                             message.reactions, observeCustomEmoji, observeFile, onDownloadFile,
+                            motionMessageId = message.id,
                             onToggle = { onReaction(message.id, it) },
                             onViewParticipants = onViewReactionParticipants
                                 ?.takeIf { message.canViewReactionParticipants && message.selfDestruct == null }

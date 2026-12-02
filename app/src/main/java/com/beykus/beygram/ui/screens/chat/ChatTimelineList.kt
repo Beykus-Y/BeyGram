@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -112,6 +113,8 @@ internal fun ChatTimelineList(
     onJump: (MessageReply) -> Unit,
     onSwipeReply: (Long) -> Unit,
     onReaction: (Long, ReactionOption) -> Unit,
+    reactionFlight: ReactionFlightState,
+    onQuickReaction: (Long, ReactionOption) -> Unit,
     onToggleSelection: (ChatMessage) -> Unit,
     onRequestBotWebApp: (String, Long, Long, BotWebAppSource, String) -> Unit,
     onRetryTranslation: (ChatMessage) -> Unit,
@@ -128,6 +131,7 @@ internal fun ChatTimelineList(
     }
     val showParticipants: ((Long, ReactionOption) -> Unit)? =
         if (chat.isSecret || chat.hasProtectedContent) null else { messageId, option -> participants = messageId to option }
+    CompositionLocalProvider(LocalReactionFlight provides reactionFlight) {
     LazyColumn(
         state = listState,
         reverseLayout = true,
@@ -208,6 +212,7 @@ internal fun ChatTimelineList(
                                         },
                                         onReply = if (swipeReplyAllowed) onSwipeReply else null,
                                         onReaction = onReaction, loadQuickReactions = conversation::quickReaction,
+                                        onQuickReaction = onQuickReaction,
                                         onViewReactionParticipants = showParticipants,
                                         observeCustomEmoji = conversation::observeCustomEmoji,
                                         onRetry = { onRetryFailedMessages(listItem.messages.filter { it.sendState == MessageSendState.Failed }.map { it.id }) },
@@ -335,6 +340,7 @@ internal fun ChatTimelineList(
                                                 { onShowFailedSendTarget(FailedSendTarget(message, localAttempt?.attemptId)) }
                                             } else null,
                                             onReaction = onReaction, loadQuickReactions = conversation::quickReaction,
+                                            onQuickReaction = onQuickReaction.takeUnless { message.isViewOnce },
                                             onViewReactionParticipants = showParticipants,
                                             quickReactionAcrossRow = true, observeCustomEmoji = conversation::observeCustomEmoji,
                                             inlineContent = { InlineBotButtons(message, conversation, riskGuard, onRequestBotWebApp, onOpenEntity = onOpenMessageEntity) },
@@ -479,6 +485,7 @@ internal fun ChatTimelineList(
                 Text(stringResource(R.string.chat_history_empty), color = palette.textSecondary, modifier = Modifier.padding(8.dp))
             }
         }
+    }
     }
     participants?.let { (messageId, option) ->
         if (showParticipants != null && !selectionMode && messages.any { it.id == messageId && it.canViewReactionParticipants }) {
