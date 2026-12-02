@@ -20,4 +20,11 @@
     <string name="bg_speech_hide">Свернуть</string>
     <string name="bg_speech_show">Развернуть</string>
     <string name="bg_speech_highlight">Подсветка слов при прослушивании</string>
+    <string name="bg_speech_dictation">Диктовка</string>
+    <string name="bg_speech_pause">Пауза</string>
+    <string name="bg_speech_resume">Продолжить</string>
+    <string name="bg_speech_finish">Завершить запись</string>
+    <string name="bg_speech_use_text">Вставить текст</string>
+    <string name="bg_speech_send_voice">Отправить голосовое</string>
+    <string name="bg_speech_voice_encode_error">Не удалось создать голосовое. Можно вставить распознанный текст.</string>
 </resources>

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.KeyboardVoice
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -230,6 +231,7 @@ internal fun ChatComposerSection(
     closeEdit: () -> Unit,
     onSubmitEdit: () -> Unit,
     startRecording: () -> Unit,
+    startDictation: (() -> Unit)? = null,
     requestBotWebApp: (String, Long, Long, BotWebAppSource, String) -> Unit,
     editComposerText: ((String, TextRange) -> ComposerTextEdit) -> Unit,
     closeActions: () -> Unit,
@@ -423,6 +425,11 @@ internal fun ChatComposerSection(
                     BotCommandButton(enabled = !sending && !inlineSending && !attachments.active) { setBotCommandMenuOpen(true) }
                 }
                 AttachmentButton(attachments, enabled = !sending && !inlineSending, embedded = embeddedAttachments)
+                if (startDictation != null) {
+                    IconButton(onClick = startDictation, enabled = !sending && !inlineSending && !attachments.active) {
+                        Icon(Icons.Rounded.KeyboardVoice, stringResource(R.string.bg_speech_dictation), tint = palette.textSecondary)
+                    }
+                }
                 Spacer(Modifier.width(8.dp))
             } else Spacer(Modifier.width(8.dp))
         }

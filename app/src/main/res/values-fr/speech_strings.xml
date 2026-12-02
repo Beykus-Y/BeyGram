@@ -20,4 +20,11 @@
     <string name="bg_speech_hide">Réduire</string>
     <string name="bg_speech_show">Développer</string>
     <string name="bg_speech_highlight">Surligner les mots pendant la lecture</string>
+    <string name="bg_speech_dictation">Dictée</string>
+    <string name="bg_speech_pause">Pause</string>
+    <string name="bg_speech_resume">Reprendre</string>
+    <string name="bg_speech_finish">Terminer l’enregistrement</string>
+    <string name="bg_speech_use_text">Insérer le texte</string>
+    <string name="bg_speech_send_voice">Envoyer le message vocal</string>
+    <string name="bg_speech_voice_encode_error">Impossible de créer le message vocal. Vous pouvez insérer le texte reconnu.</string>
 </resources>
