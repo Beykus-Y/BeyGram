@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="yandex_settings_group">Яндекс Музыка</string>
     <string name="yandex_settings_entry">Вход в Yandex ID</string>
@@ -84,4 +84,45 @@
     <string name="yandex_wheel_card_untitled">Волна</string>
     <string name="yandex_collection_like_album">Добавить альбом в мои альбомы</string>
     <string name="yandex_collection_unlike_album">Убрать альбом из моих альбомов</string>
+    <string name="yandex_history_entry">История прослушиваний</string>
+    <string name="yandex_history_title">История</string>
+    <string name="yandex_history_empty">История прослушиваний пуста.</string>
+    <string name="yandex_history_error">Не удалось загрузить историю.</string>
+    <string name="yandex_history_source_other">Прослушано</string>
+    <string name="yandex_collection_like_playlist">Добавить плейлист в коллекцию</string>
+    <string name="yandex_collection_unlike_playlist">Убрать плейлист из коллекции</string>
+    <string name="yandex_collection_filter_hint">Фильтр по плейлистам и альбомам</string>
+    <string name="yandex_artist_like">Нравится исполнитель</string>
+    <string name="yandex_artist_unlike">Убрать из избранных исполнителей</string>
+    <string name="yandex_artist_dislike">Скрыть исполнителя</string>
+    <string name="yandex_artist_undislike">Вернуть исполнителя</string>
+    <string name="yandex_playlist_create_action">Создать</string>
+    <string name="yandex_playlist_create_title">Новый плейлист</string>
+    <string name="yandex_playlist_create_confirm">Создать</string>
+    <string name="yandex_playlist_edit_action">Изменить плейлист</string>
+    <string name="yandex_playlist_edit_title">Редактировать плейлист</string>
+    <string name="yandex_playlist_delete_action">Удалить</string>
+    <string name="yandex_playlist_delete_title">Удалить плейлист</string>
+    <string name="yandex_playlist_delete_confirm_body">Удалить «%1$s»? Это действие нельзя отменить.</string>
+    <string name="yandex_playlist_name_hint">Название</string>
+    <string name="yandex_playlist_description_hint">Описание</string>
+    <string name="yandex_playlist_public">Публичный плейлист</string>
+    <string name="yandex_playlist_save">Сохранить</string>
+    <string name="yandex_playlist_cancel">Отмена</string>
+    <string name="yandex_playlist_add_track_action">Добавить в плейлист</string>
+    <string name="yandex_playlist_add_track_title">Выберите плейлист</string>
+    <string name="yandex_playlist_remove_track_action">Убрать из плейлиста</string>
+    <string name="yandex_playlist_none_owned">У вас пока нет своих плейлистов.</string>
+    <string name="yandex_playlist_track_added">Трек добавлен в плейлист.</string>
+    <string name="yandex_playlist_revision_conflict">Плейлист изменился на сервере, список обновлён.</string>
+    <string name="yandex_playlist_write_error">Не удалось сохранить изменения.</string>
+    <string name="yandex_artist_also_albums">Синглы и сборники</string>
+    <string name="yandex_artist_playlists">Плейлисты</string>
+    <string name="yandex_album_disc">Диск %1$d</string>
+    <string name="yandex_track_info_action">О треке</string>
+    <string name="yandex_track_info_credits">Авторы и участники</string>
+    <string name="yandex_track_info_about">Описание</string>
+    <string name="yandex_track_info_empty">Дополнительные сведения отсутствуют.</string>
+    <string name="yandex_track_info_error">Не удалось загрузить сведения о треке.</string>
+    <string name="yandex_settings_child_mode">Детский режим (фильтр explicit)</string>
 </resources>

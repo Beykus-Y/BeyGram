@@ -88,6 +88,10 @@ internal class YandexMusicProvider(
         generation += 1
         canvasDiagnostics = null
         waveCatalogCache.clear()
+        historyCache.clear()
+        synchronized(collectionLock) { collectionBlockCache.clear() }
+        synchronized(wheelLock) { wheelCache.clear() }
+        trackDetailsCache.clear()
         synchronized(lyricsLock) { lyricsCache.clear() }
     }
 
@@ -329,13 +333,69 @@ internal class YandexMusicProvider(
     suspend fun landingSkeleton(landingId: String, limit: Int): ProviderResult<YandexLandingSkeleton> =
         withSession { s -> api.landingSkeleton(s.accessToken, landingId, limit) }
 
-    /** One page of a collection block by its source uri (DEV). Read-only; the account comes from the session. */
-    suspend fun collectionEntities(sourceUri: String, page: Int, pageSize: Int): ProviderResult<YandexCollectionBlock> =
-        withSession { s -> api.collectionEntities(s.accessToken, s.uid, sourceUri, page, pageSize) }
+    private val collectionLock = Any()
+    private val collectionBlockCache = object : LinkedHashMap<String, YandexCollectionBlock>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, YandexCollectionBlock>?): Boolean =
+            size > 32
+    }
 
-    /** The wheel for the given wave seeds (DEV). Read-only; the account comes from the session. */
-    suspend fun wheel(seeds: List<String>): ProviderResult<YandexWheel> =
-        withSession { s -> api.wheel(s.accessToken, seeds) }
+    /** One page of a collection block by its source uri (DEV), cached per account and cleared on generation bump. */
+    suspend fun collectionEntities(sourceUri: String, page: Int, pageSize: Int): ProviderResult<YandexCollectionBlock> =
+        withSessionGen { s, _ ->
+            val cacheKey = "${s.uid}|$sourceUri|$page|$pageSize"
+            synchronized(collectionLock) { collectionBlockCache[cacheKey] }?.let {
+                return@withSessionGen ProviderResult.Success(it)
+            }
+            when (val res = api.collectionEntities(s.accessToken, s.uid, sourceUri, page, pageSize)) {
+                is ProviderResult.Failure -> res
+                is ProviderResult.Success -> {
+                    synchronized(collectionLock) { collectionBlockCache[cacheKey] = res.value }
+                    res
+                }
+            }
+        }
+
+    private val wheelLock = Any()
+    private val wheelCache = object : LinkedHashMap<String, YandexWheel>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, YandexWheel>?): Boolean = size > 8
+    }
+
+    /** The wheel for the given wave seeds (DEV), cached per account and cleared on generation bump. */
+    suspend fun wheel(seeds: List<String>): ProviderResult<YandexWheel> = withSessionGen { s, _ ->
+        val key = "${s.uid}|${seeds.joinToString(",")}"
+        synchronized(wheelLock) { wheelCache[key] }?.let { return@withSessionGen ProviderResult.Success(it) }
+        when (val res = api.wheel(s.accessToken, seeds)) {
+            is ProviderResult.Failure -> res
+            is ProviderResult.Success -> {
+                synchronized(wheelLock) { wheelCache[key] = res.value }
+                res
+            }
+        }
+    }
+
+    suspend fun wheelFeedback(
+        wheelId: String,
+        eventType: String,
+        itemType: String,
+        itemId: String,
+        position: Int,
+    ): ProviderResult<Unit> = withSessionGen { s, _ ->
+        api.wheelFeedback(s.accessToken, wheelId, eventType, itemType, itemId, position)
+    }
+
+    suspend fun listeningHistory(force: Boolean = false): ProviderResult<List<YandexHistoryDay>> =
+        withSessionGen { s, _ ->
+            if (!force) {
+                historyCache.get(s.uid)?.let { return@withSessionGen ProviderResult.Success(it) }
+            }
+            when (val result = api.listeningHistory(s.accessToken)) {
+                is ProviderResult.Failure -> result
+                is ProviderResult.Success -> {
+                    historyCache.put(s.uid, result.value)
+                    result
+                }
+            }
+        }
 
     /** DEV debug: one `/plays` request, returning its status and redacted body. Null result means the network failed. */
     suspend fun playsReport(events: List<YandexPlayEvent>, clientNowMs: Long, deviceHeader: String): ProviderResult<YandexPlaysReport?> =
@@ -362,7 +422,61 @@ internal class YandexMusicProvider(
 
     /** Likes or unlikes an album, artist or playlist on the account (DEV). The id is the collection's own id. */
     suspend fun setCollectionLiked(kind: YandexLikeKind, id: String, liked: Boolean): ProviderResult<Unit> =
-        withSession { s -> api.setLikedCollection(s.accessToken, s.uid, kind, id, liked) }
+        withSessionGen { s, _ -> api.setLikedCollection(s.accessToken, s.uid, kind, id, liked) }
+
+    suspend fun dislikedTrackIds(): ProviderResult<List<String>> =
+        withSessionGen { s, _ -> api.dislikedTrackIds(s.accessToken, s.uid) }
+
+    suspend fun setArtistDisliked(artistId: String, disliked: Boolean): ProviderResult<Unit> =
+        withSessionGen { s, _ -> api.setArtistDisliked(s.accessToken, s.uid, artistId, disliked) }
+
+    suspend fun createPlaylist(title: String, visibility: String = "private", description: String? = null): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.createPlaylist(s.accessToken, s.uid, title, visibility, description) }
+
+    suspend fun renamePlaylist(kind: String, name: String): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.renamePlaylist(s.accessToken, s.uid, kind, name) }
+
+    suspend fun setPlaylistDescription(kind: String, description: String): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.setPlaylistDescription(s.accessToken, s.uid, kind, description) }
+
+    suspend fun setPlaylistVisibility(kind: String, visibility: String): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.setPlaylistVisibility(s.accessToken, s.uid, kind, visibility) }
+
+    suspend fun deletePlaylist(kind: String): ProviderResult<Unit> =
+        withSessionGen { s, _ -> api.deletePlaylist(s.accessToken, s.uid, kind) }
+
+    suspend fun addTrackToPlaylist(kind: String, track: YandexPlaylistTrack): YandexChangeOutcome {
+        val headerResult = withSessionGen { s, _ -> api.playlistHeader(s.accessToken, s.uid, kind) }
+        val header = when (headerResult) {
+            is ProviderResult.Failure -> return YandexChangeOutcome.Failed(headerResult.failure)
+            is ProviderResult.Success -> headerResult.value
+        }
+        val op = playlistInsertOp(at = header.trackCount.coerceAtLeast(0), tracks = listOf(track))
+        var outcome: YandexChangeOutcome = YandexChangeOutcome.Failed(MusicProviderFailure.NotSignedIn)
+        withSessionGen { s, _ ->
+            outcome = api.changePlaylist(s.accessToken, s.uid, kind, header.revision, listOf(op))
+            ProviderResult.Success(Unit)
+        }
+        return outcome
+    }
+
+    suspend fun removeTrackFromPlaylist(kind: String, trackId: String, expectedIndex: Int): YandexChangeOutcome {
+        val headerResult = withSessionGen { s, _ -> api.playlistHeader(s.accessToken, s.uid, kind) }
+        val header = when (headerResult) {
+            is ProviderResult.Failure -> return YandexChangeOutcome.Failed(headerResult.failure)
+            is ProviderResult.Success -> headerResult.value
+        }
+        if (expectedIndex !in header.trackIds.indices || header.trackIds[expectedIndex] != trackId) {
+            return YandexChangeOutcome.RevisionConflict
+        }
+        val op = playlistDeleteOp(from = expectedIndex, to = expectedIndex + 1)
+        var outcome: YandexChangeOutcome = YandexChangeOutcome.Failed(MusicProviderFailure.NotSignedIn)
+        withSessionGen { s, _ ->
+            outcome = api.changePlaylist(s.accessToken, s.uid, kind, header.revision, listOf(op))
+            ProviderResult.Success(Unit)
+        }
+        return outcome
+    }
 
     override suspend fun playlists(): ProviderResult<List<ProviderPlaylist>> =
         withSession { s -> api.playlists(s.accessToken, s.uid) }
@@ -404,6 +518,9 @@ internal class YandexMusicProvider(
     override suspend fun album(albumId: String): ProviderResult<ProviderAlbumTracks> =
         withSession { s -> api.album(s.accessToken, albumId) }
 
+    suspend fun albumDetails(albumId: String): ProviderResult<YandexAlbumDetails> =
+        withSession { s -> api.albumDetails(s.accessToken, albumId) }
+
     /**
      * Lyrics per track. A result is reused for a while, so reopening the panel does not ask the service again.
      * Keyed by account generation and emptied whenever the generation changes; at most [LYRICS_CACHE_LIMIT] entries.
@@ -411,6 +528,25 @@ internal class YandexMusicProvider(
     private val lyricsLock = Any()
     /** The last good radio settings catalog per account; see [waveSettingsCatalog]. */
     private val waveCatalogCache = YandexWaveCatalogCache()
+    private val historyCache = YandexHistoryCache()
+    private val trackDetailsCache = YandexTrackDetailsCache()
+
+    suspend fun trackDetails(trackId: String): ProviderResult<YandexTrackDetails> = withSessionGen { s, _ ->
+        trackDetailsCache.get(s.uid, trackId)?.let { return@withSessionGen ProviderResult.Success(it) }
+        when (val res = api.trackDetails(s.accessToken, trackId)) {
+            is ProviderResult.Failure -> res
+            is ProviderResult.Success -> {
+                trackDetailsCache.put(s.uid, res.value)
+                res
+            }
+        }
+    }
+
+    suspend fun accountSettings(): ProviderResult<YandexAccountSettings> =
+        withSessionGen { s, _ -> api.accountSettings(s.accessToken) }
+
+    suspend fun setAccountSetting(key: String, value: String): ProviderResult<Unit> =
+        withSessionGen { s, _ -> api.setAccountSetting(s.accessToken, key, value) }
     private val lyricsCache = object : LinkedHashMap<String, Pair<Long, ProviderResult<ProviderLyrics>>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, ProviderResult<ProviderLyrics>>>?): Boolean =
             size > LYRICS_CACHE_LIMIT

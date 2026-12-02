@@ -47,8 +47,10 @@ import com.beykus.beygram.data.music.provider.YANDEX_TRACK_KEY_PREFIX
 import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.data.update.UpdateChannel
 import com.beykus.beygram.data.update.updateChannelFor
+import com.beykus.beygram.data.yandex.YandexChangeOutcome
 import com.beykus.beygram.data.yandex.YandexLikeKind
 import com.beykus.beygram.data.yandex.YandexMusicProvider
+import com.beykus.beygram.data.yandex.YandexPlaylistTrack
 import com.beykus.beygram.data.yandex.YandexWave
 import com.beykus.beygram.data.yandex.YandexWaveLauncher
 import com.beykus.beygram.playback.PlaybackEngine
@@ -62,6 +64,7 @@ import com.beykus.beygram.ui.screens.music.MusicCollectionActions
 import com.beykus.beygram.ui.screens.music.MusicCollectionHeader
 import com.beykus.beygram.ui.screens.music.MusicCollectionTopBar
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
+import com.beykus.beygram.ui.screens.music.MusicGroupHeading
 import com.beykus.beygram.ui.screens.music.MusicLoadingRow
 import com.beykus.beygram.ui.screens.music.MusicPlaylistCoverFill
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
@@ -110,7 +113,8 @@ internal fun YandexCollectionScreen(
     onBack: () -> Unit,
     onOpenCollection: (String) -> Unit,
     /** The playlist of a link this screen was opened by; used while the library has not loaded the playlist. */
-    linkedPlaylist: ProviderPlaylist? = null
+    linkedPlaylist: ProviderPlaylist? = null,
+    onLibraryChanged: () -> Unit = {},
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -126,6 +130,18 @@ internal fun YandexCollectionScreen(
     // Whether this screen's own action liked the album. The server's state is not read on open, so the first label is
     // «add»; a failed call leaves the state as it was.
     var albumLikedHere by remember(ref) { mutableStateOf(false) }
+    val devWrites = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
+    val matchedPlaylist = (ref as? YandexCollectionRef.Playlist)?.let { playlistRef ->
+        snapshot?.playlists?.firstOrNull { it.isRefOf(playlistRef) } ?: linkedPlaylist
+    }
+    val currentUid = (provider as? YandexMusicProvider)?.accountIdentity()?.uid
+    val isOwnPlaylist = (ref as? YandexCollectionRef.Playlist)?.let { playlistRef ->
+        matchedPlaylist?.isOwn == true || (playlistRef.ownerUid == null && currentUid != null) || (currentUid != null && playlistRef.ownerUid == currentUid)
+    } == true
+    var playlistLikedHere by remember(ref) { mutableStateOf(matchedPlaylist?.let { !it.isOwn } == true && snapshot?.playlists?.any { it == matchedPlaylist } == true) }
+    var editPlaylistOpen by remember(ref) { mutableStateOf(false) }
+    var deletePlaylistOpen by remember(ref) { mutableStateOf(false) }
+    var addTrackTarget by remember(ref) { mutableStateOf<ProviderTrack?>(null) }
 
     fun openShare(payload: ProviderLinkSharePayload?) {
         if (payload == null) return
@@ -156,6 +172,7 @@ internal fun YandexCollectionScreen(
         (snapshot?.playlists?.firstOrNull { it.isRefOf(playlistRef) } ?: linkedPlaylist)?.uuid
     }
     var tracks by remember(ref) { mutableStateOf<List<ProviderTrack>>(emptyList()) }
+    var discStarts by remember(ref) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var loading by remember(ref) { mutableStateOf(true) }
     var failure by remember(ref) { mutableStateOf<MusicProviderFailure?>(null) }
     // The liked list: every id at once, the tracks a page at a time.
@@ -165,6 +182,8 @@ internal fun YandexCollectionScreen(
     // The queue extension of the latest liked tap. It may outlive the screen, because playback still waits for its rest.
     var extendJob by remember(ref) { mutableStateOf<Job?>(null) }
     var attempt by remember(ref) { mutableStateOf(0) }
+    val devMetadata = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
+    var infoTrack by remember(ref) { mutableStateOf<ProviderTrack?>(null) }
 
     /** Starts the whole-list load for [owner] and the liked [ids] it is given. */
     fun startLikedPreload(owner: MusicProvider, ids: List<String>): LikedPreload<MusicProvider> {
@@ -218,7 +237,34 @@ internal fun YandexCollectionScreen(
                     provider.tracks(ids.take(LIKED_PAGE))
                 }
                 is YandexCollectionRef.Playlist -> provider.playlistTracks(ref.kind, ref.ownerUid)
-                is YandexCollectionRef.Album -> when (val album = provider.album(ref.id)) {
+                is YandexCollectionRef.Album -> if (provider is YandexMusicProvider) {
+                    when (val details = provider.albumDetails(ref.id)) {
+                        is ProviderResult.Failure -> details
+                        is ProviderResult.Success -> {
+                            val d = details.value
+                            val info = d.album
+                            val meta = listOfNotNull(
+                                info.performer.takeIf { it.isNotBlank() },
+                                info.year?.toString(),
+                                d.genre?.takeIf { it.isNotBlank() },
+                                d.labels.takeIf { it.isNotEmpty() }?.joinToString(", "),
+                            ).joinToString(" · ")
+                            head = CollectionHead(info.title, meta, info.coverUrl, d.tracks.size)
+                            if (d.volumes.size > 1) {
+                                val starts = LinkedHashMap<Int, Int>()
+                                var offset = 0
+                                d.volumes.forEachIndexed { discIdx, discTracks ->
+                                    starts[offset] = discIdx + 1
+                                    offset += discTracks.size
+                                }
+                                discStarts = starts
+                            } else {
+                                discStarts = emptyMap()
+                            }
+                            ProviderResult.Success(d.tracks)
+                        }
+                    }
+                } else when (val album = provider.album(ref.id)) {
                     is ProviderResult.Failure -> album
                     is ProviderResult.Success -> {
                         val info = album.value.album
@@ -409,6 +455,35 @@ internal fun YandexCollectionScreen(
                             menuKey = uuid,
                             webLink = ProviderTracks.playlistWebLink(uuid),
                             waveLabel = if (yandex != null && owner != null && kind != null) stringResource(R.string.yandex_wave_playlist) else null,
+                            likeLabel = if (yandex != null && devWrites && !isOwnPlaylist && owner != null && kind != null) {
+                                stringResource(
+                                    if (playlistLikedHere) R.string.yandex_collection_unlike_playlist
+                                    else R.string.yandex_collection_like_playlist,
+                                )
+                            } else null,
+                            onLike = yandex?.takeIf { devWrites && !isOwnPlaylist && owner != null && kind != null }?.let { source ->
+                                { _: android.content.Context ->
+                                    val target = !playlistLikedHere
+                                    val id = YandexLikeKind.playlistId(owner!!, kind!!)
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            source.setCollectionLiked(YandexLikeKind.PLAYLIST, id, target)
+                                        }
+                                        if (result is ProviderResult.Success) {
+                                            playlistLikedHere = target
+                                            onLibraryChanged()
+                                        }
+                                    }
+                                }
+                            },
+                            editLabel = if (yandex != null && devWrites && isOwnPlaylist && kind != null) {
+                                stringResource(R.string.yandex_playlist_edit_action)
+                            } else null,
+                            onEdit = if (yandex != null && devWrites && isOwnPlaylist && kind != null) ({ editPlaylistOpen = true }) else null,
+                            deleteLabel = if (yandex != null && devWrites && isOwnPlaylist && kind != null) {
+                                stringResource(R.string.yandex_playlist_delete_action)
+                            } else null,
+                            onDelete = if (yandex != null && devWrites && isOwnPlaylist && kind != null) ({ deletePlaylistOpen = true }) else null,
                             onWave = if (yandex != null && owner != null && kind != null) ({ context: android.content.Context ->
                                 YandexWaveLauncher.start(
                                     context = context,
@@ -463,6 +538,9 @@ internal fun YandexCollectionScreen(
                 // One lazy item per row: a liked list of thousands composes only what is on screen, and the list
                 // position tells when to load the next page.
                 else -> itemsIndexed(tracks, key = { index, track -> "track-$index-${track.trackId}" }) { index, track ->
+                    discStarts[index]?.let { discNumber ->
+                        MusicGroupHeading(title = stringResource(R.string.yandex_album_disc, discNumber))
+                    }
                     Box(Modifier.padding(horizontal = MusicScreenGutter)) {
                         TrackRowWithMenu(
                             track = track,
@@ -470,7 +548,31 @@ internal fun YandexCollectionScreen(
                             inAlbum = (ref as? YandexCollectionRef.Album)?.id,
                             onClick = if (track.isAvailable) ({ play(index, false) }) else null,
                             onOpenCollection = onOpenCollection,
-                            onShare = ::openShare
+                            onShare = ::openShare,
+                            onAddToPlaylist = if (devWrites && provider is YandexMusicProvider) ({ addTrackTarget = track }) else null,
+                            onRemoveFromPlaylist = if (devWrites && isOwnPlaylist && provider is YandexMusicProvider && ref is YandexCollectionRef.Playlist) {
+                                {
+                                    scope.launch {
+                                        val outcome = withContext(Dispatchers.IO) {
+                                            provider.removeTrackFromPlaylist(ref.kind, track.trackId, index)
+                                        }
+                                        when (outcome) {
+                                            is YandexChangeOutcome.Changed -> {
+                                                attempt++
+                                                onLibraryChanged()
+                                            }
+                                            YandexChangeOutcome.RevisionConflict -> {
+                                                Toast.makeText(context, R.string.yandex_playlist_revision_conflict, Toast.LENGTH_SHORT).show()
+                                                attempt++
+                                            }
+                                            is YandexChangeOutcome.Failed -> {
+                                                Toast.makeText(context, R.string.yandex_playlist_write_error, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                }
+                            } else null,
+                            onTrackInfo = if (devMetadata && provider is YandexMusicProvider) ({ infoTrack = track }) else null,
                         )
                     }
                 }
@@ -482,6 +584,88 @@ internal fun YandexCollectionScreen(
         }
     }
     pendingShare?.let { ShareProviderLinkDialog(it, onClose = { pendingShare = null }) }
+    val yandexProvider = provider as? YandexMusicProvider
+    val playlistKind = (ref as? YandexCollectionRef.Playlist)?.kind
+    if (editPlaylistOpen && yandexProvider != null && playlistKind != null) {
+        YandexEditPlaylistDialog(
+            initialTitle = head.title,
+            initialDescription = "",
+            initialPublic = false,
+            onConfirm = { newTitle, newDescription, isPublic ->
+                editPlaylistOpen = false
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        val r1 = if (newTitle != head.title) yandexProvider.renamePlaylist(playlistKind, newTitle) else ProviderResult.Success(Unit)
+                        val r2 = if (newDescription.isNotBlank()) yandexProvider.setPlaylistDescription(playlistKind, newDescription) else ProviderResult.Success(Unit)
+                        val r3 = yandexProvider.setPlaylistVisibility(playlistKind, if (isPublic) "public" else "private")
+                        r1 is ProviderResult.Success && r2 is ProviderResult.Success && r3 is ProviderResult.Success
+                    }
+                    if (ok) {
+                        head = head.copy(title = newTitle)
+                        onLibraryChanged()
+                    } else {
+                        Toast.makeText(context, R.string.yandex_playlist_write_error, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = { editPlaylistOpen = false },
+        )
+    }
+    if (deletePlaylistOpen && yandexProvider != null && playlistKind != null) {
+        YandexDeletePlaylistDialog(
+            title = head.title,
+            onConfirm = {
+                deletePlaylistOpen = false
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) { yandexProvider.deletePlaylist(playlistKind) }
+                    if (res is ProviderResult.Success) {
+                        onLibraryChanged()
+                        onBack()
+                    } else {
+                        Toast.makeText(context, R.string.yandex_playlist_write_error, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = { deletePlaylistOpen = false },
+        )
+    }
+    addTrackTarget?.let { targetTrack ->
+        if (yandexProvider != null) {
+            YandexAddToPlaylistDialog(
+                playlists = snapshot?.playlists?.filter { it.isOwn }.orEmpty(),
+                onPick = { playlist ->
+                    addTrackTarget = null
+                    scope.launch {
+                        val outcome = withContext(Dispatchers.IO) {
+                            yandexProvider.addTrackToPlaylist(
+                                playlist.kind,
+                                YandexPlaylistTrack(targetTrack.trackId, targetTrack.albumId),
+                            )
+                        }
+                        when (outcome) {
+                            is YandexChangeOutcome.Changed -> {
+                                Toast.makeText(context, R.string.yandex_playlist_track_added, Toast.LENGTH_SHORT).show()
+                                onLibraryChanged()
+                            }
+                            YandexChangeOutcome.RevisionConflict -> {
+                                Toast.makeText(context, R.string.yandex_playlist_revision_conflict, Toast.LENGTH_SHORT).show()
+                            }
+                            is YandexChangeOutcome.Failed -> {
+                                Toast.makeText(context, R.string.yandex_playlist_write_error, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                },
+                onDismiss = { addTrackTarget = null },
+            )
+        }
+    }
+    infoTrack?.let { chosen ->
+        val yandex = provider as? YandexMusicProvider
+        if (yandex != null) {
+            YandexTrackInfoSheet(track = chosen, provider = yandex, onDismiss = { infoTrack = null })
+        }
+    }
 }
 
 @Composable
@@ -491,7 +675,10 @@ private fun TrackRowWithMenu(
     inAlbum: String?,
     onClick: (() -> Unit)?,
     onOpenCollection: (String) -> Unit,
-    onShare: (ProviderLinkSharePayload?) -> Unit
+    onShare: (ProviderLinkSharePayload?) -> Unit,
+    onAddToPlaylist: (() -> Unit)? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
+    onTrackInfo: (() -> Unit)? = null,
 ) {
     val palette = beyGramPalette()
     var menu by remember(track.trackId) { mutableStateOf(false) }
@@ -506,6 +693,33 @@ private fun TrackRowWithMenu(
                         Icon(Icons.Rounded.MoreVert, stringResource(R.string.music_track_menu), tint = palette.textSecondary)
                     }
                     BeyGramPopover(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (onAddToPlaylist != null) {
+                            BeyGramPopoverItem(
+                                text = stringResource(R.string.yandex_playlist_add_track_action),
+                                onClick = {
+                                    menu = false
+                                    onAddToPlaylist()
+                                },
+                            )
+                        }
+                        if (onRemoveFromPlaylist != null) {
+                            BeyGramPopoverItem(
+                                text = stringResource(R.string.yandex_playlist_remove_track_action),
+                                onClick = {
+                                    menu = false
+                                    onRemoveFromPlaylist()
+                                },
+                            )
+                        }
+                        if (onTrackInfo != null) {
+                            BeyGramPopoverItem(
+                                text = stringResource(R.string.yandex_track_info_action),
+                                onClick = {
+                                    menu = false
+                                    onTrackInfo()
+                                },
+                            )
+                        }
                         ProviderTrackMenuItems(
                             track = track,
                             onDismiss = { menu = false },
@@ -537,6 +751,10 @@ private fun YandexCollectionMenu(
     onWave: ((android.content.Context) -> Unit)? = null,
     likeLabel: String? = null,
     onLike: ((android.content.Context) -> Unit)? = null,
+    editLabel: String? = null,
+    onEdit: (() -> Unit)? = null,
+    deleteLabel: String? = null,
+    onDelete: (() -> Unit)? = null,
     onShare: (android.content.Context, String) -> Unit,
 ) {
     val palette = beyGramPalette()
@@ -553,6 +771,20 @@ private fun YandexCollectionMenu(
                 onClick = {
                     menu = false
                     onLike(context)
+                }
+            )
+            if (editLabel != null && onEdit != null) BeyGramPopoverItem(
+                text = editLabel,
+                onClick = {
+                    menu = false
+                    onEdit()
+                }
+            )
+            if (deleteLabel != null && onDelete != null) BeyGramPopoverItem(
+                text = deleteLabel,
+                onClick = {
+                    menu = false
+                    onDelete()
                 }
             )
             if (waveLabel != null && onWave != null) BeyGramPopoverItem(

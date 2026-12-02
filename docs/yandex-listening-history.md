@@ -1,32 +1,19 @@
-# Yandex listening history (/plays): contract status
+# Yandex listening history (`/plays` & `/music-history`)
 
-Status: **not verified against the live API.** Nothing in this document is a checked contract. This file records what the
-code already does, what is missing, and the rules for the first sending change.
+Status: **source-verified against `yamusic-rs` and official client contracts; device/live check not done.**
 
-## What the code does today
+## What is implemented (DEV)
 
-- `WaveListenTracker` (`YandexWaveFeedback.kt`) turns radio playback into started, finished and skipped events for the
-  wave's own feedback (`/rotor/session/.../feedback`). It covers only the radio.
-- `WaveFeedbackPlan` sends those events with their batch ids; it does not send anything to a history endpoint.
-- `MusicHistoryRecorder` observes `PlaybackEngine.state` read-only. The same approach can feed a history sender without
-  changing the player.
+- **Listening reports (`POST /plays`)**:
+  - `YandexPlaysQueue`, `YandexPlaysBody`, `YandexPlaysSender`, `YandexDeviceHeader`, and `YandexListenFeed` observe `PlaybackEngine.state` read-only without modifying playback.
+  - Only tracks with the `ym:` key prefix reach this path; repeat-one restarts count as a new listen.
+  - Requests run through `YandexHttp` with pacing and `429 Retry-After` handling.
+- **Listening history reader (`GET /music-history?fullModelsCount=50`, `POST /music-history/items`)**:
+  - `YandexHistory.kt`, `YandexApi.listeningHistory()`, `YandexMusicProvider.listeningHistory()`, and `YandexHistoryScreen.kt` (DEV-only) parse `historyTabs[]` grouped by date and context (`wave`, `album`, `playlist`, `artist`, `other`), bounded to 200 tracks with per-account LRU caching cleared on account generation bump.
+  - Missing `fullModel` items are resolved best-effort via `POST /music-history/items` in chunks of 200.
 
-## What is missing
+## Rules
 
-- The `/plays` endpoint, its method, body fields and batch rules are not confirmed. The reference client (yamusic-rs) was
-  not reachable from the build environment, and its licence is not checked (GPL-3.0 project: implement by meaning and
-  cite the source, do not copy).
-- A read endpoint for the history screen is not confirmed either.
-
-## Rules for the first sending change
-
-1. Off by default. A DEV-only switch, default off, so no event is sent until the owner turns it on.
-2. Only tracks with the `ym:` key prefix are considered; other providers never reach this path.
-3. Events go through `YandexPlaysQueue` (bounded to 200, de-duplicated while queued, oldest dropped first).
-4. Sending uses `YandexHttp` only, so the request gap and the 429 pause apply.
-5. Writes to the real account are not verified on a device. Each such PR says so: "device/live check not done".
-6. Nothing is sent from the radio's own events; the radio already has its feedback path.
-
-## Status of the code in this change
-
-`YandexPlaysQueue` exists and is tested. It sends nothing and nothing calls it yet.
+1. Never send non-Yandex or Telegram tracks to `/plays`.
+2. Never modify `PlaybackEngine` or Media3 for listening reports or history replay (use existing `ProviderArtwork.playTracks` and `YandexWaveLauncher`).
+3. Live verification on a real account is not yet done.

@@ -27,6 +27,16 @@ internal data class YandexWaveBatch(
     val terminated: Boolean,
 )
 
+/** Detailed album payload with per-disc [volumes] and optional [genre]/[labels] metadata. */
+internal data class YandexAlbumDetails(
+    val album: ProviderAlbum,
+    val volumes: List<List<ProviderTrack>>,
+    val genre: String?,
+    val labels: List<String>,
+) {
+    val tracks: List<ProviderTrack> get() = volumes.flatten()
+}
+
 /** Account data needed by the provider. */
 internal data class YandexAccount(
     val uid: String,
@@ -54,6 +64,27 @@ internal open class YandexApi(
     open fun account(token: String): ProviderResult<YandexAccount> = call(token, "/account/status") { root ->
         parseAccountStatus(root)
     }
+
+    /** Fetches extended track credits and supplement description (`GET /tracks/{id}/credits`, `/supplement`). */
+    fun trackDetails(token: String, trackId: String): ProviderResult<YandexTrackDetails> {
+        val id = encode(trackId)
+        val creditsRes = call(token, "/tracks/$id/credits") { root -> parseTrackCredits(root) }
+        val supplementRes = call(token, "/tracks/$id/supplement") { root -> parseTrackSupplement(root) }
+        if (creditsRes is ProviderResult.Failure && supplementRes is ProviderResult.Failure) {
+            return creditsRes
+        }
+        val credits = (creditsRes as? ProviderResult.Success)?.value.orEmpty()
+        val description = (supplementRes as? ProviderResult.Success)?.value
+        return ProviderResult.Success(YandexTrackDetails(trackId = trackId, credits = credits, description = description))
+    }
+
+    /** Reads confirmed Yandex account settings (`GET /account/settings`). */
+    fun accountSettings(token: String): ProviderResult<YandexAccountSettings> =
+        call(token, "/account/settings") { root -> parseAccountSettings(root) }
+
+    /** Updates one Yandex account setting (`POST /account/settings`, form-encoded). */
+    fun setAccountSetting(token: String, key: String, value: String): ProviderResult<Unit> =
+        callStatus(token, "/account/settings", mapOf(key to value))
 
     fun search(token: String, text: String, limit: Int): ProviderResult<List<ProviderTrack>> {
         val query = "text=${encode(text)}&type=track&page=0&nocorrect=false"
@@ -133,8 +164,56 @@ internal open class YandexApi(
         call(token, "/landing/block/${encode(blockId)}") { root -> parseNewReleases(root, limit) }
 
     /** The wheel for the given wave seeds (`POST /wheel/new`). An empty card list is a normal answer, not an error. */
-    fun wheel(token: String, seeds: List<String>): ProviderResult<YandexWheel> =
-        call(token, "/wheel/new", json = wheelRequestBody(seeds)) { root -> parseWheel(root) }
+    /** The wave wheel for the given seeds, falling back to `{}` when a seeded answer has no items. */
+    fun wheel(token: String, seeds: List<String>): ProviderResult<YandexWheel> {
+        val primary = call(token, "/wheel/new", json = wheelRequestBody(seeds)) { root -> parseWheel(root) }
+        if (primary is ProviderResult.Success && primary.value.items.isEmpty() && seeds.isNotEmpty()) {
+            val fallback = call(token, "/wheel/new", json = JSONObject()) { root -> parseWheel(root) }
+            if (fallback is ProviderResult.Success && fallback.value.items.isNotEmpty()) return fallback
+        }
+        return primary
+    }
+
+    /** Reports a `VIEW` or `CLICK` feedback event for a wheel card. */
+    fun wheelFeedback(
+        token: String,
+        wheelId: String,
+        eventType: String,
+        itemType: String,
+        itemId: String,
+        position: Int,
+        timestampMs: Long = clock(),
+    ): ProviderResult<Unit> = call(
+        token,
+        "/wheel/feedbacks",
+        json = wheelFeedbackBody(wheelId, eventType, itemType, itemId, position, timestampMs),
+    ) { Unit }
+
+    /**
+     * Reads the user's listening history (`GET /music-history?fullModelsCount=50`), resolving missing `fullModel`
+     * entries via `POST /music-history/items` in bounded chunks of 200 (capped at [YANDEX_HISTORY_MAX_TRACKS]).
+     */
+    fun listeningHistory(token: String): ProviderResult<List<YandexHistoryDay>> =
+        call(token, "/music-history", "fullModelsCount=50") { root ->
+            val missing = collectMissingHistoryItems(root, YANDEX_HISTORY_MAX_TRACKS)
+            if (missing.isNotEmpty()) {
+                for (chunk in missing.chunked(200)) {
+                    val body = JSONObject().put("items", JSONArray(chunk))
+                    val response = try {
+                        http.postJson(YandexConfig.API_BASE + "/music-history/items", body.toString(), token)
+                    } catch (_: IOException) {
+                        break
+                    }
+                    if (response.code !in 200..299) break
+                    try {
+                        mergeHistoryFullModels(root, JSONObject(response.body))
+                    } catch (_: JSONException) {
+                        break
+                    }
+                }
+            }
+            parseMusicHistory(root, YANDEX_HISTORY_MAX_TRACKS) { parseTrack(it) }
+        }
 
     fun tracksByIds(token: String, ids: List<String>): ProviderResult<List<ProviderTrack>> {
         val result = mutableListOf<ProviderTrack>()
@@ -223,6 +302,16 @@ internal open class YandexApi(
         }
     }
 
+    /** Reads a playlist's fresh header (revision, track count, and track ids) before a `change-relative` write. */
+    fun playlistHeader(token: String, uid: String, kind: String): ProviderResult<YandexPlaylistHeader> =
+        call(token, "/users/$uid/playlists/$kind", query = "rich-tracks=false") { root -> parsePlaylistHeader(root) }
+
+    /** Dislikes or undislikes an artist (`POST /users/{uid}/dislikes/artists/{add-multiple|remove}`, kebab `artist-ids`). */
+    fun setArtistDisliked(token: String, uid: String, artistId: String, disliked: Boolean): ProviderResult<Unit> {
+        val action = if (disliked) "add-multiple" else "remove"
+        return callStatus(token, "/users/$uid/dislikes/artists/$action", mapOf("artist-ids" to artistId))
+    }
+
     /**
      * Dislikes a track (or undoes it). The id is `trackId:albumId` when the album is known, as the other clients send it.
      * Success needs the answer's `result.revision`: a 200 without it is a failure, not proof of the change. Shape cross-
@@ -264,12 +353,39 @@ internal open class YandexApi(
 
     /** An album with its tracks; the service groups them by disc in `volumes`. */
     fun album(token: String, albumId: String): ProviderResult<ProviderAlbumTracks> =
+        albumDetails(token, albumId).let { res ->
+            when (res) {
+                is ProviderResult.Failure -> res
+                is ProviderResult.Success -> ProviderResult.Success(ProviderAlbumTracks(res.value.album, res.value.tracks))
+            }
+        }
+
+    /** Detailed album response keeping disc `volumes` and optional `genre`/`labels` metadata. */
+    fun albumDetails(token: String, albumId: String): ProviderResult<YandexAlbumDetails> =
         call(token, "/albums/$albumId/with-tracks") { root ->
             val result = root.result()
             val album = parseAlbum(result) ?: return@call null
-            val volumes = result.optJSONArray("volumes") ?: JSONArray()
-            val tracks = (0 until volumes.length()).flatMap { disc -> volumes.optJSONArray(disc)?.tracks().orEmpty() }
-            ProviderAlbumTracks(album, tracks.map { if (it.albumId == null) it.copy(albumId = album.id) else it })
+            val volumesArray = result.optJSONArray("volumes") ?: JSONArray()
+            val volumes = (0 until volumesArray.length()).map { disc ->
+                volumesArray.optJSONArray(disc)?.tracks().orEmpty().map {
+                    if (it.albumId == null) it.copy(albumId = album.id) else it
+                }
+            }.filter { it.isNotEmpty() }
+            val genre = result.optionalString("genre")
+            val labelsArray = result.optJSONArray("labels")
+            val labels = if (labelsArray != null) {
+                (0 until labelsArray.length()).mapNotNull { i ->
+                    val entry = labelsArray.opt(i)
+                    when (entry) {
+                        is JSONObject -> entry.optionalString("name")
+                        is String -> entry.takeIf { it.isNotBlank() }
+                        else -> null
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            YandexAlbumDetails(album = album, volumes = volumes, genre = genre, labels = labels)
         }
 
     /** The radio settings groups the server offers. Read-only; the answer is parsed defensively (see [parseWaveCatalog]). */
