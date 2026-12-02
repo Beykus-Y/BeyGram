@@ -14,7 +14,7 @@ import com.beykus.beygram.domain.model.PAID_REACTION_EMOJI
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,11 +43,11 @@ class MessageReactionsTest {
     @Test fun customEmojiWithoutAnAssetKeepsAVisibleFallbackAndItsCount() {
         show(listOf(MessageReaction("", 3, customEmojiId = 42L)), onToggle = {})
 
-        composeRule.onNodeWithText("🙂").assertExists()
-        composeRule.onNodeWithText("3").assertExists()
+        composeRule.onNodeWithText("🙂", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("3", useUnmergedTree = true).assertExists()
     }
 
-    @Test fun paidReactionIsDisplayOnlyAndDoesNotSpendStars() {
+    @Test fun paidReactionTapPassesTheOptionToTheConfirmationHandler() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val toggled = mutableListOf<ReactionOption>()
         show(listOf(MessageReaction(PAID_REACTION_EMOJI, 5, isPaid = true)), onToggle = { toggled += it })
@@ -55,6 +55,6 @@ class MessageReactionsTest {
         val chip = composeRule.onNodeWithContentDescription(context.getString(R.string.chat_reaction_paid_description, 5))
         chip.assertExists()
         chip.performTouchInput { down(center); up() }
-        composeRule.runOnIdle { assertTrue(toggled.isEmpty()) }
+        composeRule.runOnIdle { assertEquals(listOf(ReactionOption(PAID_REACTION_EMOJI, isPaid = true)), toggled) }
     }
 }
