@@ -9,7 +9,7 @@ import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MessageCapabilities
-import com.beykus.beygram.domain.model.EmojiPickerSearchResults
+import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.domain.model.ReactionOption
 import kotlinx.coroutines.flow.StateFlow
 
@@ -61,7 +61,7 @@ internal data class MessageContextCallbacks(
     val onQuickReaction: ((ReactionOption) -> Unit)? = null,
     val onQuickReactionAt: ((ReactionOption, Offset) -> Unit)? = null,
     val reactionsExpanded: Boolean = false,
-    val searchReactions: (suspend (String, List<String>, Boolean) -> Result<EmojiPickerSearchResults>)? = null,
+    val reactionCatalog: ConversationRepository? = null,
     val onReactions: (() -> Unit)? = null,
     val onForward: () -> Unit = {},
     val onForwardCopy: () -> Unit = {},
@@ -148,7 +148,7 @@ internal fun MessageContextSceneHost(
         onCopyLink = actions.onCopyLink,
         onCopyEntity = actions.onCopyEntity,
         reactionsExpanded = actions.reactionsExpanded,
-        searchReactions = actions.searchReactions,
+        reactionCatalog = actions.reactionCatalog,
         onReactions = actions.onReactions,
         onForward = actions.onForward,
         onForwardCopy = actions.onForwardCopy,

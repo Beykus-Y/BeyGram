@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -68,11 +71,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.CustomEmoji
+import com.beykus.beygram.domain.model.CustomEmojiSetBrief
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MessageReaction
 import com.beykus.beygram.domain.model.EmojiPickerSearchResults
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.domain.model.identity
+import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.components.SystemEmojiFont
 import com.beykus.beygram.ui.components.TelegramAvatar
 import com.beykus.beygram.ui.components.beyGramPalette
@@ -282,13 +287,19 @@ internal fun filterReactionCatalog(
     }
 }
 
+internal fun allowedReactionPacks(packs: List<CustomEmojiSetBrief>, allowedIds: Set<Long>): List<CustomEmojiSetBrief> =
+    packs.filter { pack -> pack.covers.any { it in allowedIds } }.distinctBy { it.id }
+
+internal fun reactionsInPack(options: List<ReactionOption>, packIds: Collection<Long>): List<ReactionOption> =
+    options.filter { !it.isPaid && it.customEmojiId != 0L && it.customEmojiId in packIds }
+
 @Composable
 internal fun MessageReactionCatalog(
     options: List<ReactionOption>,
     chosen: Set<ReactionOption>,
     query: String,
     onQueryChange: (String) -> Unit,
-    search: (suspend (String, List<String>, Boolean) -> Result<EmojiPickerSearchResults>)?,
+    catalog: ConversationRepository?,
     observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit,
@@ -298,19 +309,42 @@ internal fun MessageReactionCatalog(
     val locales = LocalConfiguration.current.locales
     val languages = remember(locales) { (List(locales.size()) { locales[it].language } + "en").distinct() }
     val needle = query.trim()
-    val searchKeywords = search != null && needle.any(Char::isLetter)
-    val includeCustom = options.any { it.customEmojiId != 0L }
-    var matches by remember(needle, search, languages, includeCustom) { mutableStateOf<Result<EmojiPickerSearchResults>?>(null) }
+    val searchKeywords = catalog != null && needle.any(Char::isLetter)
+    val allowedIds = remember(options) { options.mapNotNullTo(hashSetOf()) { it.customEmojiId.takeIf { id -> id > 0L } } }
+    val includeCustom = allowedIds.isNotEmpty()
+    var matches by remember(needle, catalog, languages, includeCustom) { mutableStateOf<Result<EmojiPickerSearchResults>?>(null) }
     var attempt by remember(needle) { mutableIntStateOf(0) }
-    LaunchedEffect(needle, search, languages, includeCustom, attempt) {
-        if (search == null || !searchKeywords) return@LaunchedEffect
+    LaunchedEffect(needle, catalog, languages, includeCustom, attempt) {
+        if (catalog == null || !searchKeywords) return@LaunchedEffect
         matches = null
         delay(300)
-        val found = search(needle, languages, includeCustom)
+        val found = catalog.searchReactionEmoji(needle, languages, includeCustom)
         coroutineContext.ensureActive()
         matches = found
     }
-    val visible = remember(options, needle, matches) { filterReactionCatalog(options, needle, matches?.getOrNull()) }
+    var installedPacks by remember(catalog, includeCustom) { mutableStateOf<List<CustomEmojiSetBrief>>(emptyList()) }
+    LaunchedEffect(catalog, includeCustom) {
+        if (catalog == null || !includeCustom) return@LaunchedEffect
+        val found = catalog.installedCustomEmojiSets().getOrNull() ?: return@LaunchedEffect
+        coroutineContext.ensureActive()
+        installedPacks = found
+    }
+    val packs = remember(installedPacks, allowedIds) { allowedReactionPacks(installedPacks, allowedIds) }
+    var selectedPackId by remember(catalog, needle) { mutableStateOf<Long?>(null) }
+    val selectedPack = packs.firstOrNull { it.id == selectedPackId }.takeIf { needle.isBlank() }
+    var selectedPackIds by remember(catalog, selectedPack) { mutableStateOf<Result<List<Long>>?>(null) }
+    var packAttempt by remember(selectedPack) { mutableIntStateOf(0) }
+    LaunchedEffect(catalog, selectedPack, packAttempt) {
+        if (catalog == null || selectedPack == null) return@LaunchedEffect
+        val ids = catalog.customEmojiSetIds(selectedPack.id)
+        coroutineContext.ensureActive()
+        selectedPackIds = ids
+    }
+    val visible = remember(options, needle, matches, selectedPack, selectedPackIds) {
+        if (selectedPack == null) filterReactionCatalog(options, needle, matches?.getOrNull())
+        else reactionsInPack(options, (selectedPackIds?.getOrNull() ?: selectedPack.covers).toHashSet())
+    }
+    val chosenIdentities = remember(chosen) { chosen.mapTo(hashSetOf(), ReactionOption::identity) }
     Column(Modifier.fillMaxWidth()) {
         OutlinedTextField(
             value = query,
@@ -319,6 +353,24 @@ internal fun MessageReactionCatalog(
             singleLine = true,
             placeholder = { Text(stringResource(R.string.chat_reaction_search)) }
         )
+        if (needle.isBlank() && packs.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                lazyRowItems(packs, key = { it.id }) { pack ->
+                    FilterChip(
+                        selected = selectedPackId == pack.id,
+                        onClick = { selectedPackId = pack.id.takeUnless { it == selectedPackId } },
+                        label = { Text(pack.title, maxLines = 1) }
+                    )
+                }
+            }
+        }
+        if (selectedPackIds?.isFailure == true) {
+            TextButton(onClick = { packAttempt++ }) { Text(stringResource(R.string.common_retry)) }
+        }
         when {
             visible.isNotEmpty() -> LazyVerticalGrid(
                 columns = GridCells.Adaptive(48.dp),
@@ -336,7 +388,7 @@ internal fun MessageReactionCatalog(
                     }
                 }
                 items(visible.filterNot { it.isPaid }, key = ::reactionPickerKey) { option ->
-                    ReactionPickerCell(option, chosen.any { it.identity() == option.identity() }, observeCustomEmoji, observeFile, downloadFile, onPick, onPickAt)
+                    ReactionPickerCell(option, option.identity() in chosenIdentities, observeCustomEmoji, observeFile, downloadFile, onPick, onPickAt)
                 }
             }
             searchKeywords && matches == null -> Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {

@@ -78,7 +78,7 @@ import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
-import com.beykus.beygram.domain.model.EmojiPickerSearchResults
+import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.domain.model.identity
 import com.beykus.beygram.ui.design.GlassPanel
@@ -290,7 +290,7 @@ internal fun MessageContextPopover(
     onCopyLink: () -> Unit = {},
     onCopyEntity: (() -> Unit)? = null,
     reactionsExpanded: Boolean = false,
-    searchReactions: (suspend (String, List<String>, Boolean) -> Result<EmojiPickerSearchResults>)? = null,
+    reactionCatalog: ConversationRepository? = null,
     onReactions: (() -> Unit)? = null,
     onForward: () -> Unit = {},
     onForwardCopy: () -> Unit = {},
@@ -535,7 +535,7 @@ internal fun MessageContextPopover(
 
                     if (reactionsExpanded && onQuickReaction != null && reactionOptions.isNotEmpty()) {
                         MessageReactionCatalog(
-                            reactionOptions, chosenReactions, reactionQuery, { reactionQuery = it }, searchReactions,
+                            reactionOptions, chosenReactions, reactionQuery, { reactionQuery = it }, reactionCatalog,
                             observeCustomEmoji, observeFile, onDownloadFile, onQuickReaction, onQuickReactionAt
                         )
                         return@Column

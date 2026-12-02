@@ -1691,7 +1691,7 @@ fun ChatScreen(
                         }
                     },
                     reactionsExpanded = reactionPickerOpen,
-                    searchReactions = conversation::searchReactionEmoji,
+                    reactionCatalog = conversation,
                     onReactions = if (reactionOwner != null && reactionOptions.isNotEmpty()) {
                         { reactionPickerOpen = !reactionPickerOpen }
                     } else null,

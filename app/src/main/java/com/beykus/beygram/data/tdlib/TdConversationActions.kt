@@ -40,7 +40,7 @@ internal class TdConversationActions(
     fun defaultReactionType(type: TdApi.ReactionType?) { defaultReaction.value = type?.let(::optionOf) }
 
     val quickReactionSettings = combine(defaultReaction, _activeReactions) { preferred, unicode ->
-        QuickReactionSettings(preferred, unicode.distinct())
+        QuickReactionSettings(preferred, unicode.distinctBy { ReactionOption(it).identity() })
     }
 
     suspend fun setDefaultReaction(option: ReactionOption): Result<Unit> = requestResult {
