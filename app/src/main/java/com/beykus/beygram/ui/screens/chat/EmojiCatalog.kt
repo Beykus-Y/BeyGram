@@ -2,6 +2,17 @@ package com.beykus.beygram.ui.screens.chat
 
 import android.content.Context
 import androidx.annotation.StringRes
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Pets
+import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.SentimentSatisfied
+import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.RecentEmojiHistory
 
@@ -18,7 +29,7 @@ internal const val RECENT_EMOJI_GROUP_ID = "recent"
 internal data class EmojiGroup(
     val id: String,
     @StringRes val titleRes: Int,
-    val icon: String,
+    val icon: ImageVector,
     val emoji: List<String>
 )
 
@@ -28,13 +39,11 @@ internal data class EmojiGroup(
  * renders on the Android versions this app supports.
  */
 internal object EmojiCatalog {
-    private const val RECENT_ICON = "🕒"
-
     val groups: List<EmojiGroup> = listOf(
         EmojiGroup(
             id = "smileys",
             titleRes = R.string.emoji_category_smileys,
-            icon = "😀",
+            icon = Icons.Rounded.SentimentSatisfied,
             emoji = listOf(
                 "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃",
                 "😉", "😊", "😇", "🥰", "😍", "🤩", "😘", "😋", "😜", "🤪",
@@ -52,7 +61,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "animals",
             titleRes = R.string.emoji_category_animals,
-            icon = "🐶",
+            icon = Icons.Rounded.Pets,
             emoji = listOf(
                 "🐵", "🐒", "🦍", "🐶", "🐕", "🐩", "🐺", "🦊", "🦝", "🐱",
                 "🐈", "🦁", "🐯", "🐅", "🐆", "🐴", "🐎", "🦄", "🦓", "🦌",
@@ -68,7 +77,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "food",
             titleRes = R.string.emoji_category_food,
-            icon = "🍕",
+            icon = Icons.Rounded.Restaurant,
             emoji = listOf(
                 "🍇", "🍈", "🍉", "🍊", "🍋", "🍌", "🍍", "🥭", "🍎", "🍏",
                 "🍐", "🍑", "🍒", "🍓", "🥝", "🥥", "🍅", "🥑", "🍆", "🥔",
@@ -87,7 +96,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "activity",
             titleRes = R.string.emoji_category_activity,
-            icon = "⚽",
+            icon = Icons.Rounded.SportsSoccer,
             emoji = listOf(
                 "⚽", "🏀", "🏈", "⚾", "🥎", "🎾", "🏐", "🏉", "🥏", "🎱",
                 "🏓", "🏸", "🏒", "🏑", "🥍", "🏏", "🥅", "⛳", "🏹", "🎣",
@@ -101,7 +110,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "travel",
             titleRes = R.string.emoji_category_travel,
-            icon = "🚗",
+            icon = Icons.Rounded.DirectionsCar,
             emoji = listOf(
                 "🚗", "🚕", "🚙", "🚌", "🚎", "🚓", "🚑", "🚒", "🚐", "🚚",
                 "🚛", "🚜", "🛵", "🚲", "🛴", "🛶", "🚨", "🚔", "🚍", "🚘",
@@ -116,7 +125,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "objects",
             titleRes = R.string.emoji_category_objects,
-            icon = "💡",
+            icon = Icons.Rounded.Lightbulb,
             emoji = listOf(
                 "⌚", "📱", "📲", "💻", "💽", "💾", "💿", "📀", "📷", "📸",
                 "📹", "🎥", "📞", "📺", "📻", "📡", "⏰", "⏳", "⌛", "🔋",
@@ -134,7 +143,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "symbols",
             titleRes = R.string.emoji_category_symbols,
-            icon = "🔣",
+            icon = Icons.Rounded.StarOutline,
             emoji = listOf(
                 "✨", "💫", "⭐", "🌟", "💥", "🔥", "💢", "💯", "✅", "❌",
                 "❎", "➕", "➖", "➗", "❓", "❔", "❕", "❗", "‼️", "⁉️",
@@ -151,7 +160,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "flags",
             titleRes = R.string.emoji_category_flags,
-            icon = "🏁",
+            icon = Icons.Rounded.Flag,
             emoji = listOf(
                 "🏁", "🚩", "🇺🇸", "🇬🇧", "🇨🇦", "🇦🇺", "🇳🇿", "🇮🇪", "🇫🇷", "🇩🇪",
                 "🇮🇹", "🇪🇸", "🇵🇹", "🇳🇱", "🇧🇪", "🇨🇭", "🇦🇹", "🇸🇪", "🇳🇴", "🇩🇰",
@@ -168,7 +177,7 @@ internal object EmojiCatalog {
     /** Recent emoji lead the list, and the section is left out until the user has picked one. */
     fun withRecent(recent: List<String>): List<EmojiGroup> {
         if (recent.isEmpty()) return groups
-        return listOf(EmojiGroup(RECENT_EMOJI_GROUP_ID, R.string.emoji_category_recent, RECENT_ICON, recent)) + groups
+        return listOf(EmojiGroup(RECENT_EMOJI_GROUP_ID, R.string.emoji_category_recent, Icons.Rounded.History, recent)) + groups
     }
 }
 
