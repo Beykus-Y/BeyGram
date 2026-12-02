@@ -5,10 +5,12 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.util.Log
+import android.util.Range
 import android.view.Surface
 import androidx.camera.core.SessionConfig
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.DynamicRange
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.MirrorMode
@@ -125,6 +127,7 @@ internal class CameraCaptureController(
     private var clockJob: Job? = null
     private var countdownJob: Job? = null
     private var activeRecording: Recording? = null
+    private var boundVideoProfile: VideoProfile? = null
     private val videoTakes = CameraVideoTakeSlot()
     private val activeTake get() = videoTakes.active
     private var takeStartedAt = 0L
@@ -266,6 +269,8 @@ internal class CameraCaptureController(
         camera = null
         imageCapture = null
         videoCapture = null
+        boundVideoProfile = null
+        videoBudget = null
         val detached = runCatching { session.close() }.isSuccess
         if (!detached) Log.w("BGCamera", "attachment_unbind_failed")
         releaseIfSafe()
@@ -307,13 +312,28 @@ internal class CameraCaptureController(
         requestedAtNs = 0
         try {
             val pairing = selectCameraSession(
-                candidates = sequenceOf(frontCamera, !frontCamera).map { createCandidate(it, rotation) },
+                candidates = sequenceOf(frontCamera, !frontCamera).flatMap { front ->
+                    when (mode) {
+                        CameraCaptureMode.Photo -> sequenceOf(createCandidate(front, rotation, null))
+                        CameraCaptureMode.Video -> {
+                            val selector = cameraSelector(front)
+                            val supportsFullHd = runCatching {
+                                val info = cameraProvider.getCameraInfo(selector)
+                                Quality.FHD in Recorder.getVideoCapabilities(info)
+                                    .getSupportedQualities(DynamicRange.SDR)
+                            }.getOrDefault(false)
+                            val profiles = if (supportsFullHd) VideoProfile.entries.asSequence()
+                                else sequenceOf(VideoProfile.Compact)
+                            profiles.map { profile -> createCandidate(front, rotation, profile) }
+                        }
+                    }
+                },
                 supported = { candidate ->
                     CameraCapabilities.sessionSupport(candidate.config) {
                         cameraProvider.getCameraInfo(candidate.selector)
                     }
                 },
-                allowUnknown = { true } // Only the existing SDR Preview + one output pair is constructed here.
+                allowUnknown = { it.profile != VideoProfile.FullHd },
             ) { candidate, support ->
                 try {
                     val bound = bindCandidate(cameraProvider, candidate, support)
@@ -326,6 +346,8 @@ internal class CameraCaptureController(
             frontCamera = candidate.front
             imageCapture = candidate.photo
             videoCapture = candidate.video
+            boundVideoProfile = candidate.profile
+            refreshVideoBudget()
             boundMode = mode
             camera = bound
             flashAvailable = bound.cameraInfo.hasFlashUnit()
@@ -344,7 +366,8 @@ internal class CameraCaptureController(
         val view: PreviewView,
         val preview: Preview,
         val photo: ImageCapture?,
-        val video: VideoCapture<Recorder>?
+        val video: VideoCapture<Recorder>?,
+        val profile: VideoProfile?
     ) {
         val output = photo ?: checkNotNull(video)
         val config = SessionConfig(preview, output)
@@ -355,28 +378,45 @@ internal class CameraCaptureController(
         scaleType = PreviewView.ScaleType.FILL_CENTER
     }
 
-    private fun createCandidate(front: Boolean, rotation: Int): Candidate {
-        val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+    private enum class VideoProfile(val bitrate: Int, val frameRate: Range<Int>?) {
+        FullHd(10_000_000, Range(30, 30)),
+        Compact(2_500_000, null);
+    }
+
+    private fun cameraSelector(front: Boolean) =
+        if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+
+    private fun createCandidate(front: Boolean, rotation: Int, profile: VideoProfile?): Candidate {
+        val selector = cameraSelector(front)
         val view = newPreviewView()
         val preview = Preview.Builder()
             .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
             .setTargetRotation(rotation)
+            .apply { profile?.frameRate?.let { setTargetFrameRate(it) } }
             .build().also { it.setSurfaceProvider(view.surfaceProvider) }
         val photo = if (mode == CameraCaptureMode.Photo) {
             ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .setFlashMode(if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
                 .setTargetRotation(rotation).build()
         } else null
-        val video = if (mode == CameraCaptureMode.Video) {
+        val video = profile?.let {
+            val quality = when (profile) {
+                VideoProfile.FullHd -> QualitySelector.from(Quality.FHD)
+                VideoProfile.Compact -> QualitySelector.from(
+                    Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)
+                )
+            }
             val recorder = Recorder.Builder()
-                .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)))
-                .setTargetVideoEncodingBitRate(VIDEO_BITRATE)
+                .setQualitySelector(quality)
+                .setTargetVideoEncodingBitRate(profile.bitrate)
                 .setRequiredFreeStorageBytes(CAMERA_VIDEO_FREE_RESERVE_BYTES)
                 .build()
             VideoCapture.Builder(recorder).setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
-                .setTargetRotation(rotation).build()
-        } else null
-        return Candidate(front, selector, view, preview, photo, video)
+                .setTargetRotation(rotation)
+                .apply { profile.frameRate?.let { setTargetFrameRate(it) } }
+                .build()
+        }
+        return Candidate(front, selector, view, preview, photo, video, profile)
     }
 
     private fun bindCandidate(
@@ -457,8 +497,9 @@ internal class CameraCaptureController(
     }
 
     fun refreshVideoBudget(hasAudio: Boolean = granted(Manifest.permission.RECORD_AUDIO)) {
-        if (mode == CameraCaptureMode.Video && activeTake == null) {
-            videoBudget = estimateCameraVideoBudget(videoLimitSeconds, VIDEO_BITRATE, hasAudio, context.cacheDir.usableSpace)
+        if (activeTake != null) return
+        videoBudget = boundVideoProfile?.let { profile ->
+            estimateCameraVideoBudget(videoLimitSeconds, profile.bitrate, hasAudio, context.cacheDir.usableSpace)
         }
     }
 
@@ -590,7 +631,6 @@ internal class CameraCaptureController(
     }
 
     companion object {
-        private const val VIDEO_BITRATE = 2_500_000
         private const val CAPTURE_DIRECTORY = "media-capture"
         /** Leave room for CameraX finalization and the importer's ceil(duration) before the hard cap. */
         private const val AUTO_STOP_HEADROOM_MS = 1_000L
