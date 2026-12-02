@@ -93,6 +93,14 @@ internal class CameraCaptureController(
         private set
     var flashEnabled by mutableStateOf(false)
         private set
+    var photoFlash by mutableStateOf(CameraPhotoFlash.Off)
+        private set
+    var photoFlashModes by mutableStateOf(listOf(CameraPhotoFlash.Off))
+        private set
+    private var flashOverlay: ImageCapture.ScreenFlash? = null
+    private var activeFlashOverlay: ImageCapture.ScreenFlash? = null
+    private var flashOwner: Any? = null
+
     var zoomRatio by mutableFloatStateOf(1f)
         private set
     var timerSeconds by mutableIntStateOf(0)
@@ -163,6 +171,7 @@ internal class CameraCaptureController(
         if (value != mode) {
             camcorderTorchOff()
             flashEnabled = false
+            photoFlash = CameraPhotoFlash.Off
         }
         mode = value
         if (started) bindCurrentMode()
@@ -182,17 +191,76 @@ internal class CameraCaptureController(
     }
 
     fun toggleFlash() {
+        if (!ready) return
         if (!flashAvailable) {
             onError(context.getString(R.string.camera_flash_unavailable))
             return
         }
         flashEnabled = !flashEnabled
-        if (mode == CameraCaptureMode.Photo) {
-            imageCapture?.flashMode = if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+        runCatching { camera?.cameraControl?.enableTorch(flashEnabled) }
+            .onFailure { onError(context.getString(R.string.camera_flash_failed)) }
+    }
+
+    fun useFlashOverlay(overlay: ImageCapture.ScreenFlash?) {
+        if (flashOverlay === overlay) return
+        clearScreenFlash()
+        flashOverlay = overlay
+        refreshPhotoFlash()
+    }
+
+    fun cyclePhotoFlash() {
+        if (!ready || mode != CameraCaptureMode.Photo || photoBusy || countdown > 0) return
+        if (photoFlashModes.size <= 1) return
+        val index = photoFlashModes.indexOf(photoFlash)
+        photoFlash = photoFlashModes[(index + 1) % photoFlashModes.size]
+        refreshPhotoFlash()
+    }
+
+    private fun refreshPhotoFlash() {
+        val capture = imageCapture
+        photoFlashModes = if (capture != null) {
+            cameraPhotoFlashModes(frontCamera, flashAvailable, flashOverlay != null)
+        } else listOf(CameraPhotoFlash.Off)
+        if (photoFlash !in photoFlashModes) photoFlash = CameraPhotoFlash.Off
+        if (capture == null) return
+
+        val overlay = flashOverlay
+        if (photoFlash == CameraPhotoFlash.Screen && overlay != null) {
+            capture.setScreenFlash(guardedScreenFlash(capture, overlay))
+            capture.flashMode = ImageCapture.FLASH_MODE_SCREEN
         } else {
-            runCatching { camera?.cameraControl?.enableTorch(flashEnabled) }
-                .onFailure { onError(context.getString(R.string.camera_flash_failed)) }
+            capture.flashMode = photoFlash.value
         }
+    }
+
+    private fun guardedScreenFlash(
+        capture: ImageCapture,
+        overlay: ImageCapture.ScreenFlash
+    ): ImageCapture.ScreenFlash = object : ImageCapture.ScreenFlash {
+        private val owner = Any()
+
+        override fun apply(expirationTimeMillis: Long, listener: ImageCapture.ScreenFlashListener) {
+            if (closing || disposed || imageCapture !== capture || flashOverlay !== overlay ||
+                photoFlash != CameraPhotoFlash.Screen) {
+                listener.onCompleted()
+                return
+            }
+            clearScreenFlash()
+            flashOwner = owner
+            activeFlashOverlay = overlay
+            overlay.apply(expirationTimeMillis, listener)
+        }
+
+        override fun clear() {
+            if (flashOwner === owner) clearScreenFlash()
+        }
+    }
+
+    private fun clearScreenFlash() {
+        val overlay = activeFlashOverlay
+        activeFlashOverlay = null
+        flashOwner = null
+        overlay?.clear()
     }
 
     fun switchCamera() {
@@ -200,6 +268,7 @@ internal class CameraCaptureController(
         camcorderTorchOff()
         frontCamera = !frontCamera
         flashEnabled = false
+        photoFlash = CameraPhotoFlash.Off
         // Force a rebind: the mode is unchanged, so the cached bound mode would skip it.
         boundMode = null
         bindCurrentMode()
@@ -264,8 +333,10 @@ internal class CameraCaptureController(
         boundMode = null
         forgetPreviewObserver()
         camera = null
+        clearScreenFlash()
         imageCapture = null
         videoCapture = null
+        refreshPhotoFlash()
         val detached = runCatching { session.close() }.isSuccess
         if (!detached) Log.w("BGCamera", "attachment_unbind_failed")
         releaseIfSafe()
@@ -301,6 +372,7 @@ internal class CameraCaptureController(
         }
         ready = false
         photoBusy = false
+        clearScreenFlash()
         forgetPreviewObserver()
         val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
         val requestAt = requestedAtNs.takeIf { it > 0 } ?: SystemClock.elapsedRealtimeNanos()
@@ -329,6 +401,7 @@ internal class CameraCaptureController(
             boundMode = mode
             camera = bound
             flashAvailable = bound.cameraInfo.hasFlashUnit()
+            refreshPhotoFlash()
             zoomRatio = 1f
             runCatching { bound.cameraControl.setZoomRatio(1f) }
             watchPreview(candidate.view, requestAt)
@@ -364,7 +437,7 @@ internal class CameraCaptureController(
             .build().also { it.setSurfaceProvider(view.surfaceProvider) }
         val photo = if (mode == CameraCaptureMode.Photo) {
             ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .setFlashMode(if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
+                .setFlashMode(ImageCapture.FLASH_MODE_OFF)
                 .setTargetRotation(rotation).build()
         } else null
         val video = if (mode == CameraCaptureMode.Video) {
@@ -440,6 +513,7 @@ internal class CameraCaptureController(
                     return
                 }
                 photoBusy = false
+                clearScreenFlash()
                 if (file.isFile && file.length() > 0L) onPhoto(file)
                 else {
                     file.delete()
@@ -451,6 +525,7 @@ internal class CameraCaptureController(
                 file.delete()
                 if (disposed || session.generation != generation) return
                 photoBusy = false
+                clearScreenFlash()
                 onError(context.getString(R.string.camera_error_capture))
             }
         })

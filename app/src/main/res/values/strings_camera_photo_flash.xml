@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="camera_photo_flash_off">Без вспышки</string>
+    <string name="camera_photo_flash_auto">Автовспышка</string>
+    <string name="camera_photo_flash_on">Со вспышкой</string>
+    <string name="camera_photo_flash_screen">Свет экрана</string>
+    <string name="camera_torch_on">Включить фонарь</string>
+    <string name="camera_torch_off">Выключить фонарь</string>
+</resources>

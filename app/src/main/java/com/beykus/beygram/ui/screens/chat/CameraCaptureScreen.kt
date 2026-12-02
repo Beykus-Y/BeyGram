@@ -1,10 +1,14 @@
 package com.beykus.beygram.ui.screens.chat
 
 import android.Manifest
+import android.app.Activity
+import android.content.ContextWrapper
+import android.view.View
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.view.ScreenFlashView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashOff
+import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Timer
 import com.beykus.beygram.ui.components.Button
@@ -132,6 +137,27 @@ internal fun CameraCaptureScreen(
     DisposableEffect(controller) {
         onDispose { controller.dispose() }
     }
+    val flashWindow = remember(context) {
+        generateSequence(context) { current ->
+            (current as? ContextWrapper)?.baseContext?.takeIf { it !== current }
+        }.filterIsInstance<Activity>().firstOrNull()?.window
+    }
+    val screenFlash = if (cameraGranted && controller.frontCamera &&
+        controller.mode == CameraCaptureMode.Photo && flashWindow != null) {
+        remember(context, flashWindow) {
+            ScreenFlashView(context).apply {
+                setScreenFlashWindow(flashWindow)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+        }
+    } else null
+    DisposableEffect(controller, screenFlash) {
+        controller.useFlashOverlay(screenFlash?.screenFlash)
+        onDispose {
+            controller.useFlashOverlay(null)
+            screenFlash?.setScreenFlashWindow(null)
+        }
+    }
     BackHandler {
         controller.close()
         onClose()
@@ -155,6 +181,9 @@ internal fun CameraCaptureScreen(
                 val preview = controller.previewView
                 key(preview) {
                     AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+                }
+                if (screenFlash != null) {
+                    AndroidView(factory = { screenFlash }, modifier = Modifier.fillMaxSize())
                 }
             }
             CameraChrome(
@@ -208,22 +237,16 @@ private fun CameraChrome(
                 )
                 Spacer(Modifier.width(4.dp))
             }
-            IconButton(
-                onClick = controller::toggleFlash,
-                enabled = controller.flashAvailable,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    if (controller.flashEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                    stringResource(
-                        when {
-                            !controller.flashAvailable -> R.string.camera_flash_unavailable
-                            controller.flashEnabled -> R.string.camera_flash_off
-                            else -> R.string.camera_flash_on
-                        }
-                    ),
-                    tint = if (controller.flashAvailable) Color.White else Color.White.copy(alpha = 0.38f)
-                )
+            if (controller.mode == CameraCaptureMode.Photo && controller.ready && controller.photoFlashModes.size > 1) {
+                CameraPhotoFlashChip(controller.photoFlash, controller::cyclePhotoFlash)
+            } else if (controller.mode == CameraCaptureMode.Video && controller.flashAvailable) {
+                IconButton(onClick = controller::toggleFlash, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        if (controller.flashEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                        stringResource(if (controller.flashEnabled) R.string.camera_torch_off else R.string.camera_torch_on),
+                        tint = Color.White
+                    )
+                }
             }
             if (controller.canSwitchCamera) {
                 IconButton(onClick = controller::switchCamera, modifier = Modifier.size(48.dp)) {
@@ -351,6 +374,22 @@ private fun CountdownOverlay(controller: CameraCaptureController) {
             Text(stringResource(R.string.camera_timer_cancel), color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp)
         }
     }
+}
+
+@Composable
+internal fun CameraPhotoFlashChip(mode: CameraPhotoFlash, onCycle: () -> Unit) {
+    val label = stringResource(mode.label)
+    val symbol = when (mode) {
+        CameraPhotoFlash.Off -> Icons.Rounded.FlashOff
+        CameraPhotoFlash.Auto -> Icons.Rounded.FlashAuto
+        CameraPhotoFlash.On, CameraPhotoFlash.Screen -> Icons.Rounded.FlashOn
+    }
+    CameraPill(
+        icon = { tint -> Icon(symbol, null, modifier = Modifier.size(20.dp), tint = tint) },
+        text = label,
+        description = label,
+        onClick = onCycle
+    )
 }
 
 @Composable
