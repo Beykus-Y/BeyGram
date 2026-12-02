@@ -926,7 +926,7 @@ internal class TdConversationActions(
                 request(TdApi.SearchEmojis(query, codes)).emojiKeywords.orEmpty()
                     .mapNotNull { it?.emoji?.takeIf(String::isNotBlank) }.distinct()
             }
-            val custom = if (includeCustom) async {
+            val custom: Deferred<List<Long>>? = if (includeCustom) async {
                 requestResult {
                     request(TdApi.SearchStickers(TdApi.StickerTypeCustomEmoji(), "", query, codes, 0, 40))
                         .stickers.orEmpty().mapNotNull { it?.customEmojiIdOrNull() }.distinct()
