@@ -94,6 +94,24 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
         }
     }
 
+    fun reactionParticipant(sender: TdApi.MessageSender): ReactionParticipant? = synchronized(lock) {
+        when (sender) {
+            is TdApi.MessageSenderUser -> {
+                val user = users[sender.userId]
+                ReactionParticipant(
+                    key = "user:${sender.userId}",
+                    name = senderName(sender),
+                    photo = user?.profilePhoto?.let { photo(it.small, it.big) },
+                    accessibleUserId = sender.userId.takeIf { user?.haveAccess == true && user.type !is TdApi.UserTypeDeleted }
+                )
+            }
+            is TdApi.MessageSenderChat -> ReactionParticipant(
+                key = "chat:${sender.chatId}", name = senderName(sender), photo = photo(chats[sender.chatId]?.photo)
+            )
+            else -> null
+        }
+    }
+
     fun photo(photo: TdApi.ChatPhotoInfo?): AvatarPhoto? = photo?.let { photo(it.small, it.big) }
     fun photo(small: TdApi.File, big: TdApi.File): AvatarPhoto {
         files.register(small.toMediaFileState()); files.register(big.toMediaFileState())

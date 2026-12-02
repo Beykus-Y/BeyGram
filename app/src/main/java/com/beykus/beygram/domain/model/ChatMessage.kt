@@ -69,7 +69,8 @@ data class ChatMessage(
     /** Original sender's display name, never the sender of this forwarded copy. Empty when TDLib has no accessible label. */
     val forwardedFromName: String = "",
     /** The public chat identity TDLib reports for a message sent as a chat, including anonymous admins. */
-    val senderChatId: Long = 0L
+    val senderChatId: Long = 0L,
+    val canViewReactionParticipants: Boolean = false
 ) {
     /** View-once media is the per-message "open once" type, not every attachment in a secret chat. */
     val isViewOnce: Boolean get() = selfDestruct is MessageSelfDestruct.Immediately
@@ -105,16 +106,43 @@ data class MessageReaction(
     val count: Int,
     val isChosen: Boolean = false,
     val customEmojiId: Long = 0L,
-    val isPaid: Boolean = false
+    val isPaid: Boolean = false,
+    val recentParticipants: List<ReactionParticipant> = emptyList()
 ) {
     val option: ReactionOption get() = ReactionOption(emoji, customEmojiId, isPaid)
 }
 
-/**
- * A reaction: a standard [emoji], the custom emoji with [customEmojiId], which has no emoji text, or the paid [isPaid]
- * Stars reaction. A paid option is never added by a plain tap: it opens the Stars confirmation, which asks for the amount.
- */
+data class QuickReactionSettings(
+    val preferred: ReactionOption? = null,
+    val availableUnicode: List<String> = emptyList()
+)
+
+data class ReactionParticipant(
+    val key: String,
+    val name: String,
+    val photo: AvatarPhoto? = null,
+    val accessibleUserId: Long? = null,
+    val option: ReactionOption? = null
+)
+
+data class ReactionParticipantsPage(val people: List<ReactionParticipant>, val nextOffset: String)
+
+/** A Unicode, custom emoji, or paid Stars reaction. Paid options always open the confirmation flow. */
 data class ReactionOption(val emoji: String, val customEmojiId: Long = 0L, val isPaid: Boolean = false)
+
+internal fun ReactionOption.identity(): ReactionOption = when {
+    isPaid -> ReactionOption("", isPaid = true)
+    customEmojiId != 0L -> ReactionOption("", customEmojiId)
+    else -> copy(emoji = emoji.replace("\uFE0F", ""))
+}
+
+internal fun preferredQuickReaction(allowed: List<ReactionOption>, preferred: ReactionOption? = null): ReactionOption? {
+    val free = allowed.filterNot { it.isPaid }
+    val preferredIdentity = (preferred ?: ReactionOption("❤")).identity()
+    return free.firstOrNull { it.identity() == preferredIdentity }
+        ?: free.firstOrNull { it.identity() == ReactionOption("❤") }
+        ?: free.firstOrNull()
+}
 
 /** The glyph used for a paid reaction when a text fallback is needed; the chips draw a real star icon instead. */
 const val PAID_REACTION_EMOJI = "⭐"

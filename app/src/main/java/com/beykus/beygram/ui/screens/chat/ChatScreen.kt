@@ -44,6 +44,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -594,14 +595,24 @@ fun ChatScreen(
         if (text.isBlank()) conversation.endChatActivity(chat.id, ChatActivity.Typing)
         else conversation.startChatActivity(chat.id, ChatActivity.Typing)
     }
-    fun setReaction(messageId: Long, reaction: ReactionOption, addToRecent: Boolean) {
+    val reactionFlight = remember(accountId, conversation, chat.id, forumTopicId) { ReactionFlightState() }
+    val reactionFlightMotion = rememberMotionSpec(MotionToken.ReactionFlight)
+    fun setReaction(messageId: Long, reaction: ReactionOption, addToRecent: Boolean, source: Offset? = null) {
         if (reaction.isPaid) {
             paidReactions.open(chat.id, messageId)
             return
         }
         riskGuard.run {
+            val capture = source?.takeUnless { reactionFlightMotion.isInstant || chat.isSecret || chat.hasProtectedContent }
+                ?.let { reactionFlight.capture(ReactionFlightTarget(messageId, reaction.identity()), it) }
             scope.launch {
-                conversation.toggleReaction(chat.id, messageId, reaction, addToRecent).onFailure { error = it.userMessage(context, R.string.chat_reaction_failed) }
+                conversation.toggleReaction(chat.id, messageId, reaction, addToRecent)
+                    .onSuccess { reactions ->
+                        if (capture != null && reactions.any { it.isChosen && it.option.identity() == capture.target.option }) {
+                            reactionFlight.accept(capture)
+                        }
+                    }
+                    .onFailure { error = it.userMessage(context, R.string.chat_reaction_failed) }
             }
         }
     }
@@ -1149,6 +1160,7 @@ fun ChatScreen(
             selection.selectionMode -> selection.exitSelection()
             search.searching || search.searchMatchSession.isActive -> search.closeSearch()
             deleting -> { deleting = false; deleteError = null }
+            reactionPickerOpen -> { reactionPickerOpen = false }
             actionMessage != null -> closeActions()
             editMessage != null -> closeEdit()
             stickerPanelOpen -> stickerPanelOpen = false
@@ -1604,7 +1616,7 @@ fun ChatScreen(
                 onDismiss = { reportMessageId = null }
             )
         }
-        if (actionMessage != null && !deleting && !reactionPickerOpen && !pinConfirm) {
+        if (actionMessage != null && !deleting && !pinConfirm) {
             val chosenReactions = reactionOwner?.reactions
                 ?.filter { it.isChosen && !it.isPaid }
                 ?.mapTo(hashSetOf()) { it.option }
@@ -1672,7 +1684,17 @@ fun ChatScreen(
                             closeActions()
                         }
                     } else null,
-                    onReactions = if (reactionOwner != null && reactionOptions.isNotEmpty()) { { reactionPickerOpen = true } } else null,
+                    onQuickReactionAt = reactionOwner?.takeIf { !it.isViewOnce }?.let { owner ->
+                        { option, source ->
+                            setReaction(owner.id, option, addToRecent = true, source = source)
+                            closeActions()
+                        }
+                    },
+                    reactionsExpanded = reactionPickerOpen,
+                    reactionCatalog = conversation,
+                    onReactions = if (reactionOwner != null && reactionOptions.isNotEmpty()) {
+                        { reactionPickerOpen = !reactionPickerOpen }
+                    } else null,
                     onCopyEntity = if (actionMessage.isViewOnce || chat.hasProtectedContent) null else copyableMessageLinks(actionMessage.text, actionMessage.entities)
                         .takeIf { it.isNotEmpty() }
                         ?.let { values -> { copyLinks = values; closeActions() } },
@@ -1691,12 +1713,6 @@ fun ChatScreen(
                     onEnqueue = queueActionItem(actionMessage, chat.hasProtectedContent)?.let { item -> { enqueueMusic(item, atEnd = true); closeActions() } }
                 )
             )
-        }
-        reactionOwner?.takeIf { !deleting && reactionPickerOpen }?.let { owner ->
-            MessageReactionPicker(reactionOptions, owner.reactions.filter { it.isChosen && !it.isPaid }.mapTo(hashSetOf()) { it.option }, conversation::observeCustomEmoji, observeFile, onDownloadFile) { option ->
-                setReaction(owner.id, option, addToRecent = true)
-                closeActions()
-            }
         }
         // Sync the pinned preview with what the reader is currently seeing, as in official Telegram.
         if (pinInHeader) pinnedBarSlot()
@@ -1779,6 +1795,11 @@ fun ChatScreen(
             onJump = ::jump,
             onSwipeReply = ::swipeReply,
             onReaction = ::react,
+            reactionFlight = reactionFlight,
+            onQuickReaction = { messageId, option ->
+                val source = (bubbleCoordinates[messageId] ?: mediaCoordinates[messageId])?.mediaScreenBounds()?.center
+                setReaction(messageId, option, addToRecent = false, source = source)
+            },
             onToggleSelection = selection::toggleSelection,
             onRequestBotWebApp = ::requestBotWebApp,
             onRetryTranslation = ::retryTranslation,
@@ -1931,6 +1952,7 @@ fun ChatScreen(
         })
     }
     ChatComposerLaunchOverlay(composerLaunch, chat.id)
+    ReactionFlightOverlay(reactionFlight, conversation::observeCustomEmoji, observeFile, onDownloadFile)
     AttachmentMediaHost(attachments)
     }
     // Each unacknowledged video draft remains in the app center. Only the oldest is shown;

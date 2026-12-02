@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal class TdConversationActions(
     client: () -> Client, private val history: MessageHistoryStore,
     private val map: (TdApi.Message) -> ChatMessage,
+    private val mapReactions: (TdApi.Message) -> List<MessageReaction> = { messageReactions(it.interactionInfo) },
     private val mapLastMessage: (TdApi.Message) -> ForumTopicLastMessage? = { null },
     private val onTopicDraft: (Long, Int, TdApi.DraftMessage?) -> Unit = { _, _, _ -> },
     stealthDelaySeconds: () -> Int? = { null },
@@ -34,6 +35,23 @@ internal class TdConversationActions(
     private val _limits = MutableStateFlow(MessageLimits())
     val limits = _limits.asStateFlow()
     private val _activeReactions = MutableStateFlow<List<String>>(emptyList())
+    private val defaultReaction = MutableStateFlow<ReactionOption?>(null)
+
+    fun defaultReactionType(type: TdApi.ReactionType?) { defaultReaction.value = type?.let(::optionOf) }
+
+    val quickReactionSettings = combine(defaultReaction, _activeReactions) { preferred, unicode ->
+        QuickReactionSettings(preferred, unicode.distinctBy { ReactionOption(it).identity() })
+    }
+
+    suspend fun setDefaultReaction(option: ReactionOption): Result<Unit> = requestResult {
+        require(!option.isPaid)
+        request(TdApi.SetDefaultReactionType(reactionTypeOf(option)))
+        Unit
+    }
+
+    suspend fun quickReaction(chatId: Long, messageId: Long): Result<ReactionOption?> =
+        availableReactions(chatId, messageId).map { preferredQuickReaction(it, defaultReaction.value) }
+
     fun activeEmojiReactions(emojis: List<String>) { _activeReactions.value = emojis }
     fun option(name: String, value: TdApi.OptionValue) {
         val limit = (value as? TdApi.OptionValueInteger)?.value?.toInt()?.coerceIn(1, 65536) ?: return
@@ -935,6 +953,23 @@ internal class TdConversationActions(
      * and so are custom emoji, which only Premium users can add. A Stars reaction is listed only where TDLib lists one for the message;
      * choosing it opens the Stars confirmation rather than adding it.
      */
+    suspend fun searchReactionEmoji(query: String, languages: List<String>, includeCustom: Boolean): Result<EmojiPickerSearchResults> = requestResult {
+        val codes = languages.toTypedArray()
+        coroutineScope {
+            val unicode = async {
+                request(TdApi.SearchEmojis(query, codes)).emojiKeywords.orEmpty()
+                    .mapNotNull { it?.emoji?.takeIf(String::isNotBlank) }.distinct()
+            }
+            val custom: Deferred<List<Long>>? = if (includeCustom) async {
+                requestResult {
+                    request(TdApi.SearchStickers(TdApi.StickerTypeCustomEmoji(), "", query, codes, 0, 40))
+                        .stickers.orEmpty().mapNotNull { it?.customEmojiIdOrNull() }.distinct()
+                }.getOrDefault(emptyList())
+            } else null
+            EmojiPickerSearchResults(unicode = unicode.await(), custom = custom?.await().orEmpty())
+        }
+    }
+
     suspend fun availableReactions(chatId: Long, messageId: Long): Result<List<ReactionOption>> = conversationResult<List<ReactionOption>> {
         val available = request(TdApi.GetMessageAvailableReactions(chatId, messageId, PICKER_ROW_SIZE))
         if (available.unavailabilityReason != null) emptyList()
@@ -952,7 +987,8 @@ internal class TdConversationActions(
         reactionLocks.withLock(chatId to messageId) {
             val chosen = request(TdApi.GetMessage(chatId, messageId)).interactionInfo?.reactions?.reactions.orEmpty()
                 .filter { it.isChosen && it.type !is TdApi.ReactionTypePaid }
-            val own = chosen.firstOrNull { optionOf(it.type) == reaction }
+            val identity = reaction.identity()
+            val own = chosen.firstOrNull { optionOf(it.type)?.identity() == identity }
             if (own != null) {
                 request(TdApi.RemoveMessageReaction(chatId, messageId, own.type))
             } else {
@@ -964,7 +1000,7 @@ internal class TdConversationActions(
                     restore = { request(TdApi.AddMessageReaction(chatId, messageId, it, false, false)) },
                 )
             }
-            val reactions = messageReactions(request(TdApi.GetMessage(chatId, messageId)).interactionInfo)
+            val reactions = mapReactions(request(TdApi.GetMessage(chatId, messageId)))
             history.update(chatId, messageId) { it.copy(reactions = reactions) }
             reactions
         }

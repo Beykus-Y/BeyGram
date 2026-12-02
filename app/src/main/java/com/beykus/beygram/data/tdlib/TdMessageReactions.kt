@@ -3,6 +3,8 @@ package com.beykus.beygram.data.tdlib
 import com.beykus.beygram.domain.model.MessageReaction
 import com.beykus.beygram.domain.model.PAID_REACTION_EMOJI
 import com.beykus.beygram.domain.model.ReactionOption
+import com.beykus.beygram.domain.model.ReactionParticipant
+import com.beykus.beygram.domain.model.identity
 import org.drinkless.tdlib.TdApi
 
 /** Reactions per row asked from TDLib for the reactions a message can take. TDLib accepts 5 to 25, and the largest is asked for. */
@@ -13,19 +15,29 @@ internal const val PICKER_ROW_SIZE = 25
  * since its sticker is looked up separately. A paid reaction keeps its Stars count and is marked as paid, so a tap on its chip opens
  * the Stars confirmation instead of adding anything. A reaction without any count is dropped.
  */
-internal fun messageReactions(interaction: TdApi.MessageInteractionInfo?): List<MessageReaction> =
-    interaction?.reactions?.let { messageReactionsFrom(it.reactions.orEmpty(), it.paidReactors) }.orEmpty()
+internal fun messageReactions(
+    interaction: TdApi.MessageInteractionInfo?,
+    participant: ((TdApi.MessageSender) -> ReactionParticipant?)? = null
+): List<MessageReaction> = interaction?.reactions?.let {
+    messageReactionsFrom(it.reactions.orEmpty(), it.paidReactors, participant.takeIf { _ -> it.canGetAddedReactions })
+}.orEmpty()
 
 /** Reactions from a raw TDLib list, as in [TdApi.UpdateMessageReactions], which carries no interaction info. */
 internal fun messageReactionsFrom(
     reactions: Array<out TdApi.MessageReaction>,
-    paidReactors: Array<out TdApi.PaidReactor>? = null
+    paidReactors: Array<out TdApi.PaidReactor>? = null,
+    participant: ((TdApi.MessageSender) -> ReactionParticipant?)? = null
 ): List<MessageReaction> =
     reactions.mapNotNull { reaction ->
         val option = optionOf(reaction.type) ?: return@mapNotNull null
         val count = if (reaction.type is TdApi.ReactionTypePaid) paidReactionCount(reaction, paidReactors)
             else reaction.totalCount
-        if (count <= 0) null else MessageReaction(option.emoji, count, reaction.isChosen, option.customEmojiId, option.isPaid)
+        if (count <= 0) return@mapNotNull null
+        val recent = if (!option.isPaid && count in 1..3 && participant != null) {
+            reaction.recentSenderIds.orEmpty().filterNotNull().mapNotNull(participant)
+                .distinctBy { it.key }.takeIf { people -> people.size == count && people.all { it.photo != null } }.orEmpty()
+        } else emptyList()
+        MessageReaction(option.emoji, count, reaction.isChosen, option.customEmojiId, option.isPaid, recent)
     }
 
 /**
@@ -63,9 +75,7 @@ internal fun pickerOptions(
         is TdApi.ChatAvailableReactionsAll -> activeEmojis.map { ReactionOption(it) }
         else -> emptyList()
     }
-    return (paid + offers + extra).distinctBy { option ->
-        Triple(option.isPaid, option.customEmojiId, option.emoji.filterNot { it == '️' })
-    }
+    return (paid + offers + extra).distinctBy(ReactionOption::identity)
 }
 
 /** The reaction a TDLib type stands for; null only for a future type this app does not know yet. */

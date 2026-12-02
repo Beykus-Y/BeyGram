@@ -19,15 +19,21 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -278,6 +284,25 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         compose.onNodeWithText(replyLabel).assertIsDisplayed()
     }
 
+    @Test fun reactionCatalogSearchAndCollapseKeepTheMessageInTheSameScene() {
+        val message = textMessage()
+        open(privateChat(), message, withReactionCatalog = true)
+        val context = RuntimeEnvironment.getApplication()
+        val search = context.getString(R.string.chat_reaction_search)
+        compose.onNodeWithContentDescription(context.getString(R.string.message_action_react)).performClick()
+        compose.onNode(hasText(message.text) and hasAnyAncestor(isPopup()), useUnmergedTree = true).assertIsDisplayed()
+
+        val allowed = context.getString(R.string.chat_reaction_pick_description, quickReaction.emoji)
+        compose.onNodeWithText(search).assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(isPopup())).performTextInput(quickReaction.emoji)
+        compose.onAllNodesWithContentDescription(allowed).assertCountEquals(2)
+
+        compose.onNodeWithContentDescription(context.getString(R.string.common_back)).performClick()
+        compose.onNodeWithText(search).assertDoesNotExist()
+        compose.onNodeWithText(replyLabel).assertIsDisplayed()
+        assertFalse(closed)
+    }
+
     private fun capabilities(canCopy: Boolean = true, canForward: Boolean = true) =
         MessageCapabilities(canReply = true, canCopy = canCopy, canForward = canForward)
 
@@ -290,13 +315,15 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
     private fun open(
         chat: ChatPreview,
         message: ChatMessage,
-        capabilities: MessageCapabilities? = capabilities()
+        capabilities: MessageCapabilities? = capabilities(),
+        withReactionCatalog: Boolean = false
     ) {
         reset()
         val file = MutableStateFlow(MediaFileState(id = 1))
         val emoji = MutableStateFlow<CustomEmoji?>(null)
         compose.setContent {
             var opened by remember { mutableStateOf(false) }
+            var reactionsExpanded by remember { mutableStateOf(false) }
             var anchor by remember { mutableStateOf<Rect?>(null) }
             val context = LocalContext.current
             quoteLabel = context.getString(R.string.chat_quote_action)
@@ -345,7 +372,9 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                             onEdit = {},
                             onDelete = {},
                             onTogglePin = {},
-                            onQuickReaction = { opened = false }
+                            onQuickReaction = { opened = false },
+                            reactionsExpanded = reactionsExpanded,
+                            onReactions = if (withReactionCatalog) { { reactionsExpanded = !reactionsExpanded } } else null
                         )
                     )
                 }

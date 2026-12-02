@@ -2,12 +2,14 @@ package com.beykus.beygram.ui.screens.chat
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MessageCapabilities
+import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.domain.model.ReactionOption
 import kotlinx.coroutines.flow.StateFlow
 
@@ -57,6 +59,9 @@ internal data class MessageContextCallbacks(
     val onCopyLink: () -> Unit = {},
     val onCopyEntity: (() -> Unit)? = null,
     val onQuickReaction: ((ReactionOption) -> Unit)? = null,
+    val onQuickReactionAt: ((ReactionOption, Offset) -> Unit)? = null,
+    val reactionsExpanded: Boolean = false,
+    val reactionCatalog: ConversationRepository? = null,
     val onReactions: (() -> Unit)? = null,
     val onForward: () -> Unit = {},
     val onForwardCopy: () -> Unit = {},
@@ -132,6 +137,7 @@ internal fun MessageContextSceneHost(
         observeFile = observeFile,
         onDownloadFile = onDownloadFile,
         onQuickReaction = actions.onQuickReaction,
+        onQuickReactionAt = actions.onQuickReactionAt,
         onClose = actions.onClose,
         onRetry = actions.onRetry,
         onReply = actions.onReply,
@@ -141,6 +147,8 @@ internal fun MessageContextSceneHost(
         onTogglePin = actions.onTogglePin,
         onCopyLink = actions.onCopyLink,
         onCopyEntity = actions.onCopyEntity,
+        reactionsExpanded = actions.reactionsExpanded,
+        reactionCatalog = actions.reactionCatalog,
         onReactions = actions.onReactions,
         onForward = actions.onForward,
         onForwardCopy = actions.onForwardCopy,

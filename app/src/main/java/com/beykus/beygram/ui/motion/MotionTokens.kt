@@ -23,6 +23,7 @@ enum class MotionToken(val category: MotionCategory, val baseDurationMillis: Int
     BannerChange(MotionCategory.Chats, 190, FastOutSlowInEasing),
     ListReorder(MotionCategory.Lists, 220, FastOutSlowInEasing),
     MediaExpand(MotionCategory.Media, 280, FastOutSlowInEasing),
+    ReactionFlight(MotionCategory.Micro, 280, FastOutSlowInEasing),
     MicroFeedback(MotionCategory.Micro, 150, FastOutSlowInEasing),
     PlayerExpand(MotionCategory.Media, 370, CubicBezierEasing(0.2f, 0f, 0f, 1f))
 }

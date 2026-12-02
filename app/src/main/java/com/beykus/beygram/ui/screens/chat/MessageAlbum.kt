@@ -187,7 +187,9 @@ internal fun MessageAlbumBubble(
     /** Loads the earlier texts that Chat Memory kept for a member; without it the album shows no versions link. */
     onLoadVersions: (suspend (chatId: Long, messageId: Long) -> List<ChatMemoryVersion>)? = null,
     composerMediaLaunches: Map<Long, ComposerMediaLaunch> = emptyMap(),
-    loadQuickReactions: (suspend (Long, Long) -> Result<List<ReactionOption>>)? = null,
+    loadQuickReactions: (suspend (Long, Long) -> Result<ReactionOption?>)? = null,
+    onViewReactionParticipants: ((Long, ReactionOption) -> Unit)? = null,
+    onQuickReaction: ((Long, ReactionOption) -> Unit)? = null,
     onComposerMediaLaunchFinished: (ComposerMediaLaunch) -> Unit = {}
 ) {
     if (messages.isEmpty()) return
@@ -225,7 +227,10 @@ internal fun MessageAlbumBubble(
     }
 
     val quickReaction = if (!selectionMode && loadQuickReactions != null && reactionOwner.sendState == MessageSendState.Sent) {
-        rememberBubbleQuickReaction(reactionOwner, loadQuickReactions, onReaction)
+        rememberBubbleQuickReaction(
+            reactionOwner, loadQuickReactions,
+            onQuickReaction?.takeUnless { chronological.any { it.isViewOnce } } ?: onReaction
+        )
     } else null
     Column(
         Modifier.fillMaxWidth()
@@ -359,7 +364,11 @@ internal fun MessageAlbumBubble(
                         // shared bubble instead of a detached row underneath the media.
                         if (!selectionMode) MessageReactionChips(
                             reactionOwner.reactions, observeCustomEmoji, observeFile, onDownloadFile,
+                            motionMessageId = reactionOwner.id,
                             onToggle = { onReaction(reactionOwner.id, it) },
+                            onViewParticipants = onViewReactionParticipants
+                                ?.takeIf { reactionOwner.canViewReactionParticipants && chronological.none { it.selfDestruct != null } }
+                                ?.let { open -> { option -> open(reactionOwner.id, option) } },
                             modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp)
                         )
                     }

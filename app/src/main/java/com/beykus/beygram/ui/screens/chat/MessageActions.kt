@@ -71,7 +71,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.ui.components.BeyGramDialog
 import com.beykus.beygram.ui.components.BeyGramPopover
 import com.beykus.beygram.ui.components.BeyGramPopoverItem
@@ -79,9 +78,9 @@ import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.domain.model.ReactionOption
-import com.beykus.beygram.ui.components.SystemEmojiFont
-import com.beykus.beygram.ui.components.emojiPresentation
+import com.beykus.beygram.domain.model.identity
 import com.beykus.beygram.ui.design.GlassPanel
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.LocalGlassBackdrop
@@ -112,6 +111,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -278,6 +278,7 @@ internal fun MessageContextPopover(
     observeFile: (Int) -> StateFlow<MediaFileState>,
     onDownloadFile: (Int) -> Unit,
     onQuickReaction: ((ReactionOption) -> Unit)? = null,
+    onQuickReactionAt: ((ReactionOption, Offset) -> Unit)? = null,
     onClose: () -> Unit,
     onRetry: () -> Unit,
     onReply: () -> Unit,
@@ -288,6 +289,8 @@ internal fun MessageContextPopover(
     onTogglePin: () -> Unit,
     onCopyLink: () -> Unit = {},
     onCopyEntity: (() -> Unit)? = null,
+    reactionsExpanded: Boolean = false,
+    reactionCatalog: ConversationRepository? = null,
     onReactions: (() -> Unit)? = null,
     onForward: () -> Unit = {},
     onForwardCopy: () -> Unit = {},
@@ -307,6 +310,7 @@ internal fun MessageContextPopover(
     var moreOpen by remember(capabilities, canPin) { mutableStateOf(false) }
     var rootBounds by remember { mutableStateOf<Rect?>(null) }
     var menuSize by remember { mutableStateOf(IntSize.Zero) }
+    var reactionQuery by remember(reactionsExpanded) { mutableStateOf("") }
     val freeReactions = remember(reactionOptions) { reactionOptions.filter { !it.isPaid }.take(6) }
     // Latch the unconstrained desired height per menu content state so clamping never feeds a smaller
     // height back into placement and causes a 600 -> 430 -> 600 measurement oscillation.
@@ -359,7 +363,7 @@ internal fun MessageContextPopover(
     val menuWidth = menuSize.width.coerceAtLeast(with(density) { 248.dp.roundToPx() })
     val showReactionStrip = onQuickReaction != null && (freeReactions.isNotEmpty() || onReactions != null)
     val reactionCount = freeReactions.size + if (onReactions != null) 1 else 0
-    val reactionWidth = if (showReactionStrip) with(density) { (16 + reactionCount * 44).dp.roundToPx() } else 0
+    val reactionWidth = if (showReactionStrip) with(density) { (16 + reactionCount * 48).dp.roundToPx() } else 0
     val reactionHeight = if (showReactionStrip) with(density) { 56.dp.roundToPx() } else 0
     val sceneViewport = viewportBounds.deflate(marginPx.toFloat())
     val anchoredScene = if (foreground != null && anchorBounds != null) {
@@ -409,7 +413,14 @@ internal fun MessageContextPopover(
     Popup(
         alignment = Alignment.TopStart,
         offset = IntOffset.Zero,
-        onDismissRequest = { if (selectedText != null) selection?.clear() else dismiss() },
+        onDismissRequest = {
+            when {
+                selectedText != null -> selection?.clear()
+                reactionsExpanded && reactionQuery.isNotEmpty() -> { reactionQuery = "" }
+                reactionsExpanded && onReactions != null -> onReactions()
+                else -> dismiss()
+            }
+        },
         properties = PopupProperties(focusable = true, clippingEnabled = false)
     ) {
         // A popup is a window of its own: the backdrop recorded in the activity window is not part of it and its
@@ -455,57 +466,33 @@ internal fun MessageContextPopover(
                 ) { foreground(selection) }
             }
             val reactionStrip: @Composable () -> Unit = {
-            if (showReactionStrip && onQuickReaction != null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    freeReactions.forEach { option ->
-                        val chosen = option in chosenReactions
-                        val label = option.emoji.ifBlank { stringResource(R.string.message_action_react) }
-                        Box(
-                            Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(if (chosen) palette.accentSoft else Color.Transparent)
-                                .clickable(role = Role.Button) { onQuickReaction(option) }
-                                .semantics {
-                                    contentDescription = label
-                                    selected = chosen
-                                },
-                            contentAlignment = Alignment.Center
+                if (showReactionStrip && onQuickReaction != null) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (option.customEmojiId != 0L) {
-                                val emoji by observeCustomEmoji(option.customEmojiId).collectAsStateWithLifecycle()
-                                val fileId = emoji?.fileId ?: 0
-                                val file by remember(fileId) { observeFile(fileId) }.collectAsStateWithLifecycle()
-                                androidx.compose.runtime.LaunchedEffect(fileId) {
-                                    if (fileId != 0) onDownloadFile(fileId)
-                                }
-                                val path = file.localPath
-                                if (path != null) {
-                                    LocalMediaImage(path, Modifier.size(24.dp), fit = true, animate = false)
-                                } else {
-                                    Text(emojiPresentation(option.emoji.ifBlank { "✨" }), fontSize = 20.sp, fontFamily = SystemEmojiFont)
-                                }
-                            } else {
-                                Text(emojiPresentation(option.emoji), fontSize = 20.sp, fontFamily = SystemEmojiFont)
+                            freeReactions.forEach { option ->
+                                ReactionPickerCell(
+                                    option, chosenReactions.any { it.identity() == option.identity() },
+                                    observeCustomEmoji, observeFile, onDownloadFile, onQuickReaction, onQuickReactionAt
+                                )
+                            }
+                        }
+                        onReactions?.let { togglePicker ->
+                            IconButton(onClick = togglePicker, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    if (reactionsExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.AddReaction,
+                                    stringResource(if (reactionsExpanded) R.string.common_back else R.string.message_action_react),
+                                    tint = palette.accent
+                                )
                             }
                         }
                     }
-                    onReactions?.let { openPicker ->
-                        IconButton(
-                            onClick = openPicker,
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(Icons.Rounded.AddReaction, stringResource(R.string.message_action_react), tint = palette.accent)
-                        }
-                    }
-                }
                 }
             }
             scene?.reactionBounds?.takeUnless { selectedText != null }?.let { bounds ->
@@ -544,6 +531,14 @@ internal fun MessageContextPopover(
                     if (showReactionStrip && scene?.reactionBounds == null) {
                         reactionStrip()
                         HorizontalDivider(color = palette.divider)
+                    }
+
+                    if (reactionsExpanded && onQuickReaction != null && reactionOptions.isNotEmpty()) {
+                        MessageReactionCatalog(
+                            reactionOptions, chosenReactions, reactionQuery, { reactionQuery = it }, reactionCatalog,
+                            observeCustomEmoji, observeFile, onDownloadFile, onQuickReaction, onQuickReactionAt
+                        )
+                        return@Column
                     }
 
                     when {

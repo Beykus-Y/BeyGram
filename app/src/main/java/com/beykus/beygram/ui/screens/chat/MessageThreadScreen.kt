@@ -96,6 +96,7 @@ import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.domain.model.mergeThreadHistory
 import com.beykus.beygram.domain.model.mergeThreadMessages
 import com.beykus.beygram.domain.repository.ConversationRepository
+import com.beykus.beygram.domain.repository.TelegramRepository
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.playback.NowPlayingBar
 import com.beykus.beygram.ui.screens.playback.PlayerExpansion
@@ -106,6 +107,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -142,6 +145,17 @@ internal fun MessageThreadScreen(
     var post by remember(accountId, channelChatId, postId) { mutableStateOf(initialPost) }
     var thread by remember(accountId, channelChatId, postId) { mutableStateOf<MessageThread?>(null) }
     var messages by remember(accountId, channelChatId, postId) { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var reactionParticipants by remember(accountId, conversation, channelChatId, postId) {
+        mutableStateOf<Triple<Long, Long, ReactionOption>?>(null)
+    }
+    val discussionChatId = thread?.discussionChatId
+    val protectedChats by remember(conversation, channelChatId, discussionChatId) {
+        (conversation as? TelegramRepository)?.chats?.map { chats ->
+            chats.filter { chat ->
+                (chat.id == channelChatId || chat.id == discussionChatId) && (chat.isSecret || chat.hasProtectedContent)
+            }.mapTo(hashSetOf()) { it.id }.toSet()
+        }?.distinctUntilChanged() ?: flowOf(emptySet())
+    }.collectAsStateWithLifecycle(initialValue = emptySet())
     val overrides = chatOverrides?.state?.collectAsStateWithLifecycle()?.value
     val showGroupAvatars = thread?.discussionChatId?.let { overrides?.get(it)?.groupAvatarsHidden } != true
     val commentGroups = remember(messages) {
@@ -682,7 +696,10 @@ internal fun MessageThreadScreen(
                                 }
                             } else null,
                             onReaction = { option -> changeReaction(message.chatId, message, option, addToRecent = false) },
-                            loadQuickReactions = conversation::availableReactions,
+                            loadQuickReactions = conversation::quickReaction,
+                            onViewReactionParticipants = if (message.chatId in protectedChats) null else { id, option ->
+                                reactionParticipants = Triple(message.chatId, id, option)
+                            },
                             onStickerOpen = { id -> stickerSetId = id },
                             observeCustomEmoji = conversation::observeCustomEmoji,
                             onPollVote = { chatId, messageId, choices ->
@@ -745,7 +762,10 @@ internal fun MessageThreadScreen(
                                     onActions = { reactionTarget = channelChatId to root },
                                     onReplyClick = ::jump,
                                     onReaction = { _, option -> changeReaction(channelChatId, root, option, addToRecent = false) },
-                                    loadQuickReactions = conversation::availableReactions,
+                                    loadQuickReactions = conversation::quickReaction,
+                                    onViewReactionParticipants = if (channelChatId in protectedChats) null else { id, option ->
+                                        reactionParticipants = Triple(channelChatId, id, option)
+                                    },
                                     observeCustomEmoji = conversation::observeCustomEmoji,
                                     onPollVote = { messageId, choices ->
                                         riskGuard.run {
@@ -798,6 +818,19 @@ internal fun MessageThreadScreen(
         }
     }
     }
+    }
+
+    reactionParticipants?.let { (owningChatId, messageId, option) ->
+        val target = post?.takeIf { it.id == messageId && owningChatId == channelChatId }
+            ?: messages.firstOrNull { it.id == messageId && it.chatId == owningChatId }
+        if (target?.canViewReactionParticipants == true && owningChatId !in protectedChats) {
+            ReactionParticipantsDialog(
+                conversation, owningChatId, messageId, option, target.reactions,
+                observeFile, downloadFile, onOpenProfile = onOpenProfile
+            ) { reactionParticipants = null }
+        } else {
+            LaunchedEffect(owningChatId, messageId, option) { reactionParticipants = null }
+        }
     }
 
     // Message ids are chat-scoped: keep the owning chat so a post and a comment with the same id never collide.
@@ -932,7 +965,8 @@ private fun ThreadCommentRow(
     onReplyClick: (MessageReply) -> Unit,
     onReply: ((Long) -> Unit)?,
     onReaction: (ReactionOption) -> Unit,
-    loadQuickReactions: suspend (Long, Long) -> Result<List<ReactionOption>>,
+    loadQuickReactions: suspend (Long, Long) -> Result<ReactionOption?>,
+    onViewReactionParticipants: ((Long, ReactionOption) -> Unit)? = null,
     onPollVote: (chatId: Long, messageId: Long, optionIndices: List<Int>) -> Unit,
     onPollStop: (chatId: Long, messageId: Long) -> Unit,
     onLoadPollVoters: suspend (chatId: Long, messageId: Long, optionIndex: Int, offset: Int) -> Result<PollVotersPage>,
@@ -968,6 +1002,7 @@ private fun ThreadCommentRow(
             onReply = onReply,
             onReaction = { _, option -> onReaction(option) },
             loadQuickReactions = loadQuickReactions,
+            onViewReactionParticipants = onViewReactionParticipants,
             observeCustomEmoji = observeCustomEmoji,
             onRetry = onRetry,
             onShowFailureDetails = onShowFailureDetails,
