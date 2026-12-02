@@ -517,6 +517,9 @@ internal class YandexMusicProvider(
     override suspend fun album(albumId: String): ProviderResult<ProviderAlbumTracks> =
         withSession { s -> api.album(s.accessToken, albumId) }
 
+    suspend fun albumDetails(albumId: String): ProviderResult<YandexAlbumDetails> =
+        withSession { s -> api.albumDetails(s.accessToken, albumId) }
+
     /**
      * Lyrics per track. A result is reused for a while, so reopening the panel does not ask the service again.
      * Keyed by account generation and emptied whenever the generation changes; at most [LYRICS_CACHE_LIMIT] entries.

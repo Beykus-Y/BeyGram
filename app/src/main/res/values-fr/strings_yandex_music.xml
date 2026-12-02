@@ -116,4 +116,7 @@
     <string name="yandex_playlist_track_added">Titre ajouté à la playlist.</string>
     <string name="yandex_playlist_revision_conflict">Playlist modifiée sur le serveur, liste actualisée.</string>
     <string name="yandex_playlist_write_error">Impossible d\'enregistrer les modifications.</string>
+    <string name="yandex_artist_also_albums">Singles et compilations</string>
+    <string name="yandex_artist_playlists">Playlists</string>
+    <string name="yandex_album_disc">Disque %1$d</string>
 </resources>

@@ -52,4 +52,20 @@ class YandexArtistPageTest {
         assertEquals(listOf("1"), capped.albums.map { it.id })
         assertEquals(emptyList<String>(), capped.similarArtists.map { it.id })
     }
+
+    @Test
+    fun parsesAlsoAlbumsAndPlaylistsAndMultiDiscAlbumDetails() {
+        val page = api.parseArtistPage(
+            JSONObject(
+                """{"result":{
+                  "artist":{"id":5,"name":"Artist A"},
+                  "alsoAlbums":[{"id":301,"title":"Compilation","year":2022}],
+                  "playlists":[{"kind":10,"title":"Best Of","trackCount":15,"owner":{"uid":5,"name":"Artist A"}}]
+                }}""",
+            ),
+            limit = 10,
+        )!!
+        assertEquals(listOf("301"), page.alsoAlbums.map { it.id })
+        assertEquals(listOf("10"), page.playlists.map { it.kind })
+    }
 }

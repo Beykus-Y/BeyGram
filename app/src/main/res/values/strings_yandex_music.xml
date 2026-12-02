@@ -116,4 +116,7 @@
     <string name="yandex_playlist_track_added">Трек добавлен в плейлист.</string>
     <string name="yandex_playlist_revision_conflict">Плейлист изменился на сервере, список обновлён.</string>
     <string name="yandex_playlist_write_error">Не удалось сохранить изменения.</string>
+    <string name="yandex_artist_also_albums">Синглы и сборники</string>
+    <string name="yandex_artist_playlists">Плейлисты</string>
+    <string name="yandex_album_disc">Диск %1$d</string>
 </resources>
