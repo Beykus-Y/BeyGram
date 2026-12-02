@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -120,7 +123,8 @@ private fun ReactionChip(
 @Composable
 private fun ReactionGlyph(
     option: ReactionOption, size: Dp, fontSize: TextUnit,
-    observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit
+    observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, observeFile: (Int) -> StateFlow<MediaFileState>,
+    downloadFile: (Int) -> Unit, animated: Boolean = true
 ) {
     if (option.isPaid) {
         Icon(Icons.Rounded.Star, contentDescription = null, tint = PaidReactionTint, modifier = Modifier.size(size))
@@ -137,7 +141,7 @@ private fun ReactionGlyph(
         Text(emojiPresentation(CUSTOM_EMOJI_FALLBACK), fontSize = fontSize, fontFamily = SystemEmojiFont)
         return
     }
-    CustomEmojiImage(emoji, size, observeFile, downloadFile) {
+    CustomEmojiImage(emoji, size, observeFile, downloadFile, animated = animated) {
         Text(emojiPresentation(emoji.emoji.ifBlank { CUSTOM_EMOJI_FALLBACK }), fontSize = fontSize, fontFamily = SystemEmojiFont)
     }
 }
@@ -166,22 +170,66 @@ internal fun MessageReactionPicker(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            items(options, key = { option -> if (option.isPaid) "paid" else if (option.customEmojiId != 0L) "#${option.customEmojiId}" else option.emoji }) { option ->
-                val isChosen = option in chosen
-                val description = when {
-                    option.isPaid -> stringResource(R.string.paid_reaction_pick_description)
-                    option.customEmojiId != 0L -> stringResource(if (isChosen) R.string.chat_reaction_custom_remove_description else R.string.chat_reaction_custom_pick_description)
-                    else -> stringResource(if (isChosen) R.string.chat_reaction_remove_description else R.string.chat_reaction_pick_description, option.emoji)
-                }
-                Box(Modifier.size(48.dp).clip(CircleShape)
-                    .background(if (isChosen) palette.accentSoft else Color.Transparent)
-                    .semantics { contentDescription = description; selected = isChosen }
-                    .clickable { onPick(option) },
-                    contentAlignment = Alignment.Center) {
-                    ReactionGlyph(option, 28.dp, 24.sp, observeCustomEmoji, observeFile, downloadFile)
-                }
+            items(options, key = ::reactionPickerKey) { option ->
+                ReactionPickerCell(option, option in chosen, observeCustomEmoji, observeFile, downloadFile, onPick)
             }
         }
         HorizontalDivider(color = palette.divider)
+    }
+}
+
+@Composable
+internal fun MessageReactionCatalog(
+    options: List<ReactionOption>,
+    chosen: Set<ReactionOption>,
+    observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>,
+    observeFile: (Int) -> StateFlow<MediaFileState>,
+    downloadFile: (Int) -> Unit,
+    onPick: (ReactionOption) -> Unit
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(48.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(max = 216.dp).padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.Center
+    ) {
+        items(options, key = ::reactionPickerKey) { option ->
+            ReactionPickerCell(option, option in chosen, observeCustomEmoji, observeFile, downloadFile, onPick)
+        }
+    }
+}
+
+private fun reactionPickerKey(option: ReactionOption): String = when {
+    option.isPaid -> "paid"
+    option.customEmojiId != 0L -> "#${option.customEmojiId}"
+    else -> option.emoji
+}
+
+@Composable
+internal fun ReactionPickerCell(
+    option: ReactionOption,
+    isChosen: Boolean,
+    observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>,
+    observeFile: (Int) -> StateFlow<MediaFileState>,
+    downloadFile: (Int) -> Unit,
+    onPick: (ReactionOption) -> Unit
+) {
+    val palette = beyGramPalette()
+    val description = when {
+        option.isPaid -> stringResource(R.string.paid_reaction_pick_description)
+        option.customEmojiId != 0L -> stringResource(
+            if (isChosen) R.string.chat_reaction_custom_remove_description else R.string.chat_reaction_custom_pick_description
+        )
+        else -> stringResource(
+            if (isChosen) R.string.chat_reaction_remove_description else R.string.chat_reaction_pick_description, option.emoji
+        )
+    }
+    Box(
+        Modifier.size(48.dp).clip(CircleShape)
+            .background(if (isChosen) palette.accentSoft else Color.Transparent)
+            .semantics { contentDescription = description; selected = isChosen }
+            .clickable(role = Role.Button) { onPick(option) },
+        contentAlignment = Alignment.Center
+    ) {
+        ReactionGlyph(option, 26.dp, 23.sp, observeCustomEmoji, observeFile, downloadFile, animated = false)
     }
 }

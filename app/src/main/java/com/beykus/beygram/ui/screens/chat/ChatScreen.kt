@@ -1149,6 +1149,7 @@ fun ChatScreen(
             selection.selectionMode -> selection.exitSelection()
             search.searching || search.searchMatchSession.isActive -> search.closeSearch()
             deleting -> { deleting = false; deleteError = null }
+            reactionPickerOpen -> { reactionPickerOpen = false }
             actionMessage != null -> closeActions()
             editMessage != null -> closeEdit()
             stickerPanelOpen -> stickerPanelOpen = false
@@ -1604,7 +1605,7 @@ fun ChatScreen(
                 onDismiss = { reportMessageId = null }
             )
         }
-        if (actionMessage != null && !deleting && !reactionPickerOpen && !pinConfirm) {
+        if (actionMessage != null && !deleting && !pinConfirm) {
             val chosenReactions = reactionOwner?.reactions
                 ?.filter { it.isChosen && !it.isPaid }
                 ?.mapTo(hashSetOf()) { it.option }
@@ -1672,7 +1673,10 @@ fun ChatScreen(
                             closeActions()
                         }
                     } else null,
-                    onReactions = if (reactionOwner != null && reactionOptions.isNotEmpty()) { { reactionPickerOpen = true } } else null,
+                    reactionsExpanded = reactionPickerOpen,
+                    onReactions = if (reactionOwner != null && reactionOptions.isNotEmpty()) {
+                        { reactionPickerOpen = !reactionPickerOpen }
+                    } else null,
                     onCopyEntity = if (actionMessage.isViewOnce || chat.hasProtectedContent) null else copyableMessageLinks(actionMessage.text, actionMessage.entities)
                         .takeIf { it.isNotEmpty() }
                         ?.let { values -> { copyLinks = values; closeActions() } },
@@ -1691,12 +1695,6 @@ fun ChatScreen(
                     onEnqueue = queueActionItem(actionMessage, chat.hasProtectedContent)?.let { item -> { enqueueMusic(item, atEnd = true); closeActions() } }
                 )
             )
-        }
-        reactionOwner?.takeIf { !deleting && reactionPickerOpen }?.let { owner ->
-            MessageReactionPicker(reactionOptions, owner.reactions.filter { it.isChosen && !it.isPaid }.mapTo(hashSetOf()) { it.option }, conversation::observeCustomEmoji, observeFile, onDownloadFile) { option ->
-                setReaction(owner.id, option, addToRecent = true)
-                closeActions()
-            }
         }
         // Sync the pinned preview with what the reader is currently seeing, as in official Telegram.
         if (pinInHeader) pinnedBarSlot()
