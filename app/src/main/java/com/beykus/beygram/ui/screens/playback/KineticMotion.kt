@@ -123,8 +123,8 @@ private fun writeKineticEmphasis(
     index: Int,
     out: FloatArray,
 ) {
-    val startScale = if (wholeLine) 0.86f else 0.94f
-    val startAlpha = if (wholeLine) 0.20f else 0.55f
+    val startScale = if (wholeLine) 0.88f else 0.94f
+    val startAlpha = if (wholeLine) 0.32f else 0.55f
     out[0] = startAlpha + (1f - startAlpha) * entry
     out[1] = startScale + (1f - startScale) * entry
     out[2] = if (energetic && index % 2 == 0) (1f - entry) * -5f else (1f - entry) * 3.5f
@@ -299,6 +299,7 @@ private fun safeRotationScale(glyph: KineticGlyphs, degrees: Float): Float {
     val sine = abs(sin(radians)).toFloat()
     return minOf(width / (width * cosine + height * sine), height / (width * sine + height * cosine))
 }
+
 
 
 
