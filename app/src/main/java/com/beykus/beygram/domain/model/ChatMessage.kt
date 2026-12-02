@@ -115,6 +115,11 @@ data class MessageReaction(
  * A reaction: a standard [emoji], the custom emoji with [customEmojiId], which has no emoji text, or the paid [isPaid]
  * Stars reaction. A paid option is never added by a plain tap: it opens the Stars confirmation, which asks for the amount.
  */
+data class QuickReactionSettings(
+    val preferred: ReactionOption? = null,
+    val availableUnicode: List<String> = emptyList()
+)
+
 data class ReactionParticipant(val key: String, val name: String)
 
 data class ReactionParticipantsPage(val people: List<ReactionParticipant>, val nextOffset: String)

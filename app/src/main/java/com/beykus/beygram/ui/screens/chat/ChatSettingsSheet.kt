@@ -201,6 +201,7 @@ internal fun ChatSettingsSheet(
                     return@Column
                 }
 
+                QuickReactionSetting(conversation, enabled = !busy)
                 Text(stringResource(R.string.chat_settings_wallpaper), color = palette.accentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     stringResource(R.string.chat_settings_scope_note),

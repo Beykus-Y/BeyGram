@@ -38,6 +38,16 @@ internal class TdConversationActions(
 
     fun defaultReactionType(type: TdApi.ReactionType?) { defaultReaction.value = type?.let(::optionOf) }
 
+    val quickReactionSettings = combine(defaultReaction, _activeReactions) { preferred, unicode ->
+        QuickReactionSettings(preferred, unicode.distinct())
+    }
+
+    suspend fun setDefaultReaction(option: ReactionOption): Result<Unit> = requestResult {
+        require(!option.isPaid)
+        request(TdApi.SetDefaultReactionType(reactionTypeOf(option)))
+        Unit
+    }
+
     suspend fun quickReaction(chatId: Long, messageId: Long): Result<ReactionOption?> =
         availableReactions(chatId, messageId).map { preferredQuickReaction(it, defaultReaction.value) }
 

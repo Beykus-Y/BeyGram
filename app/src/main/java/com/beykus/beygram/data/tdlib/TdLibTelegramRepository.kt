@@ -1766,6 +1766,10 @@ class TdLibTelegramRepository private constructor(
         ReactionParticipantsPage(people, page.nextOffset.orEmpty())
     }
 
+    override fun observeQuickReactionSettings() = conversationActions.quickReactionSettings
+
+    override suspend fun setDefaultReaction(option: ReactionOption) = conversationActions.setDefaultReaction(option)
+
     override suspend fun quickReaction(chatId: Long, messageId: Long) = conversationActions.quickReaction(chatId, messageId)
 
     override suspend fun availableReactions(chatId: Long, messageId: Long) = conversationActions.availableReactions(chatId, messageId)

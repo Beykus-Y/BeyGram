@@ -371,6 +371,11 @@ interface ConversationRepository {
         offset: String
     ): Result<ReactionParticipantsPage?> = Result.success(null)
 
+    fun observeQuickReactionSettings(): Flow<QuickReactionSettings> = flowOf(QuickReactionSettings())
+
+    suspend fun setDefaultReaction(option: ReactionOption): Result<Unit> =
+        Result.failure(UnsupportedOperationException())
+
     suspend fun quickReaction(chatId: Long, messageId: Long): Result<ReactionOption?> =
         availableReactions(chatId, messageId).map { preferredQuickReaction(it) }
     /**

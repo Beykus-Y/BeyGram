@@ -142,6 +142,9 @@ internal fun MessageThreadScreen(
     var post by remember(accountId, channelChatId, postId) { mutableStateOf(initialPost) }
     var thread by remember(accountId, channelChatId, postId) { mutableStateOf<MessageThread?>(null) }
     var messages by remember(accountId, channelChatId, postId) { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var reactionParticipants by remember(accountId, conversation, channelChatId, postId) {
+        mutableStateOf<Triple<Long, Long, ReactionOption>?>(null)
+    }
     val overrides = chatOverrides?.state?.collectAsStateWithLifecycle()?.value
     val showGroupAvatars = thread?.discussionChatId?.let { overrides?.get(it)?.groupAvatarsHidden } != true
     val commentGroups = remember(messages) {
@@ -683,6 +686,7 @@ internal fun MessageThreadScreen(
                             } else null,
                             onReaction = { option -> changeReaction(message.chatId, message, option, addToRecent = false) },
                             loadQuickReactions = conversation::quickReaction,
+                            onViewReactionParticipants = { id, option -> reactionParticipants = Triple(message.chatId, id, option) },
                             onStickerOpen = { id -> stickerSetId = id },
                             observeCustomEmoji = conversation::observeCustomEmoji,
                             onPollVote = { chatId, messageId, choices ->
@@ -746,6 +750,7 @@ internal fun MessageThreadScreen(
                                     onReplyClick = ::jump,
                                     onReaction = { _, option -> changeReaction(channelChatId, root, option, addToRecent = false) },
                                     loadQuickReactions = conversation::quickReaction,
+                                    onViewReactionParticipants = { id, option -> reactionParticipants = Triple(channelChatId, id, option) },
                                     observeCustomEmoji = conversation::observeCustomEmoji,
                                     onPollVote = { messageId, choices ->
                                         riskGuard.run {
@@ -798,6 +803,16 @@ internal fun MessageThreadScreen(
         }
     }
     }
+    }
+
+    reactionParticipants?.let { (owningChatId, messageId, option) ->
+        val target = post?.takeIf { it.id == messageId && owningChatId == channelChatId }
+            ?: messages.firstOrNull { it.id == messageId && it.chatId == owningChatId }
+        if (target?.canViewReactionParticipants == true) {
+            ReactionParticipantsDialog(conversation, owningChatId, messageId, option) { reactionParticipants = null }
+        } else {
+            LaunchedEffect(owningChatId, messageId, option) { reactionParticipants = null }
+        }
     }
 
     // Message ids are chat-scoped: keep the owning chat so a post and a comment with the same id never collide.
@@ -933,6 +948,7 @@ private fun ThreadCommentRow(
     onReply: ((Long) -> Unit)?,
     onReaction: (ReactionOption) -> Unit,
     loadQuickReactions: suspend (Long, Long) -> Result<ReactionOption?>,
+    onViewReactionParticipants: ((Long, ReactionOption) -> Unit)? = null,
     onPollVote: (chatId: Long, messageId: Long, optionIndices: List<Int>) -> Unit,
     onPollStop: (chatId: Long, messageId: Long) -> Unit,
     onLoadPollVoters: suspend (chatId: Long, messageId: Long, optionIndex: Int, offset: Int) -> Result<PollVotersPage>,
@@ -968,6 +984,7 @@ private fun ThreadCommentRow(
             onReply = onReply,
             onReaction = { _, option -> onReaction(option) },
             loadQuickReactions = loadQuickReactions,
+            onViewReactionParticipants = onViewReactionParticipants,
             observeCustomEmoji = observeCustomEmoji,
             onRetry = onRetry,
             onShowFailureDetails = onShowFailureDetails,
