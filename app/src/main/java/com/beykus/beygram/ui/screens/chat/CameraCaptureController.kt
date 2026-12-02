@@ -6,12 +6,16 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.util.Log
 import android.util.Range
+import android.view.Choreographer
 import android.view.Surface
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animate
 import androidx.camera.core.SessionConfig
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.MirrorMode
@@ -44,6 +48,7 @@ import com.beykus.beygram.data.media.CameraTakeOutcome
 import com.beykus.beygram.data.media.cameraCaptureFileName
 import com.beykus.beygram.data.media.cameraRemainingSeconds
 import com.beykus.beygram.data.media.cameraVideoLimitSeconds
+import com.beykus.beygram.data.media.cameraZoomShortcuts
 import com.beykus.beygram.data.media.cameraZoomTarget
 import com.beykus.beygram.data.media.camera.CAMERA_VIDEO_FREE_RESERVE_BYTES
 import com.beykus.beygram.data.media.camera.CameraCapabilities
@@ -99,6 +104,25 @@ internal class CameraCaptureController(
         private set
     var zoomRatio by mutableFloatStateOf(1f)
         private set
+    var zoomShortcuts by mutableStateOf(emptyList<Float>())
+        private set
+    var lenses by mutableStateOf(emptyList<Lens>())
+        private set
+    var selectedLens by mutableStateOf<Lens?>(null)
+        private set
+
+    data class Lens(val info: CameraInfo, val number: Int)
+
+    private var requestedLens: Lens? = null
+    private val rejectedLenses = mutableSetOf<Pair<CameraCaptureMode, Lens>>()
+    private var zoomAnimation: Job? = null
+    private var zoomFramePending = false
+    private var zoomWrite = 0L
+    private val zoomFrame = Choreographer.FrameCallback {
+        zoomFramePending = false
+        camera?.let(::applyQueuedZoom)
+    }
+
     var timerSeconds by mutableIntStateOf(0)
         private set
     var videoLimitSeconds by mutableIntStateOf(60)
@@ -224,6 +248,7 @@ internal class CameraCaptureController(
         if (recording || startingRecording || countdown > 0 || photoBusy || !canSwitchCamera) return
         camcorderTorchOff()
         frontCamera = !frontCamera
+        requestedLens = null
         flashEnabled = false
         // Force a rebind: the mode is unchanged, so the cached bound mode would skip it.
         boundMode = null
@@ -309,12 +334,62 @@ internal class CameraCaptureController(
         exposureRequest++
     }
 
+    fun selectLens(lens: Lens) {
+        if (!ready || activeTake != null || countdown > 0 || photoBusy ||
+            lens !in lenses || lens == selectedLens) return
+        camcorderTorchOff()
+        flashEnabled = false
+        requestedLens = lens
+        boundMode = null
+        bindCurrentMode()
+    }
+
     fun zoomBy(scale: Float) {
-        val bound = camera ?: return
-        val state = bound.cameraInfo.zoomState.value
-        val target = cameraZoomTarget(zoomRatio, scale, state?.minZoomRatio, state?.maxZoomRatio)
+        if (!ready || scale == 1f) return
+        zoomAnimation?.cancel()
+        queueZoom(zoomRatio, scale)
+    }
+
+    fun animateZoomTo(ratio: Float, spec: AnimationSpec<Float>) {
+        if (!ready || ratio !in zoomShortcuts) return
+        zoomAnimation?.cancel()
+        zoomAnimation = scope.launch {
+            animate(zoomRatio, ratio, animationSpec = spec) { value, _ -> queueZoom(value) }
+        }
+    }
+
+    private fun queueZoom(ratio: Float, scale: Float = 1f) {
+        val state = camera?.cameraInfo?.zoomState?.value ?: return
+        val target = cameraZoomTarget(ratio, scale, state.minZoomRatio, state.maxZoomRatio)
+        if (target == zoomRatio) return
         zoomRatio = target
-        bound.cameraControl.setZoomRatio(target)
+        if (!zoomFramePending) {
+            zoomFramePending = true
+            Choreographer.getInstance().postFrameCallback(zoomFrame)
+        }
+    }
+
+    private fun applyQueuedZoom(bound: Camera) {
+        if (!ready) return
+        val request = ++zoomWrite
+        val target = zoomRatio
+        val future = bound.cameraControl.setZoomRatio(target)
+        future.addListener({
+            if (camera === bound && !zoomFramePending && zoomWrite == request && zoomRatio == target &&
+                runCatching { future.get() }.isFailure) {
+                bound.cameraInfo.zoomState.value?.let { zoomRatio = it.zoomRatio }
+            }
+        }, executor)
+    }
+
+    private fun stopZoomUpdates() {
+        zoomAnimation?.cancel()
+        zoomAnimation = null
+        if (zoomFramePending) Choreographer.getInstance().removeFrameCallback(zoomFrame)
+        zoomFramePending = false
+        zoomWrite++
+        zoomShortcuts = emptyList()
+        lenses = emptyList()
     }
 
     /** Shutter in photo mode: starts a countdown or cancels a running one. */
@@ -367,6 +442,7 @@ internal class CameraCaptureController(
         photoBusy = false
         boundMode = null
         clearFocusControls()
+        stopZoomUpdates()
         forgetPreviewObserver()
         camera = null
         imageCapture = null
@@ -409,29 +485,38 @@ internal class CameraCaptureController(
         ready = false
         photoBusy = false
         clearFocusControls()
+        stopZoomUpdates()
         forgetPreviewObserver()
         val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
         val requestAt = requestedAtNs.takeIf { it > 0 } ?: SystemClock.elapsedRealtimeNanos()
         requestedAtNs = 0
         try {
-            val pairing = selectCameraSession(
-                candidates = sequenceOf(frontCamera, !frontCamera).flatMap { front ->
-                    when (mode) {
-                        CameraCaptureMode.Photo -> sequenceOf(createCandidate(front, rotation, null))
-                        CameraCaptureMode.Video -> {
-                            val profiles = if (compactVideo) sequenceOf(VideoProfile.Compact) else {
-                                val qualities = runCatching {
-                                    val info = cameraProvider.getCameraInfo(cameraSelector(front))
-                                    Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR)
-                                }.getOrDefault(emptyList())
-                                VideoProfile.entries.asSequence().filter { profile ->
-                                    profile == VideoProfile.Compact || profile.quality in qualities
-                                }
+            val preferredLens = requestedLens
+            fun candidatesFor(front: Boolean, selector: CameraSelector, lens: Lens? = null): Sequence<Candidate> =
+                when (mode) {
+                    CameraCaptureMode.Photo -> sequenceOf(createCandidate(front, rotation, null, selector, lens))
+                    CameraCaptureMode.Video -> {
+                        val profiles = if (compactVideo) sequenceOf(VideoProfile.Compact) else {
+                            val qualities = runCatching {
+                                val info = cameraProvider.getCameraInfo(selector)
+                                Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR)
+                            }.getOrDefault(emptyList())
+                            VideoProfile.entries.asSequence().filter { profile ->
+                                profile == VideoProfile.Compact || profile.quality in qualities
                             }
-                            profiles.map { profile -> createCandidate(front, rotation, profile) }
                         }
+                        profiles.map { profile -> createCandidate(front, rotation, profile, selector, lens) }
                     }
-                },
+                }
+            val candidates = sequence {
+                if (preferredLens != null && (mode to preferredLens) !in rejectedLenses) {
+                    yieldAll(candidatesFor(frontCamera, preferredLens.info.cameraSelector, preferredLens))
+                }
+                yieldAll(candidatesFor(frontCamera, cameraSelector(frontCamera)))
+                yieldAll(candidatesFor(!frontCamera, cameraSelector(!frontCamera)))
+            }
+            val pairing = selectCameraSession(
+                candidates = candidates,
                 supported = { candidate ->
                     CameraCapabilities.sessionSupport(candidate.config) {
                         cameraProvider.getCameraInfo(candidate.selector)
@@ -447,7 +532,11 @@ internal class CameraCaptureController(
                 }
             } ?: error("No compatible camera session")
             val (candidate, bound) = pairing
+            if (preferredLens != null && candidate.lens != preferredLens) {
+                rejectedLenses.add(mode to preferredLens)
+            }
             frontCamera = candidate.front
+            requestedLens = candidate.lens
             imageCapture = candidate.photo
             videoCapture = candidate.video
             boundVideoProfile = candidate.profile
@@ -460,8 +549,18 @@ internal class CameraCaptureController(
                 CameraExposure(range.lower..range.upper, exposureState.exposureCompensationIndex)
             } else null
             flashAvailable = bound.cameraInfo.hasFlashUnit()
-            zoomRatio = 1f
-            runCatching { bound.cameraControl.setZoomRatio(1f) }
+            val zoom = bound.cameraInfo.zoomState.value
+            zoomRatio = zoom?.zoomRatio ?: 1f
+            zoomShortcuts = zoom?.let { cameraZoomShortcuts(it.minZoomRatio, it.maxZoomRatio) }.orEmpty()
+            val facing = if (frontCamera) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+            lenses = cameraProvider.availableCameraInfos
+                .filter { it.lensFacing == facing && it.cameraIdentifier != null }
+                .distinctBy { it.cameraIdentifier }
+                .mapIndexed { index, info -> Lens(info, index + 1) }
+                .filter { (mode to it) !in rejectedLenses }
+            selectedLens = lenses.firstOrNull {
+                it.info.cameraIdentifier == bound.cameraInfo.cameraIdentifier
+            }
             watchPreview(candidate.view, requestAt)
         } catch (_: Exception) {
             closeBinding()
@@ -476,7 +575,8 @@ internal class CameraCaptureController(
         val preview: Preview,
         val photo: ImageCapture?,
         val video: VideoCapture<Recorder>?,
-        val profile: VideoProfile?
+        val profile: VideoProfile?,
+        val lens: Lens?
     ) {
         val output = photo ?: checkNotNull(video)
         val config = SessionConfig.Builder(preview, output)
@@ -498,8 +598,13 @@ internal class CameraCaptureController(
     private fun cameraSelector(front: Boolean) =
         if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
 
-    private fun createCandidate(front: Boolean, rotation: Int, profile: VideoProfile?): Candidate {
-        val selector = cameraSelector(front)
+    private fun createCandidate(
+        front: Boolean,
+        rotation: Int,
+        profile: VideoProfile?,
+        selector: CameraSelector = cameraSelector(front),
+        lens: Lens? = null
+    ): Candidate {
         val view = newPreviewView()
         val preview = Preview.Builder()
             .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
@@ -525,7 +630,7 @@ internal class CameraCaptureController(
                 .setTargetRotation(rotation)
                 .build()
         }
-        return Candidate(front, selector, view, preview, photo, video, profile)
+        return Candidate(front, selector, view, preview, photo, video, profile, lens)
     }
 
     private fun bindCandidate(

@@ -172,4 +172,5 @@
     <string name="camera_focus_failed">Фокус не установлен</string>
     <string name="camera_exposure">Экспозиция</string>
     <string name="camera_exposure_reset">Сбросить экспозицию</string>
+    <string name="camera_lens_number">Камера %1$d</string>
 </resources>

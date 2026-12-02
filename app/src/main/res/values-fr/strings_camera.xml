@@ -172,4 +172,5 @@
     <string name="camera_focus_failed">Mise au point indisponible</string>
     <string name="camera_exposure">Exposition</string>
     <string name="camera_exposure_reset">Réinitialiser l’exposition</string>
+    <string name="camera_lens_number">Caméra %1$d</string>
 </resources>

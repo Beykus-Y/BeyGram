@@ -172,4 +172,5 @@
     <string name="camera_focus_failed">Focus unavailable</string>
     <string name="camera_exposure">Exposure</string>
     <string name="camera_exposure_reset">Reset exposure</string>
+    <string name="camera_lens_number">Camera %1$d</string>
 </resources>

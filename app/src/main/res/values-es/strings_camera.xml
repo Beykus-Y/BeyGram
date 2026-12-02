@@ -162,4 +162,5 @@
     <string name="camera_focus_failed">No se pudo enfocar</string>
     <string name="camera_exposure">Exposición</string>
     <string name="camera_exposure_reset">Restablecer exposición</string>
+    <string name="camera_lens_number">Cámara %1$d</string>
 </resources>

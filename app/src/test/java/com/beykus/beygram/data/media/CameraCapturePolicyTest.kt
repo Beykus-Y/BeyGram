@@ -7,6 +7,13 @@ import org.junit.Test
 
 class CameraCapturePolicyTest {
     @Test
+    fun zoomShortcutsFollowTheCapabilitiesOfTheBoundCamera() {
+        assertEquals(listOf(0.5f, 1f, 2f, 3f), cameraZoomShortcuts(0.5f, 8f))
+        assertEquals(listOf(1f, 2f), cameraZoomShortcuts(0.6f, 2.8f))
+        assertEquals(emptyList<Float>(), cameraZoomShortcuts(1f, 1f))
+    }
+
+    @Test
     fun timerCyclesThroughOffThreeAndTenSeconds() {
         assertEquals(3, cameraNextTimerSeconds(0))
         assertEquals(10, cameraNextTimerSeconds(3))
@@ -34,6 +41,8 @@ class CameraCapturePolicyTest {
         assertEquals(1f, cameraZoomTarget(1f, 0.1f, 1f, 4f), 0.001f)
         // Some devices report no zoom state at bind time; the request still has to be valid.
         assertEquals(1f, cameraZoomTarget(1f, 0.5f, null, null), 0.001f)
+        assertEquals(0.5f, cameraZoomTarget(1f, 0.2f, 0.5f, 4f), 0.001f)
+        assertEquals(1f, cameraZoomTarget(1f, Float.NaN, 0.5f, 4f), 0.001f)
     }
 
     @Test
