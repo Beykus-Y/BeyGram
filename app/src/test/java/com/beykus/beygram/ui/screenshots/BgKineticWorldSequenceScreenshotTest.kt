@@ -19,6 +19,7 @@ import com.beykus.beygram.ui.screens.playback.KineticMotionOptions
 import com.beykus.beygram.ui.screens.playback.LyricsMotionStyle
 import com.beykus.beygram.ui.screens.playback.LyricsTextSize
 import com.beykus.beygram.ui.theme.BeyGramTheme
+import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
 import org.junit.Test
@@ -76,12 +77,24 @@ class BgKineticWorldSequenceScreenshotTest {
     private fun capture(position: androidx.compose.runtime.MutableLongState, at: Long, file: String) {
         compose.runOnIdle { position.longValue = at }
         waitForCanvas()
-        compose.onRoot().captureRoboImage("src/test/screenshots/$file")
+        // Compose rasterizes the 3D-transformed phrase through its own glyph cache; a full-suite
+        // run and a screenshot-only record run can anti-alias the same moving frame differently.
+        // 0.5% of the frame is far below a whole phrase and above that edge-only difference.
+        compose.onRoot().captureRoboImage(
+            filePath = "src/test/screenshots/$file",
+            roborazziOptions = SEQUENCE_SCREENSHOT_OPTIONS,
+        )
     }
 
     private fun waitForCanvas() {
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasTestTag("bg-kinetic-canvas")).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private companion object {
+        val SEQUENCE_SCREENSHOT_OPTIONS = RoborazziOptions(
+            compareOptions = RoborazziOptions.CompareOptions(changeThreshold = 0.005f),
+        )
     }
 }

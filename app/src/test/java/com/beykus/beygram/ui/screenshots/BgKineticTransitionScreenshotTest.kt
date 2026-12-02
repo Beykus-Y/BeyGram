@@ -21,6 +21,7 @@ import com.beykus.beygram.ui.screens.playback.KineticMotionOptions
 import com.beykus.beygram.ui.screens.playback.LyricsMotionStyle
 import com.beykus.beygram.ui.screens.playback.LyricsTextSize
 import com.beykus.beygram.ui.theme.BeyGramTheme
+import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
 import org.junit.Test
@@ -71,21 +72,21 @@ class BgKineticTransitionScreenshotTest {
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_gap_hold.png")
+        capture("bg_kinetic_gap_hold.png")
         compose.runOnIdle { position.longValue = 3_300 }
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_transition_start.png")
+        capture("bg_kinetic_transition_start.png")
         compose.runOnIdle { position.longValue = 3_420 }
         waitForCanvas()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_transition.png")
+        capture("bg_kinetic_transition.png")
         compose.runOnIdle { position.longValue = 3_580 }
         waitForCanvas()
-        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_transition_end.png")
+        capture("bg_kinetic_transition_end.png")
     }
 
     @Test
@@ -190,7 +191,7 @@ class BgKineticTransitionScreenshotTest {
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Hold the night sky").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_carry.png")
+        capture("bg_kinetic_carry.png")
     }
 
     private fun waitForCanvas() {
@@ -198,6 +199,21 @@ class BgKineticTransitionScreenshotTest {
             compose.onAllNodes(hasTestTag("bg-kinetic-canvas")).fetchSemanticsNodes().isNotEmpty()
         }
     }
+
+    // A 3D-transformed glyph can be anti-aliased differently depending on which glyphs the
+    // screenshot run rasterized before it (the record job runs only the screenshot package while
+    // the release job runs the whole unit suite). The grid is 0.5% of the 640x1280 frame, far
+    // below one phrase and well above the 0.2% edge-only difference these moving frames produce.
+    private fun capture(file: String) {
+        compose.onRoot().captureRoboImage(
+            filePath = "src/test/screenshots/$file",
+            roborazziOptions = SEQUENCE_SCREENSHOT_OPTIONS,
+        )
+    }
+
+    private companion object {
+        val SEQUENCE_SCREENSHOT_OPTIONS = RoborazziOptions(
+            compareOptions = RoborazziOptions.CompareOptions(changeThreshold = 0.005f),
+        )
+    }
 }
-
-
