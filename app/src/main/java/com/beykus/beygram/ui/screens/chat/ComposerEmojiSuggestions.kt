@@ -56,8 +56,8 @@ internal fun composerEmojiWord(text: String, selection: TextRange?, entities: Li
     var end = caret
     while (start > 0 && !text[start - 1].isWhitespace()) start--
     while (end < text.length && !text[end].isWhitespace()) end++
-    while (start < end && text[start] in "([{«“"") start++
-    while (end > start && text[end - 1] in ").,!?…:;]}»”"") end--
+    while (start < end && text[start] in "([{«“\"") start++
+    while (end > start && text[end - 1] in ").,!?…:;]}»”\"") end--
     if (caret <= start || caret > end || !suggestionWord.matches(text.substring(start, end))) return null
     if (entities.any { it.kind in excludedEntities && it.offset < end && it.offset + it.length > start }) return null
     return TextRange(start, end)
