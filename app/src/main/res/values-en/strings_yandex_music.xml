@@ -84,4 +84,7 @@
     <string name="yandex_wheel_card_untitled">Wave</string>
     <string name="yandex_collection_like_album">Add album to my albums</string>
     <string name="yandex_collection_unlike_album">Remove album from my albums</string>
+    <string name="yandex_artist_also_albums">Singles &amp; compilations</string>
+    <string name="yandex_artist_playlists">Playlists</string>
+    <string name="yandex_album_disc">Disc %1$d</string>
 </resources>

@@ -62,6 +62,7 @@ import com.beykus.beygram.ui.screens.music.MusicCollectionActions
 import com.beykus.beygram.ui.screens.music.MusicCollectionHeader
 import com.beykus.beygram.ui.screens.music.MusicCollectionTopBar
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
+import com.beykus.beygram.ui.screens.music.MusicGroupHeading
 import com.beykus.beygram.ui.screens.music.MusicLoadingRow
 import com.beykus.beygram.ui.screens.music.MusicPlaylistCoverFill
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
@@ -156,6 +157,7 @@ internal fun YandexCollectionScreen(
         (snapshot?.playlists?.firstOrNull { it.isRefOf(playlistRef) } ?: linkedPlaylist)?.uuid
     }
     var tracks by remember(ref) { mutableStateOf<List<ProviderTrack>>(emptyList()) }
+    var discStarts by remember(ref) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var loading by remember(ref) { mutableStateOf(true) }
     var failure by remember(ref) { mutableStateOf<MusicProviderFailure?>(null) }
     // The liked list: every id at once, the tracks a page at a time.
@@ -218,7 +220,34 @@ internal fun YandexCollectionScreen(
                     provider.tracks(ids.take(LIKED_PAGE))
                 }
                 is YandexCollectionRef.Playlist -> provider.playlistTracks(ref.kind, ref.ownerUid)
-                is YandexCollectionRef.Album -> when (val album = provider.album(ref.id)) {
+                is YandexCollectionRef.Album -> if (provider is YandexMusicProvider) {
+                    when (val details = provider.albumDetails(ref.id)) {
+                        is ProviderResult.Failure -> details
+                        is ProviderResult.Success -> {
+                            val d = details.value
+                            val info = d.album
+                            val meta = listOfNotNull(
+                                info.performer.takeIf { it.isNotBlank() },
+                                info.year?.toString(),
+                                d.genre?.takeIf { it.isNotBlank() },
+                                d.labels.takeIf { it.isNotEmpty() }?.joinToString(", "),
+                            ).joinToString(" · ")
+                            head = CollectionHead(info.title, meta, info.coverUrl, d.tracks.size)
+                            if (d.volumes.size > 1) {
+                                val starts = LinkedHashMap<Int, Int>()
+                                var offset = 0
+                                d.volumes.forEachIndexed { discIdx, discTracks ->
+                                    starts[offset] = discIdx + 1
+                                    offset += discTracks.size
+                                }
+                                discStarts = starts
+                            } else {
+                                discStarts = emptyMap()
+                            }
+                            ProviderResult.Success(d.tracks)
+                        }
+                    }
+                } else when (val album = provider.album(ref.id)) {
                     is ProviderResult.Failure -> album
                     is ProviderResult.Success -> {
                         val info = album.value.album
@@ -463,6 +492,9 @@ internal fun YandexCollectionScreen(
                 // One lazy item per row: a liked list of thousands composes only what is on screen, and the list
                 // position tells when to load the next page.
                 else -> itemsIndexed(tracks, key = { index, track -> "track-$index-${track.trackId}" }) { index, track ->
+                    discStarts[index]?.let { discNumber ->
+                        MusicGroupHeading(title = stringResource(R.string.yandex_album_disc, discNumber))
+                    }
                     Box(Modifier.padding(horizontal = MusicScreenGutter)) {
                         TrackRowWithMenu(
                             track = track,

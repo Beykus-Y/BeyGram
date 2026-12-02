@@ -84,4 +84,7 @@
     <string name="yandex_wheel_card_untitled">Vague</string>
     <string name="yandex_collection_like_album">Ajouter l\'album à mes albums</string>
     <string name="yandex_collection_unlike_album">Retirer l\'album de mes albums</string>
+    <string name="yandex_artist_also_albums">Singles et compilations</string>
+    <string name="yandex_artist_playlists">Playlists</string>
+    <string name="yandex_album_disc">Disque %1$d</string>
 </resources>

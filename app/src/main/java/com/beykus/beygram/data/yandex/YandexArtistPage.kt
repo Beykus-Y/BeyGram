@@ -2,6 +2,7 @@ package com.beykus.beygram.data.yandex
 
 import com.beykus.beygram.data.music.provider.ProviderAlbum
 import com.beykus.beygram.data.music.provider.ProviderArtistRef
+import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,6 +21,8 @@ internal data class YandexArtistPage(
     val similarArtists: List<ProviderArtistRef>,
     val listeners: Long? = null,
     val bio: String? = null,
+    val alsoAlbums: List<ProviderAlbum> = emptyList(),
+    val playlists: List<ProviderPlaylist> = emptyList(),
 )
 
 /**
@@ -40,6 +43,8 @@ internal fun YandexApi.parseArtistPage(root: JSONObject, limit: Int): YandexArti
 
     val popularTracks = objects("popularTracks").mapNotNull { parseTrack(it) }.take(cap)
     val albums = objects("albums").mapNotNull { parseAlbum(it) }.take(cap)
+    val alsoAlbums = objects("alsoAlbums").mapNotNull { parseAlbum(it) }.take(cap)
+    val playlists = objects("playlists").mapNotNull { parsePlaylist(it, uid = "") }.take(cap)
     val similarArtists = objects("similarArtists").mapNotNull { item ->
         val similarId = item.idOf("id") ?: return@mapNotNull null
         val similarName = item.optionalString("name") ?: return@mapNotNull null
@@ -57,5 +62,7 @@ internal fun YandexApi.parseArtistPage(root: JSONObject, limit: Int): YandexArti
         popularTracks = popularTracks,
         albums = albums,
         similarArtists = similarArtists,
+        alsoAlbums = alsoAlbums,
+        playlists = playlists,
     )
 }

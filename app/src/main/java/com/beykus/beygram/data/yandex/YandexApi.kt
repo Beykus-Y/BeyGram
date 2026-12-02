@@ -27,6 +27,16 @@ internal data class YandexWaveBatch(
     val terminated: Boolean,
 )
 
+/** Detailed album payload with per-disc [volumes] and optional [genre]/[labels] metadata. */
+internal data class YandexAlbumDetails(
+    val album: ProviderAlbum,
+    val volumes: List<List<ProviderTrack>>,
+    val genre: String?,
+    val labels: List<String>,
+) {
+    val tracks: List<ProviderTrack> get() = volumes.flatten()
+}
+
 /** Account data needed by the provider. */
 internal data class YandexAccount(
     val uid: String,
@@ -264,12 +274,39 @@ internal open class YandexApi(
 
     /** An album with its tracks; the service groups them by disc in `volumes`. */
     fun album(token: String, albumId: String): ProviderResult<ProviderAlbumTracks> =
+        albumDetails(token, albumId).let { res ->
+            when (res) {
+                is ProviderResult.Failure -> res
+                is ProviderResult.Success -> ProviderResult.Success(ProviderAlbumTracks(res.value.album, res.value.tracks))
+            }
+        }
+
+    /** Detailed album response keeping disc `volumes` and optional `genre`/`labels` metadata. */
+    fun albumDetails(token: String, albumId: String): ProviderResult<YandexAlbumDetails> =
         call(token, "/albums/$albumId/with-tracks") { root ->
             val result = root.result()
             val album = parseAlbum(result) ?: return@call null
-            val volumes = result.optJSONArray("volumes") ?: JSONArray()
-            val tracks = (0 until volumes.length()).flatMap { disc -> volumes.optJSONArray(disc)?.tracks().orEmpty() }
-            ProviderAlbumTracks(album, tracks.map { if (it.albumId == null) it.copy(albumId = album.id) else it })
+            val volumesArray = result.optJSONArray("volumes") ?: JSONArray()
+            val volumes = (0 until volumesArray.length()).map { disc ->
+                volumesArray.optJSONArray(disc)?.tracks().orEmpty().map {
+                    if (it.albumId == null) it.copy(albumId = album.id) else it
+                }
+            }.filter { it.isNotEmpty() }
+            val genre = result.optionalString("genre")
+            val labelsArray = result.optJSONArray("labels")
+            val labels = if (labelsArray != null) {
+                (0 until labelsArray.length()).mapNotNull { i ->
+                    val entry = labelsArray.opt(i)
+                    when (entry) {
+                        is JSONObject -> entry.optionalString("name")
+                        is String -> entry.takeIf { it.isNotBlank() }
+                        else -> null
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            YandexAlbumDetails(album = album, volumes = volumes, genre = genre, labels = labels)
         }
 
     /** The radio settings groups the server offers. Read-only; the answer is parsed defensively (see [parseWaveCatalog]). */

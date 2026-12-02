@@ -84,4 +84,7 @@
     <string name="yandex_wheel_card_untitled">Welle</string>
     <string name="yandex_collection_like_album">Album zu meinen Alben hinzufügen</string>
     <string name="yandex_collection_unlike_album">Album aus meinen Alben entfernen</string>
+    <string name="yandex_artist_also_albums">Singles &amp; Compilations</string>
+    <string name="yandex_artist_playlists">Playlists</string>
+    <string name="yandex_album_disc">CD %1$d</string>
 </resources>

@@ -84,4 +84,7 @@
     <string name="yandex_wheel_card_untitled">Ola</string>
     <string name="yandex_collection_like_album">Añadir álbum a mis álbumes</string>
     <string name="yandex_collection_unlike_album">Quitar álbum de mis álbumes</string>
+    <string name="yandex_artist_also_albums">Sencillos y recopilatorios</string>
+    <string name="yandex_artist_playlists">Playlists</string>
+    <string name="yandex_album_disc">Disco %1$d</string>
 </resources>

@@ -323,6 +323,53 @@ internal fun YandexArtistScreen(
                             }
                         }
                     }
+                    if (current.alsoAlbums.isNotEmpty()) {
+                        item(key = "also-albums-heading") {
+                            MusicGroupHeading(title = stringResource(R.string.yandex_artist_also_albums))
+                        }
+                        item(key = "also-albums") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = MusicScreenGutter),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(current.alsoAlbums.distinctBy { it.id }, key = { "also-album-${it.id}" }) { album ->
+                                    Box(Modifier.width(144.dp)) {
+                                        val trackLine = album.trackCount.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.music_track_count, it, it) }
+                                        MusicCoverCard(
+                                            title = album.title,
+                                            subtitle = album.year?.toString() ?: trackLine,
+                                            onClick = { onOpenCollection(YandexCollectionRef.album(album.id)) },
+                                        ) { modifier ->
+                                            ArtistCover(album.coverUrl, modifier)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (current.playlists.isNotEmpty()) {
+                        item(key = "playlists-heading") {
+                            MusicGroupHeading(title = stringResource(R.string.yandex_artist_playlists))
+                        }
+                        item(key = "playlists") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = MusicScreenGutter),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(current.playlists.distinctBy { "${it.ownerUid}:${it.kind}" }, key = { "pl-${it.ownerUid}:${it.kind}" }) { playlist ->
+                                    Box(Modifier.width(144.dp)) {
+                                        MusicCoverCard(
+                                            title = playlist.title,
+                                            subtitle = playlist.ownerName,
+                                            onClick = { onOpenCollection(YandexCollectionRef.playlist(playlist)) },
+                                        ) { modifier ->
+                                            ArtistCover(playlist.coverUrl, modifier)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (current.similarArtists.isNotEmpty()) {
                         item(key = "similar-heading") {
                             MusicGroupHeading(title = stringResource(R.string.yandex_artist_similar))
