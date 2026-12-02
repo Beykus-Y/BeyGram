@@ -77,4 +77,9 @@
     <string name="yandex_artist_show_less">Свернуть</string>
     <string name="yandex_collection_error">Не удалось загрузить подборку.</string>
     <string name="yandex_collection_empty">В подборке пока ничего нет.</string>
+    <string name="yandex_wheel_entry">Волна-колесо</string>
+    <string name="yandex_wheel_title">Колесо волн</string>
+    <string name="yandex_wheel_empty">Колесо пусто на сейчас.</string>
+    <string name="yandex_wheel_error">Не удалось загрузить колесо.</string>
+    <string name="yandex_wheel_card_untitled">Волна</string>
 </resources>

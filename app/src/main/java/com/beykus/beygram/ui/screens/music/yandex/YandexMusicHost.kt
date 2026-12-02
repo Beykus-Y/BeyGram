@@ -393,6 +393,10 @@ class YandexMusicHost : ProviderMusicHost {
             YandexLandingScreen(landingId = landingId, provider = provider, onBack = onBack)
             return
         }
+        if (ref == YandexWheelRef.MAIN) {
+            YandexWheelScreen(provider = provider, onBack = onBack)
+            return
+        }
         YandexArtistRef.parseId(ref)?.let { artistId ->
             YandexArtistScreen(artistId = artistId, provider = provider, onBack = onBack, onOpenCollection = onOpenCollection)
             return
@@ -527,6 +531,16 @@ class YandexMusicHost : ProviderMusicHost {
         if (account.hasSubscription && updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta) {
             item(key = "yandex-landing-dev") {
                 LandingEntryRow(onClick = { onOpenCollection?.invoke(YandexLandingRef.landing(YandexLandingRef.MAIN)) })
+            }
+            item(key = "yandex-wheel-dev") {
+                Box(Modifier.fillMaxWidth().padding(horizontal = MusicScreenGutter).padding(bottom = 10.dp)) {
+                    MusicQuickTile(
+                        icon = Icons.Rounded.Waves,
+                        title = stringResource(R.string.yandex_wheel_entry),
+                        count = null,
+                        onClick = { onOpenCollection?.invoke(YandexWheelRef.MAIN) },
+                    )
+                }
             }
         }
         val failure = libraryFailure
