@@ -11,6 +11,7 @@ import androidx.camera.core.SessionConfig
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DynamicRange
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.MirrorMode
@@ -31,6 +32,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
@@ -112,6 +114,14 @@ internal class CameraCaptureController(
         private set
     var elapsedMs by mutableLongStateOf(0L)
         private set
+
+    var focusIndicator by mutableStateOf<CameraFocusIndicator?>(null)
+        private set
+    var exposure by mutableStateOf<CameraExposure?>(null)
+        private set
+    private var focusRequest = 0L
+    private var exposureRequest = 0L
+    private var focusTimeout: Job? = null
 
     private val executor = ContextCompat.getMainExecutor(context)
     private var provider: ProcessCameraProvider? = null
@@ -220,6 +230,85 @@ internal class CameraCaptureController(
         bindCurrentMode()
     }
 
+    fun focusAt(position: Offset) {
+        val bound = camera ?: return
+        if (!ready || closing || disposed) return
+        val view = previewView
+        if (position.x !in 0f..<view.width.toFloat() || position.y !in 0f..<view.height.toFloat()) return
+
+        val point = view.meteringPointFactory.createPoint(position.x, position.y)
+        val info = bound.cameraInfo
+        val autofocus = info.isFocusMeteringSupported(
+            FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF).build()
+        )
+        val flags = if (autofocus) FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+            else FocusMeteringAction.FLAG_AE
+        val action = FocusMeteringAction.Builder(point, flags).build()
+        if (!info.isFocusMeteringSupported(action)) {
+            if (exposure != null) {
+                focusIndicator = CameraFocusIndicator(position, ++focusRequest, CameraFocusStatus.Unfocused)
+                scheduleFocusDismissal()
+            }
+            return
+        }
+
+        val request = ++focusRequest
+        focusIndicator = CameraFocusIndicator(position, request, CameraFocusStatus.Pending)
+        scheduleFocusDismissal()
+        val future = bound.cameraControl.startFocusAndMetering(action)
+        future.addListener({
+            val indicator = focusIndicator
+            if (camera === bound && indicator?.request == request) {
+                val status = runCatching { future.get() }.fold(
+                    onSuccess = {
+                        when {
+                            !autofocus -> CameraFocusStatus.Metered
+                            it.isFocusSuccessful -> CameraFocusStatus.Focused
+                            else -> CameraFocusStatus.Unfocused
+                        }
+                    },
+                    onFailure = { CameraFocusStatus.Unfocused }
+                )
+                focusIndicator = indicator.copy(status = status)
+            }
+        }, executor)
+    }
+
+    fun adjustExposure(value: Int) {
+        val bound = camera ?: return
+        val config = exposure ?: return
+        if (!ready || closing || disposed) return
+        scheduleFocusDismissal()
+        val index = value.coerceIn(config.range)
+        if (index == config.index) return
+        val request = ++exposureRequest
+        exposure = config.copy(index = index)
+        val future = bound.cameraControl.setExposureCompensationIndex(index)
+        future.addListener({
+            if (camera === bound && exposureRequest == request) {
+                val applied = runCatching { future.get() }
+                    .getOrElse { bound.cameraInfo.exposureState.exposureCompensationIndex }
+                exposure = config.copy(index = applied.coerceIn(config.range))
+            }
+        }, executor)
+    }
+
+    private fun scheduleFocusDismissal() {
+        focusTimeout?.cancel()
+        focusTimeout = scope.launch {
+            delay(4_000)
+            focusIndicator = null
+        }
+    }
+
+    private fun clearFocusControls() {
+        focusTimeout?.cancel()
+        focusTimeout = null
+        focusIndicator = null
+        exposure = null
+        exposureRequest++
+    }
+
     fun zoomBy(scale: Float) {
         val bound = camera ?: return
         val state = bound.cameraInfo.zoomState.value
@@ -277,6 +366,7 @@ internal class CameraCaptureController(
         ready = false
         photoBusy = false
         boundMode = null
+        clearFocusControls()
         forgetPreviewObserver()
         camera = null
         imageCapture = null
@@ -318,6 +408,7 @@ internal class CameraCaptureController(
         }
         ready = false
         photoBusy = false
+        clearFocusControls()
         forgetPreviewObserver()
         val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
         val requestAt = requestedAtNs.takeIf { it > 0 } ?: SystemClock.elapsedRealtimeNanos()
@@ -363,6 +454,11 @@ internal class CameraCaptureController(
             refreshVideoBudget()
             boundMode = mode
             camera = bound
+            val exposureState = bound.cameraInfo.exposureState
+            val range = exposureState.exposureCompensationRange
+            exposure = if (exposureState.isExposureCompensationSupported && range.lower < range.upper) {
+                CameraExposure(range.lower..range.upper, exposureState.exposureCompensationIndex)
+            } else null
             flashAvailable = bound.cameraInfo.hasFlashUnit()
             zoomRatio = 1f
             runCatching { bound.cameraControl.setZoomRatio(1f) }

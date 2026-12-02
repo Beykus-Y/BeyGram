@@ -165,4 +165,11 @@
     <string name="camera_video_auto_compact">Auto · compact</string>
     <string name="camera_video_auto_fhd">Auto · 1080p</string>
     <string name="camera_video_auto_hd">Auto · 720p</string>
+    <string name="camera_focus_center">Focus at center</string>
+    <string name="camera_focus_pending">Focusing</string>
+    <string name="camera_focus_locked">Focus locked</string>
+    <string name="camera_focus_metered">Exposure metered</string>
+    <string name="camera_focus_failed">Focus unavailable</string>
+    <string name="camera_exposure">Exposure</string>
+    <string name="camera_exposure_reset">Reset exposure</string>
 </resources>

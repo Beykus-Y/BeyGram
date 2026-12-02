@@ -165,4 +165,11 @@
     <string name="camera_video_auto_compact">Авто · компактное</string>
     <string name="camera_video_auto_fhd">Авто · 1080p</string>
     <string name="camera_video_auto_hd">Авто · 720p</string>
+    <string name="camera_focus_center">Фокус по центру</string>
+    <string name="camera_focus_pending">Фокусировка</string>
+    <string name="camera_focus_locked">Фокус установлен</string>
+    <string name="camera_focus_metered">Экспозиция замерена</string>
+    <string name="camera_focus_failed">Фокус не установлен</string>
+    <string name="camera_exposure">Экспозиция</string>
+    <string name="camera_exposure_reset">Сбросить экспозицию</string>
 </resources>
