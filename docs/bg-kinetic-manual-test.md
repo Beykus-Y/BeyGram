@@ -42,7 +42,7 @@ English, Russian and CJK.
 - [ ] Repeated two-to-four-line sections use refrain styling; unique verses do not.
 - [ ] A single repeated line and a long song with one small repeated couplet stay verse.
 - [ ] Instrumental gaps display no arbitrary text.
-- [ ] Hero, Stack, Zigzag, Tower and Arc all appear across a few tracks.
+- [ ] Hero, Stack, Zigzag, Tower, Arc, Diagonal, Wave and Split all appear across a few tracks.
 - [ ] Camera pan, push-in and small rotation are visible between words and phrases.
 - [ ] Camera pan never pushes a wide line out of the safe area.
 - [ ] Camera off removes pan/zoom/rotation/drift but keeps the word accent and the scene montage.

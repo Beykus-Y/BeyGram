@@ -28,8 +28,22 @@ class KineticLayoutTest {
             }
             starts
         }
-        assertEquals(5, shapes.distinct().size)
+        assertEquals(8, shapes.distinct().size)
         assertNull(kineticPositions(KineticComposition.Tower, metrics, IntSize(60, 60), 12f))
+    }
+
+    @Test
+    fun diagonalWaveAndSplitHaveDistinctGeometry() {
+        val viewport = IntSize(460, 420)
+        val metrics = listOf(IntSize(80, 68), IntSize(43, 38), IntSize(110, 50), IntSize(58, 60), IntSize(91, 48))
+        val diagonal = checkNotNull(kineticPositions(KineticComposition.Diagonal, metrics, viewport, 12f))
+        assertTrue(diagonal.zipWithNext().all { (a, b) -> b.x > a.x && b.y > a.y })
+        val wave = checkNotNull(kineticPositions(KineticComposition.Wave, metrics, viewport, 12f))
+        assertTrue(wave[0].y != wave[1].y)
+        val split = checkNotNull(kineticPositions(KineticComposition.Split, metrics, viewport, 12f))
+        assertEquals(0f, split[0].x, 0.001f)
+        assertTrue(split[3].x > split[0].x)
+        assertTrue(split[3].y > split[2].y + 50f)
     }
 
     @Test
@@ -37,11 +51,23 @@ class KineticLayoutTest {
         val verse = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Verse, refrainAware = true) }.toSet()
         val refrain = (0..8).map { kineticComposition(it * 31, 4, KineticSection.Refrain, refrainAware = true) }.toSet()
         assertEquals(
-            setOf(KineticComposition.Hero, KineticComposition.Stack, KineticComposition.Zigzag),
+            setOf(
+                KineticComposition.Hero,
+                KineticComposition.Stack,
+                KineticComposition.Zigzag,
+                KineticComposition.Diagonal,
+                KineticComposition.Wave,
+            ),
             verse,
         )
         assertEquals(
-            setOf(KineticComposition.Arc, KineticComposition.Tower, KineticComposition.Hero),
+            setOf(
+                KineticComposition.Arc,
+                KineticComposition.Tower,
+                KineticComposition.Split,
+                KineticComposition.Diagonal,
+                KineticComposition.Hero,
+            ),
             refrain,
         )
         assertEquals(KineticComposition.Hero, kineticComposition(7, 1, KineticSection.Refrain, refrainAware = true))
