@@ -383,7 +383,9 @@ internal class CameraCaptureController(
         val profile: VideoProfile?
     ) {
         val output = photo ?: checkNotNull(video)
-        val config = SessionConfig(preview, output)
+        val config = SessionConfig.Builder(preview, output)
+            .apply { profile?.frameRate?.let { setFrameRateRange(it) } }
+            .build()
     }
 
     private fun newPreviewView() = PreviewView(context).apply {
@@ -406,7 +408,6 @@ internal class CameraCaptureController(
         val preview = Preview.Builder()
             .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
             .setTargetRotation(rotation)
-            .apply { profile?.frameRate?.let { setTargetFrameRate(it) } }
             .build().also { it.setSurfaceProvider(view.surfaceProvider) }
         val photo = if (mode == CameraCaptureMode.Photo) {
             ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
@@ -426,7 +427,6 @@ internal class CameraCaptureController(
                 .build()
             VideoCapture.Builder(recorder).setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
                 .setTargetRotation(rotation)
-                .apply { profile.frameRate?.let { setTargetFrameRate(it) } }
                 .build()
         }
         return Candidate(front, selector, view, preview, photo, video, profile)
