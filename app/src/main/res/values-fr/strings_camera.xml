@@ -13,6 +13,10 @@
     <string name="camera_record_stop_description">Arrêter l’enregistrement</string>
     <string name="camera_recording_description">Enregistrement d’une vidéo</string>
     <string name="camera_recording_time">%1$s / %2$s</string>
+    <string name="camera_settings_title">Réglages de l’appareil photo</string>
+    <string name="camera_settings_open">Ouvrir les réglages de l’appareil photo</string>
+    <string name="camera_settings_close">Fermer les réglages de l’appareil photo</string>
+    <string name="camera_lens_group_title">Objectif</string>
     <string name="camera_switch_description">Changer d’appareil photo</string>
     <string name="camera_preview_description">Viseur de l’appareil photo</string>
     <string name="camera_zoom_in">Zoom avant</string>
