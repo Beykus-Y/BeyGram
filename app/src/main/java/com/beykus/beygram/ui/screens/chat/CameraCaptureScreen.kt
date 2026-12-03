@@ -8,9 +8,11 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.camera.view.ScreenFlashView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +35,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,14 +46,18 @@ import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ExpandLess
 import com.beykus.beygram.ui.components.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ColorScheme
 import com.beykus.beygram.ui.components.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +84,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.beykus.beygram.data.appearance.DesignStyle
+import com.beykus.beygram.ui.design.GlassPanel
+import com.beykus.beygram.ui.design.LocalGlassBackdrop
+import com.beykus.beygram.ui.design.LocalDesignSystem
+import com.beykus.beygram.ui.design.recordsGlassBackdrop
+import com.beykus.beygram.ui.design.rememberGlassBackdrop
+import com.beykus.beygram.ui.design.glassBackdropSource
+import com.beykus.beygram.ui.design.styledShape
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -105,7 +121,11 @@ internal fun CameraCaptureScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val design = LocalDesignSystem.current
+    val cameraBackdrop = if (design.recordsGlassBackdrop) rememberGlassBackdrop() else null
+    val inheritedBackdrop = LocalGlassBackdrop.current
     var error by remember { mutableStateOf<String?>(null) }
+    var settingsExpanded by remember { mutableStateOf(false) }
     var cameraGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
@@ -168,17 +188,24 @@ internal fun CameraCaptureScreen(
         }
     }
     BackHandler {
-        controller.close()
-        onClose()
+        if (settingsExpanded) {
+            settingsExpanded = false
+        } else {
+            controller.close()
+            onClose()
+        }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).overlayPointerBarrier()) {
+    CompositionLocalProvider(LocalGlassBackdrop provides (cameraBackdrop ?: inheritedBackdrop)) {
+      Box(Modifier.fillMaxSize().background(Color.Black).overlayPointerBarrier()) {
         if (cameraGranted) {
             val focusCenter = stringResource(R.string.camera_focus_center)
             val zoomIn = stringResource(R.string.camera_zoom_in)
             val zoomOut = stringResource(R.string.camera_zoom_out)
             Box(
-                Modifier.fillMaxSize().pointerInput(controller) {
+                Modifier.fillMaxSize()
+                    .then(cameraBackdrop?.let { Modifier.glassBackdropSource(it) } ?: Modifier)
+                    .pointerInput(controller) {
                     detectTransformGestures { _, _, zoom, _ -> controller.zoomBy(zoom) }
                 }.pointerInput(controller) {
                     detectTapGestures(onTap = controller::focusAt)
@@ -217,6 +244,8 @@ internal fun CameraCaptureScreen(
             }
             CameraChrome(
                 controller = controller,
+                settingsExpanded = settingsExpanded,
+                onSettingsExpandedChange = { settingsExpanded = it },
                 audioGranted = audioGranted,
                 error = error,
                 onDismissError = { error = null },
@@ -231,6 +260,7 @@ internal fun CameraCaptureScreen(
                 onClose = onClose
             )
         }
+      }
     }
 }
 
@@ -255,6 +285,8 @@ internal fun CameraPreviewCurtain(ready: Boolean, failed: Boolean, onRetry: () -
 @Composable
 private fun CameraChrome(
     controller: CameraCaptureController,
+    settingsExpanded: Boolean,
+    onSettingsExpandedChange: (Boolean) -> Unit,
     audioGranted: Boolean,
     error: String?,
     onDismissError: () -> Unit,
@@ -263,42 +295,26 @@ private fun CameraChrome(
 ) {
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.Close, stringResource(R.string.camera_close_description), tint = Color.White)
-            }
+            CameraIconControl(Icons.Rounded.Close, stringResource(R.string.camera_close_description), onClose)
             Spacer(Modifier.weight(1f))
-            if (controller.mode == CameraCaptureMode.Photo) {
-                CameraPill(
-                    icon = { tint -> Icon(Icons.Rounded.Timer, null, tint = tint, modifier = Modifier.size(20.dp)) },
-                    text = when (controller.timerSeconds) {
-                        0 -> stringResource(R.string.camera_timer_off)
-                        3 -> stringResource(R.string.camera_timer_three)
-                        else -> stringResource(R.string.camera_timer_ten)
-                    },
-                    description = stringResource(
-                        R.string.camera_timer_description,
-                        if (controller.timerSeconds == 0) stringResource(R.string.camera_timer_off_value)
-                        else stringResource(R.string.camera_timer_seconds_value, controller.timerSeconds)
-                    ),
-                    onClick = controller::nextTimer
+            if (controller.mode == CameraCaptureMode.Video && controller.flashAvailable) {
+                CameraIconControl(
+                    if (controller.flashEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                    stringResource(if (controller.flashEnabled) R.string.camera_torch_off else R.string.camera_torch_on),
+                    controller::toggleFlash
                 )
                 Spacer(Modifier.width(4.dp))
             }
-            if (controller.mode == CameraCaptureMode.Photo && controller.ready && controller.photoFlashModes.size > 1) {
-                CameraPhotoFlashChip(controller.photoFlash, controller::cyclePhotoFlash)
-            } else if (controller.mode == CameraCaptureMode.Video && controller.flashAvailable) {
-                IconButton(onClick = controller::toggleFlash, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        if (controller.flashEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                        stringResource(if (controller.flashEnabled) R.string.camera_torch_off else R.string.camera_torch_on),
-                        tint = Color.White
-                    )
-                }
+            if (!controller.recording && !controller.startingRecording) {
+                CameraIconControl(
+                    if (settingsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.Tune,
+                    stringResource(if (settingsExpanded) R.string.camera_settings_close else R.string.camera_settings_open),
+                    { onSettingsExpandedChange(!settingsExpanded) }
+                )
+                Spacer(Modifier.width(4.dp))
             }
             if (controller.canSwitchCamera) {
-                IconButton(onClick = controller::switchCamera, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.Cameraswitch, stringResource(R.string.camera_switch_description), tint = Color.White)
-                }
+                CameraIconControl(Icons.Rounded.Cameraswitch, stringResource(R.string.camera_switch_description), controller::switchCamera)
             }
         }
         Spacer(Modifier.weight(1f))
@@ -306,7 +322,7 @@ private fun CameraChrome(
             if (controller.mode == CameraCaptureMode.Video && !audioGranted) {
                 Text(
                     stringResource(R.string.camera_permission_audio_missing),
-                    color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, textAlign = TextAlign.Center,
+                    color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
             }
@@ -326,33 +342,46 @@ private fun CameraChrome(
                 )
                 Spacer(Modifier.height(10.dp))
             }
-            if (!controller.recording && !controller.startingRecording && controller.mode == CameraCaptureMode.Video) {
-                CameraVideoProfileChips(controller.compactVideo, controller.boundVideoProfile, controller::selectCompactVideo)
-                Spacer(Modifier.height(6.dp))
-                CameraDurationChips(controller)
-                CameraVideoStorageEstimate(controller.videoBudget?.estimatedSeconds, controller.videoLimitSeconds)
-                Spacer(Modifier.height(8.dp))
-            }
-            if (controller.mode == CameraCaptureMode.Photo && controller.ready && !controller.photoBusy) {
-                CameraPhotoModeChips(controller.photoModes, controller.photoMode, controller::selectPhotoMode)
-                Spacer(Modifier.height(6.dp))
+            if (!controller.recording && !controller.startingRecording) {
+                AnimatedVisibility(visible = settingsExpanded) {
+                    CameraQuickSettingsPanel(
+                        mode = controller.mode,
+                        photoModes = controller.photoModes,
+                        photoMode = controller.photoMode,
+                        timerSeconds = controller.timerSeconds,
+                        photoFlashModes = controller.photoFlashModes,
+                        photoFlash = controller.photoFlash,
+                        compactVideo = controller.compactVideo,
+                        boundVideoProfile = controller.boundVideoProfile,
+                        videoLimitSeconds = controller.videoLimitSeconds,
+                        estimatedVideoSeconds = controller.videoBudget?.estimatedSeconds,
+                        lenses = controller.lenses,
+                        selectedLens = controller.selectedLens,
+                        onSelectPhotoMode = controller::selectPhotoMode,
+                        onNextTimer = controller::nextTimer,
+                        onCyclePhotoFlash = controller::cyclePhotoFlash,
+                        onSelectCompactVideo = controller::selectCompactVideo,
+                        onSetVideoLimit = controller::setVideoLimit,
+                        onSelectLens = controller::selectLens
+                    )
+                }
+                if (settingsExpanded) Spacer(Modifier.height(8.dp))
             }
             if (controller.mode == CameraCaptureMode.Photo && controller.photoBusy) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                    TextButton(onClick = controller::cancelPhoto) {
-                        Text(stringResource(R.string.camera_photo_cancel), color = Color.White)
-                    }
+                    TextButton(onClick = controller::cancelPhoto) { Text(stringResource(R.string.camera_photo_cancel), color = Color.White) }
                 }
+                Spacer(Modifier.height(8.dp))
             }
             if (!controller.recording && !controller.startingRecording) {
                 ModeSwitch(controller, audioGranted, onRequestAudio)
-                Spacer(Modifier.height(10.dp))
-            }
-            if (controller.recording || controller.startingRecording) {
+                CameraCaptureSummary(controller)
+                Spacer(Modifier.height(6.dp))
+            } else {
                 Text(
                     stringResource(R.string.camera_recording_description),
-                    color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp
+                    color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp
                 )
                 Spacer(Modifier.height(8.dp))
             }
@@ -363,36 +392,20 @@ private fun CameraChrome(
                 }
                 Spacer(Modifier.height(6.dp))
             }
-            if (controller.ready && controller.lenses.size > 1 && !controller.recording && !controller.startingRecording) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    controller.lenses.forEach { lens ->
-                        val label = stringResource(R.string.camera_lens_number, lens.number)
-                        CameraValueChip(label, lens == controller.selectedLens, label) { controller.selectLens(lens) }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-            }
             CameraShutter(controller)
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                Text(
-                    stringResource(R.string.recorder_zoom_value, controller.zoomRatio),
-                    color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                        .pointerInput(controller) {
-                            val dragDistance = 180.dp.toPx()
-                            detectVerticalDragGestures { change, amount ->
-                                change.consume()
-                                controller.zoomBy(exp(-amount / dragDistance))
-                            }
-                        }.padding(horizontal = 8.dp, vertical = 6.dp)
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    stringResource(R.string.camera_limit_summary),
-                    color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp, textAlign = TextAlign.Center
-                )
-            }
+            Text(
+                stringResource(R.string.recorder_zoom_value, controller.zoomRatio),
+                color = Color.White, fontSize = 12.sp,
+                modifier = Modifier.background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .pointerInput(controller) {
+                        val dragDistance = 180.dp.toPx()
+                        detectVerticalDragGestures { change, amount ->
+                            change.consume()
+                            controller.zoomBy(exp(-amount / dragDistance))
+                        }
+                    }.padding(horizontal = 8.dp, vertical = 6.dp)
+            )
             Spacer(Modifier.height(8.dp))
             error?.let { message ->
                 Row(
@@ -400,12 +413,152 @@ private fun CameraChrome(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(message, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f).errorAnnouncement())
-                    IconButton(onClick = onDismissError, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.Close, stringResource(R.string.common_close), tint = Color.White)
-                    }
+                    CameraIconControl(Icons.Rounded.Close, stringResource(R.string.common_close), onDismissError)
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun CameraQuickSettingsPanel(
+    mode: CameraCaptureMode,
+    photoModes: List<CameraPhotoMode>,
+    photoMode: CameraPhotoMode,
+    timerSeconds: Int,
+    photoFlashModes: List<CameraPhotoFlash>,
+    photoFlash: CameraPhotoFlash,
+    compactVideo: Boolean,
+    boundVideoProfile: CameraCaptureController.VideoProfile?,
+    videoLimitSeconds: Int,
+    estimatedVideoSeconds: Int?,
+    lenses: List<CameraCaptureController.Lens>,
+    selectedLens: CameraCaptureController.Lens?,
+    onSelectPhotoMode: (CameraPhotoMode) -> Unit,
+    onNextTimer: () -> Unit,
+    onCyclePhotoFlash: () -> Unit,
+    onSelectCompactVideo: (Boolean) -> Unit,
+    onSetVideoLimit: (Int) -> Unit,
+    onSelectLens: (CameraCaptureController.Lens) -> Unit
+) {
+    val design = LocalDesignSystem.current
+    val surface = MaterialTheme.colorScheme.surface
+    val shape = styledShape(24.dp)
+    val panelModifier = Modifier.fillMaxWidth()
+    val panelContent: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
+        Column(
+            Modifier.heightIn(max = 224.dp).verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(stringResource(R.string.camera_settings_title), color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleSmall)
+            if (mode == CameraCaptureMode.Photo) {
+                if (photoModes.isNotEmpty()) CameraPhotoModeChips(photoModes, photoMode, onSelectPhotoMode)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CameraPill(
+                        icon = { tint -> Icon(Icons.Rounded.Timer, null, tint = tint, modifier = Modifier.size(20.dp)) },
+                        text = when (timerSeconds) {
+                            0 -> stringResource(R.string.camera_timer_off)
+                            3 -> stringResource(R.string.camera_timer_three)
+                            else -> stringResource(R.string.camera_timer_ten)
+                        },
+                        description = stringResource(
+                            R.string.camera_timer_description,
+                            if (timerSeconds == 0) stringResource(R.string.camera_timer_off_value)
+                            else stringResource(R.string.camera_timer_seconds_value, timerSeconds)
+                        ),
+                        onClick = onNextTimer
+                    )
+                    if (photoFlashModes.size > 1) CameraPhotoFlashChip(photoFlash, onCyclePhotoFlash)
+                }
+            } else {
+                CameraVideoProfileChips(compactVideo, boundVideoProfile, onSelectCompactVideo)
+                CameraDurationChips(videoLimitSeconds, onSetVideoLimit)
+                CameraVideoStorageEstimate(estimatedVideoSeconds, videoLimitSeconds)
+            }
+            if (lenses.size > 1) {
+                Text(stringResource(R.string.camera_lens_group_title), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    lenses.forEach { lens ->
+                        val label = stringResource(R.string.camera_lens_number, lens.number)
+                        CameraValueChip(label, lens == selectedLens, label) { onSelectLens(lens) }
+                    }
+                }
+            }
+            Text(stringResource(R.string.camera_limit_summary), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        }
+    }
+    if (design.style == DesignStyle.LiquidGlass) {
+        GlassPanel(
+            design = design,
+            tint = surface,
+            rim = MaterialTheme.colorScheme.outline,
+            backdropBase = Color.Black,
+            shape = shape,
+            modifier = panelModifier,
+            content = panelContent
+        )
+    } else {
+        Box(
+            panelModifier.clip(shape).background(surface.copy(alpha = 0.96f))
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), shape),
+            content = panelContent
+        )
+    }
+}
+
+@Composable
+private fun CameraCaptureSummary(controller: CameraCaptureController) {
+    val labels = if (controller.mode == CameraCaptureMode.Photo) {
+        buildList {
+            add(stringResource(controller.photoMode.label))
+            if (controller.timerSeconds > 0) add(stringResource(R.string.camera_timer_seconds_value, controller.timerSeconds))
+            if (controller.photoFlash != CameraPhotoFlash.Off) add(stringResource(controller.photoFlash.label))
+        }
+    } else {
+        buildList {
+            add(cameraVideoProfileLabel(controller.compactVideo, controller.boundVideoProfile))
+            add(cameraDurationLabel(controller.videoLimitSeconds))
+        }
+    }
+    Text(
+        labels.joinToString(" · "),
+        color = Color.White, fontSize = 12.sp, textAlign = TextAlign.Center,
+        modifier = Modifier.padding(top = 4.dp).background(Color.Black.copy(alpha = 0.5f), styledShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
+private fun cameraVideoProfileLabel(compact: Boolean, boundProfile: CameraCaptureController.VideoProfile?): String =
+    stringResource(when (boundProfile) {
+        CameraCaptureController.VideoProfile.FullHd -> R.string.camera_video_auto_fhd
+        CameraCaptureController.VideoProfile.Hd -> R.string.camera_video_auto_hd
+        CameraCaptureController.VideoProfile.Compact -> if (compact) R.string.camera_video_auto else R.string.camera_video_auto_compact
+        null -> R.string.camera_video_auto
+    })
+
+@Composable
+private fun cameraDurationLabel(seconds: Int): String = when (seconds) {
+    15 -> stringResource(R.string.camera_duration_seconds, 15)
+    60 -> stringResource(R.string.camera_duration_minutes, 1)
+    600 -> stringResource(R.string.camera_duration_minutes, 10)
+    else -> stringResource(R.string.camera_duration_minutes, 60)
+}
+
+@Composable
+private fun CameraIconControl(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
+    val shape = CircleShape
+    Box(
+        Modifier.size(48.dp).clip(shape)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -414,12 +567,14 @@ internal fun CameraVideoStorageEstimate(estimatedSeconds: Int?, requestedSeconds
     if (estimatedSeconds == null || estimatedSeconds >= requestedSeconds) return
     Text(
         stringResource(R.string.camera_video_storage_estimate, duration(estimatedSeconds)),
-        color = Color.White,
+        color = cameraVideoStorageEstimateForeground(MaterialTheme.colorScheme),
         fontSize = 12.sp,
         textAlign = TextAlign.Center,
         modifier = Modifier.padding(top = 4.dp)
     )
 }
+
+internal fun cameraVideoStorageEstimateForeground(colorScheme: ColorScheme): Color = colorScheme.onSurface
 
 @Composable
 private fun CameraPermissionPanel(
@@ -466,18 +621,7 @@ internal fun CameraVideoProfileChips(
     boundProfile: CameraCaptureController.VideoProfile?,
     onSelectCompact: (Boolean) -> Unit
 ) {
-    val autoLabel = stringResource(
-        when (boundProfile) {
-            CameraCaptureController.VideoProfile.FullHd -> R.string.camera_video_auto_fhd
-            CameraCaptureController.VideoProfile.Hd -> R.string.camera_video_auto_hd
-            CameraCaptureController.VideoProfile.Compact -> if (compact) {
-                R.string.camera_video_auto
-            } else {
-                R.string.camera_video_auto_compact
-            }
-            null -> R.string.camera_video_auto
-        }
-    )
+    val autoLabel = cameraVideoProfileLabel(compact, boundProfile)
     val compactLabel = stringResource(R.string.camera_video_compact)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         CameraValueChip(autoLabel, !compact, autoLabel) { onSelectCompact(false) }
@@ -526,14 +670,14 @@ internal fun CameraPhotoFlashChip(mode: CameraPhotoFlash, onCycle: () -> Unit) {
 }
 
 @Composable
-private fun CameraDurationChips(controller: CameraCaptureController) {
+private fun CameraDurationChips(videoLimitSeconds: Int, onSetVideoLimit: (Int) -> Unit) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         cameraVideoLimitOptions.forEach { seconds ->
-            val selected = controller.videoLimitSeconds == cameraVideoLimitSeconds(seconds)
+            val selected = videoLimitSeconds == cameraVideoLimitSeconds(seconds)
             CameraValueChip(
                 text = when (seconds) {
                     15 -> stringResource(R.string.camera_duration_seconds, 15)
@@ -543,7 +687,7 @@ private fun CameraDurationChips(controller: CameraCaptureController) {
                 },
                 selected = selected,
                 description = stringResource(R.string.camera_video_limit_description, duration(seconds)),
-                onClick = { controller.setVideoLimit(seconds) }
+                onClick = { onSetVideoLimit(seconds) }
             )
         }
     }
@@ -610,25 +754,26 @@ private fun CameraPill(
 ) {
     Row(
         Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp)
-            .background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f), styledShape(24.dp))
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        icon(Color.White)
+        icon(MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(6.dp))
-        Text(text, color = Color.White, fontSize = 13.sp)
+        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
     }
 }
 
 @Composable
 private fun CameraValueChip(text: String, selected: Boolean, description: String, onClick: () -> Unit) {
-    val background = if (selected) Color.White else Color.Black.copy(alpha = 0.4f)
-    val foreground = if (selected) Color.Black else Color.White
+    val colors = MaterialTheme.colorScheme
+    val background = if (selected) colors.primary else colors.surfaceVariant.copy(alpha = 0.96f)
+    val foreground = if (selected) colors.onPrimary else colors.onSurfaceVariant
     Box(
         Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp)
-            .background(background, RoundedCornerShape(24.dp))
+            .background(background, styledShape(24.dp))
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = description }
             .padding(horizontal = 16.dp, vertical = 10.dp),
