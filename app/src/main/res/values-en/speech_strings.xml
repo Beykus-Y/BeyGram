@@ -20,6 +20,13 @@
     <string name="bg_speech_hide">Collapse</string>
     <string name="bg_speech_show">Expand</string>
     <string name="bg_speech_highlight">Highlight words during playback</string>
+    <string name="bg_speech_dictation">Dictation</string>
+    <string name="bg_speech_pause">Pause</string>
+    <string name="bg_speech_resume">Resume</string>
+    <string name="bg_speech_finish">Finish recording</string>
+    <string name="bg_speech_use_text">Insert text</string>
+    <string name="bg_speech_send_voice">Send voice message</string>
+    <string name="bg_speech_voice_encode_error">Could not create the voice message. You can still insert the recognized text.</string>
     <string name="bg_speech_first_download">Download the model (%1$d MiB) to transcribe your first recording.</string>
     <string name="bg_speech_downloading_model">Downloading model…</string>
 </resources>

@@ -20,6 +20,13 @@
     <string name="bg_speech_hide">Einklappen</string>
     <string name="bg_speech_show">Ausklappen</string>
     <string name="bg_speech_highlight">Wörter bei der Wiedergabe hervorheben</string>
+    <string name="bg_speech_dictation">Diktat</string>
+    <string name="bg_speech_pause">Pause</string>
+    <string name="bg_speech_resume">Fortsetzen</string>
+    <string name="bg_speech_finish">Aufnahme beenden</string>
+    <string name="bg_speech_use_text">Text einfügen</string>
+    <string name="bg_speech_send_voice">Sprachnachricht senden</string>
+    <string name="bg_speech_voice_encode_error">Die Sprachnachricht konnte nicht erstellt werden. Der erkannte Text kann eingefügt werden.</string>
     <string name="bg_speech_first_download">Lade das Modell (%1$d MiB) für deine erste Transkription.</string>
     <string name="bg_speech_downloading_model">Modell wird geladen…</string>
 </resources>
