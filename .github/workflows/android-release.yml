@@ -529,6 +529,7 @@ jobs:
             echo "::error::APK signer digest '${digest:-none}' ($signers signer(s)) is not the pinned release key. Refusing to publish." >&2
             exit 1
           fi
+          python3 scripts/verify_tdlib_artifacts.py --apk "$apk" --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
           mv "$apk" "apks/BeyGram-$VERSION-prod-release.apk"
 
       - name: Validate embedded APK version and generate update manifest

@@ -28,6 +28,10 @@ ELFCLASS64 = 2
 EM_AARCH64 = 183
 ET_DYN = 3
 PT_LOAD = 1
+MANDATORY_ARTIFACTS = (
+    "app/libs/tdlib-java.jar",
+    "app/src/main/jniLibs/arm64-v8a/libtdjni.so",
+)
 
 
 def sha256_of(path: Path) -> str:
@@ -141,11 +145,13 @@ def verify_manifest(
     artifacts = manifest.get("artifacts")
     if not isinstance(artifacts, list) or not artifacts:
         return errors + ["manifest has no artifacts"]
+    seen_paths: set[str] = set()
     for artifact in artifacts:
         relative = artifact.get("path")
         if not isinstance(relative, str) or not relative:
             errors.append("artifact without a path")
             continue
+        seen_paths.add(relative)
         path = root / relative
         if not path.is_file():
             errors.append(f"{relative}: file is missing")
@@ -160,11 +166,13 @@ def verify_manifest(
         actual = sha256_of(path)
         if actual != expected_sha:
             errors.append(f"{relative}: sha256 {actual} != recorded {expected_sha}")
-        header = path.read_bytes()[:4]
-        if relative.endswith(".jar") and header[:2] == b"PK":
+        if relative.endswith(".jar"):
             errors.extend(verify_jar_bytecode(path, max_major=max_jar_major))
-        elif relative.endswith(".so") and header == ELF_MAGIC:
+        elif relative.endswith(".so"):
             errors.extend(verify_elf_16k(path))
+    for required in MANDATORY_ARTIFACTS:
+        if required not in seen_paths:
+            errors.append(f"manifest missing mandatory artifact: {required}")
     return errors
 
 

@@ -214,6 +214,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -423,6 +424,7 @@ class TdLibTelegramRepository private constructor(
     /** Real server counts can arrive before updateChatFolders or before a folder is opened. */
     private val folderUnreadCount = ConcurrentHashMap<Int, Int>()
     private val folderPageLocks = ConcurrentHashMap<Int, Mutex>()
+    private val ephemeralEpochs = ConcurrentHashMap<Pair<Long, Long>, AtomicLong>()
 
     private val _connectionState = MutableStateFlow(TelegramConnectionState.Unknown)
     override val connectionState: StateFlow<TelegramConnectionState> = _connectionState.asStateFlow()
@@ -3042,13 +3044,17 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                 val service = serviceMessages.text(update.newContent)
                 val special = mediaMapper.special(update.newContent)?.takeIf { attachment == null && service == null }
                 val transform: (ChatMessage) -> ChatMessage = { message ->
-                    val rendered = (update.newContent as? TdApi.MessageCall)?.let {
-                        serviceMessages.callText(it, message.isOutgoing)
-                    } ?: serviceMessages.text(update.newContent, message.isOutgoing)
-                    message.withUpdatedContent(update.newContent, attachment, special,
-                        contentText(update.newContent, attachment != null),
-                        messageFormattedText(update.newContent)?.domainEntities().orEmpty(), rendered,
-                        linkPreview = mediaMapper.linkPreview(update.newContent, secretChat))
+                    if (message.hasEphemeralOverlay) {
+                        message
+                    } else {
+                        val rendered = (update.newContent as? TdApi.MessageCall)?.let {
+                            serviceMessages.callText(it, message.isOutgoing)
+                        } ?: serviceMessages.text(update.newContent, message.isOutgoing)
+                        message.withUpdatedContent(update.newContent, attachment, special,
+                            contentText(update.newContent, attachment != null),
+                            messageFormattedText(update.newContent)?.domainEntities().orEmpty(), rendered,
+                            linkPreview = mediaMapper.linkPreview(update.newContent, secretChat))
+                    }
                 }
                 messageHistory.update(update.chatId, update.messageId, transform)
                 updateForumMessage(update.chatId, update.messageId, transform)
@@ -3073,6 +3079,8 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                 updateForumMessage(update.chatId, update.messageId) { it.copy(media = it.media?.copy(isViewed = true)) }
             }
             is TdApi.UpdateMessageEphemeralContent -> {
+                val key = update.chatId to update.messageId
+                val epoch = ephemeralEpochs.computeIfAbsent(key) { AtomicLong(0L) }.incrementAndGet()
                 val ephemeral = update.ephemeralContent
                 if (ephemeral != null) {
                     val secretChat = isSecretChat(update.chatId)
@@ -3097,16 +3105,25 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                         ).copy(
                             inlineKeyboard = keyboard,
                             isEphemeral = true,
+                            hasEphemeralOverlay = true,
                             canViewReactionParticipants = ephemeral.canBeSaved && message.canViewReactionParticipants
                         )
                     }
                     messageHistory.update(update.chatId, update.messageId, transform)
                     updateForumMessage(update.chatId, update.messageId, transform)
                 } else {
+                    // Immediately strip ephemeral payload/keyboard so failed/slow GetMessage never leaves stale UI.
+                    messageHistory.update(update.chatId, update.messageId, ::clearEphemeralProjection)
+                    updateForumMessage(update.chatId, update.messageId, ::clearEphemeralProjection)
                     chatListScope.launch {
-                        val refreshed = runCatching {
+                        val refreshed = try {
                             tdRequests(TdApi.GetMessage(update.chatId, update.messageId))
-                        }.getOrNull() ?: return@launch
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        } ?: return@launch
+                        if (ephemeralEpochs[key]?.get() != epoch) return@launch
                         val mapped = refreshed.toChatMessage()
                         messageHistory.update(update.chatId, update.messageId) { mapped }
                         updateForumMessage(update.chatId, update.messageId) { mapped }
@@ -3115,8 +3132,14 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
             }
             is TdApi.UpdateMessageEdited -> {
                 onWaveMessageEdited(update.chatId, update.messageId)
-                messageHistory.update(update.chatId, update.messageId) { it.copy(isEdited = update.editDate > 0, inlineKeyboard = inlineKeyboard(update.replyMarkup)) }
-                updateForumMessage(update.chatId, update.messageId) { it.copy(isEdited = update.editDate > 0, inlineKeyboard = inlineKeyboard(update.replyMarkup)) }
+                messageHistory.update(update.chatId, update.messageId) {
+                    if (it.hasEphemeralOverlay) it.copy(isEdited = update.editDate > 0)
+                    else it.copy(isEdited = update.editDate > 0, inlineKeyboard = inlineKeyboard(update.replyMarkup))
+                }
+                updateForumMessage(update.chatId, update.messageId) {
+                    if (it.hasEphemeralOverlay) it.copy(isEdited = update.editDate > 0)
+                    else it.copy(isEdited = update.editDate > 0, inlineKeyboard = inlineKeyboard(update.replyMarkup))
+                }
             }
             is TdApi.UpdateMessageInteractionInfo -> {
                 val replyCount = update.interactionInfo?.replyInfo?.replyCount
@@ -3419,11 +3442,19 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                 pendingPhone = null
                 registerWaveSender()
                 authScope.launch {
-                    runCatching {
+                    try {
                         val version = (tdRequests(TdApi.GetOption("version")) as? TdApi.OptionValueString)?.value
                         val commit = (tdRequests(TdApi.GetOption("commit_hash")) as? TdApi.OptionValueString)?.value
-                        TdLibRuntime.recordObservedHealth(version, commit)
-                        android.util.Log.i("TdLibHealth", "version=$version commit=$commit")
+                        val health = TdLibRuntime.recordAccountHealth(accountId, version, commit)
+                        android.util.Log.i(
+                            "TdLibHealth",
+                            "account=$accountId version=${health.observedVersion} commit=${health.observedCommitHash} ok=${health.isHealthy}"
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        val health = TdLibRuntime.recordAccountHealthFailure(accountId, error)
+                        android.util.Log.w("TdLibHealth", "account=$accountId probeFailed=${health.lastError}")
                     }
                 }
                 runCatching { PendingTextSendSessions.authorized(appContext, accountId) }
@@ -4010,11 +4041,12 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
         val msgContent = effectiveContent()
         val msgMarkup = effectiveReplyMarkup()
         val msgCanBeSaved = effectiveCanBeSaved()
-        val isEphemeralMsg = hasEphemeralContent()
+        val isEphemeralMsg = isEphemeralMessage()
+        val hasOverlay = hasEphemeralOverlay()
         val attachment = mediaMapper.media(msgContent)
         val secretChat = isSecretChat(chatId)
-        val event = if (isEphemeralMsg) null else serviceMessages.event(this) { profiles.senderName(TdApi.MessageSenderUser(it)) }
-        val service = if (isEphemeralMsg) serviceMessages.text(msgContent, isOutgoing) else event?.text
+        val event = if (hasOverlay) null else serviceMessages.event(this) { profiles.senderName(TdApi.MessageSenderUser(it)) }
+        val service = if (hasOverlay) serviceMessages.text(msgContent, isOutgoing) else event?.text
         val gift = giftChatContent(msgContent, payments::giftVisual, payments::giftCollectible)
         val special = mediaMapper.special(msgContent)?.takeIf { attachment == null && service == null && msgContent !is TdApi.MessageText }
         val scheduledAt = (schedulingState as? TdApi.MessageSchedulingStateSendAtDate)?.sendDate?.takeIf { it > 0 }?.toLong()
@@ -4073,6 +4105,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
         scheduledAtSeconds = scheduledAt,
         effectId = effectId,
         isEphemeral = isEphemeralMsg,
+        hasEphemeralOverlay = hasOverlay,
         selfDestruct = messageSelfDestructOf(selfDestructType),
         selfDestructInSeconds = selfDestructIn.takeIf { it > 0.0 }?.toLong(),
         autoDeleteInSeconds = autoDeleteIn.takeIf { it > 0.0 }?.toLong(),
@@ -4095,7 +4128,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
 
     /** Export projection avoids registering media files in MediaFileStore, so a huge history adds no UI state. */
     private fun TdApi.Message.toExportMessage(): ChatExportMessage {
-        if (hasEphemeralContent()) {
+        if (isEphemeralMessage() || !effectiveCanBeSaved()) {
             return ChatExportMessage(
                 id = id,
                 dateSeconds = date.toLong(),
@@ -4147,7 +4180,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
 
     /** Chat Memory's view of a message as TDLib sent it; null for a service event, which is never kept. */
     private fun TdApi.Message.toMemoryObservation(): MemoryObservation? {
-        if (hasEphemeralContent()) return null
+        if (isEphemeralMessage() || !effectiveCanBeSaved()) return null
         val event = serviceMessages.event(this) { profiles.senderName(TdApi.MessageSenderUser(it)) }
         val snapshot = memorySnapshotOf(content, isService = event != null) ?: return null
         return MemoryObservation(

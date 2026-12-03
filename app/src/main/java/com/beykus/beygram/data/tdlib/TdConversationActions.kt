@@ -67,11 +67,7 @@ internal class TdConversationActions(
     suspend fun capabilities(chatId: Long, messageId: Long): Result<MessageCapabilities> = conversationResult {
         val properties = request(TdApi.GetMessageProperties(chatId, messageId))
         val message = request(TdApi.GetMessage(chatId, messageId))
-        MessageCapabilities(properties.canBeReplied, properties.canBeCopied && editable(message.content),
-            properties.canBeEdited && message.isOutgoing && editable(message.content),
-            properties.canBeDeletedOnlyForSelf, properties.canBeDeletedForAllUsers,
-            canForward = properties.canBeForwarded, canSave = properties.canBeSaved,
-            canPin = properties.canBePinned, canGetLink = properties.canGetLink)
+        messageCapabilitiesFor(properties, message, ::editable)
     }
 
     /** Предполагаем, что TDLib считает позицию от новых к старым, как результаты поиска: номер от самого раннего — total - position + 1. */

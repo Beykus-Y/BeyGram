@@ -11,6 +11,13 @@ on:
   push:
     branches:
       - DEV
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the signed DEV beta as a public GitHub prerelease"
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -360,6 +367,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish DEV prerelease
+        if: (github.event_name == 'push' && vars.TDLIB_DEV_OTA_PAUSE != 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

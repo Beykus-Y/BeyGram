@@ -109,7 +109,7 @@ internal fun BotReplyKeyboard(
     sendGuard: StealthSendGuard,
     onOpenWebApp: ((url: String, botUserId: Long, messageId: Long, source: BotWebAppSource, buttonText: String) -> Unit)? = null
 ) {
-    if (keyboard == null || keyboard.forceReply || keyboard.rows.isEmpty()) return
+    if (keyboard == null || keyboard.rows.isEmpty()) return
     var visible by remember(chatId, keyboard.messageId) { mutableStateOf(true) }
     var busy by remember(chatId, keyboard.messageId) { mutableStateOf(false) }
     val controller = LocalSoftwareKeyboardController.current
@@ -127,7 +127,11 @@ internal fun BotReplyKeyboard(
                     val scheduled = conversation.stealthSchedulesSends()
                     busy = true
                     try {
-                        conversation.sendMessage(chatId, button.text).onSuccess {
+                        conversation.sendMessage(
+                            chatId,
+                            button.text,
+                            replyToMessageId = keyboard.messageId.takeIf { keyboard.forceReply }
+                        ).onSuccess {
                             if (scheduled) showStealthScheduledNotice(context)
                             if (keyboard.oneTime) {
                                 visible = false

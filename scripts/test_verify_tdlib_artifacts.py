@@ -52,15 +52,20 @@ class TdlibArtifactTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        write(self.root / "app" / "libs" / "tdlib-java.jar", b"jar")
-        write(self.root / "app" / "src" / "main" / "jniLibs" / "arm64-v8a" / "libtdjni.so", b"elf")
+        self.jar_bytes = make_jar(self.root / "app" / "libs" / "tdlib-java.jar", 61)
+        self.elf_bytes = make_elf64(self.root / "app" / "src" / "main" / "jniLibs" / "arm64-v8a" / "libtdjni.so", 0x4000)
 
     def manifest(self, **overrides):
-        jar = hashlib.sha256(b"jar").hexdigest()
-        elf = hashlib.sha256(b"elf").hexdigest()
+        jar = hashlib.sha256(self.jar_bytes).hexdigest()
+        elf = hashlib.sha256(self.elf_bytes).hexdigest()
         entries = [
-            {"path": "app/libs/tdlib-java.jar", "size": 3, "sha256": jar},
-            {"path": "app/src/main/jniLibs/arm64-v8a/libtdjni.so", "size": 3, "sha256": elf, "abi": "arm64-v8a"},
+            {"path": "app/libs/tdlib-java.jar", "size": len(self.jar_bytes), "sha256": jar},
+            {
+                "path": "app/src/main/jniLibs/arm64-v8a/libtdjni.so",
+                "size": len(self.elf_bytes),
+                "sha256": elf,
+                "abi": "arm64-v8a",
+            },
         ]
         for index, change in overrides.items():
             entries[int(index)].update(change)
@@ -72,8 +77,36 @@ class TdlibArtifactTests(unittest.TestCase):
     def test_changed_binary_is_reported(self):
         write(self.root / "app" / "src" / "main" / "jniLibs" / "arm64-v8a" / "libtdjni.so", b"ELF")
         errors = verify_manifest(self.manifest(), self.root)
-        self.assertEqual(1, len(errors))
-        self.assertIn("sha256", errors[0])
+        self.assertTrue(any("sha256" in e for e in errors))
+
+    def test_invalid_magic_with_matching_hash_is_rejected(self):
+        jar_path = self.root / "app" / "libs" / "tdlib-java.jar"
+        so_path = self.root / "app" / "src" / "main" / "jniLibs" / "arm64-v8a" / "libtdjni.so"
+        bad_jar = b"not-a-jar"
+        bad_so = b"not-an-elf"
+        write(jar_path, bad_jar)
+        write(so_path, bad_so)
+        manifest = {
+            "tdlib": {"storageEpoch": 61},
+            "artifacts": [
+                {"path": "app/libs/tdlib-java.jar", "size": len(bad_jar), "sha256": hashlib.sha256(bad_jar).hexdigest()},
+                {
+                    "path": "app/src/main/jniLibs/arm64-v8a/libtdjni.so",
+                    "size": len(bad_so),
+                    "sha256": hashlib.sha256(bad_so).hexdigest(),
+                    "abi": "arm64-v8a",
+                },
+            ],
+        }
+        errors = verify_manifest(manifest, self.root)
+        self.assertTrue(any("invalid JAR archive" in e for e in errors))
+        self.assertTrue(any("not an ELF file" in e for e in errors))
+
+    def test_missing_mandatory_artifact_in_manifest_is_rejected(self):
+        m = self.manifest()
+        m["artifacts"] = [m["artifacts"][0]]
+        errors = verify_manifest(m, self.root)
+        self.assertTrue(any("mandatory artifact" in e for e in errors))
 
     def test_missing_binary_is_reported(self):
         (self.root / "app" / "libs" / "tdlib-java.jar").unlink()
@@ -118,7 +151,7 @@ class TdlibArtifactTests(unittest.TestCase):
     def test_apk_tdlib_verification(self):
         apk_path = self.root / "test.apk"
         with zipfile.ZipFile(apk_path, "w") as zf:
-            zf.writestr("lib/arm64-v8a/libtdjni.so", b"elf")
+            zf.writestr("lib/arm64-v8a/libtdjni.so", self.elf_bytes)
         self.assertEqual([], verify_apk_tdlib(apk_path, self.manifest()))
 
         with zipfile.ZipFile(apk_path, "w") as zf:

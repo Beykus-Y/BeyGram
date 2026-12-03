@@ -1,5 +1,8 @@
 package com.beykus.beygram.data.tdlib
 
+import com.beykus.beygram.domain.model.BotButton
+import com.beykus.beygram.domain.model.BotButtonKind
+import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.GiftListingQuote
 import com.beykus.beygram.domain.model.GroupAdminRights
 import com.beykus.beygram.domain.model.GroupAdministratorRights
@@ -133,28 +136,120 @@ class TdLib1871MigrationTest {
     }
 
     @Test
-    fun `ephemeral message content overrides content markup and canBeSaved until cleared`() {
+    fun `ephemeral overlay and standalone ephemeral receiverId are tracked and restricted`() {
         val regularText = TdApi.MessageText(TdApi.FormattedText("regular", emptyArray()), null, null)
         val ephemeralText = TdApi.MessageText(TdApi.FormattedText("ephemeral", emptyArray()), null, null)
         val regularMarkup = TdApi.ReplyMarkupInlineKeyboard(emptyArray(), false)
         val ephemeralMarkup = TdApi.ReplyMarkupInlineKeyboard(emptyArray(), true)
 
-        val message = TdApi.Message().apply {
+        val overlayMsg = TdApi.Message().apply {
             content = regularText
             replyMarkup = regularMarkup
             canBeSaved = true
             ephemeralContent = TdApi.EphemeralMessageContent(false, false, ephemeralText, ephemeralMarkup)
         }
+        assertTrue(overlayMsg.hasEphemeralOverlay())
+        assertFalse(overlayMsg.isStandaloneEphemeral())
+        assertTrue(overlayMsg.isEphemeralMessage())
+        assertEquals(ephemeralText, overlayMsg.effectiveContent())
+        assertEquals(ephemeralMarkup, overlayMsg.effectiveReplyMarkup())
+        assertFalse(overlayMsg.effectiveCanBeSaved())
 
-        assertTrue(message.hasEphemeralContent())
-        assertEquals(ephemeralText, message.effectiveContent())
-        assertEquals(ephemeralMarkup, message.effectiveReplyMarkup())
-        assertFalse(message.effectiveCanBeSaved())
+        overlayMsg.ephemeralContent = null
+        assertFalse(overlayMsg.isEphemeralMessage())
+        assertEquals(regularText, overlayMsg.effectiveContent())
+        assertTrue(overlayMsg.effectiveCanBeSaved())
 
-        message.ephemeralContent = null
-        assertFalse(message.hasEphemeralContent())
-        assertEquals(regularText, message.effectiveContent())
-        assertEquals(regularMarkup, message.effectiveReplyMarkup())
-        assertTrue(message.effectiveCanBeSaved())
+        val standaloneMsg = TdApi.Message().apply {
+            content = regularText
+            canBeSaved = false
+            receiverId = TdApi.MessageSenderUser(42L)
+        }
+        assertFalse(standaloneMsg.hasEphemeralOverlay())
+        assertTrue(standaloneMsg.isStandaloneEphemeral())
+        assertTrue(standaloneMsg.isEphemeralMessage())
+        assertFalse(standaloneMsg.effectiveCanBeSaved())
+
+        val props = TdApi.MessageProperties().apply {
+            canBeReplied = true
+            canBeCopied = true
+            canBeEdited = true
+            canBeDeletedOnlyForSelf = true
+            canBeDeletedForAllUsers = true
+            canBeForwarded = true
+            canBeSaved = true
+            canBePinned = true
+            canGetLink = true
+        }
+        val ephemeralCaps = messageCapabilitiesFor(props, standaloneMsg) { true }
+        assertFalse(ephemeralCaps.canCopy)
+        assertFalse(ephemeralCaps.canSave)
+        assertFalse(ephemeralCaps.canForward)
+        assertFalse(ephemeralCaps.canReply)
+
+        val normalMsg = TdApi.Message().apply {
+            content = regularText
+            canBeSaved = true
+        }
+        val normalCaps = messageCapabilitiesFor(props, normalMsg) { true }
+        assertTrue(normalCaps.canCopy)
+        assertTrue(normalCaps.canSave)
+        assertTrue(normalCaps.canReply)
+    }
+
+    @Test
+    fun `clearEphemeralProjection strips payload and keyboard immediately`() {
+        val msg = ChatMessage(
+            id = 1L,
+            chatId = 2L,
+            text = "secret",
+            time = "12:00",
+            isOutgoing = false,
+            inlineKeyboard = listOf(listOf(BotButton("Act", BotButtonKind.Callback))),
+            isEphemeral = true,
+            hasEphemeralOverlay = true,
+            canViewReactionParticipants = true
+        )
+        val cleared = clearEphemeralProjection(msg)
+        assertEquals("", cleared.text)
+        assertTrue(cleared.inlineKeyboard.isEmpty())
+        assertFalse(cleared.isEphemeral)
+        assertFalse(cleared.hasEphemeralOverlay)
+        assertFalse(cleared.canViewReactionParticipants)
+    }
+
+    @Test
+    fun `ephemeral bot commands are filtered out before menu display`() {
+        val commands = arrayOf(
+            TdApi.BotCommand("start", "Start bot", false),
+            TdApi.BotCommand("secret", "Ephemeral cmd", true)
+        )
+        val filtered = filterSupportedBotCommands(commands)
+        assertEquals(1, filtered.size)
+        assertEquals("start", filtered.single().command)
+    }
+
+    @Test
+    fun `per-account runtime health checks expected version and commit`() {
+        val ok = TdLibRuntime.recordAccountHealth(
+            accountId = "legacy",
+            version = TdLibRuntime.EXPECTED_VERSION,
+            commitHash = TdLibRuntime.EXPECTED_COMMIT_HASH
+        )
+        assertTrue(ok.isHealthy)
+
+        val mismatch = TdLibRuntime.recordAccountHealth(
+            accountId = "acc-2",
+            version = "1.8.65",
+            commitHash = "GITDIR-NOTFOUND"
+        )
+        assertFalse(mismatch.isHealthy)
+        assertFalse(mismatch.versionMatches)
+        assertFalse(mismatch.commitMatches)
+
+        val failed = TdLibRuntime.recordAccountHealthFailure("acc-3", IllegalStateException("closed"))
+        assertFalse(failed.isHealthy)
+        assertEquals("closed", failed.lastError)
+        assertTrue(TdLibRuntime.accountHealth("legacy")?.isHealthy == true)
     }
 }
