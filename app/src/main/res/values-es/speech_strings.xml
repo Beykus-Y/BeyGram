@@ -40,6 +40,9 @@
     <string name="bg_speech_lyrics_show_analysis">Mostrar resultado de BG Speech</string>
     <string name="bg_speech_lyrics_show_source">Mostrar resultado original</string>
     <string name="bg_speech_first_download">Descarga el modelo (%1$d MiB) para continuar.</string>
+    <string name="bg_speech_ready_title">Modelo listo</string>
+    <string name="bg_speech_ready_to_start">Empieza a dictar cuando estés listo.</string>
+    <string name="bg_speech_start">Empezar dictado</string>
     <string name="bg_speech_downloading_model">Descargando modelo…</string>
     <string name="bg_speech_preferences">Ajustes de reconocimiento</string>
     <string name="bg_speech_language_downloads">Paquetes de idiomas</string>
