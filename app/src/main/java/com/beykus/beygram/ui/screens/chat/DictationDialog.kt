@@ -1,5 +1,9 @@
 package com.beykus.beygram.ui.screens.chat
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -35,6 +41,9 @@ import com.beykus.beygram.data.speech.encodeDictationVoice
 import com.beykus.beygram.data.speech.readDictationPcm
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.OutgoingMedia
+import com.beykus.beygram.playback.CoexistenceAction
+import com.beykus.beygram.playback.PlaybackEngine
+import com.beykus.beygram.security.AppLockManager
 import com.beykus.beygram.ui.components.BeyGramDialog
 import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
@@ -54,8 +63,72 @@ import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal data class ChatDictation(val isOpen: Boolean, val start: (() -> Unit)?)
+
 @Composable
-internal fun DictationDialog(
+internal fun rememberChatDictation(
+    service: SpeechService,
+    language: SpeechLanguage,
+    accountId: String,
+    chatId: Long,
+    topicId: Long,
+    enabled: Boolean,
+    microphoneBusy: Boolean,
+    secure: Boolean,
+    onPermissionDenied: () -> Unit,
+    onText: (String) -> Unit,
+    onVoice: (OutgoingMedia) -> Unit,
+): ChatDictation = key(accountId, chatId, topicId, language) {
+    val context = LocalContext.current
+    val owner = remember { Any() }
+    var isOpen by remember { mutableStateOf(false) }
+    var permissionPending by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        permissionPending = false
+        if (!granted) onPermissionDenied()
+        else if (enabled && !microphoneBusy) isOpen = true
+    }
+    LaunchedEffect(enabled) {
+        if (!enabled) isOpen = false
+    }
+    if (enabled && isOpen) {
+        DictationDialog(
+            service = service,
+            language = language,
+            secure = secure,
+            onRecording = { active ->
+                PlaybackEngine.updateRecording(context, owner, CoexistenceAction.RecordVoice.takeIf { active })
+            },
+            onText = {
+                onText(it)
+                isOpen = false
+            },
+            onVoice = {
+                onVoice(it)
+                isOpen = false
+            },
+            onClose = { isOpen = false },
+        )
+    }
+
+    val start: (() -> Unit)? = if (enabled) {
+        {
+            if (!isOpen && !microphoneBusy && !permissionPending) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    isOpen = true
+                } else {
+                    AppLockManager.get(context).expectExternalActivity()
+                    permissionPending = true
+                    permission.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+        }
+    } else null
+    ChatDictation(enabled && isOpen, start)
+}
+
+@Composable
+private fun DictationDialog(
     service: SpeechService,
     language: SpeechLanguage,
     secure: Boolean,

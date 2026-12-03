@@ -820,55 +820,25 @@ fun ChatScreen(
         if (granted) Toast.makeText(context, context.getString(R.string.voice_recorder_permission_granted_retry), Toast.LENGTH_SHORT).show()
         else error = context.getString(R.string.voice_recorder_permission_denied)
     }
-    var dictationOpen by remember(accountId, chat.id, forumTopicId, localSpeechSettings.language) { mutableStateOf(false) }
-    val dictationOwner = remember(accountId, chat.id, forumTopicId) { Any() }
-    val dictationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted && localSpeechSettings.enabled && localSpeechSettings.dictation &&
-            canPostHere && !secretChatClosed && !audioNote.active && !videoNote.active && !attachments.cameraOpen
-        ) dictationOpen = true
-        else if (!granted) error = context.getString(R.string.voice_recorder_permission_denied)
-    }
-    fun startDictation() {
-        if (dictationOpen || audioNote.active || videoNote.active || attachments.cameraOpen ||
-            !localSpeechSettings.enabled || !localSpeechSettings.dictation || !canPostHere || secretChatClosed
-        ) return
-        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            dictationOpen = true
-        } else {
-            AppLockManager.get(context).expectExternalActivity()
-            dictationPermission.launch(android.Manifest.permission.RECORD_AUDIO)
-        }
-    }
-    LaunchedEffect(localSpeechSettings.enabled, localSpeechSettings.dictation, canPostHere, secretChatClosed) {
-        if (!localSpeechSettings.enabled || !localSpeechSettings.dictation || !canPostHere || secretChatClosed) {
-            dictationOpen = false
-        }
-    }
-    if (dictationOpen) {
-        DictationDialog(
-            service = speech,
-            language = localSpeechSettings.language,
-            secure = chat.isSecret || chat.hasProtectedContent,
-            onRecording = { active ->
-                PlaybackEngine.updateRecording(context, dictationOwner, CoexistenceAction.RecordVoice.takeIf { active })
-            },
-            onText = { recognized ->
-                updateDraft { draft ->
-                    val prefix = if (draft.text.isEmpty() || draft.text.last().isWhitespace()) draft.text else draft.text + " "
-                    draft.copy(text = prefix + recognized)
-                }
-                dictationOpen = false
-                replyFocusRequest++
-            },
-            onVoice = { media ->
-                capturedRecording(media, previewFirst = false)
-                dictationOpen = false
-            },
-            onClose = { dictationOpen = false },
-        )
-    }
+    val dictation = rememberChatDictation(
+        service = speech,
+        language = localSpeechSettings.language,
+        accountId = accountId,
+        chatId = chat.id,
+        topicId = forumTopicId,
+        enabled = localSpeechSettings.enabled && localSpeechSettings.dictation && canPostHere && !secretChatClosed,
+        microphoneBusy = audioNote.active || videoNote.active || attachments.cameraOpen,
+        secure = chat.isSecret || chat.hasProtectedContent,
+        onPermissionDenied = { error = context.getString(R.string.voice_recorder_permission_denied) },
+        onText = { recognized ->
+            updateDraft { draft ->
+                val separator = if (draft.text.isEmpty() || draft.text.last().isWhitespace()) "" else " "
+                draft.copy(text = draft.text + separator + recognized)
+            }
+            replyFocusRequest++
+        },
+        onVoice = { capturedRecording(it, previewFirst = false) },
+    )
     val recordingAction = when {
         videoNote.active && videoNote.started -> CoexistenceAction.RecordVideoNote
         audioNote.active -> CoexistenceAction.RecordVoice
@@ -881,7 +851,7 @@ fun ChatScreen(
         onDispose { PlaybackEngine.updateRecording(context, recordingOwner, null) }
     }
     fun startRecording() {
-        if (videoNote.active || audioNote.active || dictationOpen) return
+        if (videoNote.active || audioNote.active || dictation.isOpen) return
         if (recordingMode == ComposerRecordingMode.Voice) {
             if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 audioNote.press()
@@ -2018,7 +1988,7 @@ fun ChatScreen(
             closeEdit = { closeEdit() },
             onSubmitEdit = { submitEdit() },
             startRecording = { startRecording() },
-            startDictation = if (localSpeechSettings.enabled && localSpeechSettings.dictation) ::startDictation else null,
+            startDictation = dictation.start,
             requestBotWebApp = { url, botUserId, messageId, source, buttonText -> requestBotWebApp(url, botUserId, messageId, source, buttonText) },
             editComposerText = { edit -> editComposerText(edit) },
             closeActions = { closeActions() },
