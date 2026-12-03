@@ -26,6 +26,8 @@ import java.io.File
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -125,6 +127,9 @@ private class GpuVideoNoteCaptureSession(
     private var latestPreviewGeneration = Long.MIN_VALUE
     private var previewAttached = false
     private var terminal = false
+    private val captureTaskStarted = AtomicBoolean()
+    private val preparationTaskStarted = AtomicBoolean()
+    private val resourcesReleased = CountDownLatch(1)
 
     private val lifecycleObserver = object : DefaultLifecycleObserver {
         override fun onStop(owner: LifecycleOwner) { this@GpuVideoNoteCaptureSession.close() }
@@ -135,15 +140,22 @@ private class GpuVideoNoteCaptureSession(
 
     fun prepareCamera() {
         val ready = worker.submit {
-            val lease = GpuVideoNoteWriter.preflightCamera(context, lifecycleOwner, facing)
-            val closeLease = synchronized(this) {
-                preparation = null
-                if (terminal) true else {
-                    preparedCamera = lease
-                    false
+            preparationTaskStarted.set(true)
+            var retained = false
+            try {
+                val lease = GpuVideoNoteWriter.preflightCamera(context, lifecycleOwner, facing)
+                val closeLease = synchronized(this) {
+                    preparation = null
+                    if (terminal) true else {
+                        preparedCamera = lease
+                        retained = true
+                        false
+                    }
                 }
+                if (closeLease) lease.close()
+            } finally {
+                if (!retained) resourcesReleased.countDown()
             }
-            if (closeLease) lease.close()
         }
         synchronized(this) {
             if (terminal) {
@@ -166,7 +178,12 @@ private class GpuVideoNoteCaptureSession(
             }
             ready.cancel(true)
             if (lease != null) {
-                runCatching { worker.submit { lease.close() }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+                runCatching { worker.submit { try { lease.close() } finally { resourcesReleased.countDown() } }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            }
+            if (!runCatching { resourcesReleased.await(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.getOrDefault(false)) {
+                lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                worker.shutdownNow()
+                throw GpuResourceReleaseTimeoutException(failure)
             }
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             worker.shutdownNow()
@@ -185,6 +202,7 @@ private class GpuVideoNoteCaptureSession(
                 "GPU preflight returned an incompatible camera source"
             }
             capture = worker.submit<VideoNoteCaptureResult> {
+                captureTaskStarted.set(true)
                 try {
                     GpuVideoNoteWriter.recordPrepared(output, camera, maxDurationMs,
                         cancelled = { cancelled.get() }, stopRequested = { stopRequested.get() })
@@ -194,7 +212,8 @@ private class GpuVideoNoteCaptureSession(
                     output.delete()
                     throw failure
                 } finally {
-                    camera.close()
+                    try { camera.close() }
+                    finally { resourcesReleased.countDown() }
                 }
             }
         }
@@ -221,14 +240,15 @@ private class GpuVideoNoteCaptureSession(
     }
 
     override fun releasePreviewSurface(generation: Long): Future<Boolean>? = synchronized(this) {
-        if (terminal || !previewAttached || generation != latestPreviewGeneration) return null
+        if (terminal) return CaptureCleanupFuture(resourcesReleased)
+        if (!previewAttached || generation != latestPreviewGeneration) return null
         previewAttached = false
         val running = capture
         if (running != null) {
             // The UI output is being destroyed while the GL worker may be drawing it. Cancel the
             // session on that worker so it closes the preview and encoder surfaces in one owner.
             cancelForPreviewLifecycleChangeLocked()
-            return null
+            return CaptureCleanupFuture(resourcesReleased)
         }
         val camera = preparedCamera?.sourceForPreview() as? GpuCameraVideoPreflightSource
             ?: return null
@@ -239,8 +259,14 @@ private class GpuVideoNoteCaptureSession(
         terminal = true
         cancelled.set(true)
         stopRequested.set(true)
-        capture?.cancel(true)
-        worker.shutdownNow()
+        if (captureTaskStarted.get()) {
+            capture?.cancel(true)
+            worker.shutdownNow()
+        } else {
+            // Do not cancel a queued capture Future: it owns the transferred lease and must run
+            // its early cancellation check and finally block to release the prepared camera.
+            worker.shutdown()
+        }
         output.delete()
         lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
     }
@@ -260,7 +286,8 @@ private class GpuVideoNoteCaptureSession(
             } else activeCapture to null
         }
         if (running == null) {
-            if (lease != null) runCatching { worker.submit { lease.close() }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            if (lease != null) runCatching { worker.submit { try { lease.close() } finally { resourcesReleased.countDown() } }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            else resourcesReleased.countDown()
             output.delete()
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             worker.shutdownNow()
@@ -284,14 +311,17 @@ private class GpuVideoNoteCaptureSession(
         } finally {
             synchronized(this) { terminal = true }
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-            if (completed) worker.shutdown() else worker.shutdownNow()
+            if (completed) worker.shutdown() else {
+                worker.shutdownNow()
+                runCatching { resourcesReleased.await(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            }
         }
     }
 
     override fun cancel() {
         check(Looper.myLooper() != Looper.getMainLooper()) { "GPU cancellation must run off the main thread" }
-        val (running, lease) = synchronized(this) {
-            if (terminal) return
+        val state = synchronized(this) {
+            if (terminal) return@synchronized null
             terminal = true
             cancelled.set(true)
             stopRequested.set(true)
@@ -299,10 +329,20 @@ private class GpuVideoNoteCaptureSession(
             preparedCamera = null
             capture to pendingLease
         }
+        if (state == null) {
+            if (!resourcesReleased.await(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) throw GpuResourceReleaseTimeoutException()
+            output.delete()
+            return
+        }
+        val (running, lease) = state
         if (lease != null) {
-            runCatching { worker.submit { lease.close() }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            runCatching { worker.submit { try { lease.close() } finally { resourcesReleased.countDown() } }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
         }
         if (running != null) runCatching { running.get(FINALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+        else if (lease == null) resourcesReleased.countDown()
+        if (!runCatching { resourcesReleased.await(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.getOrDefault(false)) {
+            throw GpuResourceReleaseTimeoutException()
+        }
         output.delete()
         lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
         worker.shutdownNow()
@@ -314,6 +354,7 @@ private class GpuVideoNoteCaptureSession(
             terminal = true
             cancelled.set(true)
             stopRequested.set(true)
+            val wasPreparing = preparation != null && preparationTaskStarted.get()
             preparation?.cancel(true)
             preparation = null
             val lease = preparedCamera
@@ -321,12 +362,19 @@ private class GpuVideoNoteCaptureSession(
             val running = capture
             if (lease != null && running == null) {
                 worker.execute {
-                    try { lease.close() } finally { worker.shutdown() }
+                    try { lease.close() } finally { resourcesReleased.countDown(); worker.shutdown() }
                 }
                 worker.shutdown()
             } else {
-                running?.cancel(true)
-                worker.shutdownNow()
+                if (running != null && captureTaskStarted.get()) {
+                    running.cancel(true)
+                    worker.shutdownNow()
+                } else {
+                    // If cancellation races the queued capture task, let it run its early cancel
+                    // check and finally-close the already-transferred camera lease.
+                    worker.shutdown()
+                }
+                if (running == null && lease == null && !wasPreparing) resourcesReleased.countDown()
             }
         }
         output.delete()
@@ -337,5 +385,23 @@ private class GpuVideoNoteCaptureSession(
         const val PREFLIGHT_TIMEOUT_SECONDS = 15L
         const val CLOSE_TIMEOUT_SECONDS = 10L
         const val FINALIZE_TIMEOUT_SECONDS = 40L
+    }
+}
+
+internal class GpuResourceReleaseTimeoutException(cause: Throwable? = null) :
+    IllegalStateException("GPU resources did not release; legacy fallback is unsafe", cause)
+
+/** Wait handle for UI-owned SurfaceTexture cleanup without blocking its lifecycle callback. */
+private class CaptureCleanupFuture(private val released: CountDownLatch) : Future<Boolean> {
+    override fun cancel(mayInterruptIfRunning: Boolean) = false
+    override fun isCancelled() = false
+    override fun isDone() = released.count == 0L
+    override fun get(): Boolean {
+        released.await()
+        return true
+    }
+    override fun get(timeout: Long, unit: TimeUnit): Boolean {
+        if (!released.await(timeout, unit)) throw TimeoutException("GPU capture resources were not released in time")
+        return true
     }
 }

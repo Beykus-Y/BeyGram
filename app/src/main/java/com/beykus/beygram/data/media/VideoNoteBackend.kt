@@ -1,6 +1,7 @@
 package com.beykus.beygram.data.media
 
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CancellationException
 
 /** The implementation selected once, before a note starts recording. */
@@ -66,13 +67,47 @@ fun interface VideoNoteBackendFactory {
     fun prepare(request: VideoNoteCaptureRequest): VideoNoteBackendSession
 }
 
-data class VideoNoteBackendSelection(
+class VideoNoteBackendSelection(
     val session: VideoNoteBackendSession,
     val requestedGpu: Boolean,
     val fallbackReason: String? = null
 ) {
+    private val phase = AtomicInteger(PREPARED)
+
     init {
         require(session.kind == VideoNoteBackendKind.GpuSinglePass || !requestedGpu || !fallbackReason.isNullOrBlank())
+    }
+
+    internal val hasStarted: Boolean get() = phase.get() == STARTED
+
+    /** Once called, this take is committed to its selected backend even if start later fails. */
+    fun start() {
+        check(phase.compareAndSet(PREPARED, STARTED)) { "Video note backend selection is already terminal" }
+        session.start()
+    }
+
+    internal fun releaseForLegacyFallback() {
+        check(requestedGpu && session.kind == VideoNoteBackendKind.GpuSinglePass) {
+            "Only a selected GPU backend can fall back to legacy"
+        }
+        check(phase.compareAndSet(PREPARED, FALLING_BACK)) {
+            "Backend fallback is allowed only before recording starts"
+        }
+        // GPU cancel is a synchronous ownership boundary. The caller must not bind legacy until
+        // all CameraX/GL resources from the prepared GPU lease have been released.
+        session.cancel()
+    }
+
+    internal fun cancelBeforeStart() {
+        if (phase.compareAndSet(PREPARED, CANCELLED)) session.cancel()
+        else if (phase.get() == STARTED) session.cancel()
+    }
+
+    private companion object {
+        const val PREPARED = 0
+        const val STARTED = 1
+        const val FALLING_BACK = 2
+        const val CANCELLED = 3
     }
 }
 
@@ -92,28 +127,43 @@ class VideoNoteBackendDispatcher(
             return VideoNoteBackendSelection(prepareLegacy(request), requestedGpu = false)
         }
 
+        return try {
+            prepareGpuOnly(request)
+        } catch (failure: Exception) {
+            if (failure.isCallerCancellation()) throw failure
+            fallback(request, failure.message ?: "GPU backend is unsupported")
+        }
+    }
+
+    /** Prepare the opted-in GPU path without silently opening legacy on GPU errors. */
+    fun prepareGpuOnly(request: VideoNoteCaptureRequest): VideoNoteBackendSelection {
+        check(request.settings.gpuVideoNotesEnabled) { "GPU video note opt-in is off" }
+
         val availability = try {
             gpuAvailability(request)
         } catch (failure: Exception) {
             if (failure.isCallerCancellation()) throw failure
-            GpuVideoNoteAvailability(false, "Capability check failed: ${failure.javaClass.simpleName}")
+            throw IllegalStateException("GPU capability check failed: ${failure.message ?: failure.javaClass.simpleName}", failure)
         }
         if (!availability.supported) {
-            return fallback(request, availability.reason ?: "GPU backend is unsupported")
+            throw IllegalStateException(availability.reason ?: "GPU backend is unsupported")
         }
 
-        val attempted = runCatching {
+        return try {
             gpuFactory().prepare(request).also {
                 check(it.kind == VideoNoteBackendKind.GpuSinglePass) { "GPU factory returned a non-GPU session" }
             }
+                .let { VideoNoteBackendSelection(it, requestedGpu = true) }
+        } catch (failure: Exception) {
+            if (failure.isCallerCancellation()) throw failure
+            throw IllegalStateException("GPU preparation failed: ${failure.message ?: failure.javaClass.simpleName}", failure)
         }
-        return attempted.fold(
-            onSuccess = { VideoNoteBackendSelection(it, requestedGpu = true) },
-            onFailure = { failure ->
-                if (failure.isCallerCancellation()) throw failure
-                fallback(request, "GPU preparation failed: ${failure.javaClass.simpleName}")
-            }
-        )
+    }
+
+    /** Explicit fallback for a prepared GPU take when a UI prerequisite fails before start(). */
+    fun releaseGpuBeforeLegacyFallback(selection: VideoNoteBackendSelection, prepareLegacy: () -> Unit) {
+        selection.releaseForLegacyFallback()
+        prepareLegacy()
     }
 
     private fun fallback(request: VideoNoteCaptureRequest, reason: String): VideoNoteBackendSelection =

@@ -57,7 +57,7 @@ class VideoNoteBackendTest {
 
         assertTrue(legacyPrepared)
         assertEquals(VideoNoteBackendKind.LegacyCameraX, selection.session.kind)
-        assertEquals("GPU preparation failed: IllegalStateException", selection.fallbackReason)
+        assertEquals("GPU preparation failed: codec configure", selection.fallbackReason)
     }
 
     @Test
@@ -88,6 +88,44 @@ class VideoNoteBackendTest {
     }
 
     @Test
+    fun preparedGpuCanBeReleasedBeforeLegacyFallbackStarts() {
+        val events = mutableListOf<String>()
+        val gpu = FakeSession(VideoNoteBackendKind.GpuSinglePass, events).also { events.add("gpu-prepared") }
+        val backendDispatcher = dispatcher(
+            legacy = { events.add("legacy-prepared"); FakeSession(VideoNoteBackendKind.LegacyCameraX) },
+            gpuFactory = { VideoNoteBackendFactory { gpu } },
+            availability = { GpuVideoNoteAvailability(true) }
+        )
+        val selection = backendDispatcher.prepareGpuOnly(request.copy(settings = VideoMessageSettings(gpuVideoNotesEnabled = true)))
+        var legacyPrepared = false
+
+        backendDispatcher.releaseGpuBeforeLegacyFallback(selection) {
+            events.add("legacy-prepared")
+            legacyPrepared = true
+        }
+
+        assertTrue(legacyPrepared)
+        assertEquals(listOf("gpu-prepared", "gpu-cancelled", "legacy-prepared"), events)
+    }
+
+    @Test
+    fun selectedGpuCannotFallBackAfterStart() {
+        val gpu = FakeSession(VideoNoteBackendKind.GpuSinglePass)
+        val selection = dispatcher(
+            legacy = { error("legacy must not be prepared after start") },
+            gpuFactory = { VideoNoteBackendFactory { gpu } },
+            availability = { GpuVideoNoteAvailability(true) }
+        ).prepareGpuOnly(request.copy(settings = VideoMessageSettings(gpuVideoNotesEnabled = true)))
+
+        selection.start()
+        val failure = runCatching { selection.releaseForLegacyFallback() }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertEquals(1, gpu.startCount)
+        assertEquals(0, gpu.cancelCount)
+    }
+
+    @Test
     fun gpuFactoryReturningLegacyIsRejectedBeforeSelection() {
         val selection = dispatcher(
             legacy = { FakeSession(VideoNoteBackendKind.LegacyCameraX) },
@@ -96,7 +134,7 @@ class VideoNoteBackendTest {
         ).prepare(request.copy(settings = VideoMessageSettings(gpuVideoNotesEnabled = true)))
 
         assertEquals(VideoNoteBackendKind.LegacyCameraX, selection.session.kind)
-        assertTrue(selection.fallbackReason.orEmpty().contains("IllegalStateException"))
+        assertTrue(selection.fallbackReason.orEmpty().contains("non-GPU session"))
     }
 
     @Test
@@ -118,13 +156,15 @@ class VideoNoteBackendTest {
         availability: (VideoNoteCaptureRequest) -> GpuVideoNoteAvailability
     ) = VideoNoteBackendDispatcher(VideoNoteBackendFactory { legacy() }, gpuFactory, availability)
 
-    private class FakeSession(override val kind: VideoNoteBackendKind) : VideoNoteBackendSession {
-        override fun start() = Unit
+    private class FakeSession(override val kind: VideoNoteBackendKind, private val events: MutableList<String>? = null) : VideoNoteBackendSession {
+        var startCount = 0
+        var cancelCount = 0
+        override fun start() { startCount++ }
         override fun stop() = VideoNoteCaptureResult(
             File("masked.mp4"), 1000, 480, 480, "video/avc", "audio/mp4a-latm", 30,
             maskVerified = true, firstVideoSampleIsSync = true
         )
-        override fun cancel() = Unit
+        override fun cancel() { cancelCount++; events?.add("gpu-cancelled") }
         override fun close() = Unit
     }
 }
