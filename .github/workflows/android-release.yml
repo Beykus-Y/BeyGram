@@ -247,6 +247,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Install BG Speech Rust toolchain
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup target add --toolchain 1.95.0 aarch64-linux-android
+
       - name: Read the NDK version
         id: ndk
         run: echo "version=$(sed -n 's/.*ndkVersion = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)" >> "$GITHUB_OUTPUT"

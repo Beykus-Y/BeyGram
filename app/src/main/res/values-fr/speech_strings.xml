@@ -1,0 +1,15 @@
+<resources>
+    <string name="bg_speech_title">BG Speech</string>
+    <string name="bg_speech_intro">Téléchargez les modèles à la demande. La reconnaissance est ensuite effectuée sur cet appareil.</string>
+    <string name="bg_speech_unsupported">BG Speech est indisponible sur cet appareil.</string>
+    <string name="bg_speech_enabled">Reconnaissance vocale locale</string>
+    <string name="bg_speech_unmetered">Télécharger uniquement sur les réseaux non limités</string>
+    <string name="bg_speech_language">Langue de reconnaissance</string>
+    <string name="bg_speech_sizes">%1$d Mio à télécharger · %2$d Mio sur l’appareil</string>
+    <string name="bg_speech_remove">Supprimer le modèle</string>
+    <string name="bg_speech_download">Télécharger le modèle</string>
+    <string name="bg_speech_network">Connectez-vous à un réseau autorisé et réessayez.</string>
+    <string name="bg_speech_storage">Espace insuffisant ou échec de l’enregistrement du modèle.</string>
+    <string name="bg_speech_corrupt">Le paquet est endommagé ou incompatible.</string>
+    <string name="bg_speech_download_error">Impossible de télécharger le modèle.</string>
+</resources>

@@ -1,0 +1,15 @@
+<resources>
+    <string name="bg_speech_title">BG Speech</string>
+    <string name="bg_speech_intro">Modelle werden bei Bedarf geladen. Danach läuft die Erkennung auf diesem Gerät.</string>
+    <string name="bg_speech_unsupported">BG Speech ist auf diesem Gerät nicht verfügbar.</string>
+    <string name="bg_speech_enabled">Lokale Spracherkennung</string>
+    <string name="bg_speech_unmetered">Nur in nicht getakteten Netzen laden</string>
+    <string name="bg_speech_language">Erkennungssprache</string>
+    <string name="bg_speech_sizes">%1$d MiB Download · %2$d MiB auf dem Gerät</string>
+    <string name="bg_speech_remove">Modell entfernen</string>
+    <string name="bg_speech_download">Modell laden</string>
+    <string name="bg_speech_network">Mit einem zulässigen Netz verbinden und erneut versuchen.</string>
+    <string name="bg_speech_storage">Zu wenig Speicherplatz oder das Modell konnte nicht gespeichert werden.</string>
+    <string name="bg_speech_corrupt">Das Paket ist beschädigt oder inkompatibel.</string>
+    <string name="bg_speech_download_error">Das Modell konnte nicht geladen werden.</string>
+</resources>

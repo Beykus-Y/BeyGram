@@ -211,6 +211,7 @@ import com.beykus.beygram.ui.screens.settings.AccountSecurityScreen
 import com.beykus.beygram.ui.screens.settings.BlockedSendersScreen
 import com.beykus.beygram.ui.screens.settings.StorageSettingsScreen
 import com.beykus.beygram.ui.screens.settings.AutoDownloadSettingsScreen
+import com.beykus.beygram.ui.screens.settings.SpeechSettingsScreen
 import com.beykus.beygram.ui.screens.settings.VideoMessageSettingsScreen
 import com.beykus.beygram.ui.screens.settings.SettingsScreen
 import com.beykus.beygram.ui.screens.settings.AppLockSettingsScreen
@@ -1888,7 +1889,7 @@ internal fun BeyGramAppContent(
     BackHandler(enabled = route == AppRoute.MusicCollection) { closeMusicCollection() }
     BackHandler(enabled = route == AppRoute.MusicPlaylist) { routeName = musicPlaylistReturnRouteName }
     BackHandler(enabled = route == AppRoute.MusicSettings) { routeName = musicSettingsReturnRouteName }
-    BackHandler(enabled = route == AppRoute.AutoDownloadSettings) { routeName = AppRoute.Settings.name }
+    BackHandler(enabled = route == AppRoute.AutoDownloadSettings || route == AppRoute.SpeechSettings) { routeName = AppRoute.Settings.name }
     BackHandler(enabled = route == AppRoute.Language || route == AppRoute.Sessions) { routeName = AppRoute.Settings.name }
     BackHandler(enabled = route == AppRoute.AppLock) { routeName = AppRoute.Settings.name }
     BackHandler(enabled = route == AppRoute.NewChat) { routeName = AppRoute.Chats.name }
@@ -2050,6 +2051,7 @@ internal fun BeyGramAppContent(
             onTriggerWords = { openTriggerWords(AppRoute.Settings) },
             onStorage = { routeName = AppRoute.StorageSettings.name },
             onAutoDownload = { routeName = AppRoute.AutoDownloadSettings.name },
+            onSpeech = { routeName = AppRoute.SpeechSettings.name },
             onProxy = { openProxy(AppRoute.Settings) },
             onVideoRecording = { routeName = AppRoute.VideoMessageSettings.name },
             onDiagnostics = { routeName = AppRoute.Diagnostics.name },
@@ -3817,6 +3819,7 @@ GlobalSearchScreen(
                             accountId = selectedAccountId,
                             onBack = { routeName = AppRoute.Settings.name }
                         )
+                        AppRoute.SpeechSettings -> SpeechSettingsScreen(onBack = { routeName = AppRoute.Settings.name })
                         AppRoute.Experiments -> ExperimentsScreen(
                             onBack = { routeName = AppRoute.Settings.name },
                             onMusicAccount = {

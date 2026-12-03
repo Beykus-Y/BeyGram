@@ -1,0 +1,15 @@
+<resources>
+    <string name="bg_speech_title">BG Speech</string>
+    <string name="bg_speech_intro">Descarga los modelos cuando los necesites. El reconocimiento se ejecuta en el dispositivo.</string>
+    <string name="bg_speech_unsupported">BG Speech no está disponible en este dispositivo.</string>
+    <string name="bg_speech_enabled">Reconocimiento local</string>
+    <string name="bg_speech_unmetered">Descargar solo en redes sin medición</string>
+    <string name="bg_speech_language">Idioma de reconocimiento</string>
+    <string name="bg_speech_sizes">%1$d MiB de descarga · %2$d MiB en el dispositivo</string>
+    <string name="bg_speech_remove">Eliminar modelo</string>
+    <string name="bg_speech_download">Descargar modelo</string>
+    <string name="bg_speech_network">Conéctate a una red permitida y vuelve a intentarlo.</string>
+    <string name="bg_speech_storage">No hay espacio suficiente o no se pudo guardar el modelo.</string>
+    <string name="bg_speech_corrupt">El paquete está dañado o es incompatible.</string>
+    <string name="bg_speech_download_error">No se pudo descargar el modelo.</string>
+</resources>

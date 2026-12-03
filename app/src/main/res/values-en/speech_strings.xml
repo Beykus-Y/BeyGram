@@ -1,0 +1,15 @@
+<resources>
+    <string name="bg_speech_title">BG Speech</string>
+    <string name="bg_speech_intro">Download models on demand. Recognition runs on this device after download.</string>
+    <string name="bg_speech_unsupported">BG Speech is unavailable on this device.</string>
+    <string name="bg_speech_enabled">Local speech recognition</string>
+    <string name="bg_speech_unmetered">Download on unmetered networks only</string>
+    <string name="bg_speech_language">Recognition language</string>
+    <string name="bg_speech_sizes">%1$d MiB download · %2$d MiB on device</string>
+    <string name="bg_speech_remove">Remove model</string>
+    <string name="bg_speech_download">Download model</string>
+    <string name="bg_speech_network">Connect to an allowed network and retry the download.</string>
+    <string name="bg_speech_storage">Not enough space or the model could not be saved.</string>
+    <string name="bg_speech_corrupt">The package is damaged or incompatible with the engine.</string>
+    <string name="bg_speech_download_error">Could not download the model.</string>
+</resources>

@@ -36,6 +36,7 @@ enum class AppRoute {
     VideoMessageSettings,
     StorageSettings,
     AutoDownloadSettings,
+    SpeechSettings,
     Diagnostics,
     Resources,
     GlobalSearch,
