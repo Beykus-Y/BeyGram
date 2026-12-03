@@ -849,6 +849,10 @@
     <string name="music_provider_preview_play">Play a preview</string>
     <string name="music_provider_preview_stop">Stop the preview</string>
     <string name="music_provider_preview_failed">The preview could not start</string>
+    <string name="music_provider_karaoke_off">Without vocals</string>
+    <string name="music_provider_karaoke_on">With vocals</string>
+    <string name="music_provider_karaoke_loading">Loading the instrumental…</string>
+    <string name="music_provider_karaoke_failed">The instrumental is unavailable</string>
     <string name="music_provider_wave_artist">Wave from this artist</string>
     <string name="music_provider_wave_artist_named">Wave: %1$s</string>
     <string name="music_provider_open_album">Go to album</string>

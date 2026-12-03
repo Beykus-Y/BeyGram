@@ -849,6 +849,10 @@
     <string name="music_provider_preview_play">Ausschnitt anhören</string>
     <string name="music_provider_preview_stop">Ausschnitt stoppen</string>
     <string name="music_provider_preview_failed">Der Ausschnitt konnte nicht starten</string>
+    <string name="music_provider_karaoke_off">Ohne Gesang</string>
+    <string name="music_provider_karaoke_on">Mit Gesang</string>
+    <string name="music_provider_karaoke_loading">Instrumental wird geladen…</string>
+    <string name="music_provider_karaoke_failed">Das Instrumental ist nicht verfügbar</string>
     <string name="music_provider_wave_artist">Welle aus diesem Künstler</string>
     <string name="music_provider_wave_artist_named">Welle: %1$s</string>
     <string name="music_provider_open_album">Zum Album</string>
