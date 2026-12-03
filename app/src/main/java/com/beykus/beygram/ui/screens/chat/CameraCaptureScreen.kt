@@ -54,6 +54,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ColorScheme
 import com.beykus.beygram.ui.components.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -566,12 +567,14 @@ internal fun CameraVideoStorageEstimate(estimatedSeconds: Int?, requestedSeconds
     if (estimatedSeconds == null || estimatedSeconds >= requestedSeconds) return
     Text(
         stringResource(R.string.camera_video_storage_estimate, duration(estimatedSeconds)),
-        color = Color.White,
+        color = cameraVideoStorageEstimateForeground(MaterialTheme.colorScheme),
         fontSize = 12.sp,
         textAlign = TextAlign.Center,
         modifier = Modifier.padding(top = 4.dp)
     )
 }
+
+internal fun cameraVideoStorageEstimateForeground(colorScheme: ColorScheme): Color = colorScheme.onSurface
 
 @Composable
 private fun CameraPermissionPanel(
