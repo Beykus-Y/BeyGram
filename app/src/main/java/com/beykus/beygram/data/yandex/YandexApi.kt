@@ -25,6 +25,12 @@ internal data class YandexWaveBatch(
     val unknownSession: Boolean,
     /** The session ended on the service side; a new one has to be started. */
     val terminated: Boolean,
+    /** Seeds the service took for this session. Empty when the answer does not describe them (personal wave). */
+    val acceptedSeeds: List<YandexWaveSeedRef> = emptyList(),
+    /** The seed the service chose as the wave's description. */
+    val descriptionSeed: YandexWaveSeedRef? = null,
+    /** The wave itself: name, description and type, when the answer carries it (Q2V with `includeWaveModel`). */
+    val wave: YandexWaveInfo? = null,
 )
 
 /** Detailed album payload with per-disc [volumes] and optional [genre]/[labels] metadata. */
@@ -394,13 +400,16 @@ internal open class YandexApi(
 
     /**
      * Starts a radio session («Моя волна» for [YandexWave.MY_WAVE_SEED]). [queue] lists tracks already heard, as
-     * `id:albumId`, so a replacement session does not repeat them.
+     * `id:albumId`, so a replacement session does not repeat them. [includeWaveModel] asks for the wave object
+     * (name, description, type) and the interactive mode of a Q2V wave; the personal wave leaves both off.
      */
-    open fun waveStart(token: String, seeds: List<String>, queue: List<String>): ProviderResult<YandexWaveBatch> {
-        val body = JSONObject()
-            .put("seeds", JSONArray(seeds))
-            .put("includeTracksInResponse", true)
-        if (queue.isNotEmpty()) body.put("queue", JSONArray(queue.takeLast(YandexWave.QUEUE_HINT)))
+    open fun waveStart(
+        token: String,
+        seeds: List<String>,
+        queue: List<String>,
+        includeWaveModel: Boolean = false,
+    ): ProviderResult<YandexWaveBatch> {
+        val body = YandexWave.startBody(seeds, queue, includeWaveModel)
         return call(token, "/rotor/session/new", json = body) { root -> parseWaveBatch(root, sessionId = null) }
     }
 
@@ -447,6 +456,9 @@ internal open class YandexApi(
             tracks = tracks,
             unknownSession = result.optBoolean("unknownSession", false),
             terminated = result.optBoolean("terminated", false),
+            acceptedSeeds = parseWaveSeeds(root),
+            descriptionSeed = parseWaveDescriptionSeed(root),
+            wave = parseWaveInfo(root),
         )
     }
 

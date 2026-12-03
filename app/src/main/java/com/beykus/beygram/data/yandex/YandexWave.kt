@@ -8,6 +8,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,6 +42,19 @@ internal object YandexWave {
 
     /** The seeds of a wave that starts from [base] with the chosen [diversity]. */
     fun seedsFor(base: String, diversity: Diversity): List<String> = listOfNotNull(base, diversity.seed)
+
+    /**
+     * The body of `/rotor/session/new`. [includeWaveModel] asks for the wave object (name, description, type) and the
+     * interactive mode a Q2V session answers with; the ordinary wave and its settings leave both off.
+     */
+    fun startBody(seeds: List<String>, queue: List<String>, includeWaveModel: Boolean = false): JSONObject {
+        val body = JSONObject()
+            .put("seeds", JSONArray(seeds))
+            .put("includeTracksInResponse", true)
+        if (includeWaveModel) body.put("includeWaveModel", true).put("interactive", true)
+        if (queue.isNotEmpty()) body.put("queue", JSONArray(queue.takeLast(QUEUE_HINT)))
+        return body
+    }
 
     /** How many of the last given tracks are sent back, so the service does not repeat them. */
     const val QUEUE_HINT = 50
@@ -166,6 +180,14 @@ internal class YandexWaveSession(
         byKey[key]?.let { it.queueId to it.batchId }
     }
 
+    /**
+     * The answer that opened this session: its wave name, description and accepted seeds. Kept after [first] so a
+     * caller can confirm what the service made of its seeds (a text wave) without a second request.
+     */
+    @Volatile
+    var firstBatch: YandexWaveBatch? = null
+        private set
+
     /** The session and batch a player key came from, or null when this wave did not give that track. */
     fun originOf(key: String): WaveTrackOrigin? = synchronized(given) { byKey[key] }
 
@@ -190,6 +212,7 @@ internal class YandexWaveSession(
             is ProviderResult.Success -> {
                 // A session the service already ended or does not know can take neither a next request nor feedback.
                 val live = batch.value.sessionId.takeIf { !batch.value.unknownSession && !batch.value.terminated }
+                firstBatch = batch.value
                 sessionId = live
                 currentSessionId = live
                 // Without a session its batch cannot be named in feedback either.

@@ -353,4 +353,23 @@ class YandexWaveTest {
         assertNull(session.originOf("ym:5"))
         assertEquals("$total", session.originOf("ym:$total")?.queueId)
     }
+
+    @Test
+    fun textWaveBodyAsksForTheWaveModelOnlyWhenRequested() {
+        val text = YandexWave.startBody(
+            seeds = listOf("q2v:abc", "genre:jazz"),
+            queue = listOf("1:a"),
+            includeWaveModel = true,
+        )
+        assertEquals(listOf("q2v:abc", "genre:jazz"), (0 until text.getJSONArray("seeds").length()).map { text.getJSONArray("seeds").getString(it) })
+        assertTrue(text.getBoolean("includeTracksInResponse"))
+        assertTrue(text.getBoolean("includeWaveModel"))
+        assertTrue(text.getBoolean("interactive"))
+        assertEquals(1, text.getJSONArray("queue").length())
+
+        val plain = YandexWave.startBody(seeds = listOf("user:onyourwave"), queue = emptyList())
+        assertFalse(plain.has("includeWaveModel"))
+        assertFalse(plain.has("interactive"))
+        assertFalse(plain.has("queue"))
+    }
 }
