@@ -530,6 +530,16 @@ jobs:
             exit 1
           fi
           python3 scripts/verify_tdlib_artifacts.py --apk "$apk" --require-storage-epoch --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
+          stable_epoch=$(python3 scripts/dev_ota_gate.py read-storage-epoch --manifest docs/tdlib-artifacts.json)
+          stable_sha=$(sha256sum "$apk" | awk '{print $1}')
+          python3 scripts/dev_ota_gate.py validate-epoch-gate \
+            --manifest-storage-epoch "$stable_epoch" \
+            --min-storage-epoch-env "${{ vars.TDLIB_MIN_STORAGE_EPOCH || '' }}" \
+            --released-storage-epoch-env "${{ vars.TDLIB_RELEASED_STABLE_STORAGE_EPOCH || '' }}" \
+            --apk-sha256 "$stable_sha" \
+            --commit "$(git rev-parse HEAD)" \
+            --accepted-epoch-token "${{ vars.TDLIB_ACCEPTED_STABLE_EPOCH_SHA256 || '' }}" \
+            --pause-flag "${{ vars.TDLIB_STABLE_OTA_PAUSE || '' }}"
           mv "$apk" "apks/BeyGram-$VERSION-prod-release.apk"
 
       - name: Validate embedded APK version and generate update manifest

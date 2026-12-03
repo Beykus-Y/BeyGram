@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed DEV OTA gate checks for epoch transition, pause, and candidate promotion."""
+"""Fail-closed DEV & Stable OTA gate checks for epoch transition, pause, and candidate promotion."""
 
 from __future__ import annotations
 
@@ -20,13 +20,16 @@ class GateError(ValueError):
     """Raised when an OTA gate check fails."""
 
 
-def _parse_positive_int(raw: str | int | None, field: str) -> int:
-    if raw is None:
-        raise GateError(f"Missing required positive integer for {field}.")
-    text = str(raw).strip()
-    if not text or not re.fullmatch(r"[0-9]+", text):
-        raise GateError(f"Invalid integer value for {field}: {raw!r}.")
-    value = int(text)
+def _parse_positive_int(raw: Any, field: str) -> int:
+    if raw is None or isinstance(raw, bool):
+        raise GateError(f"Missing or invalid positive integer for {field}: {raw!r}.")
+    if isinstance(raw, int):
+        value = raw
+    else:
+        text = str(raw).strip()
+        if not text or not re.fullmatch(r"[0-9]+", text):
+            raise GateError(f"Invalid integer value for {field}: {raw!r}.")
+        value = int(text)
     if value <= 0:
         raise GateError(f"{field} must be > 0, got {value}.")
     return value
@@ -39,21 +42,42 @@ def _require_hex(raw: str | None, pattern: re.Pattern[str], field: str) -> str:
     return value
 
 
+def read_storage_epoch(manifest_path: Path) -> int:
+    """Read and validate nested tdlib.storageEpoch from docs/tdlib-artifacts.json."""
+    if not manifest_path.is_file():
+        raise GateError(f"Missing TDLib manifest: {manifest_path}")
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise GateError(f"Cannot read TDLib manifest {manifest_path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise GateError("TDLib manifest must be a JSON object.")
+    tdlib = data.get("tdlib")
+    if not isinstance(tdlib, dict):
+        raise GateError("TDLib manifest is missing nested 'tdlib' object.")
+    epoch = tdlib.get("storageEpoch")
+    if type(epoch) is not int or epoch <= 0:
+        raise GateError(f"Invalid tdlib.storageEpoch: {epoch!r}.")
+    return epoch
+
+
 def validate_epoch_gate(
     *,
     manifest_storage_epoch: int,
     min_storage_epoch_raw: str | None,
+    released_storage_epoch_raw: str | None,
     apk_sha256: str,
     commit: str,
     accepted_epoch_token: str | None,
     pause_flag: str | None,
 ) -> None:
-    """Enforce fail-closed pause, minimum epoch floor, and mandatory acceptance on epoch bump."""
+    """Enforce fail-closed pause, irreversible floor, and mandatory acceptance on epoch transition."""
     if (pause_flag or "").strip().lower() == "true":
-        raise GateError("DEV OTA publishing is paused via TDLIB_DEV_OTA_PAUSE=true.")
+        raise GateError("OTA publishing is paused via pause flag.")
 
     min_epoch = _parse_positive_int(min_storage_epoch_raw, "TDLIB_MIN_STORAGE_EPOCH")
-    epoch = _parse_positive_int(manifest_storage_epoch, "manifest.storageEpoch")
+    released_epoch = _parse_positive_int(released_storage_epoch_raw, "TDLIB_RELEASED_STORAGE_EPOCH")
+    epoch = _parse_positive_int(manifest_storage_epoch, "tdlib.storageEpoch")
     sha = _require_hex(apk_sha256, HEX64_RE, "apk_sha256")
     commit_sha = _require_hex(commit, HEX40_RE, "commit")
 
@@ -62,13 +86,13 @@ def validate_epoch_gate(
             f"Candidate storageEpoch {epoch} is below required floor {min_epoch}; refusing downgrade."
         )
 
-    if epoch > min_epoch:
+    if epoch > released_epoch:
         expected_token = f"{epoch}:{sha}:{commit_sha}"
         actual_token = (accepted_epoch_token or "").strip().lower()
         if actual_token != expected_token:
             raise GateError(
-                f"storageEpoch bump ({min_epoch} -> {epoch}) requires physical-device acceptance token "
-                f"TDLIB_ACCEPTED_EPOCH_SHA256='{expected_token}', got {actual_token!r}."
+                f"storageEpoch transition ({released_epoch} -> {epoch}) requires physical-device acceptance token "
+                f"'{expected_token}', got {actual_token!r}."
             )
 
 
@@ -87,6 +111,7 @@ def verify_promotion(
     latest_published_build_number: int,
     latest_published_version_code: int,
     min_storage_epoch_raw: str | None,
+    released_storage_epoch_raw: str | None,
     accepted_epoch_token: str | None,
     pause_flag: str | None,
 ) -> dict[str, Any]:
@@ -168,6 +193,7 @@ def verify_promotion(
     validate_epoch_gate(
         manifest_storage_epoch=man_epoch,
         min_storage_epoch_raw=min_storage_epoch_raw,
+        released_storage_epoch_raw=released_storage_epoch_raw,
         apk_sha256=actual_sha,
         commit=man_commit,
         accepted_epoch_token=accepted_epoch_token,
@@ -188,12 +214,16 @@ def verify_promotion(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="DEV OTA release gate checks")
+    parser = argparse.ArgumentParser(description="DEV & Stable OTA release gate checks")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_read = sub.add_parser("read-storage-epoch")
+    p_read.add_argument("--manifest", type=Path, required=True)
 
     p_epoch = sub.add_parser("validate-epoch-gate")
     p_epoch.add_argument("--manifest-storage-epoch", type=int, required=True)
     p_epoch.add_argument("--min-storage-epoch-env", default="")
+    p_epoch.add_argument("--released-storage-epoch-env", default="")
     p_epoch.add_argument("--apk-sha256", required=True)
     p_epoch.add_argument("--commit", required=True)
     p_epoch.add_argument("--accepted-epoch-token", default="")
@@ -213,6 +243,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_promo.add_argument("--latest-published-build-number", type=int, required=True)
     p_promo.add_argument("--latest-published-version-code", type=int, required=True)
     p_promo.add_argument("--min-storage-epoch-env", default="")
+    p_promo.add_argument("--released-storage-epoch-env", default="")
     p_promo.add_argument("--accepted-epoch-token", default="")
     p_promo.add_argument("--pause-flag", default="")
     return parser
@@ -221,16 +252,20 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
+        if args.command == "read-storage-epoch":
+            print(read_storage_epoch(args.manifest))
+            return 0
         if args.command == "validate-epoch-gate":
             validate_epoch_gate(
                 manifest_storage_epoch=args.manifest_storage_epoch,
                 min_storage_epoch_raw=args.min_storage_epoch_env,
+                released_storage_epoch_raw=args.released_storage_epoch_env,
                 apk_sha256=args.apk_sha256,
                 commit=args.commit,
                 accepted_epoch_token=args.accepted_epoch_token,
                 pause_flag=args.pause_flag,
             )
-            print("DEV OTA epoch gate passed.")
+            print("OTA epoch gate passed.")
             return 0
         if args.command == "verify-promotion":
             summary = verify_promotion(
@@ -247,6 +282,7 @@ def main(argv: list[str] | None = None) -> int:
                 latest_published_build_number=args.latest_published_build_number,
                 latest_published_version_code=args.latest_published_version_code,
                 min_storage_epoch_raw=args.min_storage_epoch_env,
+                released_storage_epoch_raw=args.released_storage_epoch_env,
                 accepted_epoch_token=args.accepted_epoch_token,
                 pause_flag=args.pause_flag,
             )
