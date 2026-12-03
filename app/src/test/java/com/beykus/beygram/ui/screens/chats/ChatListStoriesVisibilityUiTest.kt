@@ -9,6 +9,8 @@ import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.settings.ChatListStorySettingsStore
@@ -16,6 +18,7 @@ import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.TelegramChatFolders
 import com.beykus.beygram.domain.model.TelegramConnectionState
 import com.beykus.beygram.ui.theme.BeyGramTheme
+import com.beykus.beygram.ui.screens.settings.SettingsScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
@@ -33,6 +36,26 @@ class ChatListStoriesVisibilityUiTest {
 
     @Test fun narrowChatList() = verify(compact = true)
     @Test @Config(qualifiers = "en-rUS-w840dp-h720dp-xhdpi") fun wideChatList() = verify(compact = false)
+
+    @Test fun settingsSwitchUpdatesTheStoredPreference() {
+        val context = RuntimeEnvironment.getApplication()
+        val store = ChatListStorySettingsStore.getInstance(context)
+        store.setVisible(true)
+        try {
+            compose.setContent { BeyGramTheme {
+                SettingsScreen(
+                    onNavigationSettings = {}, onAppearance = {}, onLastSeen = {}, onNotifications = {}, onStorage = {},
+                    onProxy = {}, onVideoRecording = {}, onDiagnostics = {}, onUpdates = {}, onLanguage = {},
+                    onSessions = {}, onSecondaryAccounts = {}, onPrivacy = {}, onAccountSecurity = {}, onAutoDownload = {},
+                )
+            } }
+            val setting = compose.onNodeWithText(context.getString(R.string.settings_chat_list_stories))
+            setting.performClick()
+            compose.runOnIdle { org.junit.Assert.assertFalse(store.visible.value) }
+            setting.performClick()
+            compose.runOnIdle { org.junit.Assert.assertTrue(store.visible.value) }
+        } finally { store.setVisible(true) }
+    }
 
     private fun verify(compact: Boolean) {
         val context = RuntimeEnvironment.getApplication()
