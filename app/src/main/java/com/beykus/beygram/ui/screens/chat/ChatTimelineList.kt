@@ -120,6 +120,11 @@ internal fun ChatTimelineList(
     onRetryTranslation: (ChatMessage) -> Unit,
     onCancelTranslation: (Long) -> Unit,
     onDismissTranslation: (Long) -> Unit,
+    localSpeechEnabled: Boolean,
+    localSpeechHighlight: Boolean,
+    localTranscriptions: Map<Long, LocalSpeechState>,
+    onLocalSpeech: (ChatMessage, Boolean) -> Unit,
+    onCancelLocalSpeech: (Long) -> Unit,
     onTranscribe: (ChatMessage) -> Unit,
     onRateTranscription: (ChatMessage, Boolean) -> Unit,
     onStickerOpen: (Long) -> Unit,
@@ -356,7 +361,18 @@ internal fun ChatTimelineList(
                                             transcriptionRequestError = transcriptionFailure,
                                             transcriptionRated = message.id in ratedTranscriptions,
                                             speechRecognitionUi = speechRecognitionUi,
-                                            onTranscribe = if (message.sendState == MessageSendState.Sent && TranslationPolicy.canTranscribe(chat.isSecret, media)) {
+                                            localSpeech = if (localSpeechEnabled && !selectionMode && message.canTranscribeLocally()) {
+                                                LocalSpeechUi(
+                                                    state = localTranscriptions[message.id],
+                                                    allowCopy = !chat.isSecret && !chat.hasProtectedContent && media?.isSecret != true,
+                                                    highlight = localSpeechHighlight,
+                                                    request = { retry -> onLocalSpeech(message, retry) },
+                                                    cancel = { onCancelLocalSpeech(message.id) },
+                                                )
+                                            } else null,
+                                            onTranscribe = if (!localSpeechEnabled && message.sendState == MessageSendState.Sent &&
+                                                TranslationPolicy.canTranscribe(chat.isSecret, media)
+                                            ) {
                                                 { onTranscribe(message) }
                                             } else null,
                                             onRateTranscription = if (chat.isSecret) {

@@ -35,6 +35,7 @@ import com.beykus.beygram.deeplink.MessageEntityLink
 import com.beykus.beygram.domain.model.*
 import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.playback.PlaybackOrigin
+import com.beykus.beygram.playback.playbackKey
 import com.beykus.beygram.playback.LocalPlaybackAccountId
 import com.beykus.beygram.ui.components.LocalWindowLayout
 import com.beykus.beygram.ui.components.WindowLayout
@@ -101,7 +102,8 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
     hideForContextScene: Boolean = false,
     contextTextSelection: MessageContextTextSelection? = null,
     contextScenePassive: Boolean = false,
-    protectedSpeech: Boolean = false
+    protectedSpeech: Boolean = false,
+    localSpeech: LocalSpeechUi? = null
 ) {
     val palette = beyGramPalette()
     val metrics = LocalBubbleMetrics.current
@@ -234,9 +236,12 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                         // Media sits flush against the bubble's top and side edges; text keeps its own padding.
                         message.media?.let { original ->
                             val isSpeech = original.kind == MediaKind.Voice || original.kind == MediaKind.VideoNote
-                            val media = if (isSpeech && (protectedSpeech || message.isViewOnce)) {
+                            val protectedMedia = if (isSpeech && (protectedSpeech || message.isViewOnce)) {
                                 original.copy(isSecret = true)
                             } else original
+                            val media = if (isSpeech && localSpeech != null) {
+                                protectedMedia.copy(transcriptionText = "", transcriptionPending = null, transcriptionError = null)
+                            } else protectedMedia
                             if (media.kind == MediaKind.VideoNote) VideoNoteBubble(media, observeFile, onDownloadFile,
                                 onPlayed = onPlayed,
                                 onLongPress = if (selectionMode) onToggleSelection else onActions,
@@ -273,6 +278,9 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                                         { if (selectionMode) onToggleSelection() else callback(stickerMedia) }
                                     }
                                 }, selectionActive = selectionMode, mediaSize = mediaSize)
+                            if (isSpeech && localSpeech != null) {
+                                LocalSpeechSection(localSpeech, media.playbackKey(LocalPlaybackAccountId.current, playbackOrigin))
+                            }
                         }
                         message.expiredMediaKind?.let { kind -> ExpiredMediaCard(kind) }
                         // Без текста и ответа под фото нет строки: время уже стоит поверх него.

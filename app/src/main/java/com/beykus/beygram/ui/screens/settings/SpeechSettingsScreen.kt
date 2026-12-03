@@ -102,6 +102,7 @@ internal fun SpeechSettingsScreen(onBack: () -> Unit) {
         settings, service.models.models, supported, installed, pending, progress, error, onBack,
         onEnabled = { value -> service.settings.update { it.copy(enabled = value) } },
         onNetwork = { value -> service.settings.update { it.copy(unmeteredOnly = value) } },
+        onHighlight = { value -> service.settings.update { it.copy(highlight = value) } },
         onLanguage = { value -> service.settings.update { it.copy(language = value) } },
         onModel = ::changeModel,
         onCancel = { job?.cancel() },
@@ -123,6 +124,7 @@ internal fun SpeechSettingsContent(
     onLanguage: (SpeechLanguage) -> Unit,
     onModel: (SpeechModel) -> Unit,
     onCancel: () -> Unit,
+    onHighlight: (Boolean) -> Unit = {},
 ) {
     val design = LocalDesignSystem.current
     val palette = beyGramPalette()
@@ -143,6 +145,7 @@ internal fun SpeechSettingsContent(
             }
             SpeechSettingsCard {
                 SpeechSwitch(R.string.bg_speech_enabled, settings.enabled, supported == true, onEnabled)
+                SpeechSwitch(R.string.bg_speech_highlight, settings.highlight, supported == true && settings.enabled, onHighlight)
                 SpeechSwitch(R.string.bg_speech_unmetered, settings.unmeteredOnly, pending == null, onNetwork)
             }
             error?.let { Text(stringResource(it.messageResource), color = palette.danger) }

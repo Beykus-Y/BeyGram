@@ -12,4 +12,14 @@
     <string name="bg_speech_storage">Espace insuffisant ou échec de l’enregistrement du modèle.</string>
     <string name="bg_speech_corrupt">Le paquet est endommagé ou incompatible.</string>
     <string name="bg_speech_download_error">Impossible de télécharger le modèle.</string>
+    <string name="bg_speech_transcribe">Transcrire sur l’appareil</string>
+    <string name="bg_speech_model_missing">Téléchargez le modèle choisi dans les paramètres de BG Speech.</string>
+    <string name="bg_speech_audio_long">L’enregistrement dépasse deux minutes.</string>
+    <string name="bg_speech_recognition_error">Impossible de transcrire l’enregistrement.</string>
+    <string name="bg_speech_no_words">Aucune parole détectée.</string>
+    <string name="bg_speech_hide">Réduire</string>
+    <string name="bg_speech_show">Développer</string>
+    <string name="bg_speech_highlight">Surligner les mots pendant la lecture</string>
+    <string name="bg_speech_first_download">Téléchargez le modèle (%1$d Mio) pour votre première transcription.</string>
+    <string name="bg_speech_downloading_model">Téléchargement du modèle…</string>
 </resources>
