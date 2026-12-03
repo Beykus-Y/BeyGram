@@ -24,7 +24,7 @@ internal data class YandexMultivibeWave(
     fun rotorSeedsOrNull(): List<String>? {
         val values = seeds ?: return null
         val parsed = (0 until values.length()).map { values.opt(it) }
-        if (parsed.any { it !is String || it.isBlank() }) return null
+        if (parsed.isEmpty() || parsed.any { it !is String || it.isBlank() }) return null
         return parsed.filterIsInstance<String>()
     }
 }

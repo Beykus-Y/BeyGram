@@ -49,6 +49,8 @@ class YandexMultivibeApiTest {
         assertEquals("opaque-room-status", room.status)
         assertEquals("opaque-a", room.members.first().status)
         assertEquals(listOf("artist:42"), room.wave!!.rotorSeedsOrNull())
+        val empty = parseYandexMultivibeRoom(JSONObject(roomFixture.replace("[\"artist:42\"]", "[]")))!!
+        assertNull(empty.wave!!.rotorSeedsOrNull())
         val unknown = parseYandexMultivibeRoom(JSONObject(roomFixture.replace("\"artist:42\"", "{\"id\":42}")))!!
         assertNull(unknown.wave!!.rotorSeedsOrNull())
         assertNull(parseYandexMultivibeRoom(JSONObject("""{"name":"missing id"}""")))
