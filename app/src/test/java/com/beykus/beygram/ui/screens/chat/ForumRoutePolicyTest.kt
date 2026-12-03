@@ -1,6 +1,10 @@
 package com.beykus.beygram.ui.screens.chat
 
+import com.beykus.beygram.domain.model.ForumTopic
+import com.beykus.beygram.domain.model.ForumTopicsPage
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -14,6 +18,17 @@ class ForumRoutePolicyTest {
         assertFalse(target(currentChatId = 42L))
         assertFalse(target(currentRepository = Any()))
         assertFalse(target(forumConfirmed = false))
+    }
+
+    @Test
+    fun refreshKeepsVisiblePagesButNewTargetsStartClean() {
+        val visible = Result.success(ForumTopicsPage(listOf(ForumTopic(9L, "Visible topic")), isComplete = false))
+
+        assertSame(visible.getOrNull(), forumTopicsResultAtRequestStart(visible, true, true)?.getOrNull())
+        assertNull(forumTopicsResultAtRequestStart(Result.failure(IllegalStateException()), true, true))
+        assertNull(forumTopicsResultAtRequestStart(visible, false, true))
+        assertNull(forumTopicsResultAtRequestStart(null, null, true))
+        assertTrue(forumTopicsResultAtRequestStart(visible, true, false)?.isSuccess == true)
     }
 
     private fun target(

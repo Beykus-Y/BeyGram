@@ -116,6 +116,7 @@ import com.beykus.beygram.navigation.TabVisibility
 import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.hasConfirmedForumTopics
 import com.beykus.beygram.ui.screens.chat.isCurrentForumRequest
+import com.beykus.beygram.ui.screens.chat.forumTopicsResultAtRequestStart
 import com.beykus.beygram.domain.model.canOpenGroupStatistics
 import com.beykus.beygram.domain.model.PublicChatOpenResult
 import com.beykus.beygram.domain.model.InteractionEffect
@@ -2147,6 +2148,7 @@ internal fun BeyGramAppContent(
             val forumChatId = chat.id
             val forumAccountId = selectedAccountId
             val forumRepository = repository
+            val currentRepositoryState = rememberUpdatedState(repository)
             val confirmedForumState = rememberUpdatedState(chat.hasConfirmedForumTopics())
             fun isCurrentForum(): Boolean =
                 isCurrentForumRequest(
@@ -2155,11 +2157,14 @@ internal fun BeyGramAppContent(
                     targetChatId = forumChatId,
                     currentChatId = selectedChatId,
                     targetRepository = forumRepository,
-                    currentRepository = repository,
+                    currentRepository = currentRepositoryState.value,
                     forumConfirmed = confirmedForumState.value
                 )
             var topicsResult by remember(repository, selectedAccountId, selectedChatId) {
                 mutableStateOf<Result<com.beykus.beygram.domain.model.ForumTopicsPage?>?>(null)
+            }
+            var wasForumConfirmed by remember(repository, selectedAccountId, selectedChatId) {
+                mutableStateOf<Boolean?>(null)
             }
             // A topic found through server search may not be in the loaded pages yet. Keep the tapped row so the
             // chat header still has its title, icon and closed state while the background list catches up, including
@@ -2251,13 +2256,18 @@ internal fun BeyGramAppContent(
                 }
             }
             LaunchedEffect(repository, selectedAccountId, selectedChatId, chat.hasConfirmedForumTopics(), topicsReload) {
-                if (!chat.hasConfirmedForumTopics()) {
-                    topicsResult = Result.success(null)
+                val forumConfirmed = chat.hasConfirmedForumTopics()
+                topicsResult = forumTopicsResultAtRequestStart(
+                    previous = topicsResult,
+                    wasForumConfirmed = wasForumConfirmed,
+                    isForumConfirmed = forumConfirmed
+                )
+                wasForumConfirmed = forumConfirmed
+                if (!forumConfirmed) {
                     topicsLoading = false
                     topicsLoadError = false
                     return@LaunchedEffect
                 }
-                topicsResult = null
                 topicsLoading = true
                 topicsLoadError = false
                 try {
