@@ -288,7 +288,7 @@ private fun SceneScreen(
             }
             Box(Modifier.align(Alignment.BottomCenter).testTag(SceneBarTag)) {
                 MainTabBar(
-                    tabs = MainTab.entries,
+                    tabs = MainTab.entries.filter { it != MainTab.Music },
                     selected = selected,
                     onSelect = {},
                     onPanelHeightChange = { navHeight = it }

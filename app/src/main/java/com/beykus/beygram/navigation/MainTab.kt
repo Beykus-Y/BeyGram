@@ -7,7 +7,8 @@ enum class MainTab(val route: AppRoute) {
     Chats(AppRoute.Chats),
     Calls(AppRoute.Calls),
     Contacts(AppRoute.Contacts),
-    Settings(AppRoute.Settings);
+    Settings(AppRoute.Settings),
+    Music(AppRoute.MyMusic);
 }
 
 /** Какие разделы скрыты из нижнего меню. Чаты скрыть нельзя, поэтому в [hidden] их никогда нет. */
@@ -15,10 +16,11 @@ data class TabVisibility(
     val hidden: Set<MainTab> = emptySet(),
     val musicVisible: Boolean = false,
 ) {
-    fun isVisible(tab: MainTab): Boolean = tab !in hidden
+    fun isVisible(tab: MainTab): Boolean = if (tab == MainTab.Music) musicVisible else tab !in hidden
 
     fun withVisible(tab: MainTab, visible: Boolean): TabVisibility = when {
         tab == MainTab.Chats -> this
+        tab == MainTab.Music -> copy(musicVisible = visible)
         visible -> copy(hidden = hidden - tab)
         else -> copy(hidden = hidden + tab)
     }

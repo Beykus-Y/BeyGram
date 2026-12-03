@@ -309,7 +309,7 @@ private val playerBarHostRoutes = setOf(
 )
 
 /** Корни нижнего меню: переход между ними — переключение вкладки, а не push или pop. */
-private val tabRootRoutes = MainTab.entries.mapTo(HashSet()) { it.route }
+private val tabRootRoutes = MainTab.entries.filter { it != MainTab.Music }.mapTo(HashSet()) { it.route }
 
 /** Экраны чатов делят одну панель на широком экране, поэтому переход между ними там не анимируется. */
 private val chatSlotRoutes = setOf(AppRoute.Chats, AppRoute.Chat, AppRoute.MessageThread)
@@ -1103,7 +1103,12 @@ internal fun BeyGramAppContent(
     val selectTab: (MainTab) -> Unit = { tab ->
         // A second tap on the active Chats tab brings its list back to the top instead of reopening the same screen.
         if (tab == MainTab.Chats && routeName == MainTab.Chats.route.name) chatsScreenState.requestScrollToTop()
-        else openTab(tab, AppRoute.Chats)
+        else if (tab == MainTab.Music) {
+            if (routeName != AppRoute.MyMusic.name) {
+                myMusicReturnRouteName = AppRoute.Chats.name
+                openTab(tab, AppRoute.Chats)
+            }
+        } else openTab(tab, AppRoute.Chats)
     }
     val openNotifications: (AppRoute) -> Unit = { returnTo ->
         notificationsReturnRouteName = returnTo.name
@@ -3260,6 +3265,8 @@ GlobalSearchScreen(
                                         MainTab.Calls -> callsTabContent()
                                         MainTab.Contacts -> contactsTabContent()
                                         MainTab.Settings -> settingsTabContent()
+                                        // Music keeps its existing route slot and return origin.
+                                        MainTab.Music -> Unit
                                     }
                                 }
                             }
@@ -3502,7 +3509,7 @@ GlobalSearchScreen(
                                 removeProfileAudio = repository::removeProfileAudio,
                                 moveProfileAudioToFront = repository::moveProfileAudioToFront,
                                 onNotifications = { openNotifications(AppRoute.MyProfile) },
-                                hiddenTabs = MainTab.entries.filter { !tabVisibility.isVisible(it) },
+                                hiddenTabs = MainTab.entries.filter { it != MainTab.Music && !tabVisibility.isVisible(it) },
                                 onOpenTab = { tab -> openTab(tab, AppRoute.MyProfile) },
                                 onOpenLinkedChannel = { channelId ->
                                     selectedChatId = channelId; chatBackRouteName = AppRoute.Chats.name; routeName = AppRoute.Chat.name
@@ -3591,32 +3598,42 @@ GlobalSearchScreen(
                             focusOnOpen = musicSearchFocusOnOpen,
                             providerFirst = musicSearchProviderFirst
                         )
-                        AppRoute.MyMusic -> MyMusicScreen(
-                            accountId = selectedAccountId,
-                            telegram = repository,
-                            onBack = { routeName = myMusicReturnRouteName },
-                            onSearch = { providerFirst ->
-                                musicSearchReturnRouteName = AppRoute.MyMusic.name
-                                musicSearchFocusOnOpen = true
-                                musicSearchProviderFirst = providerFirst
-                                routeName = AppRoute.MusicSearch.name
-                            },
-                            onOpenPlaylist = { playlistId ->
-                                musicPlaylistReturnRouteName = AppRoute.MyMusic.name
-                                musicPlaylistId = playlistId
-                                musicPlaylistAccountId = selectedAccountId
-                                routeName = AppRoute.MusicPlaylist.name
-                            },
-                            onProviderSignIn = {
-                                musicSignInReturnRouteName = AppRoute.MyMusic.name
-                                routeName = AppRoute.MusicAccountSignIn.name
-                            },
-                            onOpenCollection = ::openMusicCollection,
-                            onOpenSettings = {
-                                musicSettingsReturnRouteName = AppRoute.MyMusic.name
-                                routeName = AppRoute.MusicSettings.name
+                        AppRoute.MyMusic -> {
+                            val content: @Composable () -> Unit = {
+                                MyMusicScreen(
+                                    accountId = selectedAccountId,
+                                    telegram = repository,
+                                    onBack = { routeName = myMusicReturnRouteName },
+                                    onSearch = { providerFirst ->
+                                        musicSearchReturnRouteName = AppRoute.MyMusic.name
+                                        musicSearchFocusOnOpen = true
+                                        musicSearchProviderFirst = providerFirst
+                                        routeName = AppRoute.MusicSearch.name
+                                    },
+                                    onOpenPlaylist = { playlistId ->
+                                        musicPlaylistReturnRouteName = AppRoute.MyMusic.name
+                                        musicPlaylistId = playlistId
+                                        musicPlaylistAccountId = selectedAccountId
+                                        routeName = AppRoute.MusicPlaylist.name
+                                    },
+                                    onProviderSignIn = {
+                                        musicSignInReturnRouteName = AppRoute.MyMusic.name
+                                        routeName = AppRoute.MusicAccountSignIn.name
+                                    },
+                                    onOpenCollection = ::openMusicCollection,
+                                    onOpenSettings = {
+                                        musicSettingsReturnRouteName = AppRoute.MyMusic.name
+                                        routeName = AppRoute.MusicSettings.name
+                                    }
+                                )
                             }
-                        )
+                            if (tabVisibility.isVisible(MainTab.Music)) {
+                                MainTabsScaffold(
+                                    "${selectedAccountId}:${MainTab.Music.route.name}", MainTab.Music,
+                                    tabVisibility, selectTab, tabStateHolder
+                                ) { content() }
+                            } else content()
+                        }
                         AppRoute.MusicSettings -> MusicSettingsScreen(
                             onBack = { routeName = musicSettingsReturnRouteName },
                             onOpenEqualizer = { routeName = AppRoute.Equalizer.name }

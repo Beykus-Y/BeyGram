@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -131,6 +132,7 @@ internal val MainTab.title: String
         MainTab.Calls -> stringResource(R.string.tabs_calls)
         MainTab.Contacts -> stringResource(R.string.tabs_contacts)
         MainTab.Settings -> stringResource(R.string.settings_title)
+        MainTab.Music -> stringResource(R.string.settings_music_title)
     }
 
 /** Иконка раздела в навигации: нижнем меню телефона или рейке широкого экрана. */
@@ -140,6 +142,7 @@ internal val MainTab.icon: ImageVector
         MainTab.Calls -> Icons.Rounded.Call
         MainTab.Contacts -> Icons.Rounded.Contacts
         MainTab.Settings -> Icons.Rounded.Settings
+        MainTab.Music -> Icons.Rounded.MusicNote
     }
 
 /**
