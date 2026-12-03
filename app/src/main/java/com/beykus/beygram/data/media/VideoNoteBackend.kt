@@ -83,7 +83,7 @@ data class VideoNoteBackendSelection(
 class VideoNoteBackendDispatcher(
     private val legacyFactory: VideoNoteBackendFactory,
     private val gpuFactory: () -> VideoNoteBackendFactory,
-    private val gpuAvailability: () -> GpuVideoNoteAvailability
+    private val gpuAvailability: (VideoNoteCaptureRequest) -> GpuVideoNoteAvailability
 ) {
     fun prepare(request: VideoNoteCaptureRequest): VideoNoteBackendSelection {
         val gpuOptIn = request.settings.gpuVideoNotesEnabled
@@ -91,7 +91,7 @@ class VideoNoteBackendDispatcher(
             return VideoNoteBackendSelection(prepareLegacy(request), requestedGpu = false)
         }
 
-        val availability = runCatching(gpuAvailability).getOrElse {
+        val availability = runCatching { gpuAvailability(request) }.getOrElse {
             GpuVideoNoteAvailability(false, "Capability check failed: ${it.javaClass.simpleName}")
         }
         if (!availability.supported) {

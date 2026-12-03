@@ -1,0 +1,95 @@
+package com.beykus.beygram.data.media.camera.note.gpu
+
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.os.Handler
+import android.os.Looper
+import android.util.Range
+import android.view.Surface
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.MirrorMode
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.lifecycle.LifecycleOwner
+import com.beykus.beygram.data.media.GpuVideoNoteFormat
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/** One CameraX Preview owns the OES producer. Surface release is awaited before the texture is closed. */
+internal class GpuCameraPreviewSource(
+    context: Context,
+    private val owner: LifecycleOwner,
+    private val input: GpuCameraTexture,
+    facing: Int,
+    rotation: Int
+) : AutoCloseable {
+    private val appContext = context.applicationContext
+    private val provider = ProcessCameraProvider.getInstance(appContext).get(10, TimeUnit.SECONDS)
+    private val executor = appContext.mainExecutor
+    private val frontFacing = facing == CameraSelector.LENS_FACING_FRONT
+    private val selector = CameraSelector.Builder().requireLensFacing(facing).build()
+    private val preview = Preview.Builder().setTargetRotation(rotation)
+        .setTargetFrameRate(Range(GpuVideoNoteFormat.FPS, GpuVideoNoteFormat.FPS))
+        .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY).build()
+    private val returned = CountDownLatch(1)
+    private val provided = AtomicBoolean()
+    val geometry = AtomicReference<GpuCameraGeometry>()
+    val failure = AtomicReference<Exception>()
+
+    fun open() = onMain {
+        val cameraInfo = provider.getCameraInfo(selector)
+        val source = Camera2CameraInfo.from(cameraInfo)
+            .getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
+        check(source == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) {
+            "Camera timestamp source is not comparable to BOOTTIME (source=$source)"
+        }
+        preview.setSurfaceProvider(executor) { request ->
+            if (!provided.compareAndSet(false, true)) {
+                request.willNotProvideSurface()
+                failure.compareAndSet(null, IllegalStateException("CameraX replaced the GPU input surface"))
+            } else {
+                val size = request.resolution
+                input.texture.setDefaultBufferSize(size.width, size.height)
+                request.setTransformationInfoListener(executor) { info ->
+                    try {
+                        geometry.set(GpuCameraGeometry(
+                            size, info.cropRect, info.rotationDegrees, info.isMirroring,
+                            cameraInfo.sensorRotationDegrees,
+                            frontFacing,
+                            info.hasCameraTransform()
+                        ))
+                    } catch (problem: Exception) {
+                        failure.compareAndSet(null, problem)
+                    }
+                }
+                request.provideSurface(input.surface, executor) { result ->
+                    request.clearTransformationInfoListener()
+                    returned.countDown()
+                    if (result.resultCode != androidx.camera.core.SurfaceRequest.Result.RESULT_SURFACE_USED_SUCCESSFULLY) {
+                        failure.compareAndSet(null, IllegalStateException("CameraX surface result ${result.resultCode}"))
+                    }
+                }
+            }
+        }
+        provider.bindToLifecycle(owner, selector, preview)
+        Unit
+    }
+
+    override fun close() {
+        onMain {
+            preview.setSurfaceProvider(null)
+            provider.unbind(preview)
+        }
+        check(!provided.get() || returned.await(5, TimeUnit.SECONDS)) { "CameraX did not release the GPU input surface" }
+    }
+
+    private fun <T> onMain(operation: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) return operation()
+        val lock = java.util.concurrent.FutureTask<T> { operation() }
+        Handler(Looper.getMainLooper()).post(lock)
+        return lock.get(10, TimeUnit.SECONDS)
+    }
+}
