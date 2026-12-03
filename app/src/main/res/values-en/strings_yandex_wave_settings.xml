@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="yandex_wave_settings_open">Customize the radio</string>
+    <string name="yandex_wave_describe">Describe</string>
+    <string name="yandex_wave_play_short">Listen</string>
     <string name="yandex_wave_settings_title">Radio settings</string>
     <string name="yandex_wave_settings_reset">Reset</string>
     <string name="yandex_wave_settings_listen">Listen</string>
@@ -19,10 +21,29 @@
     <string name="yandex_wave_language_foreign">Foreign</string>
     <string name="yandex_wave_summary_default">Based on your taste</string>
     <string name="yandex_text_wave_title">Wave from a description</string>
-    <string name="yandex_text_wave_hint">Mood, place or story</string>
     <string name="yandex_text_wave_create">Create wave</string>
     <string name="yandex_text_wave_starting">Creating the wave…</string>
     <string name="yandex_text_wave_play">Listen</string>
     <string name="yandex_text_wave_retry">Try again</string>
     <string name="yandex_text_wave_rejected">The service did not accept the description. Try other words.</string>
+    <string name="yandex_lumen_entry_title">Wave from a description</string>
+    <string name="yandex_lumen_entry_subtitle">Night city, rain and jazz — just words</string>
+    <string name="yandex_lumen_entry_ready">Ready: %1$s</string>
+    <string name="yandex_text_wave_field_label">Your description</string>
+    <string name="yandex_text_wave_placeholder">Night city, rain and jazz</string>
+    <string name="yandex_text_wave_hint">One description, one wave</string>
+    <string name="yandex_text_wave_clear">Clear</string>
+    <string name="yandex_text_wave_examples">Try</string>
+    <string name="yandex_text_wave_example_1">Tokyo at night</string>
+    <string name="yandex_text_wave_example_2">Rain and jazz</string>
+    <string name="yandex_text_wave_example_3">Morning coffee</string>
+    <string name="yandex_text_wave_example_4">90s rock</string>
+    <string name="yandex_text_wave_badge">BG LUMEN</string>
+    <string name="yandex_text_wave_sheet_title">Describe your wave</string>
+    <string name="yandex_text_wave_sheet_subtitle">Tell us what you want to hear. The service builds the wave, and you can play it right away.</string>
+    <string name="yandex_text_wave_loading_title">Building the wave…</string>
+    <string name="yandex_text_wave_loading_hint">Usually a few seconds</string>
+    <string name="yandex_text_wave_loading_subtitle">Matching tracks to your words</string>
+    <string name="yandex_text_wave_ready_badge">WAVE IS READY</string>
+    <string name="yandex_text_wave_edit">Another description</string>
 </resources>

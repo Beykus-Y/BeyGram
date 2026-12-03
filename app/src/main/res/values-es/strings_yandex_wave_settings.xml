@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="yandex_wave_settings_open">Personalizar la radio</string>
+    <string name="yandex_wave_describe">Describir</string>
+    <string name="yandex_wave_play_short">Escuchar</string>
     <string name="yandex_wave_settings_title">Ajustes de la radio</string>
     <string name="yandex_wave_settings_reset">Restablecer</string>
     <string name="yandex_wave_settings_listen">Escuchar</string>
@@ -19,10 +21,29 @@
     <string name="yandex_wave_language_foreign">Extranjero</string>
     <string name="yandex_wave_summary_default">Según tu gusto</string>
     <string name="yandex_text_wave_title">Onda a partir de una descripción</string>
-    <string name="yandex_text_wave_hint">Ánimo, lugar o historia</string>
     <string name="yandex_text_wave_create">Crear onda</string>
     <string name="yandex_text_wave_starting">Creando la onda…</string>
     <string name="yandex_text_wave_play">Escuchar</string>
     <string name="yandex_text_wave_retry">Reintentar</string>
     <string name="yandex_text_wave_rejected">El servicio no aceptó la descripción. Prueba con otras palabras.</string>
+    <string name="yandex_lumen_entry_title">Onda a partir de una descripción</string>
+    <string name="yandex_lumen_entry_subtitle">Ciudad nocturna, lluvia y jazz — solo con palabras</string>
+    <string name="yandex_lumen_entry_ready">Lista: %1$s</string>
+    <string name="yandex_text_wave_field_label">Tu descripción</string>
+    <string name="yandex_text_wave_placeholder">Ciudad nocturna, lluvia y jazz</string>
+    <string name="yandex_text_wave_hint">Una descripción, una onda</string>
+    <string name="yandex_text_wave_clear">Borrar</string>
+    <string name="yandex_text_wave_examples">Prueba</string>
+    <string name="yandex_text_wave_example_1">Tokio de noche</string>
+    <string name="yandex_text_wave_example_2">Lluvia y jazz</string>
+    <string name="yandex_text_wave_example_3">Café de la mañana</string>
+    <string name="yandex_text_wave_example_4">Rock de los 90</string>
+    <string name="yandex_text_wave_badge">BG LUMEN</string>
+    <string name="yandex_text_wave_sheet_title">Describe tu onda</string>
+    <string name="yandex_text_wave_sheet_subtitle">Cuéntanos qué quieres escuchar. El servicio crea la onda y puedes reproducirla al momento.</string>
+    <string name="yandex_text_wave_loading_title">Creando la onda…</string>
+    <string name="yandex_text_wave_loading_hint">Suele tardar unos segundos</string>
+    <string name="yandex_text_wave_loading_subtitle">Buscamos pistas para tus palabras</string>
+    <string name="yandex_text_wave_ready_badge">ONDA LISTA</string>
+    <string name="yandex_text_wave_edit">Otra descripción</string>
 </resources>

@@ -40,6 +40,9 @@
     <string name="bg_speech_lyrics_show_analysis">Показать результат BG Speech</string>
     <string name="bg_speech_lyrics_show_source">Показать исходный результат</string>
     <string name="bg_speech_first_download">Чтобы продолжить, скачайте модель (%1$d МиБ).</string>
+    <string name="bg_speech_ready_title">Модель готова</string>
+    <string name="bg_speech_ready_to_start">Нажмите, когда будете готовы начать диктовку.</string>
+    <string name="bg_speech_start">Начать диктовку</string>
     <string name="bg_speech_downloading_model">Загрузка модели…</string>
     <string name="bg_speech_preferences">Настройки распознавания</string>
     <string name="bg_speech_language_downloads">Языковые пакеты</string>

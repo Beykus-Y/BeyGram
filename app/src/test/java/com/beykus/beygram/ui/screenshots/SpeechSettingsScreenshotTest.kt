@@ -48,6 +48,8 @@ import com.beykus.beygram.ui.screens.chat.MessageBubble
 import com.beykus.beygram.ui.screens.chat.SpeechTranscriptText
 import com.beykus.beygram.ui.screens.chat.LocalSpeechState
 import com.beykus.beygram.ui.screens.chat.LocalSpeechUi
+import com.beykus.beygram.ui.screens.chat.DictationSetupDialog
+import com.beykus.beygram.ui.screens.chat.DictationSetupUi
 import com.beykus.beygram.ui.screens.playback.KineticSpeechActions
 import com.beykus.beygram.ui.screens.playback.KineticSpeechControls
 import com.beykus.beygram.ui.screens.playback.KineticSpeechUi
@@ -144,6 +146,74 @@ class SpeechSettingsScreenshotTest {
         capture("speech_chat_video_note_error")
         compose.onNodeWithText("Retry").performClick()
         compose.onNodeWithContentDescription("Hide transcription").assertExists()
+    }
+
+    @Test
+    fun firstDictationDownloadEndsAtAnExplicitStartStep() {
+        var downloadRequested = false
+        var recordingStarted = false
+        val state = mutableStateOf(DictationSetupUi(
+            modelAvailable = true,
+            modelSizeMiB = 34L,
+            downloading = false,
+            progress = 0f,
+            failure = null,
+            readyToStart = false,
+        ))
+        compose.setContent {
+            BeyGramTheme(darkTheme = false, design = design(DesignStyle.LiquidGlass)) {
+                DictationSetupDialog(
+                    state.value,
+                    secure = false,
+                    onDownload = {
+                        downloadRequested = true
+                        state.value = state.value.copy(downloading = true, progress = 0.42f)
+                    },
+                    onStart = { recordingStarted = true },
+                    onCancel = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Download the model (34 MiB) to continue.").assertExists()
+        capture("speech_dictation_first_download")
+        compose.onNodeWithText("Download model").performClick()
+        assertTrue(downloadRequested)
+        compose.onNodeWithText("Downloading model…").assertExists()
+        capture("speech_dictation_model_progress")
+
+        compose.runOnIdle { state.value = state.value.copy(downloading = false, progress = 1f, readyToStart = true) }
+        compose.onNodeWithText("Model ready").assertExists()
+        compose.onNodeWithText("Start dictation when you’re ready.").assertExists()
+        assertTrue("Model completion must not start microphone capture", !recordingStarted)
+        capture("speech_dictation_ready")
+        compose.onNodeWithText("Start dictation").performClick()
+        assertTrue(recordingStarted)
+    }
+
+    @Test
+    @Config(qualifiers = "de-rDE-w320dp-h740dp-xhdpi")
+    fun dictationReadyStepFitsNarrowDarkSignatureStyle() {
+        compose.setContent {
+            BeyGramTheme(darkTheme = true, design = design(DesignStyle.Signature)) {
+                DictationSetupDialog(
+                    DictationSetupUi(
+                        modelAvailable = true,
+                        modelSizeMiB = 34L,
+                        downloading = false,
+                        progress = 1f,
+                        failure = null,
+                        readyToStart = true,
+                    ),
+                    secure = false,
+                    onDownload = {},
+                    onStart = {},
+                    onCancel = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Modell bereit").assertExists()
+        compose.onNodeWithText("Diktat starten").assertExists()
+        capture("speech_dictation_ready_de_narrow_dark")
     }
 
     @Test
