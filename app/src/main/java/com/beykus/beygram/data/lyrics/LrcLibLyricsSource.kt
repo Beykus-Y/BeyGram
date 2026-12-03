@@ -107,8 +107,10 @@ class LrcLibLyricsSource(
                     retryAfterMs = retryAfterMsFor(searchResponse),
                 )
             }
-            if (searchResponse.code !in 200..299) continue
-            val array = runCatching { JSONArray(searchResponse.body) }.getOrNull() ?: continue
+            if (searchResponse.code == 404) continue
+            if (searchResponse.code !in 200..299) return@withContext LyricsFetchResult.Unavailable(retryable = false)
+            val array = runCatching { JSONArray(searchResponse.body) }.getOrNull()
+                ?: return@withContext LyricsFetchResult.Unavailable(retryable = false)
             var best: Pair<LyricsDocument, Float>? = null
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
@@ -290,6 +292,7 @@ class LrcLibLyricsSource(
         private val client = OkHttpClient.Builder()
             .connectTimeout(CONNECT_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(READ_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()

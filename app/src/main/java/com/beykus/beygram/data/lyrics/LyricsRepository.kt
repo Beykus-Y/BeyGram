@@ -34,6 +34,7 @@ class LyricsRepository(
     private val now: () -> Long = { System.currentTimeMillis() },
     private val maxConcurrency: Int = 2,
     private val alternateTimeoutMs: Long = 12_000L,
+    private val totalTimeoutMs: Long = 35_000L,
 ) {
     private sealed interface MemoryEntry {
         val storedAtMs: Long
@@ -135,7 +136,9 @@ class LyricsRepository(
         var sawNonRetryableFailure = false
         var remaining = eligibleSources.size
 
-        coroutineScope {
+        val lookupStartedNs = System.nanoTime()
+        val originalCompleted = withTimeoutOrNull(totalTimeoutMs) {
+          coroutineScope {
             eligibleSources.map { source ->
                 async {
                     val outcome = semaphore.withPermit { source.fetch(identity) }
@@ -181,7 +184,10 @@ class LyricsRepository(
                     }
                 }
             }.awaitAll()
-        }
+          }
+          true
+        } ?: false
+        if (!originalCompleted) sawRetryable = true
 
         // Preserve the original concurrent search and upgrades. Only search variants after every
         // original source returned a definitive miss; failures and cancellation are not misses.
@@ -192,7 +198,9 @@ class LyricsRepository(
             }
             var exhausted = true
             var attempts = 0
-            val completed = withTimeoutOrNull(alternateTimeoutMs) {
+            val elapsedMs = (System.nanoTime() - lookupStartedNs) / 1_000_000L
+            val remainingMs = (totalTimeoutMs - elapsedMs).coerceAtLeast(0L)
+            val completed = withTimeoutOrNull(minOf(alternateTimeoutMs, remainingMs)) {
                 search@ for (candidate in LyricsQueryCandidates.generate(identity)) {
                     for (source in alternateSources) {
                         if (!source.supports(candidate)) continue
