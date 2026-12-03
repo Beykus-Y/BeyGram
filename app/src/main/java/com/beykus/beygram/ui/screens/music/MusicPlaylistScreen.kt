@@ -385,11 +385,12 @@ internal fun MusicPlaylistScreen(
         }
     }
     CompositionLocalProvider(LocalGlassBackdrop provides glassBackdrop) {
-        Box(
+        Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = if (design.usesGlassPanels) 10.dp else 0.dp)
         ) {
+            PreviewNowBar()
             NowPlayingBar(bottomInset = true, floatingDock = design.usesGlassPanels)
         }
     }

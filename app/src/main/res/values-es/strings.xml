@@ -849,6 +849,9 @@
     <string name="music_provider_preview_play">Escuchar un fragmento</string>
     <string name="music_provider_preview_stop">Detener el fragmento</string>
     <string name="music_provider_preview_failed">No se pudo iniciar el fragmento</string>
+    <string name="music_provider_preview_badge">Fragmento</string>
+    <string name="music_provider_preview_loading">Cargando el fragmento…</string>
+    <string name="music_provider_preview_full_action">Reproducir la pista completa</string>
     <string name="music_provider_karaoke_off">Sin voz</string>
     <string name="music_provider_karaoke_on">Con voz</string>
     <string name="music_provider_karaoke_loading">Cargando la instrumental…</string>

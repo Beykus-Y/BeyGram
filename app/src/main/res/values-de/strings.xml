@@ -849,6 +849,9 @@
     <string name="music_provider_preview_play">Ausschnitt anhören</string>
     <string name="music_provider_preview_stop">Ausschnitt stoppen</string>
     <string name="music_provider_preview_failed">Der Ausschnitt konnte nicht starten</string>
+    <string name="music_provider_preview_badge">Ausschnitt</string>
+    <string name="music_provider_preview_loading">Ausschnitt wird geladen…</string>
+    <string name="music_provider_preview_full_action">Ganzen Titel abspielen</string>
     <string name="music_provider_karaoke_off">Ohne Gesang</string>
     <string name="music_provider_karaoke_on">Mit Gesang</string>
     <string name="music_provider_karaoke_loading">Instrumental wird geladen…</string>
