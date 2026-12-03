@@ -26,17 +26,13 @@ internal class SpeechWordTimeline(words: List<SpeechWord>) {
             else high = middle
         }
         if (low == 0) return -1
-        // The latest word to have started remains current through pauses between words.
         val current = timed[low - 1]
-        // Keep the latest started word current throughout any gap before the next word.
-        val isLastStartedWord = low == timed.size
         return current.index.takeIf {
-            !isLastStartedWord || current.value.endMs > position ||
-                position - current.value.endMs in 0L..FINAL_WORD_HOLD_MS
+            current.value.endMs > position || position - current.value.endMs in 0L..WORD_HOLD_MS
         } ?: -1
     }
 
     private companion object {
-        const val FINAL_WORD_HOLD_MS = 300L
+        const val WORD_HOLD_MS = 300L
     }
 }
