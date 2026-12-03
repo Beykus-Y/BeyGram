@@ -1188,4 +1188,11 @@
     <string name="chat_reaction_participants">Quién reaccionó</string>
     <string name="chat_reaction_participants_unavailable">La lista de participantes no está disponible</string>
     <string name="chat_reaction_search">Buscar reacciones</string>
+    <string name="settings_experiments_group_video_notes">Mensajes de vídeo</string>
+    <string name="settings_experiments_gpu_video_notes_title">Máscara GPU para mensajes de vídeo</string>
+    <string name="settings_experiments_gpu_video_notes_desc">Modo corto experimental: 480×480, 30 FPS, AVC/AAC. Desactivado de forma predeterminada.</string>
+    <string name="settings_experiments_gpu_video_notes_status">La compatibilidad de la cámara y los códecs se comprueba al empezar a grabar. Si falla la comprobación previa, se muestra el motivo y el grabador habitual se inicia después de liberar los recursos GPU. El backend no cambia una vez iniciada la grabación; si se pierde la vista previa, se cancela la toma GPU. Hasta 15 segundos; sin cambio de cámara ni segmentos largos.</string>
+    <string name="video_note_gpu_fallback">El mensaje de vídeo GPU no está disponible (%1$s). Se inicia el grabador habitual.</string>
+    <string name="video_note_gpu_cleanup_failed">No se pudo confirmar que se liberaran los recursos de la cámara GPU. No se inició la cámara habitual.</string>
+    <string name="recorder_gpu_saving">Finalizando el mensaje de vídeo GPU…</string>
 </resources>

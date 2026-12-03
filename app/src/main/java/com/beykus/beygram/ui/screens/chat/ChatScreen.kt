@@ -1883,7 +1883,7 @@ fun ChatScreen(
             onRetry = search::retrySearch,
             onResetFilters = search::resetFilters
         )
-        if (videoNote.active) VideoNoteRecordingOverlay(videoNote)
+        if (videoNote.active || videoNote.gpuPreviewVisible) VideoNoteRecordingOverlay(videoNote)
         }
         ChatChromeHost(chatGlass, GlassEdge.TopHairline, chatBackdrop, { bottomChromePx = it }, floatingComposer = floatingComposer, paneContent = {
         if (queueStorageCorrupt) GlassNotice(

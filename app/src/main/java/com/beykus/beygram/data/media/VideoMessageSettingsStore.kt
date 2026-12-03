@@ -23,7 +23,9 @@ data class VideoMessageSettings(
     val frameRatePriority: VideoFrameRatePriority = VideoFrameRatePriority.Balanced,
     val longRecordingEnabled: Boolean = false,
     val mirrorFrontCamera: Boolean = true,
-    val diagnosticsEnabled: Boolean = false
+    val diagnosticsEnabled: Boolean = false,
+    /** User-only opt-in. Missing preference always means legacy recording. */
+    val gpuVideoNotesEnabled: Boolean = false
 )
 
 /**
@@ -55,6 +57,7 @@ class VideoMessageSettingsStore(context: Context) {
             .putBoolean(KEY_LONG_RECORDING, next.longRecordingEnabled)
             .putBoolean(KEY_MIRROR_FRONT_CAMERA, next.mirrorFrontCamera)
             .putBoolean(KEY_VIDEO_DIAGNOSTICS, next.diagnosticsEnabled)
+            .putBoolean(KEY_GPU_VIDEO_NOTES, next.gpuVideoNotesEnabled)
             .commit()){ "Не удалось сохранить настройки видеосообщений" }
         _settings.value = next
     }
@@ -75,7 +78,8 @@ class VideoMessageSettingsStore(context: Context) {
         frameRatePriority = preferences.getString(KEY_FRAME_RATE_PRIORITY, null).enumOr(VideoFrameRatePriority.Balanced),
         longRecordingEnabled = preferences.getBoolean(KEY_LONG_RECORDING, false),
         mirrorFrontCamera = preferences.getBoolean(KEY_MIRROR_FRONT_CAMERA, true),
-        diagnosticsEnabled = preferences.getBoolean(KEY_VIDEO_DIAGNOSTICS, false)
+        diagnosticsEnabled = preferences.getBoolean(KEY_VIDEO_DIAGNOSTICS, false),
+        gpuVideoNotesEnabled = preferences.getBoolean(KEY_GPU_VIDEO_NOTES, false)
     )
 
     private fun readRecordingMode() = preferences.getString(KEY_RECORDING_MODE, null).enumOr(ComposerRecordingMode.Video)
@@ -107,5 +111,6 @@ class VideoMessageSettingsStore(context: Context) {
         private const val KEY_MIRROR_FRONT_CAMERA = "mirror_front_camera"
         private const val KEY_RECORDING_MODE = "recording_mode"
         private const val KEY_VIDEO_DIAGNOSTICS = "video_note_diagnostics"
+        private const val KEY_GPU_VIDEO_NOTES = "gpu_video_notes_enabled"
     }
 }

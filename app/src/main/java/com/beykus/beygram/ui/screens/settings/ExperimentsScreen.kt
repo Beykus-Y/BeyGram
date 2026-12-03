@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.R
 import com.beykus.beygram.data.speech.SpeechService
+import com.beykus.beygram.data.media.VideoMessageSettingsStore
 import com.beykus.beygram.media.bgbeat.BgBeatSettingsStore
 import com.beykus.beygram.media.bgmix.BgMixSettingsStore
 import com.beykus.beygram.media.bgmotion.BgMascotSettingsStore
@@ -56,7 +58,7 @@ import androidx.compose.foundation.layout.height
  * available when BG Mix is off.
  */
 @Composable
-fun ExperimentsScreen(onBack: () -> Unit, onMusicAccount: () -> Unit = {}) {
+fun ExperimentsScreen(videoSettings: VideoMessageSettingsStore, onBack: () -> Unit, onMusicAccount: () -> Unit = {}) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
     BackHandler(onBack = onBack)
@@ -66,6 +68,7 @@ fun ExperimentsScreen(onBack: () -> Unit, onMusicAccount: () -> Unit = {}) {
     val lyricsStyle = rememberLyricsStyleConfig()
     val speech = remember(context) { SpeechService.get(context) }
     val speechSettings by speech.settings.settings.collectAsStateWithLifecycle()
+    val videoMessageSettings by videoSettings.settings.collectAsStateWithLifecycle()
     val bgMascotSettings = remember { BgMascotSettingsStore.getInstance(context) }
     val bgMascotEnabled by bgMascotSettings.enabled.collectAsStateWithLifecycle()
     val bgMascotDebugOverlay by bgMascotSettings.debugOverlay.collectAsStateWithLifecycle()
@@ -90,6 +93,23 @@ fun ExperimentsScreen(onBack: () -> Unit, onMusicAccount: () -> Unit = {}) {
                 color = palette.textSecondary, fontSize = 14.sp,
                 modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp)
             )
+            SettingsGroup(stringResource(R.string.settings_experiments_group_video_notes)) {
+                SettingsToggle(
+                    icon = Icons.Rounded.Videocam,
+                    title = stringResource(R.string.settings_experiments_gpu_video_notes_title),
+                    subtitle = stringResource(R.string.settings_experiments_gpu_video_notes_desc),
+                    checked = videoMessageSettings.gpuVideoNotesEnabled,
+                    onCheckedChange = { enabled ->
+                        videoSettings.updateSettings { it.copy(gpuVideoNotesEnabled = enabled) }
+                    }
+                )
+                Text(
+                    stringResource(R.string.settings_experiments_gpu_video_notes_status),
+                    color = palette.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+                )
+            }
             // Optional sources only expose an entry when their provider is configured.
             val musicHost = remember { ProviderSettingsHosts.yandex() }
             if (musicHost != null) musicHost.ExperimentsEntries(onOpenSignIn = onMusicAccount)
