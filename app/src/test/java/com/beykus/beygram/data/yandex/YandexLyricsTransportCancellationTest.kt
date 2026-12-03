@@ -149,4 +149,40 @@ class YandexLyricsTransportCancellationTest {
         } finally { releaseQueue.countDown(); server.close() }
     }
 
+    @Test fun cancelled429StillDelaysTheNextOrdinaryRequest() = runBlocking {
+        val server = ServerSocket(0).apply { soTimeout = 5_000 }
+        val headersSent = CountDownLatch(1)
+        val clock = java.util.concurrent.atomic.AtomicLong(1_000)
+        val waited = java.util.concurrent.atomic.AtomicLong()
+        Thread {
+            try {
+                server.accept().use { socket ->
+                    socket.soTimeout = 5_000
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) if (reader.readLine().isNullOrEmpty()) break
+                    socket.getOutputStream().write("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 2\r\nContent-Length: 100\r\nConnection: close\r\n\r\n".toByteArray())
+                    socket.getOutputStream().flush()
+                    headersSent.countDown()
+                    reader.read()
+                }
+                server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) if (reader.readLine().isNullOrEmpty()) break
+                    socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                }
+            } catch (_: Exception) { }
+        }.apply { isDaemon = true; start() }
+        val http = YandexHttp(now = { clock.get() }, pause = { ms -> waited.addAndGet(ms); clock.addAndGet(ms) })
+        val url = "http://127.0.0.1:${server.localPort}/"
+        try {
+            val job = launch(Dispatchers.IO) { cancellableYandexLyrics { withContext(Dispatchers.IO) { http.get(url) } } }
+            assertTrue(withContext(Dispatchers.IO) { headersSent.await(3, TimeUnit.SECONDS) })
+            delay(200)
+            job.cancel()
+            withTimeout(2_000) { job.join() }
+            assertEquals(200, withTimeout(3_000) { withContext(Dispatchers.IO) { http.get(url) } }.code)
+            assertTrue("Retry-After should still apply", waited.get() >= 2_000)
+        } finally { server.close() }
+    }
+
 }
