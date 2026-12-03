@@ -1,0 +1,82 @@
+package com.beykus.beygram.data.yandex
+
+import com.beykus.beygram.data.lyrics.LyricsRepository
+import com.beykus.beygram.data.lyrics.LyricsSourceSettings
+import com.beykus.beygram.data.lyrics.YandexLyricsSource
+import com.beykus.beygram.data.music.provider.*
+import com.beykus.beygram.domain.music.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.toList
+import org.junit.Assert.*
+import org.junit.Test
+import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+class YandexLyricsTransportCancellationTest {
+    private fun track() = TrackIdentity("ym:1", "acc", TrackAudioSource.YandexMusic, "1", "Song", "Artist", "", 0, null, privacy = TrackPrivacyFlags(false, false, true))
+
+    @Test fun switchingTrackCancelsActiveHttpThroughRepository() = runBlocking {
+        val server = ServerSocket(0).apply { soTimeout = 5_000 }
+        val received = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val requests = AtomicInteger()
+        val serverThread = Thread {
+            try {
+                server.accept().use { socket ->
+                    socket.soTimeout = 4_000
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) if (reader.readLine().isNullOrEmpty()) break
+                    requests.incrementAndGet(); received.countDown()
+                    if (reader.read() == -1) closed.countDown()
+                }
+            } catch (_: Exception) { }
+        }.apply { isDaemon = true; start() }
+        val http = YandexHttp()
+        val api = object : YandexApi(http) {
+            override fun lyricsWithReport(token: String, trackId: String): Pair<ProviderResult<ProviderLyrics>, String> {
+                http.get("http://127.0.0.1:${server.localPort}/")
+                return ProviderResult.Failure(MusicProviderFailure.NotFound) to "test"
+            }
+        }
+        val storage = object : YandexSessionStorage {
+            override fun load() = YandexSession("test", null, Long.MAX_VALUE, "test", "test", true)
+            override fun save(session: YandexSession) = Unit
+            override fun clear() = Unit
+            override fun deviceId() = "test"
+        }
+        val provider = YandexMusicProvider(storage, http, api, YandexAuth(http), isConfigured = { true })
+        val repo = LyricsRepository(listOf(YandexLyricsSource { provider }))
+        try {
+            val job = launch { repo.observeLyrics(track(), LyricsSourceSettings(externalLookupEnabled = true)).toList() }
+            assertTrue(withContext(Dispatchers.IO) { received.await(5, TimeUnit.SECONDS) })
+            job.cancel()
+            withTimeout(2_000) { job.join() }
+            assertTrue(withContext(Dispatchers.IO) { closed.await(3, TimeUnit.SECONDS) })
+            assertEquals(1, requests.get())
+        } finally { server.close() }
+    }
+
+    @Test fun timeoutCancelsActiveHttpInsteadOfReturningNoText() = runBlocking {
+        val server = ServerSocket(0).apply { soTimeout = 5_000 }
+        val received = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        Thread {
+            try { server.accept().use { socket ->
+                socket.soTimeout = 4_000
+                val reader = socket.getInputStream().bufferedReader()
+                while (true) if (reader.readLine().isNullOrEmpty()) break
+                received.countDown()
+                if (reader.read() == -1) closed.countDown()
+            } } catch (_: Exception) { }
+        }.apply { isDaemon = true; start() }
+        val http = YandexHttp()
+        try {
+            val task = async(Dispatchers.IO) { withTimeout(800) { cancellableYandexLyrics { withContext(Dispatchers.IO) { http.get("http://127.0.0.1:${server.localPort}/") } } } }
+            assertTrue(withContext(Dispatchers.IO) { received.await(5, TimeUnit.SECONDS) })
+            try { task.await(); fail("deadline must cancel") } catch (_: TimeoutCancellationException) { }
+            assertTrue(withContext(Dispatchers.IO) { closed.await(3, TimeUnit.SECONDS) })
+        } finally { server.close() }
+    }
+}
