@@ -37,4 +37,10 @@ class LyricsQueryCandidatesTest {
         assertTrue(candidates.none { it.artist.isBlank() })
     }
 
+    @Test fun normalizesUnicodeDashesAndBareVersionSuffix() {
+        val pairs = LyricsQueryCandidates.generate(identity("Artist", "Song ‑ Slowed + Reverb"))
+            .map { it.artist to it.title }
+        assertTrue(("Artist" to "Song") in pairs)
+    }
+
 }

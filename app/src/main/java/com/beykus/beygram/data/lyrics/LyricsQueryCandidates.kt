@@ -13,6 +13,7 @@ interface AlternateLyricsSource {
 internal object LyricsQueryCandidates {
     private val extension = Regex("(?i)\\.(mp3|m4a|aac|ogg|opus|flac|wav|wma)$")
     private val versions = Regex("(?i)\\s*[\\[(]\\s*(?:(?:slowed|speed(?:ed)?\\s*up|sped\\s*up|reverb|nightcore)\\s*(?:[+&,/-]\\s*)?)+[\\])]\\s*$")
+    private val bareVersion = Regex("(?i)\\s+(?:-\\s*)?(?:(?:slowed|speed(?:ed)?\\s*up|sped\\s*up|reverb|nightcore)(?:\\s*[+&,/]\\s*|\\s*$))+$")
     private val technical = Regex("(?i)\\s*[\\[(]\\s*(?:\\d{2,4}\\s*kbps|mp3|flac|aac|opus)\\s*[\\])]\\s*$")
     private val separator = Regex("\\s*[-–—_]+\\s*")
     private val whitespace = Regex("\\s+")
@@ -20,7 +21,7 @@ internal object LyricsQueryCandidates {
 
     fun generate(identity: TrackIdentity): List<TrackIdentity> {
         val result = mutableListOf<TrackIdentity>()
-        val seen = mutableSetOf(key(identity.artist, identity.title))
+        val seen = mutableSetOf(key(identity.artist.trim(), identity.title.trim()))
         fun add(artist: String, title: String) {
             val a = clean(artist)
             val t = clean(title)
@@ -58,7 +59,7 @@ internal object LyricsQueryCandidates {
     }
 
     private fun clean(value: String): String {
-        var current = value.take(512).replace(privateTokens, " ").trim()
+        var current = value.take(512).replace(privateTokens, " ").replace(Regex("[‐‑‒–—−]"), "-").trim()
             .replace(extension, "").replace(whitespace, " ")
         var previous: String
         do {
@@ -68,7 +69,7 @@ internal object LyricsQueryCandidates {
         return current
     }
 
-    private fun stripVersion(value: String): String = value.replace(versions, "").trim()
+    private fun stripVersion(value: String): String = value.replace(versions, "").replace(bareVersion, "").trim()
     private fun key(artist: String, title: String): String =
         "${artist.lowercase(Locale.ROOT)}\u0000${title.lowercase(Locale.ROOT)}"
 }

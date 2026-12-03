@@ -56,7 +56,9 @@ class LyricsRepository(
 
     private val cacheLock = Any()
     // Provider Retry-After is a temporary cooldown, never a cached NoText result.
-    private val cooldowns = mutableMapOf<String, Long>()
+    private val cooldowns = object : LinkedHashMap<String, Long>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > MEMORY_CACHE_LIMIT
+    }
 
     @Volatile
     private var cacheGeneration = 0L
@@ -134,6 +136,7 @@ class LyricsRepository(
         var sawRetryable = false
         var retryAfterMs: Long? = null
         var sawNonRetryableFailure = false
+        var alternateSourceFailed = false
         var remaining = eligibleSources.size
 
         val lookupStartedNs = System.nanoTime()
@@ -149,7 +152,7 @@ class LyricsRepository(
                         when (outcome) {
                             is LyricsFetchResult.Found -> {
                                 val candidate = RankedDoc(outcome.document, outcome.matchScore)
-                                if (best == null || isBetter(candidate, best!!)) {
+                                if (isUsable(outcome.document) && (best == null || isBetter(candidate, best!!))) {
                                     best = candidate
                                     emitDoc = candidate.document
                                     emitUpgrading = remaining > 0
@@ -159,11 +162,13 @@ class LyricsRepository(
                                 }
                             }
                             LyricsFetchResult.AuthRequired -> {
+                                if (source is AlternateLyricsSource) alternateSourceFailed = true
                                 sawAuth = true
                                 emitDoc = null
                                 emitUpgrading = false
                             }
                             is LyricsFetchResult.Unavailable -> {
+                                if (source is AlternateLyricsSource) alternateSourceFailed = true
                                 if (outcome.retryable) {
                                     sawRetryable = true
                                     outcome.retryAfterMs?.let { retryAfterMs = maxOf(retryAfterMs ?: 0, it) }
@@ -191,7 +196,7 @@ class LyricsRepository(
 
         // Preserve the original concurrent search and upgrades. Only search variants after every
         // original source returned a definitive miss; failures and cancellation are not misses.
-        if (best == null && !sawAuth && !sawRetryable && !sawNonRetryableFailure) {
+        if (best == null && originalCompleted && !alternateSourceFailed) {
             val alternateSources = sources.filter { source ->
                 source is AlternateLyricsSource && isSourceEnabled(source.id, settings) &&
                     (!source.isExternalNetwork || (settings.externalLookupEnabled && identity.allowsExternalLyrics))
@@ -211,10 +216,12 @@ class LyricsRepository(
                         attempts++
                         when (val outcome = (source as AlternateLyricsSource).fetchAlternative(candidate)) {
                             is LyricsFetchResult.Found -> {
+                                if (!isUsable(outcome.document)) continue
                                 // A simplified version label cannot establish that timings match
                                 // the playing recording. Keep the words but discard those timings.
-                                val strippedVersion = VERSION_LABEL.containsMatchIn(identity.title) &&
-                                    !VERSION_LABEL.containsMatchIn(candidate.title)
+                                val originalMetadata = listOf(identity.title, identity.artist, identity.localFilePath?.let { File(it).name }.orEmpty()).joinToString(" ")
+                                val strippedVersion = VERSION_LABEL.containsMatchIn(originalMetadata) &&
+                                    !VERSION_LABEL.containsMatchIn(candidate.title + " " + candidate.artist)
                                 val document = if (strippedVersion) outcome.document.copy(
                                     syncMode = LyricsSyncMode.Plain,
                                     lines = outcome.document.lines.map { it.copy(startMs = null, endMs = null, words = emptyList()) },
@@ -391,6 +398,9 @@ class LyricsRepository(
         LyricsSourceId.LocalSpeech,
         LyricsSourceId.LrcLib -> EXTERNAL_POSITIVE_TTL_MS
     }
+
+    private fun isUsable(document: LyricsDocument): Boolean =
+        document.isInstrumentalTrack || document.lines.any { it.text.isNotBlank() } || !document.plainText.isNullOrBlank()
 
     private fun isBetter(candidate: RankedDoc, current: RankedDoc): Boolean {
         val cRank = candidate.rank
