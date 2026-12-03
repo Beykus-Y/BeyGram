@@ -1192,4 +1192,6 @@
     <string name="chat_reaction_participants">Who reacted</string>
     <string name="chat_reaction_participants_unavailable">The participant list is unavailable</string>
     <string name="chat_reaction_search">Search reactions</string>
+    <string name="settings_chat_list_stories">Stories in chat list</string>
+    <string name="settings_chat_list_stories_detail">Show the stories row above chats</string>
 </resources>
