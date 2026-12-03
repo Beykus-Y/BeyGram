@@ -83,6 +83,19 @@ class VideoNoteBackendTest {
         assertTrue(selection.fallbackReason.orEmpty().contains("IllegalStateException"))
     }
 
+    @Test
+    fun unmaskedOrTooLongResultCannotBecomeSendable() {
+        val unmasked = runCatching {
+            VideoNoteCaptureResult(File("note.mp4"), 1000, 480, 480, "video/avc", "audio/mp4a-latm", 30, maskVerified = false)
+        }.exceptionOrNull()
+        assertTrue(unmasked is IllegalArgumentException)
+
+        val tooLong = runCatching {
+            VideoNoteCaptureResult(File("note.mp4"), VIDEO_NOTE_MAX_MS + 1, 480, 480, "video/avc", "audio/mp4a-latm", 30, maskVerified = true)
+        }.exceptionOrNull()
+        assertTrue(tooLong is IllegalArgumentException)
+    }
+
     private fun dispatcher(
         legacy: () -> VideoNoteBackendSession,
         gpuFactory: () -> VideoNoteBackendFactory,

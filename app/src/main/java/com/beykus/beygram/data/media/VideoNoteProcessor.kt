@@ -38,6 +38,54 @@ import kotlin.coroutines.resumeWithException
 @OptIn(UnstableApi::class)
 class VideoNoteProcessor(private val context: Context) {
     /**
+     * Accept a single already-masked GPU result without invoking Media3 Transformer. The result
+     * carries backend-produced mask evidence; the container itself is reopened and checked here
+     * before it is copied into upload-owned storage.
+     */
+    suspend fun processDirect(
+        result: VideoNoteCaptureResult,
+        outputDirectory: File,
+        diagnosticId: String? = null
+    ): List<OutgoingMedia> {
+        require(result.file.isFile && result.file.length() > 0L) { "GPU result file is missing or empty" }
+        val inspected = withContext(Dispatchers.IO) {
+            val info = metadata(result.file)
+            val facts = outputFacts(result.file, result.width, info)
+            Triple(info, facts, audioMime(result.file))
+        }
+        val (info, facts, audioMime) = inspected
+        require(info.width == result.width && info.height == result.height) { "GPU result dimensions changed after finalize" }
+        require(kotlin.math.abs(info.durationMs - result.durationMs) <= 500L) { "GPU result duration changed after finalize" }
+        require(videoNoteOutputIssue(facts) == null) { "GPU result failed container/decoder validation" }
+        require(audioMime == "audio/mp4a-latm") { "GPU result has no AAC audio track" }
+        require(result.videoMime == "video/avc" && result.audioMime == audioMime && result.maskVerified) {
+            "GPU result contract does not match the finalized file"
+        }
+        withContext(Dispatchers.IO) { outputDirectory.mkdirs() }
+        val output = File(outputDirectory, "video-note-1.mp4")
+        try {
+            require(result.file.canonicalFile != output.canonicalFile) { "GPU source must remain separate from the upload-owned copy" }
+            withContext(Dispatchers.IO) {
+                if (result.file.canonicalFile != output.canonicalFile) result.file.copyTo(output, overwrite = true)
+            }
+            val copiedFacts = withContext(Dispatchers.IO) { outputFacts(output, result.width, metadata(output)) }
+            require(videoNoteOutputIssue(copiedFacts) == null && audioMime(output) == "audio/mp4a-latm") {
+                "Copied GPU result failed validation"
+            }
+            val thumbnail = extractThumbnail(output, File(outputDirectory, "video-note-1-thumb.jpg"))
+            if (diagnosticId != null) {
+                VideoNoteDiagnostics.append(diagnosticId, "GPU output validated without transcoding", VideoNoteStatus.PROCESSING)
+                VideoNoteDiagnostics.inspect(diagnosticId, "GPU final", output, output = true,
+                    exportFrameCount = copiedFacts.decodedFrames)
+            }
+            listOf(outgoingMedia(output, info, 1, thumbnail))
+        } catch (failure: Exception) {
+            output.delete()
+            throw failure
+        }
+    }
+
+    /**
      * Перекодирует RAW в замаскированные сегменты. RAW может лежать в no_backup, поэтому готовые файлы
      * складываются в [outputDirectory] (filesDir/uploads, рядом с другими вложениями на отправку).
      * Сбой сегмента не удаляет ни готовые сегменты, ни RAW: долгую запись нельзя терять из-за одной ошибки.
@@ -259,6 +307,18 @@ class VideoNoteProcessor(private val context: Context) {
             expectedSide = expectedSide
         )
     }
+
+    private fun audioMime(file: File): String? = runCatching {
+        MediaExtractor().let { extractor ->
+            try {
+                extractor.setDataSource(file.absolutePath)
+                (0 until extractor.trackCount)
+                    .map { extractor.getTrackFormat(it) }
+                    .firstOrNull { (it.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/") }
+                    ?.getString(MediaFormat.KEY_MIME)
+            } finally { extractor.release() }
+        }
+    }.getOrNull()
 
     private data class VideoMetadata(val width: Int, val height: Int, val durationMs: Long)
     private data class TargetProfile(val side: Int, val videoBitrate: Int, val audioBitrate: Int)
