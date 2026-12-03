@@ -2598,6 +2598,13 @@
     <string name="music_provider_like">Нравится</string>
     <string name="music_provider_unlike">Убрать из «Мне нравится»</string>
     <string name="music_provider_wave_track">Волна по треку</string>
+    <string name="music_provider_preview_play">Прослушать фрагмент</string>
+    <string name="music_provider_preview_stop">Остановить фрагмент</string>
+    <string name="music_provider_preview_failed">Не удалось включить фрагмент</string>
+    <string name="music_provider_karaoke_off">Без вокала</string>
+    <string name="music_provider_karaoke_on">С вокалом</string>
+    <string name="music_provider_karaoke_loading">Загружаем минусовку…</string>
+    <string name="music_provider_karaoke_failed">Минусовка недоступна</string>
     <string name="music_provider_wave_artist">Волна по исполнителю</string>
     <string name="music_provider_wave_artist_named">Волна: %1$s</string>
     <string name="music_provider_open_album">Перейти к альбому</string>
