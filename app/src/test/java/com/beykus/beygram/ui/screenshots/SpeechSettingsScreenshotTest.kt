@@ -63,6 +63,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -169,7 +170,11 @@ class SpeechSettingsScreenshotTest {
         text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(initialLayouts) }
         val beforeStartSpans = initialLayouts.single().layoutInput.text.spanStyles
         assertTrue(beforeStartSpans.isNotEmpty())
-        assertTrue(beforeStartSpans.all { it.item.color.alpha == 0.5f })
+        val initialAlphas = beforeStartSpans.map { it.item.color.alpha }.distinct()
+        assertTrue(
+            "Expected 50% future text alpha; actual alpha values: $initialAlphas",
+            initialAlphas.all { abs(it - 0.5f) <= SRGB_ALPHA_HALF_STEP },
+        )
         compose.runOnIdle { active.intValue = 5 }
         assertEquals(before, text.fetchSemanticsNode().boundsInRoot)
         val layouts = mutableListOf<TextLayoutResult>()
@@ -179,7 +184,11 @@ class SpeechSettingsScreenshotTest {
         assertTrue(spans.any { it.item.color == accent })
         val faded = spans.filter { it.item.color != accent }
         assertTrue(faded.isNotEmpty())
-        assertTrue(faded.all { it.item.color.alpha == 0.5f })
+        val fadedAlphas = faded.map { it.item.color.alpha }.distinct()
+        assertTrue(
+            "Expected 50% future text alpha; actual alpha values: $fadedAlphas",
+            fadedAlphas.all { abs(it - 0.5f) <= SRGB_ALPHA_HALF_STEP },
+        )
         capture("speech_chat_highlight")
     }
 
@@ -317,5 +326,10 @@ class SpeechSettingsScreenshotTest {
         ) {
             compose.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
         }
+    }
+
+    private companion object {
+        // Compose stores sRGB color channels in 8 bits: alpha 0.5 rounds to 128/255.
+        const val SRGB_ALPHA_HALF_STEP = 0.5f / 255f + 0.000001f
     }
 }

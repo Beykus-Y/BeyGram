@@ -38,11 +38,10 @@ class SpeechWordTimelineTest {
     }
 
     @Test
-    fun holdsAcrossBriefGapsAndClearsAtSilenceEndAnotherMessageAndReplayStart() {
+    fun holdsTheLatestStartedWordAcrossGapsAndClearsOnMessageChangeOrReplayStart() {
         assertEquals(0, timeline.activeWord(item.key, playback.copy(positionMs = 550)))
         assertEquals(1, timeline.activeWord(item.key, playback.copy(positionMs = 1_500)))
         assertEquals(1, timeline.activeWord(item.key, playback.copy(positionMs = 1_000)))
-        assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 2_800)))
         assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 600, ended = true)))
         assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 600, item = item.copy(key = "different"))))
         assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 0, started = false)))
@@ -52,6 +51,7 @@ class SpeechWordTimelineTest {
     @Test
     fun keepsLastWordForThreeHundredMillisecondsAndClearsOnBufferingOrTrackChange() {
         assertEquals(3, timeline.activeWord(item.key, playback.copy(positionMs = 2_500)))
+        assertEquals(3, timeline.activeWord(item.key, playback.copy(positionMs = 2_799)))
         assertEquals(3, timeline.activeWord(item.key, playback.copy(positionMs = 2_800)))
         assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 2_801)))
         assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 2_300, isBuffering = true)))
@@ -59,7 +59,7 @@ class SpeechWordTimelineTest {
     }
 
     @Test
-    fun prefersLatestActiveWordAndFallsBackToAnEarlierOverlappingWord() {
+    fun followsMostRecentlyStartedWordWhenIntervalsOverlap() {
         val overlapping = SpeechWordTimeline(listOf(
             SpeechWord("long", 200, 1_000, false),
             SpeechWord("short", 400, 500, false),
@@ -67,6 +67,7 @@ class SpeechWordTimelineTest {
         ))
         assertEquals(1, overlapping.activeWord(item.key, playback.copy(positionMs = 450)))
         assertEquals(1, overlapping.activeWord(item.key, playback.copy(positionMs = 550)))
-        assertEquals(0, overlapping.activeWord(item.key, playback.copy(positionMs = 1_000)))
+        assertEquals(1, overlapping.activeWord(item.key, playback.copy(positionMs = 800)))
+        assertEquals(-1, overlapping.activeWord(item.key, playback.copy(positionMs = 801)))
     }
 }
