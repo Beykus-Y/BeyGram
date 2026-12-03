@@ -9,6 +9,7 @@ import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.beykus.beygram.data.media.GpuVideoNoteAvailability
 import com.beykus.beygram.data.media.GpuVideoNoteCodecSurvey
@@ -47,15 +48,21 @@ internal class GpuVideoNoteBackendFactory(
     override fun prepare(request: VideoNoteCaptureRequest): VideoNoteBackendSession {
         check(Looper.myLooper() != Looper.getMainLooper()) { "GPU session preparation must run off the main thread" }
         val camera = preflight(request, configureMediaStack = true)
-        // Do not let the dispatcher commit GPU until CameraX has bound and one masked frame has
-        // reached the AVC surface. Failure returns through dispatcher preparation to legacy.
-        GpuVideoNoteWriter.preflightCamera(appContext, lifecycleOwner, camera)
         val parent = checkNotNull(request.output.parentFile)
         check(parent.canonicalPath.startsWith(appContext.noBackupFilesDir.canonicalPath + File.separator)) {
             "GPU source clips must stay in app-private no-backup storage"
         }
         check(parent.mkdirs() || parent.isDirectory) { "Cannot create private GPU recording directory" }
-        return GpuVideoNoteCaptureSession(appContext, lifecycleOwner, request.output, camera, MAX_CAPTURE_MS)
+        val session = GpuVideoNoteCaptureSession(appContext, lifecycleOwner, request.output, camera, MAX_CAPTURE_MS)
+        try {
+            // Keep CameraX and its GL context on the session's capture worker. The dispatcher
+            // commits GPU only after this call completes with a transferable ready lease.
+            session.prepareCamera()
+            return session
+        } catch (failure: Exception) {
+            session.close()
+            throw failure
+        }
     }
 
     /** Codec support alone is insufficient: include permissions, exact profile, camera and timebase. */
@@ -111,29 +118,109 @@ private class GpuVideoNoteCaptureSession(
     private val stopRequested = AtomicBoolean()
     private val cancelled = AtomicBoolean()
     private val worker = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "gpu-video-note").apply { isDaemon = true } }
+    private var preparedCamera: GpuCameraPreflightResult.Ready? = null
+    private var preparation: Future<*>? = null
     private var capture: Future<VideoNoteCaptureResult>? = null
     private var terminal = false
 
-    @Synchronized
-    override fun start() {
-        check(capture == null && !terminal) { "GPU note session can start only once" }
-        capture = worker.submit<VideoNoteCaptureResult> {
-            GpuVideoNoteWriter.record(output, context, lifecycleOwner, facing, maxDurationMs,
-                cancelled = { cancelled.get() }, stopRequested = { stopRequested.get() })
-            runBlocking { VideoNoteProcessor(context).inspectGpuOutput(output) }
+    private val lifecycleObserver = object : DefaultLifecycleObserver {
+        override fun onStop(owner: LifecycleOwner) { this@GpuVideoNoteCaptureSession.close() }
+        override fun onDestroy(owner: LifecycleOwner) { this@GpuVideoNoteCaptureSession.close() }
+    }
+
+    init { lifecycleOwner.lifecycle.addObserver(lifecycleObserver) }
+
+    fun prepareCamera() {
+        val ready = worker.submit {
+            val lease = GpuVideoNoteWriter.preflightCamera(context, lifecycleOwner, facing)
+            val closeLease = synchronized(this) {
+                preparation = null
+                if (terminal) true else {
+                    preparedCamera = lease
+                    false
+                }
+            }
+            if (closeLease) lease.close()
+        }
+        synchronized(this) {
+            if (terminal) {
+                ready.cancel(true)
+                throw IllegalStateException("GPU note session was cancelled during preparation")
+            }
+            preparation = ready
+        }
+        try {
+            ready.get(PREFLIGHT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            synchronized(this) {
+                preparation = null
+                check(!terminal && preparedCamera != null) { "GPU note session was cancelled during preparation" }
+            }
+        } catch (failure: Exception) {
+            val lease = synchronized(this) {
+                preparation = null
+                terminal = true
+                preparedCamera.also { preparedCamera = null }
+            }
+            ready.cancel(true)
+            if (lease != null) {
+                runCatching { worker.submit { lease.close() }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            }
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            worker.shutdownNow()
+            val cause = (failure as? ExecutionException)?.cause ?: failure
+            if (cause is InterruptedException) Thread.currentThread().interrupt()
+            throw cause
         }
     }
 
-    @Synchronized
+    override fun start() {
+        synchronized(this) {
+            check(capture == null && !terminal) { "GPU note session can start only once" }
+            val lease = checkNotNull(preparedCamera) { "GPU camera preflight is not ready" }
+            preparedCamera = null
+            val camera = checkNotNull(lease.transferSource() as? GpuCameraVideoPreflightSource) {
+                "GPU preflight returned an incompatible camera source"
+            }
+            capture = worker.submit<VideoNoteCaptureResult> {
+                try {
+                    GpuVideoNoteWriter.recordPrepared(output, camera, maxDurationMs,
+                        cancelled = { cancelled.get() }, stopRequested = { stopRequested.get() })
+                    camera.close()
+                    runBlocking { VideoNoteProcessor(context).inspectGpuOutput(output) }
+                } catch (failure: Exception) {
+                    output.delete()
+                    throw failure
+                } finally {
+                    camera.close()
+                }
+            }
+        }
+    }
+
     override fun stop(): VideoNoteCaptureResult {
         check(Looper.myLooper() != Looper.getMainLooper()) { "GPU finalize must run off the main thread" }
-        check(!terminal) { "GPU note session is already terminal" }
-        val running = checkNotNull(capture) { "GPU note session has not started" }
-        stopRequested.set(true)
+        val (running, lease) = synchronized(this) {
+            check(!terminal) { "GPU note session is already terminal" }
+            stopRequested.set(true)
+            val activeCapture = capture
+            if (activeCapture == null) {
+                terminal = true
+                cancelled.set(true)
+                val pendingLease = preparedCamera
+                preparedCamera = null
+                null to pendingLease
+            } else activeCapture to null
+        }
+        if (running == null) {
+            if (lease != null) runCatching { worker.submit { lease.close() }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            output.delete()
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            worker.shutdownNow()
+            error("GPU note was stopped before capture started")
+        }
         var completed = false
         return try {
-            val result =
-            running.get(FINALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val result = running.get(FINALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             completed = true
             result
         } catch (failure: ExecutionException) {
@@ -147,23 +234,29 @@ private class GpuVideoNoteCaptureSession(
             output.delete()
             throw failure
         } finally {
-            terminal = true
+            synchronized(this) { terminal = true }
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             if (completed) worker.shutdown() else worker.shutdownNow()
         }
     }
 
-    @Synchronized
     override fun cancel() {
         check(Looper.myLooper() != Looper.getMainLooper()) { "GPU cancellation must run off the main thread" }
-        if (terminal) return
-        terminal = true
-        cancelled.set(true)
-        stopRequested.set(true)
-        capture?.let { running ->
-            try { running.get(FINALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
-            catch (_: Exception) { output.delete() }
+        val (running, lease) = synchronized(this) {
+            if (terminal) return
+            terminal = true
+            cancelled.set(true)
+            stopRequested.set(true)
+            val pendingLease = preparedCamera
+            preparedCamera = null
+            capture to pendingLease
         }
+        if (lease != null) {
+            runCatching { worker.submit { lease.close() }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+        }
+        if (running != null) runCatching { running.get(FINALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
         output.delete()
+        lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
         worker.shutdownNow()
     }
 
@@ -173,12 +266,28 @@ private class GpuVideoNoteCaptureSession(
             terminal = true
             cancelled.set(true)
             stopRequested.set(true)
-            capture?.cancel(true)
-            worker.shutdownNow()
+            preparation?.cancel(true)
+            preparation = null
+            val lease = preparedCamera
+            preparedCamera = null
+            val running = capture
+            if (lease != null && running == null) {
+                worker.execute {
+                    try { lease.close() } finally { worker.shutdown() }
+                }
+                worker.shutdown()
+            } else {
+                running?.cancel(true)
+                worker.shutdownNow()
+            }
         }
+        output.delete()
+        lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
     }
 
     private companion object {
+        const val PREFLIGHT_TIMEOUT_SECONDS = 15L
+        const val CLOSE_TIMEOUT_SECONDS = 10L
         const val FINALIZE_TIMEOUT_SECONDS = 40L
     }
 }

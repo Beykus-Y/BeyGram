@@ -1,41 +1,30 @@
 package com.beykus.beygram.data.media.camera.note.gpu
 
 import android.content.Context
-import android.media.MediaCodec
-import android.media.MediaCodecList
 import android.os.SystemClock
 import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.lifecycle.LifecycleOwner
 import com.beykus.beygram.data.media.GpuVideoNoteFormat
 
-/** CameraX + OES + masked encoder probe used before the dispatcher can select the GPU backend. */
+/** CameraX + OES + masked pbuffer probe held as a lease for the eventual recording session. */
 internal class GpuCameraVideoPreflightSource(
     private val context: Context,
     private val lifecycleOwner: LifecycleOwner,
     private val facing: Int
 ) : GpuCameraPreflightSource {
-    private var encoder: MediaCodec? = null
-    private var encoderSurface: Surface? = null
-    private var maskedSurface: GpuMaskedSurface? = null
-    private var input: GpuCameraTexture? = null
-    private var preview: GpuCameraPreviewSource? = null
+    internal var maskedSurface: GpuMaskedSurface? = null
+        private set
+    internal var input: GpuCameraTexture? = null
+        private set
+    internal var preview: GpuCameraPreviewSource? = null
+        private set
     private var closed = false
 
     override fun bind(deadlineElapsedRealtimeMs: Long, onUsableFrame: () -> Unit, onSurfaceLost: () -> Unit) {
         check(facing == CameraSelector.LENS_FACING_FRONT || facing == CameraSelector.LENS_FACING_BACK)
         checkBeforeDeadline(deadlineElapsedRealtimeMs)
-        val format = GpuVideoNoteFormat.videoFormat()
-        val codecName = checkNotNull(MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format)) {
-            "No square AVC surface encoder"
-        }
-        encoder = MediaCodec.createByCodecName(codecName)
-        checkNotNull(encoder).let { codec ->
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            encoderSurface = codec.createInputSurface()
-            codec.start()
-        }
-        maskedSurface = GpuMaskedSurface(checkNotNull(encoderSurface), GpuVideoNoteFormat.SIDE).also { it.initialize() }
+        maskedSurface = GpuMaskedSurface(null, GpuVideoNoteFormat.SIDE).also { it.initialize() }
         input = checkNotNull(maskedSurface).cameraInput()
         preview = GpuCameraPreviewSource(
             context,
@@ -65,29 +54,34 @@ internal class GpuCameraVideoPreflightSource(
         return true
     }
 
+    internal fun attachEncoderSurface(surface: Surface) {
+        check(!closed) { "Prepared GPU camera lease is already closed" }
+        checkNotNull(maskedSurface).attachEncoderSurface(surface)
+    }
+
     override fun close() {
         if (closed) return
         closed = true
+        var restoreInterrupt = Thread.interrupted()
         var failure: Throwable? = null
         fun release(action: () -> Unit) {
-            try { action() } catch (problem: Throwable) { if (failure == null) failure = problem }
-        }
-        release { preview?.close() }
-        preview = null
-        release { input?.close() }
-        input = null
-        release { maskedSurface?.close() }
-        maskedSurface = null
-        release { encoderSurface?.release() }
-        encoderSurface = null
-        release {
-            encoder?.let { codec ->
-                runCatching { codec.stop() }
-                codec.release()
+            try { action() } catch (problem: Throwable) {
+                if (problem is InterruptedException) restoreInterrupt = true
+                if (failure == null) failure = problem
             }
         }
-        encoder = null
-        failure?.let { throw IllegalStateException("Could not release GPU camera preflight resources", it) }
+        try {
+            release { preview?.close() }
+            preview = null
+            release { input?.close() }
+            input = null
+            release { maskedSurface?.close() }
+            maskedSurface = null
+            failure?.let { throw IllegalStateException("Could not release GPU camera preflight resources", it) }
+        } finally {
+            restoreInterrupt = Thread.interrupted() || restoreInterrupt
+            if (restoreInterrupt) Thread.currentThread().interrupt()
+        }
     }
 
     private fun checkBeforeDeadline(deadlineElapsedRealtimeMs: Long) {

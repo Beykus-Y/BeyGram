@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.CancellationException
 
 class VideoNoteBackendTest {
     private val request = VideoNoteCaptureRequest(
@@ -57,6 +58,21 @@ class VideoNoteBackendTest {
         assertTrue(legacyPrepared)
         assertEquals(VideoNoteBackendKind.LegacyCameraX, selection.session.kind)
         assertEquals("GPU preparation failed: IllegalStateException", selection.fallbackReason)
+    }
+
+    @Test
+    fun cancelledGpuPreparationDoesNotOpenLegacyCamera() {
+        var legacyPrepared = false
+        val failure = runCatching {
+            dispatcher(
+                legacy = { legacyPrepared = true; FakeSession(VideoNoteBackendKind.LegacyCameraX) },
+                gpuFactory = { VideoNoteBackendFactory { throw CancellationException("gesture released") } },
+                availability = { GpuVideoNoteAvailability(true) }
+            ).prepare(request.copy(settings = VideoMessageSettings(gpuVideoNotesEnabled = true)))
+        }.exceptionOrNull()
+
+        assertTrue(failure is CancellationException)
+        assertFalse(legacyPrepared)
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.beykus.beygram.data.media.camera.note.gpu
 
+import java.util.concurrent.atomic.AtomicInteger
+
 /**
  * Owns the short CameraX readiness attempt. A GPU selection is possible only after bind and an
  * actual, usable frame; every unsuccessful attempt closes only the source it created.
@@ -40,9 +42,11 @@ internal class GpuCameraPreflightOwner(
 
         var source: GpuCameraPreflightSource? = null
         var transferred = false
+        var restoreInterrupt = false
         try {
             val boundSource = sourceFactory()
             source = boundSource
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("GPU camera preflight was cancelled")
             checkNotTerminal(attemptId)
             checkBeforeDeadline(deadlineMs)
             boundSource.bind(deadlineMs,
@@ -59,6 +63,7 @@ internal class GpuCameraPreflightOwner(
                             GpuCameraPreflightResult.Ready(attemptId, boundSource)
                         }
                         is AttemptOutcome.Failed -> GpuCameraPreflightResult.LegacyFallback(terminal.reason)
+                        is AttemptOutcome.Cancelled -> GpuCameraPreflightResult.Cancelled(terminal.reason)
                     }
                 }
 
@@ -70,9 +75,9 @@ internal class GpuCameraPreflightOwner(
                 clock.pause(minOf(pollIntervalMs, deadlineMs - clock.elapsedRealtimeMs()))
             }
         } catch (cancelled: InterruptedException) {
-            Thread.currentThread().interrupt()
-            finishFailure(attemptId, "GPU camera preflight was cancelled")
-            return GpuCameraPreflightResult.LegacyFallback("GPU camera preflight was cancelled")
+            restoreInterrupt = true
+            finishCancellation(attemptId, "GPU camera preflight was cancelled")
+            return GpuCameraPreflightResult.Cancelled("GPU camera preflight was cancelled")
         } catch (failure: Exception) {
             finishFailure(attemptId, failure.message ?: failure.javaClass.simpleName)
             return GpuCameraPreflightResult.LegacyFallback(failure.message ?: failure.javaClass.simpleName)
@@ -86,6 +91,7 @@ internal class GpuCameraPreflightOwner(
                         outcome = null
                     }
                 }
+                if (restoreInterrupt) Thread.currentThread().interrupt()
             }
         }
     }
@@ -93,12 +99,19 @@ internal class GpuCameraPreflightOwner(
     /** Cancels only the active preflight. Its worker observes this within one poll interval. */
     fun cancelActive(reason: String = "GPU camera preflight was cancelled") {
         synchronized(lock) {
-            activeAttemptId?.let { failLocked(it, reason) }
+            activeAttemptId?.let { cancelLocked(it, reason) }
         }
     }
 
     private fun checkBeforeDeadline(deadlineMs: Long) {
-        if (clock.elapsedRealtimeMs() >= deadlineMs) throw GpuPreflightTimeoutException()
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("GPU camera preflight was cancelled")
+        if (clock.elapsedRealtimeMs() >= deadlineMs) {
+            val timeoutReason = synchronized(lock) {
+                if (bound) "Timed out waiting for the first usable GPU camera frame"
+                else "Timed out binding the GPU camera"
+            }
+            throw GpuPreflightTimeoutException(timeoutReason)
+        }
     }
 
     private fun checkNotTerminal(attemptId: Long) {
@@ -110,7 +123,7 @@ internal class GpuCameraPreflightOwner(
 
     private fun markBound(attemptId: Long, deadlineMs: Long) {
         synchronized(lock) {
-            if (activeAttemptId != attemptId || outcome is AttemptOutcome.Failed) return
+            if (activeAttemptId != attemptId || outcome is AttemptOutcome.Failed || outcome is AttemptOutcome.Cancelled) return
             if (clock.elapsedRealtimeMs() >= deadlineMs) {
                 failLocked(attemptId, "Timed out binding the GPU camera")
             } else {
@@ -125,7 +138,7 @@ internal class GpuCameraPreflightOwner(
 
     private fun markFirstUsableFrame(attemptId: Long, deadlineMs: Long) {
         synchronized(lock) {
-            if (activeAttemptId != attemptId || outcome is AttemptOutcome.Failed) return
+            if (activeAttemptId != attemptId || outcome is AttemptOutcome.Failed || outcome is AttemptOutcome.Cancelled) return
             if (clock.elapsedRealtimeMs() >= deadlineMs) {
                 failLocked(attemptId, "Timed out waiting for the first usable GPU camera frame")
             } else {
@@ -149,20 +162,31 @@ internal class GpuCameraPreflightOwner(
         synchronized(lock) { failLocked(attemptId, reason) }
     }
 
+    private fun finishCancellation(attemptId: Long, reason: String) {
+        synchronized(lock) { cancelLocked(attemptId, reason) }
+    }
+
     private fun surfaceLost(attemptId: Long) {
         synchronized(lock) { failLocked(attemptId, "GPU camera Surface was lost before preflight completed") }
     }
 
     private fun failLocked(attemptId: Long, reason: String) {
-        if (activeAttemptId == attemptId && outcome == null) outcome = AttemptOutcome.Failed(reason)
+        if (activeAttemptId == attemptId && outcome != null && outcome !is AttemptOutcome.Ready) return
+        if (activeAttemptId == attemptId) outcome = AttemptOutcome.Failed(reason)
+    }
+
+    private fun cancelLocked(attemptId: Long, reason: String) {
+        if (activeAttemptId == attemptId && outcome != null && outcome !is AttemptOutcome.Ready) return
+        if (activeAttemptId == attemptId) outcome = AttemptOutcome.Cancelled(reason)
     }
 
     private sealed interface AttemptOutcome {
         data object Ready : AttemptOutcome
         data class Failed(val reason: String) : AttemptOutcome
+        data class Cancelled(val reason: String) : AttemptOutcome
     }
 
-    private class GpuPreflightTimeoutException : IllegalStateException("Timed out binding or waiting for the first usable GPU camera frame")
+    private class GpuPreflightTimeoutException(reason: String) : IllegalStateException(reason)
 
     private companion object {
         const val DEFAULT_TIMEOUT_MS = 5_000L
@@ -171,11 +195,30 @@ internal class GpuCameraPreflightOwner(
 }
 
 internal sealed interface GpuCameraPreflightResult {
-    data class Ready(val attemptId: Long, val source: GpuCameraPreflightSource) : GpuCameraPreflightResult, AutoCloseable {
-        override fun close() = source.close()
+    class Ready(val attemptId: Long, private val source: GpuCameraPreflightSource) : GpuCameraPreflightResult, AutoCloseable {
+        private val ownership = AtomicInteger(OWNED)
+
+        /** Transfer once to the capture session; the preflight owner no longer closes it. */
+        fun transferSource(): GpuCameraPreflightSource {
+            check(ownership.compareAndSet(OWNED, TRANSFERRED)) {
+                "GPU camera preflight lease was already closed or transferred"
+            }
+            return source
+        }
+
+        override fun close() {
+            if (ownership.compareAndSet(OWNED, CLOSED)) source.close()
+        }
+
+        private companion object {
+            const val OWNED = 0
+            const val TRANSFERRED = 1
+            const val CLOSED = 2
+        }
     }
 
     data class LegacyFallback(val reason: String) : GpuCameraPreflightResult
+    data class Cancelled(val reason: String) : GpuCameraPreflightResult
 }
 
 internal interface GpuCameraPreflightSource : AutoCloseable {

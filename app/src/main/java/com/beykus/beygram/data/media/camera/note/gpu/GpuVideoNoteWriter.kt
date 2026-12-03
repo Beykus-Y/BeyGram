@@ -50,7 +50,7 @@ internal object GpuVideoNoteWriter {
     }
 
     /** Camera bind + masked first-frame proof happens before the backend dispatcher selects GPU. */
-    fun preflightCamera(context: Context, lifecycleOwner: LifecycleOwner, facing: Int) {
+    fun preflightCamera(context: Context, lifecycleOwner: LifecycleOwner, facing: Int): GpuCameraPreflightResult.Ready {
         val clock = object : GpuPreflightClock {
             override fun elapsedRealtimeMs(): Long = SystemClock.elapsedRealtime()
             override fun pause(durationMs: Long) { Thread.sleep(durationMs) }
@@ -58,8 +58,9 @@ internal object GpuVideoNoteWriter {
         when (val result = GpuCameraPreflightOwner(clock).prepare {
             GpuCameraVideoPreflightSource(context, lifecycleOwner, facing)
         }) {
-            is GpuCameraPreflightResult.Ready -> result.close()
+            is GpuCameraPreflightResult.Ready -> return result
             is GpuCameraPreflightResult.LegacyFallback -> error(result.reason)
+            is GpuCameraPreflightResult.Cancelled -> throw CancellationException(result.reason)
         }
     }
 
@@ -86,6 +87,88 @@ internal object GpuVideoNoteWriter {
                     }
                 }
             }
+        }
+    }
+
+    /** Consume the preflight lease on its owning worker; CameraX and GLES are not rebound. */
+    fun recordPrepared(
+        output: File,
+        camera: GpuCameraVideoPreflightSource,
+        durationMs: Long,
+        cancelled: () -> Boolean = { false },
+        stopRequested: () -> Boolean = { false }
+    ): GpuCaptureTiming {
+        require(!output.exists())
+        require(durationMs in 1000..59_500)
+        checkCancellation(cancelled)
+        check(!stopRequested()) { "GPU video note was cancelled before encoder startup" }
+        val videoFormat = videoFormat()
+        val audioFormat = audioFormat()
+        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        val videoName = checkNotNull(codecs.findEncoderForFormat(videoFormat)) { "No square AVC surface encoder" }
+        val audioName = checkNotNull(codecs.findEncoderForFormat(audioFormat)) { "No AAC-LC encoder" }
+        val video = MediaCodec.createByCodecName(videoName)
+        var audio: MediaCodec? = null
+        var encoderSurface: Surface? = null
+        var complete = false
+        try {
+            video.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoderSurface = video.createInputSurface()
+            video.start()
+            camera.attachEncoderSurface(checkNotNull(encoderSurface))
+
+            val audioCodec = MediaCodec.createByCodecName(audioName)
+            audio = audioCodec
+            audioCodec.configure(audioFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            audioCodec.start()
+
+            var timing: GpuCaptureTiming? = null
+            GpuMp4Writer(output, video, audioCodec).use { mux ->
+                val preview = checkNotNull(camera.preview)
+                val input = checkNotNull(camera.input)
+                val gl = checkNotNull(camera.maskedSurface)
+                check(preview.failure.get() == null) { "CameraX Surface was lost before the take started" }
+                check(!stopRequested()) { "GPU video note was cancelled before microphone start" }
+                val firstFrameNs = awaitPreparedFrame(input, preview, cancelled)
+                check(!stopRequested()) { "GPU video note was cancelled before microphone start" }
+                GpuMicrophone().use { mic ->
+                    check(!stopRequested()) { "GPU video note was cancelled before microphone start" }
+                    mic.start()
+                    gl.drawCamera(input, checkNotNull(preview.geometry.get()), 1L)
+                    timing = capture(gl, input, preview, mic, mux, video, audioCodec, firstFrameNs,
+                        durationMs, cancelled, stopRequested)
+                }
+            }
+            complete = true
+            return checkNotNull(timing)
+        } catch (failure: Exception) {
+            output.delete()
+            throw failure
+        } finally {
+            runCatching { audio?.release() }
+            runCatching { encoderSurface?.release() }
+            runCatching { video.release() }
+            if (!complete) output.delete()
+        }
+    }
+
+    private fun awaitPreparedFrame(
+        input: GpuCameraTexture,
+        preview: GpuCameraPreviewSource,
+        cancelled: () -> Boolean
+    ): Long {
+        val deadline = SystemClock.elapsedRealtime() + CODEC_TIMEOUT_MS
+        while (true) {
+            checkCancellation(cancelled)
+            preview.failure.get()?.let { throw it }
+            if (preview.geometry.get() != null) {
+                input.nextTimestamp()?.let { timestamp ->
+                    check(timestamp > 0) { "Prepared CameraX Surface returned an invalid frame timestamp" }
+                    return timestamp
+                }
+            }
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out resuming the prepared GPU camera" }
+            Thread.sleep(2)
         }
     }
 

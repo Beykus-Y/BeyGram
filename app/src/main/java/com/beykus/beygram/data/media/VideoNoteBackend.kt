@@ -1,6 +1,7 @@
 package com.beykus.beygram.data.media
 
 import java.io.File
+import java.util.concurrent.CancellationException
 
 /** The implementation selected once, before a note starts recording. */
 enum class VideoNoteBackendKind { LegacyCameraX, GpuSinglePass }
@@ -91,8 +92,11 @@ class VideoNoteBackendDispatcher(
             return VideoNoteBackendSelection(prepareLegacy(request), requestedGpu = false)
         }
 
-        val availability = runCatching { gpuAvailability(request) }.getOrElse {
-            GpuVideoNoteAvailability(false, "Capability check failed: ${it.javaClass.simpleName}")
+        val availability = try {
+            gpuAvailability(request)
+        } catch (failure: Exception) {
+            if (failure.isCallerCancellation()) throw failure
+            GpuVideoNoteAvailability(false, "Capability check failed: ${failure.javaClass.simpleName}")
         }
         if (!availability.supported) {
             return fallback(request, availability.reason ?: "GPU backend is unsupported")
@@ -106,6 +110,7 @@ class VideoNoteBackendDispatcher(
         return attempted.fold(
             onSuccess = { VideoNoteBackendSelection(it, requestedGpu = true) },
             onFailure = { failure ->
+                if (failure.isCallerCancellation()) throw failure
                 fallback(request, "GPU preparation failed: ${failure.javaClass.simpleName}")
             }
         )
@@ -118,4 +123,7 @@ class VideoNoteBackendDispatcher(
         legacyFactory.prepare(request).also {
             check(it.kind == VideoNoteBackendKind.LegacyCameraX) { "Legacy factory returned a non-legacy session" }
         }
+
+    private fun Throwable.isCallerCancellation(): Boolean =
+        this is CancellationException || this is InterruptedException || Thread.currentThread().isInterrupted
 }

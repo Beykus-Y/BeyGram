@@ -19,6 +19,34 @@ class GpuCameraPreflightOwnerTest {
         assertEquals(1, source.closeCount)
     }
 
+    @Test fun readyCameraLeaseTransfersExactlyOnceAndLeavesReleaseToCaptureOwner() {
+        val clock = FakeClock()
+        val source = FakeSource(clock)
+        val ready = owner(clock).prepare { source } as GpuCameraPreflightResult.Ready
+
+        assertTrue(ready.transferSource() === source)
+        ready.close()
+        assertEquals(0, source.closeCount)
+        var rejected = false
+        try { ready.transferSource() } catch (_: IllegalStateException) { rejected = true }
+        assertTrue(rejected)
+        source.close()
+        assertEquals(1, source.closeCount)
+    }
+
+    @Test fun disposingBeforeTransferClosesThePreparedCameraExactlyOnce() {
+        val clock = FakeClock()
+        val source = FakeSource(clock)
+        val ready = owner(clock).prepare { source } as GpuCameraPreflightResult.Ready
+
+        ready.close()
+        ready.close()
+        assertEquals(1, source.closeCount)
+        var rejected = false
+        try { ready.transferSource() } catch (_: IllegalStateException) { rejected = true }
+        assertTrue(rejected)
+    }
+
     @Test fun bindFailureClosesOnlyItsSourceAndFallsBack() {
         val clock = FakeClock()
         val source = FakeSource(clock, bindFailure = "CameraX bind rejected")
@@ -60,6 +88,17 @@ class GpuCameraPreflightOwnerTest {
         assertEquals(1, source.closeCount)
     }
 
+    @Test fun surfaceLossBeforeReadyLeaseTransferRevokesGpuSelection() {
+        val clock = FakeClock()
+        lateinit var source: FakeSource
+        source = FakeSource(clock, afterFrame = { source.signalSurfaceLoss() })
+
+        val result = owner(clock).prepare { source }
+
+        assertTrue((result as GpuCameraPreflightResult.LegacyFallback).reason.contains("Surface was lost"))
+        assertEquals(1, source.closeCount)
+    }
+
     @Test fun cancellationClosesSourceBeforeFallback() {
         val clock = FakeClock()
         val preflight = owner(clock, timeoutMs = 100)
@@ -68,7 +107,7 @@ class GpuCameraPreflightOwnerTest {
 
         val result = preflight.prepare { source }
 
-        assertTrue((result as GpuCameraPreflightResult.LegacyFallback).reason.contains("cancelled"))
+        assertTrue((result as GpuCameraPreflightResult.Cancelled).reason.contains("cancelled"))
         assertEquals(1, source.closeCount)
     }
 
@@ -130,7 +169,8 @@ class GpuCameraPreflightOwnerTest {
         private val bindFailure: String? = null,
         private val bindDurationMs: Long = 0,
         private val loseSurfaceAfterPolls: Int = Int.MAX_VALUE,
-        private val beforeFrame: (() -> Unit)? = null
+        private val beforeFrame: (() -> Unit)? = null,
+        private val afterFrame: (() -> Unit)? = null
     ) : GpuCameraPreflightSource {
         var bound = false
         var polls = 0
@@ -153,6 +193,7 @@ class GpuCameraPreflightOwnerTest {
             if (polls == frameAfterPolls) {
                 beforeFrame?.invoke()
                 onFrame?.invoke()
+                afterFrame?.invoke()
                 return true
             }
             return false

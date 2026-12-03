@@ -14,10 +14,12 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** EGL rendering is confined to the calling encoder worker. */
-internal class GpuMaskedSurface(private val input: Surface, private val side: Int) : AutoCloseable {
+internal class GpuMaskedSurface(private var input: Surface?, private val side: Int) : AutoCloseable {
     private var display = EGL14.EGL_NO_DISPLAY
     private var context = EGL14.EGL_NO_CONTEXT
     private var surface = EGL14.EGL_NO_SURFACE
+    private var config: android.opengl.EGLConfig? = null
+    private var encoderOutputAttached = false
     private var program = 0
     private var position = -1
     private var phase = -1
@@ -38,7 +40,7 @@ internal class GpuMaskedSurface(private val input: Surface, private val side: In
         val count = IntArray(1)
         val attributes = intArrayOf(
             EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
-            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
             EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
             EGL_RECORDABLE_ANDROID, 1, EGL14.EGL_NONE
         )
@@ -46,18 +48,48 @@ internal class GpuMaskedSurface(private val input: Surface, private val side: In
             "No recordable GLES2 EGL config"
         }
         val selected = checkNotNull(config[0])
+        this.config = selected
         context = EGL14.eglCreateContext(
             display, selected, EGL14.EGL_NO_CONTEXT,
             intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0
         )
         check(context != EGL14.EGL_NO_CONTEXT)
-        surface = EGL14.eglCreateWindowSurface(display, selected, input, intArrayOf(EGL14.EGL_NONE), 0)
+        val output = input
+        surface = if (output == null) {
+            EGL14.eglCreatePbufferSurface(display, selected,
+                intArrayOf(EGL14.EGL_WIDTH, side, EGL14.EGL_HEIGHT, side, EGL14.EGL_NONE), 0)
+        } else {
+            encoderOutputAttached = true
+            EGL14.eglCreateWindowSurface(display, selected, output, intArrayOf(EGL14.EGL_NONE), 0)
+        }
         check(surface != EGL14.EGL_NO_SURFACE)
         check(EGL14.eglMakeCurrent(display, surface, surface, context))
         program = link(FRAGMENT)
         position = GLES20.glGetAttribLocation(program, "position")
         phase = GLES20.glGetUniformLocation(program, "phase")
         check(position >= 0 && phase >= 0)
+    }
+
+    /** Attach the already-bound camera renderer to the encoder at take start, without rebinding it. */
+    fun attachEncoderSurface(output: Surface) {
+        check(display != EGL14.EGL_NO_DISPLAY && surface != EGL14.EGL_NO_SURFACE)
+        check(!encoderOutputAttached) { "An encoder surface is already attached" }
+        val encoderSurface = EGL14.eglCreateWindowSurface(
+            display, checkNotNull(config), output, intArrayOf(EGL14.EGL_NONE), 0
+        )
+        check(encoderSurface != EGL14.EGL_NO_SURFACE) { "Could not attach the AVC encoder surface" }
+        if (!EGL14.eglMakeCurrent(display, encoderSurface, encoderSurface, context)) {
+            EGL14.eglDestroySurface(display, encoderSurface)
+            error("Could not make the AVC encoder surface current")
+        }
+        val probeSurface = surface
+        if (!EGL14.eglDestroySurface(display, probeSurface)) {
+            EGL14.eglMakeCurrent(display, probeSurface, probeSurface, context)
+            EGL14.eglDestroySurface(display, encoderSurface)
+            error("Could not release the preflight EGL surface")
+        }
+        surface = encoderSurface
+        encoderOutputAttached = true
     }
 
     fun draw(frame: Int, timestampNs: Long) {
@@ -100,8 +132,12 @@ internal class GpuMaskedSurface(private val input: Surface, private val side: In
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(position)
         check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "Masked GPU frame rendering failed" }
-        check(EGLExt.eglPresentationTimeANDROID(display, surface, timestampNs)) { "Could not set video PTS" }
-        check(EGL14.eglSwapBuffers(display, surface)) { "Encoder surface rejected the frame" }
+        if (encoderOutputAttached) {
+            check(EGLExt.eglPresentationTimeANDROID(display, surface, timestampNs)) { "Could not set video PTS" }
+            check(EGL14.eglSwapBuffers(display, surface)) { "Encoder surface rejected the frame" }
+        } else {
+            GLES20.glFinish()
+        }
     }
 
     override fun close() {
