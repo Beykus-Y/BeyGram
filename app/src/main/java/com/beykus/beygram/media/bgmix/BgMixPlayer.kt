@@ -130,18 +130,23 @@ class BgMixPlayer(private val cacheDir: File) {
     }
 
     /** Replaces the queue. Returns one native id per file, in order; 0 marks a file the decoder rejected. */
-    fun setQueue(files: List<File>): List<Long> = withHandle(emptyList<Long>()) { h ->
+    fun setQueue(files: List<File>, bpmFor: (File) -> Double? = { null }): List<Long> = withHandle(emptyList<Long>()) { h ->
         BgMixNative.nativeClearQueue(h)
-        files.map { BgMixNative.nativeAddTrack(h, it.absolutePath.toByteArray(Charsets.UTF_8)) }
+        files.map { file ->
+            BgMixNative.nativeAddTrack(h, file.absolutePath.toByteArray(Charsets.UTF_8), bpmFor(file) ?: 0.0)
+        }
     }
 
-    /** Returns the queue item id, or 0 when the file was rejected. */
-    fun addTrack(file: File): Long {
+    /**
+     * Returns the queue item id, or 0 when the file was rejected. [bpm] is the provider's tempo hint, or null: the
+     * native analyzer searches a narrow window around it but keeps its own phase, beat grid and confidence.
+     */
+    fun addTrack(file: File, bpm: Double? = null): Long {
         // The feed will retry on its next tick; never wait behind native analysis/plan work.
         if (!lock.tryLock()) return 0L
         return try {
             if (!running || handle == 0L) 0L
-            else BgMixNative.nativeAddTrack(handle, file.absolutePath.toByteArray(Charsets.UTF_8))
+            else BgMixNative.nativeAddTrack(handle, file.absolutePath.toByteArray(Charsets.UTF_8), bpm ?: 0.0)
         } finally {
             lock.unlock()
         }
