@@ -104,10 +104,16 @@ internal object KaraokePlayback {
 
     private fun refresh(playback: PlaybackState) {
         val key = playback.item?.key
+        val current = _state.value
+        // The row changed (or stopped) while its karaoke file was downloading: that download belongs to nothing now.
+        if (current.loading && current.trackKey != key) {
+            job?.cancel()
+            job = null
+            generation = null
+        }
         val track = key?.let(ProviderTracks::byKey)
         val available = track != null && ProviderSpecialAudio.KARAOKE in track.specialAudio
         val enabledHere = key != null && enabled.containsKey(key)
-        val current = _state.value
         if (current.trackKey == key) {
             // A request or a failure of this track owns the state until it finishes or the track changes.
             if (current.loading) return
