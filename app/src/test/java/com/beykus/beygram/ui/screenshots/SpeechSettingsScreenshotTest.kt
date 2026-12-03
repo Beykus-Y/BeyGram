@@ -134,7 +134,8 @@ class SpeechSettingsScreenshotTest {
                 }
             }
         }
-        compose.onNodeWithText("Show original").assertDoesNotExist()
+        compose.onNodeWithText("Approximate lyrics from BG Speech").assertExists()
+        compose.onNodeWithText("Show original result").assertDoesNotExist()
         capture("speech_lyrics_generated")
     }
 
