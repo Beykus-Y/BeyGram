@@ -1,5 +1,7 @@
 package com.beykus.beygram.ui.screens.chat
 
+import java.util.concurrent.CancellationException
+
 /** Output quality is advertised only when the camera and the complete still-capture session agree. */
 internal enum class CameraPhotoOutputFormat {
     SdrJpeg,
@@ -30,10 +32,13 @@ internal fun cameraPhotoOutputAttempts(
     listOf(CameraPhotoOutputFormat.SdrJpeg)
 }
 
-/** After a failed JPEG_R bind, the caller retries the same preview/photo session in SDR. */
-internal fun cameraPhotoBindFallback(
-    attempted: CameraPhotoOutputFormat
-): CameraPhotoOutputFormat? = when (attempted) {
-    CameraPhotoOutputFormat.UltraHdrJpegR -> CameraPhotoOutputFormat.SdrJpeg
-    CameraPhotoOutputFormat.SdrJpeg -> null
+/** A rejected still-capture binding may fall through to SDR; cancellation must abort selection. */
+internal inline fun <T> tryBindCameraPhotoCandidate(bind: () -> T): T? = try {
+    bind()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: IllegalArgumentException) {
+    null
+} catch (_: IllegalStateException) {
+    null
 }

@@ -774,14 +774,9 @@ internal class CameraCaptureController(
                         onRecoverableFailure = ::logVideoSessionFailure
                     )?.let { candidate to it }
                 } else {
-                    try {
-                        val bound = bindCandidate(cameraProvider, candidate, support)
-                        candidate to bound
-                    } catch (_: IllegalArgumentException) {
-                        null
-                    } catch (_: IllegalStateException) {
-                        null
-                    }
+                    tryBindCameraPhotoCandidate {
+                        bindCandidate(cameraProvider, candidate, support)
+                    }?.let { bound -> candidate to bound }
                 }
             } ?: run {
                 if (mode == CameraCaptureMode.Video) Log.e("BGCamera", "video_session_selection_failed")
