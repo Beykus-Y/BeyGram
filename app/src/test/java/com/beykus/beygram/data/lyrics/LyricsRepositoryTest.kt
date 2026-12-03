@@ -719,4 +719,33 @@ class LyricsRepositoryTest {
         assertEquals(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.NoText), state)
     }
 
+    @Test
+    fun actualAdapterOriginalHitMakesOnlyOneHttpRequest() = runBlocking {
+        var calls = 0
+        val source = LrcLibLyricsSource(isExternalLookupEnabled = { true }, http = LrcLibHttpClient { _, _ ->
+            calls++
+            LrcLibHttpResponse(200, """{"trackName":"Midnight City","artistName":"M83","albumName":"Hurry Up","duration":243,"plainLyrics":"A real lyric"}""")
+        })
+        val track = publicTelegramTrack().copy(album = "Hurry Up")
+        val result = LyricsRepository(listOf(source)).observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList().last()
+        assertTrue(result is LyricsLoadState.Ready)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun versionRemovedFromFilenameDoesNotTransferTimings() = runBlocking {
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult =
+                LyricsFetchResult.Found(doc(id, LyricsSyncMode.LineSynced, "text", true))
+        }
+        val track = publicTelegramTrack().copy(artist = "", title = "unknown", localFilePath = "/music/Artist - Song (Slowed).mp3")
+        val state = LyricsRepository(listOf(source)).observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList().last() as LyricsLoadState.Ready
+        assertEquals(LyricsSyncMode.Plain, state.document.syncMode)
+        assertEquals(null, state.document.lines.single().startMs)
+    }
+
 }
