@@ -313,8 +313,15 @@ private fun CameraChrome(
                 )
                 Spacer(Modifier.width(4.dp))
             }
-            if (controller.canSwitchCamera) {
-                CameraIconControl(Icons.Rounded.Cameraswitch, stringResource(R.string.camera_switch_description), controller::switchCamera)
+            if ((!controller.recording && !controller.startingRecording && controller.canSwitchCamera) ||
+                controller.canSwitchDuringRecording
+            ) {
+                CameraIconControl(
+                    Icons.Rounded.Cameraswitch,
+                    stringResource(R.string.camera_switch_description),
+                    controller::switchCamera,
+                    enabled = !controller.cameraSwitchInProgress
+                )
             }
         }
         Spacer(Modifier.weight(1f))
@@ -549,12 +556,17 @@ private fun cameraDurationLabel(seconds: Int): String = when (seconds) {
 }
 
 @Composable
-private fun CameraIconControl(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
+private fun CameraIconControl(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true
+) {
     val shape = CircleShape
     Box(
         Modifier.size(48.dp).clip(shape)
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {

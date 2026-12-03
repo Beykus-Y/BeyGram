@@ -29,6 +29,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.GroupableFeatures
 import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.ExperimentalPersistentRecording
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -60,7 +61,10 @@ import com.beykus.beygram.data.media.camera.CAMERA_VIDEO_FREE_RESERVE_BYTES
 import com.beykus.beygram.data.media.camera.CameraCapabilities
 import com.beykus.beygram.data.media.camera.CameraPreviewWatchdog
 import com.beykus.beygram.data.media.camera.CameraVideoBudget
+import com.beykus.beygram.data.media.camera.CameraVideoSwitchRecovery
 import com.beykus.beygram.data.media.camera.cameraRecordedVideoOutcome
+import com.beykus.beygram.data.media.camera.cameraVideoSwitchMayStart
+import com.beykus.beygram.data.media.camera.cameraVideoSwitchRecovery
 import com.beykus.beygram.data.media.camera.estimateCameraVideoBudget
 import com.beykus.beygram.data.media.camera.CameraSessionOwner
 import com.beykus.beygram.data.media.camera.CameraSessionSupport
@@ -109,6 +113,10 @@ internal class CameraCaptureController(
     var frontCamera by mutableStateOf(false)
         private set
     var canSwitchCamera by mutableStateOf(false)
+        private set
+    var canSwitchDuringRecording by mutableStateOf(false)
+        private set
+    var cameraSwitchInProgress by mutableStateOf(false)
         private set
     var flashAvailable by mutableStateOf(false)
         private set
@@ -195,6 +203,8 @@ internal class CameraCaptureController(
     private var clockJob: Job? = null
     private var countdownJob: Job? = null
     private var activeRecording: Recording? = null
+    private var recordingUsesPersistentBinding = false
+    private var persistentSwitchCandidate: Candidate? = null
     var boundVideoProfile by mutableStateOf<VideoProfile?>(null)
         private set
     var compactVideo by mutableStateOf(false)
@@ -203,6 +213,7 @@ internal class CameraCaptureController(
     private val activeTake get() = videoTakes.active
     private var takeStartedAt = 0L
     private var boundMode: CameraCaptureMode? = null
+    private var boundCandidate: Candidate? = null
     private val lifecycleObserver = this
 
     init {
@@ -408,7 +419,11 @@ internal class CameraCaptureController(
     }
 
     fun switchCamera() {
-        if (recording || startingRecording || countdown > 0 || photoBusy || !canSwitchCamera) return
+        if (recording || startingRecording) {
+            switchCameraDuringRecording()
+            return
+        }
+        if (countdown > 0 || photoBusy || !canSwitchCamera || cameraSwitchInProgress) return
         camcorderTorchOff()
         frontCamera = !frontCamera
         requestedLens = null
@@ -418,6 +433,136 @@ internal class CameraCaptureController(
         // Force a rebind: the mode is unchanged, so the cached bound mode would skip it.
         boundMode = null
         bindCurrentMode()
+    }
+
+    private fun switchCameraDuringRecording() {
+        if (!cameraVideoSwitchMayStart(
+                recordingStarted = recording,
+                persistentRecording = recordingUsesPersistentBinding,
+                targetSessionSupport = if (persistentSwitchCandidate != null) {
+                    CameraSessionSupport.Supported
+                } else {
+                    CameraSessionSupport.Unknown
+                },
+                switchInProgress = cameraSwitchInProgress
+            )
+        ) return
+
+        val cameraProvider = provider ?: return
+        val currentCandidate = boundCandidate ?: return
+        val targetCandidate = persistentSwitchCandidate ?: return
+        if (camera == null) return
+        val capture = videoCapture ?: return
+        if (targetCandidate.video !== capture || currentCandidate.video !== capture) return
+
+        cameraSwitchInProgress = true
+        canSwitchDuringRecording = false
+        camcorderTorchOff()
+        var previousWasUnbound = false
+        try {
+            val targetSupport = cameraVideoSessionSupport(
+                query = {
+                    cameraProvider.getCameraInfo(targetCandidate.selector)
+                        .isSessionConfigSupported(targetCandidate.config)
+                },
+                onRecoverableFailure = ::logVideoSessionFailure
+            )
+            if (targetSupport != CameraSessionSupport.Supported) {
+                persistentSwitchCandidate = null
+                onError(context.getString(R.string.camera_error_open))
+                return
+            }
+
+            val previousSupport = cameraVideoSessionSupport(
+                query = {
+                    cameraProvider.getCameraInfo(currentCandidate.selector)
+                        .isSessionConfigSupported(currentCandidate.config)
+                },
+                onRecoverableFailure = ::logVideoSessionFailure
+            )
+            if (previousSupport != CameraSessionSupport.Supported) {
+                persistentSwitchCandidate = null
+                onError(context.getString(R.string.camera_error_open))
+                return
+            }
+
+            // SessionOwner unbinds the old binding before opening the target.
+            previousWasUnbound = true
+            ready = false
+            session.bind(
+                unbind = { cameraProvider.unbind(currentCandidate.config) },
+                open = { cameraProvider.bindToLifecycle(lifecycleOwner, targetCandidate.selector, targetCandidate.config) }
+            ).also { bound ->
+                camera = bound
+                frontCamera = targetCandidate.front
+                requestedLens = null
+                boundCandidate = targetCandidate
+                previewView = targetCandidate.view
+                selectedLens = null
+                clearFocusControls()
+                stopZoomUpdates()
+                flashAvailable = bound.cameraInfo.hasFlashUnit()
+                val zoom = bound.cameraInfo.zoomState.value
+                zoomRatio = zoom?.zoomRatio ?: 1f
+                zoomShortcuts = zoom?.let { cameraZoomShortcuts(it.minZoomRatio, it.maxZoomRatio) }.orEmpty()
+                lenses = cameraProvider.availableCameraInfos
+                    .filter { it.lensFacing == if (frontCamera) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK }
+                    .filter { it.cameraIdentifier != null }
+                    .distinctBy { it.cameraIdentifier }
+                    .mapIndexed { index, info -> Lens(info, index + 1) }
+                selectedLens = lenses.firstOrNull { it.info.cameraIdentifier == bound.cameraInfo.cameraIdentifier }
+                watchPreview(targetCandidate.view, SystemClock.elapsedRealtimeNanos())
+                persistentSwitchCandidate = currentCandidate
+                Log.i("BGCamera", "video_camera_switched front=$frontCamera persistent=true")
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            if (!failure.isRecoverableCameraVideoFailure()) throw failure
+            Log.w("BGCamera", "video_camera_switch_failed type=${failure.javaClass.simpleName}")
+            val restored = if (previousWasUnbound) {
+                try {
+                    session.bind(
+                        unbind = { cameraProvider.unbind(currentCandidate.config) },
+                        open = { cameraProvider.bindToLifecycle(lifecycleOwner, currentCandidate.selector, currentCandidate.config) }
+                    )
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (restoreFailure: Exception) {
+                    if (!restoreFailure.isRecoverableCameraVideoFailure()) throw restoreFailure
+                    Log.w("BGCamera", "video_camera_switch_restore_failed type=${restoreFailure.javaClass.simpleName}")
+                    null
+                }
+            } else null
+            when (cameraVideoSwitchRecovery(previousWasUnbound, restored != null)) {
+                CameraVideoSwitchRecovery.KeepCurrent -> {
+                    persistentSwitchCandidate = null
+                    onError(context.getString(R.string.camera_error_open))
+                }
+                CameraVideoSwitchRecovery.RestorePrevious -> {
+                    val restoredCamera = checkNotNull(restored)
+                    camera = restoredCamera
+                    frontCamera = currentCandidate.front
+                    boundCandidate = currentCandidate
+                    previewView = currentCandidate.view
+                    persistentSwitchCandidate = null
+                    watchPreview(currentCandidate.view, SystemClock.elapsedRealtimeNanos())
+                    onError(context.getString(R.string.camera_error_open))
+                }
+                CameraVideoSwitchRecovery.SaveRecording -> {
+                    persistentSwitchCandidate = null
+                    camera = null
+                    boundCandidate = null
+                    ready = false
+                    stopRecording()
+                    onError(context.getString(R.string.camera_error_open))
+                }
+            }
+        } finally {
+            canSwitchDuringRecording = activeTake != null && recording && camera != null &&
+                persistentSwitchCandidate?.video === capture
+            cameraSwitchInProgress = false
+        }
     }
 
     fun focusAt(position: Offset) {
@@ -608,11 +753,15 @@ internal class CameraCaptureController(
     private fun closeBinding() {
         ready = false
         photoBusy = false
+        canSwitchDuringRecording = false
+        recordingUsesPersistentBinding = false
+        persistentSwitchCandidate = null
         boundMode = null
         clearFocusControls()
         stopZoomUpdates()
         forgetPreviewObserver()
         camera = null
+        boundCandidate = null
         boundPhotoInfo = null
         clearScreenFlash()
         imageCapture = null
@@ -796,6 +945,7 @@ internal class CameraCaptureController(
             imageCapture = candidate.photo
             videoCapture = candidate.video
             boundVideoProfile = candidate.profile
+            boundCandidate = candidate
             refreshVideoBudget()
             boundMode = mode
             camera = bound
@@ -932,6 +1082,80 @@ internal class CameraCaptureController(
         return Candidate(front, selector, view, preview, photo, video, profile, lens, photoMode, extensions, stabilize)
     }
 
+    private fun createPersistentSwitchCandidate(
+        front: Boolean,
+        capture: VideoCapture<Recorder>,
+        profile: VideoProfile,
+        stabilizationEnabled: Boolean,
+        rotation: Int
+    ): Candidate {
+        val view = newPreviewView()
+        val stabilize = stabilizationEnabled
+        val preview = Preview.Builder()
+            .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
+            .setTargetRotation(rotation)
+            .setPreviewStabilizationEnabled(stabilize)
+            .build()
+            .also { it.setSurfaceProvider(view.surfaceProvider) }
+        return Candidate(
+            front = front,
+            selector = cameraSelector(front),
+            view = view,
+            preview = preview,
+            photo = null,
+            video = capture,
+            profile = profile,
+            lens = null,
+            photoMode = CameraPhotoMode.Standard,
+            extensions = null,
+            stabilizationEnabled = stabilize
+        )
+    }
+
+    private fun preflightPersistentSwitchCandidate(capture: VideoCapture<Recorder>): Candidate? {
+        val cameraProvider = provider ?: return null
+        val current = boundCandidate ?: return null
+        val profile = current.profile ?: return null
+        if (current.video !== capture) return null
+        val targetFront = !current.front
+        val selector = cameraSelector(targetFront)
+        val currentSupport = cameraVideoSessionSupport(
+            query = { cameraProvider.getCameraInfo(current.selector).isSessionConfigSupported(current.config) },
+            onRecoverableFailure = ::logVideoSessionFailure
+        )
+        if (currentSupport != CameraSessionSupport.Supported) return null
+        val hasTarget = try {
+            cameraProvider.hasCamera(selector)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            if (!failure.isRecoverableCameraVideoFailure()) throw failure
+            Log.w("BGCamera", "video_switch_preflight_failed stage=target_camera type=${failure.javaClass.simpleName}")
+            false
+        }
+        if (!hasTarget) return null
+        val candidate = try {
+            createPersistentSwitchCandidate(
+                front = targetFront,
+                capture = capture,
+                profile = profile,
+                stabilizationEnabled = current.stabilizationEnabled,
+                rotation = previewView.display?.rotation ?: Surface.ROTATION_0
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            if (!failure.isRecoverableCameraVideoFailure()) throw failure
+            Log.w("BGCamera", "video_switch_preflight_failed stage=candidate type=${failure.javaClass.simpleName}")
+            return null
+        }
+        val targetSupport = cameraVideoSessionSupport(
+            query = { cameraProvider.getCameraInfo(candidate.selector).isSessionConfigSupported(candidate.config) },
+            onRecoverableFailure = ::logVideoSessionFailure
+        )
+        return candidate.takeIf { targetSupport == CameraSessionSupport.Supported }
+    }
+
     private fun bindCandidate(
         provider: ProcessCameraProvider, candidate: Candidate, support: CameraSessionSupport
     ): Camera = if (support == CameraSessionSupport.Supported) {
@@ -1041,9 +1265,13 @@ internal class CameraCaptureController(
         }
     }
 
+    @OptIn(ExperimentalPersistentRecording::class)
     private fun startRecording() {
         if (activeTake != null || disposed || closing || !ready) return
         val capture = videoCapture ?: return
+        canSwitchDuringRecording = false
+        recordingUsesPersistentBinding = false
+        persistentSwitchCandidate = null
         val previous = videoBudget
         val hasAudio = granted(Manifest.permission.RECORD_AUDIO)
         refreshVideoBudget(hasAudio)
@@ -1063,13 +1291,43 @@ internal class CameraCaptureController(
                 .setFileSizeLimit(budget.fileSizeLimitBytes)
                 .setDurationLimitMillis(videoLimitSeconds * 1000L - AUTO_STOP_HEADROOM_MS)
                 .build()
-            var pending = capture.output.prepareRecording(context, options)
-            if (take.hasAudio) pending = pending.withAudioEnabled()
-            activeRecording = pending.start(executor) { event -> onVideoEvent(take, event) }
-        } catch (_: Exception) {
+            val basePending = capture.output.prepareRecording(context, options)
+            val ordinaryPending = if (take.hasAudio) basePending.withAudioEnabled() else basePending
+            var pending = ordinaryPending
+            val switchCandidate = preflightPersistentSwitchCandidate(capture)
+            if (switchCandidate != null) {
+                try {
+                    val persistentPending = basePending.asPersistentRecording()
+                    pending = if (take.hasAudio) persistentPending.withAudioEnabled() else persistentPending
+                    recordingUsesPersistentBinding = true
+                    persistentSwitchCandidate = switchCandidate
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (failure: Exception) {
+                    if (!failure.isRecoverableCameraVideoFailure()) throw failure
+                    Log.i("BGCamera", "video_persistent_unavailable type=${failure.javaClass.simpleName}")
+                }
+            }
+            activeRecording = try {
+                pending.start(executor) { event -> onVideoEvent(take, event) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                if (!recordingUsesPersistentBinding || !failure.isRecoverableCameraVideoFailure()) throw failure
+                Log.i("BGCamera", "video_persistent_start_fallback type=${failure.javaClass.simpleName}")
+                recordingUsesPersistentBinding = false
+                persistentSwitchCandidate = null
+                ordinaryPending.start(executor) { event -> onVideoEvent(take, event) }
+            }
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
             startingRecording = false
+            recordingUsesPersistentBinding = false
+            persistentSwitchCandidate = null
+            canSwitchDuringRecording = false
             videoTakes.finish(take)
             take.file.delete()
+            if (!failure.isRecoverableCameraVideoFailure()) throw failure
             onError(context.getString(R.string.camera_error_record))
         }
     }
@@ -1077,6 +1335,7 @@ internal class CameraCaptureController(
     private fun stopRecording(discard: Boolean = false) {
         val take = activeTake ?: return
         if (!take.requestStop(discard)) return
+        canSwitchDuringRecording = false
         clockJob?.cancel()
         clockJob = null
         runCatching { activeRecording?.stop() }.onFailure {
@@ -1090,6 +1349,7 @@ internal class CameraCaptureController(
             is VideoRecordEvent.Start -> if (take.markStarted()) {
                 startingRecording = false
                 recording = true
+                canSwitchDuringRecording = recordingUsesPersistentBinding && persistentSwitchCandidate != null
                 takeStartedAt = SystemClock.elapsedRealtime()
                 startClock()
             }
@@ -1122,6 +1382,9 @@ internal class CameraCaptureController(
         activeRecording = null
         recording = false
         startingRecording = false
+        recordingUsesPersistentBinding = false
+        persistentSwitchCandidate = null
+        canSwitchDuringRecording = false
         elapsedMs = 0L
         val file = take.file
         if (take.discarded || closing) {
