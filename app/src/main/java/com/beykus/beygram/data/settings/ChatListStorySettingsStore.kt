@@ -18,6 +18,7 @@ private class SharedPreferencesChatListStorySettingsStorage(context: Context) : 
 
 /** Local display preference; it does not change story access or requests. */
 class ChatListStorySettingsStore internal constructor(private val storage: ChatListStorySettingsStorage) {
+    internal constructor(context: Context) : this(SharedPreferencesChatListStorySettingsStorage(context))
     private val mutableVisible = MutableStateFlow(storage.readVisible())
     val visible: StateFlow<Boolean> = mutableVisible.asStateFlow()
 
@@ -30,7 +31,7 @@ class ChatListStorySettingsStore internal constructor(private val storage: ChatL
     companion object {
         @Volatile private var instance: ChatListStorySettingsStore? = null
         fun getInstance(context: Context): ChatListStorySettingsStore = instance ?: synchronized(this) {
-            instance ?: ChatListStorySettingsStore(SharedPreferencesChatListStorySettingsStorage(context)).also { instance = it }
+            instance ?: ChatListStorySettingsStore(context).also { instance = it }
         }
     }
 }
