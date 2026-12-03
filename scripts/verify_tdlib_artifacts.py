@@ -7,7 +7,7 @@ instead of silently shipping a native library nobody can reproduce.
 
 Usage:
     python3 scripts/verify_tdlib_artifacts.py [--manifest docs/tdlib-artifacts.json] [--root .]
-        [--apk path/to/app.apk] [--min-storage-epoch 61]
+        [--apk path/to/app.apk] [--min-storage-epoch 60] [--require-storage-epoch]
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import zipfile
 from pathlib import Path
 
 MAX_JDK17_CLASS_MAJOR = 61
+MAX_JDK21_CLASS_MAJOR = 65
 PAGE_SIZE_16K = 0x4000
 ELF_MAGIC = b"\x7fELF"
 ELFCLASS64 = 2
@@ -43,7 +44,7 @@ def sha256_of(path: Path) -> str:
 
 
 def verify_jar_bytecode(path: Path, max_major: int = MAX_JDK17_CLASS_MAJOR) -> list[str]:
-    """Ensures every .class entry in a JAR targets <= max_major (61 = JDK 17)."""
+    """Ensures every .class entry in a JAR targets <= max_major."""
     errors: list[str] = []
     try:
         with zipfile.ZipFile(path, "r") as zf:
@@ -131,17 +132,25 @@ def verify_manifest(
     manifest: dict,
     root: Path,
     min_storage_epoch: int = 0,
-    max_jar_major: int = MAX_JDK17_CLASS_MAJOR,
+    require_storage_epoch: bool = False,
+    max_jar_major: int | None = None,
 ) -> list[str]:
     """Returns one human-readable error per mismatch; an empty list means every artifact matches."""
     errors: list[str] = []
+    if require_storage_epoch and min_storage_epoch <= 0:
+        errors.append("min-storage-epoch is required and must be > 0 (fail-closed)")
+    tdlib_meta = manifest.get("tdlib") or {}
+    epoch = tdlib_meta.get("storageEpoch")
     if min_storage_epoch > 0:
-        tdlib_meta = manifest.get("tdlib") or {}
-        epoch = tdlib_meta.get("storageEpoch")
         if not isinstance(epoch, int) or epoch < min_storage_epoch:
             errors.append(
                 f"tdlib.storageEpoch {epoch!r} < required minimum {min_storage_epoch} (downgrade blocked)"
             )
+    effective_max_jar = (
+        max_jar_major
+        if max_jar_major is not None
+        else (MAX_JDK17_CLASS_MAJOR if isinstance(epoch, int) and epoch >= 61 else MAX_JDK21_CLASS_MAJOR)
+    )
     artifacts = manifest.get("artifacts")
     if not isinstance(artifacts, list) or not artifacts:
         return errors + ["manifest has no artifacts"]
@@ -167,7 +176,7 @@ def verify_manifest(
         if actual != expected_sha:
             errors.append(f"{relative}: sha256 {actual} != recorded {expected_sha}")
         if relative.endswith(".jar"):
-            errors.extend(verify_jar_bytecode(path, max_major=max_jar_major))
+            errors.extend(verify_jar_bytecode(path, max_major=effective_max_jar))
         elif relative.endswith(".so"):
             errors.extend(verify_elf_16k(path))
     for required in MANDATORY_ARTIFACTS:
@@ -187,6 +196,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--root", default=".")
     parser.add_argument("--apk", default=None)
     parser.add_argument("--min-storage-epoch", type=int, default=0)
+    parser.add_argument("--require-storage-epoch", action="store_true")
     args = parser.parse_args(argv)
 
     manifest_path = Path(args.manifest)
@@ -199,7 +209,12 @@ def main(argv: list[str]) -> int:
         print(f"error: cannot read {manifest_path}: {error}", file=sys.stderr)
         return 1
 
-    errors = verify_manifest(manifest, Path(args.root), min_storage_epoch=args.min_storage_epoch)
+    errors = verify_manifest(
+        manifest,
+        Path(args.root),
+        min_storage_epoch=args.min_storage_epoch,
+        require_storage_epoch=args.require_storage_epoch,
+    )
     if args.apk:
         errors.extend(verify_apk_tdlib(Path(args.apk), manifest))
     if errors:
@@ -209,7 +224,7 @@ def main(argv: list[str]) -> int:
         return 1
 
     names = ", ".join(sorted(os.path.basename(item["path"]) for item in manifest["artifacts"]))
-    print(f"TDLib artifacts match the recorded sha256, size, ELF 16 KiB, and JDK 17 bytecode: {names}")
+    print(f"TDLib artifacts match the recorded sha256, size, ELF 16 KiB, and bytecode policy: {names}")
     return 0
 
 

@@ -213,8 +213,10 @@ class TdLib1871MigrationTest {
         val cleared = clearEphemeralProjection(msg)
         assertEquals("", cleared.text)
         assertTrue(cleared.inlineKeyboard.isEmpty())
-        assertFalse(cleared.isEphemeral)
+        assertTrue(cleared.isEphemeral)
         assertFalse(cleared.hasEphemeralOverlay)
+        assertTrue(cleared.isEphemeralClearing)
+        assertFalse(cleared.canBeSaved)
         assertFalse(cleared.canViewReactionParticipants)
     }
 

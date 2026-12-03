@@ -214,7 +214,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -424,7 +423,7 @@ class TdLibTelegramRepository private constructor(
     /** Real server counts can arrive before updateChatFolders or before a folder is opened. */
     private val folderUnreadCount = ConcurrentHashMap<Int, Int>()
     private val folderPageLocks = ConcurrentHashMap<Int, Mutex>()
-    private val ephemeralEpochs = ConcurrentHashMap<Pair<Long, Long>, AtomicLong>()
+    private val ephemeralGate = TdEphemeralMutationGate()
 
     private val _connectionState = MutableStateFlow(TelegramConnectionState.Unknown)
     override val connectionState: StateFlow<TelegramConnectionState> = _connectionState.asStateFlow()
@@ -3043,10 +3042,15 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                 }
                 val service = serviceMessages.text(update.newContent)
                 val special = mediaMapper.special(update.newContent)?.takeIf { attachment == null && service == null }
+                var blockedByEphemeralOrUnsavable = false
                 val transform: (ChatMessage) -> ChatMessage = { message ->
-                    if (message.hasEphemeralOverlay) {
+                    if (message.hasEphemeralOverlay || message.isEphemeralClearing) {
+                        blockedByEphemeralOrUnsavable = true
                         message
                     } else {
+                        if (message.isEphemeral || !message.canBeSaved) {
+                            blockedByEphemeralOrUnsavable = true
+                        }
                         val rendered = (update.newContent as? TdApi.MessageCall)?.let {
                             serviceMessages.callText(it, message.isOutgoing)
                         } ?: serviceMessages.text(update.newContent, message.isOutgoing)
@@ -3056,11 +3060,15 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                             linkPreview = mediaMapper.linkPreview(update.newContent, secretChat))
                     }
                 }
-                messageHistory.update(update.chatId, update.messageId, transform)
-                updateForumMessage(update.chatId, update.messageId, transform)
-                // Chat Memory keeps the earlier text when the text changed; a message it does not know is not stored.
-                memorySnapshotOf(update.newContent, isService = service != null)?.let { snapshot ->
-                    if (chatMemory.keeps(update.chatId)) chatMemory.recordChange(update.chatId, update.messageId, snapshot)
+                ephemeralGate.mutate(update.chatId, update.messageId) {
+                    messageHistory.update(update.chatId, update.messageId, transform)
+                    updateForumMessage(update.chatId, update.messageId, transform)
+                }
+                // Chat Memory keeps the earlier text when the text changed; never record ephemeral or unsavable messages.
+                if (!blockedByEphemeralOrUnsavable) {
+                    memorySnapshotOf(update.newContent, isService = service != null)?.let { snapshot ->
+                        if (chatMemory.keeps(update.chatId)) chatMemory.recordChange(update.chatId, update.messageId, snapshot)
+                    }
                 }
                 // TDLib can finalize a call without emitting UpdateChatLastMessage.
                 // Re-render only while this message remains the chat's last.
@@ -3079,8 +3087,6 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                 updateForumMessage(update.chatId, update.messageId) { it.copy(media = it.media?.copy(isViewed = true)) }
             }
             is TdApi.UpdateMessageEphemeralContent -> {
-                val key = update.chatId to update.messageId
-                val epoch = ephemeralEpochs.computeIfAbsent(key) { AtomicLong(0L) }.incrementAndGet()
                 val ephemeral = update.ephemeralContent
                 if (ephemeral != null) {
                     val secretChat = isSecretChat(update.chatId)
@@ -3106,15 +3112,20 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                             inlineKeyboard = keyboard,
                             isEphemeral = true,
                             hasEphemeralOverlay = true,
+                            isEphemeralClearing = false,
+                            canBeSaved = ephemeral.canBeSaved,
                             canViewReactionParticipants = ephemeral.canBeSaved && message.canViewReactionParticipants
                         )
                     }
-                    messageHistory.update(update.chatId, update.messageId, transform)
-                    updateForumMessage(update.chatId, update.messageId, transform)
+                    ephemeralGate.mutate(update.chatId, update.messageId) {
+                        messageHistory.update(update.chatId, update.messageId, transform)
+                        updateForumMessage(update.chatId, update.messageId, transform)
+                    }
                 } else {
-                    // Immediately strip ephemeral payload/keyboard so failed/slow GetMessage never leaves stale UI.
-                    messageHistory.update(update.chatId, update.messageId, ::clearEphemeralProjection)
-                    updateForumMessage(update.chatId, update.messageId, ::clearEphemeralProjection)
+                    val clearRev = ephemeralGate.beginClear(update.chatId, update.messageId) {
+                        messageHistory.update(update.chatId, update.messageId, ::clearEphemeralProjection)
+                        updateForumMessage(update.chatId, update.messageId, ::clearEphemeralProjection)
+                    }
                     chatListScope.launch {
                         val refreshed = try {
                             tdRequests(TdApi.GetMessage(update.chatId, update.messageId))
@@ -3123,22 +3134,25 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                         } catch (_: Exception) {
                             null
                         } ?: return@launch
-                        if (ephemeralEpochs[key]?.get() != epoch) return@launch
                         val mapped = refreshed.toChatMessage()
-                        messageHistory.update(update.chatId, update.messageId) { mapped }
-                        updateForumMessage(update.chatId, update.messageId) { mapped }
+                        ephemeralGate.applyRefreshIfCurrent(update.chatId, update.messageId, clearRev) {
+                            messageHistory.update(update.chatId, update.messageId) { mapped }
+                            updateForumMessage(update.chatId, update.messageId) { mapped }
+                        }
                     }
                 }
             }
             is TdApi.UpdateMessageEdited -> {
                 onWaveMessageEdited(update.chatId, update.messageId)
-                messageHistory.update(update.chatId, update.messageId) {
-                    if (it.hasEphemeralOverlay) it.copy(isEdited = update.editDate > 0)
-                    else it.copy(isEdited = update.editDate > 0, inlineKeyboard = inlineKeyboard(update.replyMarkup))
-                }
-                updateForumMessage(update.chatId, update.messageId) {
-                    if (it.hasEphemeralOverlay) it.copy(isEdited = update.editDate > 0)
-                    else it.copy(isEdited = update.editDate > 0, inlineKeyboard = inlineKeyboard(update.replyMarkup))
+                ephemeralGate.mutate(update.chatId, update.messageId) {
+                    messageHistory.update(update.chatId, update.messageId) {
+                        if (it.hasEphemeralOverlay || it.isEphemeralClearing) it.copy(isEdited = update.editDate > 0)
+                        else it.copy(isEdited = update.editDate > 0, inlineKeyboard = inlineKeyboard(update.replyMarkup))
+                    }
+                    updateForumMessage(update.chatId, update.messageId) {
+                        if (it.hasEphemeralOverlay || it.isEphemeralClearing) it.copy(isEdited = update.editDate > 0)
+                        else it.copy(isEdited = update.editDate > 0, inlineKeyboard = inlineKeyboard(update.replyMarkup))
+                    }
                 }
             }
             is TdApi.UpdateMessageInteractionInfo -> {
@@ -3277,6 +3291,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                 conversationEffects.uploadFinished(update.message.chatId, update.oldMessageId)
             }
             is TdApi.UpdateDeleteMessages -> {
+                ephemeralGate.invalidate(update.chatId, update.messageIds.toList())
                 update.messageIds.forEach { conversationEffects.uploadFinished(update.chatId, it) }
                 if (update.isPermanent && !update.fromCache) onWaveMessagesDeleted(update.chatId, update.messageIds)
                 if (update.isPermanent) {
@@ -3563,6 +3578,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                 BgWaveHub.forgetAccount(accountId)
             }
             is TdApi.AuthorizationStateClosed -> {
+                ephemeralGate.clearAll()
                 BgWaveHub.forgetAccount(accountId)
                 val reopeningLegacyClient = isLegacyAccount && isLegacyClientRecreatePending()
                 networkMonitor.stop()
@@ -4106,6 +4122,9 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
         effectId = effectId,
         isEphemeral = isEphemeralMsg,
         hasEphemeralOverlay = hasOverlay,
+        isStandaloneEphemeral = isStandaloneEphemeral(),
+        isEphemeralClearing = false,
+        canBeSaved = msgCanBeSaved,
         selfDestruct = messageSelfDestructOf(selfDestructType),
         selfDestructInSeconds = selfDestructIn.takeIf { it > 0.0 }?.toLong(),
         autoDeleteInSeconds = autoDeleteIn.takeIf { it > 0.0 }?.toLong(),
@@ -4194,19 +4213,8 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
         )
     }
 
-    /** What Chat Memory keeps of a message on screen; null for a service event. Used when a deletion finds it unstored. */
-    private fun ChatMessage.toMemoryObservation(): MemoryObservation? {
-        if (serviceText != null || isEphemeral) return null
-        return MemoryObservation(
-            chatId = chatId,
-            messageId = id,
-            isOutgoing = isOutgoing,
-            dateSeconds = dateSeconds,
-            senderId = senderId,
-            senderName = senderName,
-            snapshot = MemorySnapshot(text = text, hasAttachment = media != null || special != null)
-        )
-    }
+    /** What Chat Memory keeps of a message on screen; null for a service event or unsavable/ephemeral message. */
+    private fun ChatMessage.toMemoryObservation(): MemoryObservation? = toChatMemoryObservation()
 
     /** A kept message as the screen shows it: its last text, marked as deleted, with the versions it has. */
     private fun MemorizedMessage.toKeptMessage(): ChatMessage = ChatMessage(

@@ -142,11 +142,14 @@ class TdlibArtifactTests(unittest.TestCase):
         make_elf64(so_path, p_align=0x4000, p_offset=0x1000, p_vaddr=0x2000)
         self.assertTrue(any("mismatch" in e for e in verify_elf_16k(so_path)))
 
-    def test_min_storage_epoch_blocks_downgrade(self):
-        self.assertEqual([], verify_manifest(self.manifest(), self.root, min_storage_epoch=61))
-        errors = verify_manifest(self.manifest(), self.root, min_storage_epoch=62)
+    def test_min_storage_epoch_and_fail_closed_require_flag(self):
+        self.assertEqual([], verify_manifest(self.manifest(), self.root, min_storage_epoch=61, require_storage_epoch=True))
+        errors = verify_manifest(self.manifest(), self.root, min_storage_epoch=62, require_storage_epoch=True)
         self.assertEqual(1, len(errors))
         self.assertIn("storageEpoch", errors[0])
+
+        missing_epoch = verify_manifest(self.manifest(), self.root, min_storage_epoch=0, require_storage_epoch=True)
+        self.assertTrue(any("fail-closed" in e for e in missing_epoch))
 
     def test_apk_tdlib_verification(self):
         apk_path = self.root / "test.apk"

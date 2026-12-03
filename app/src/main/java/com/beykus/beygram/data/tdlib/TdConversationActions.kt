@@ -23,9 +23,9 @@ internal class TdConversationActions(
     private val mapLastMessage: (TdApi.Message) -> ForumTopicLastMessage? = { null },
     private val onTopicDraft: (Long, Int, TdApi.DraftMessage?) -> Unit = { _, _, _ -> },
     stealthDelaySeconds: () -> Int? = { null },
-    stealthLock: (() -> Unit) -> Unit = { it() }
+    stealthLock: (() -> Unit) -> Unit = { it() },
+    private val request: TdRequests = TdRequests(client)
 ) {
-    private val request = TdRequests(client)
     // Every send below passes through it, so stealth mode schedules them on the server or refuses them (#541).
     private val stealth = TdStealthScheduler(request, stealthDelaySeconds, stealthLock)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -250,7 +250,9 @@ internal class TdConversationActions(
             if (!request(TdApi.GetMessageProperties(discussionChatId, targetId)).canBeReplied) {
                 throw UserMessageException(UiText.Res(R.string.err_message_cannot_reply))
             }
-            request(TdApi.GetMessage(discussionChatId, targetId))
+            request(TdApi.GetMessage(discussionChatId, targetId)).also { target ->
+                if (target.isEphemeralMessage()) throw UserMessageException(UiText.Res(R.string.err_message_cannot_reply))
+            }
         }
         val content = TdApi.InputMessageText().apply {
             this.text = formattedText(bounded.text, bounded.entities)
@@ -730,11 +732,25 @@ internal class TdConversationActions(
         val properties = request(TdApi.GetMessageProperties(chatId, replyId))
         if (!properties.canBeReplied) throw UserMessageException(UiText.Res(R.string.err_message_cannot_reply))
         val target = request(TdApi.GetMessage(chatId, replyId))
+        if (target.isEphemeralMessage()) throw UserMessageException(UiText.Res(R.string.err_message_cannot_reply))
         val quote = options.replyQuotePayload()
-        if (quote != null && (!properties.canBeCopied || !quote.matchesSource(messageFormattedText(target.content)?.text))) {
+        if (quote != null && (!properties.canBeCopied || !target.effectiveCanBeSaved() ||
+                !quote.matchesSource(messageFormattedText(target.effectiveContent())?.text))) {
             throw UserMessageException(UiText.Res(R.string.err_message_quote_unavailable))
         }
         return target
+    }
+
+    private suspend fun ensureNotEphemeralBotCommand(chatId: Long, text: String) {
+        if (extractLeadingBotCommand(text) == null) return
+        val chatType = request(TdApi.GetChat(chatId)).type as? TdApi.ChatTypePrivate ?: return
+        val user = request(TdApi.GetUser(chatType.userId))
+        if (user.type !is TdApi.UserTypeBot) return
+        val info = request(TdApi.GetUserFullInfo(chatType.userId)).botInfo ?: return
+        val botUsername = user.usernames?.editableUsername ?: user.usernames?.activeUsernames?.firstOrNull()
+        if (matchesEphemeralBotCommand(text, botUsername, info.commands)) {
+            throw UserMessageException(UiText.Res(R.string.chat_bot_unsupported))
+        }
     }
 
     /** [forumTopicId] is used only without a reply target: a reply already carries its topic. */
@@ -772,6 +788,9 @@ internal class TdConversationActions(
         }
         val protocolOptions = sendOptions(resolved.options).apply { paidMessageStarCount = confirmedPaidStars }
         val inputContent = content(resolved.media)
+        if (inputContent is TdApi.InputMessageText) {
+            ensureNotEphemeralBotCommand(chatId, inputContent.text?.text.orEmpty())
+        }
         val message = stealth.scheduledRequest(resolved, TdApi.SendMessage().apply {
             this.chatId = chatId; inputMessageContent = inputContent; this.options = protocolOptions
             if (replyTarget != null) {
@@ -830,7 +849,7 @@ internal class TdConversationActions(
     suspend fun edit(chatId: Long, messageId: Long, text: String, entities: List<MessageTextEntity>): Result<Unit> = conversationResult {
         val properties = request(TdApi.GetMessageProperties(chatId, messageId))
         val original = request(TdApi.GetMessage(chatId, messageId))
-        if (!(properties.canBeEdited && original.isOutgoing && editable(original.content))) throw UserMessageException(UiText.Res(R.string.err_message_cannot_edit))
+        if (!(properties.canBeEdited && original.isOutgoing && !original.isEphemeralMessage() && editable(original.content))) throw UserMessageException(UiText.Res(R.string.err_message_cannot_edit))
         val isText = original.content is TdApi.MessageText
         val bounded = boundTelegramText(text, entities, if (isText) limits.value.text else limits.value.caption)
         if (isText && bounded.text.isBlank()) throw UserMessageException(UiText.Res(R.string.err_edit_text_empty))

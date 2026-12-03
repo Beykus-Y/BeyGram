@@ -14,10 +14,20 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Publish the signed DEV beta as a public GitHub prerelease"
+        description: "Publish the signed DEV beta as a public GitHub prerelease (blocked if TDLIB_DEV_OTA_PAUSE == true)"
         required: true
         default: false
         type: boolean
+      promote_run_id:
+        description: "Optional android-dev-candidate run ID to promote without rebuilding"
+        required: false
+        default: ""
+        type: string
+      expected_apk_sha256:
+        description: "Required SHA-256 of BeyGram-dev-beta.apk when promoting a candidate run"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -246,7 +256,7 @@ jobs:
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
       - name: Verify TDLib artifacts against the recorded provenance
-        run: python3 scripts/verify_tdlib_artifacts.py --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
+        run: python3 scripts/verify_tdlib_artifacts.py --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 60 }}"
 
       - name: Build DEV beta (unsigned)
         env:
@@ -340,7 +350,7 @@ jobs:
             exit 1
           fi
           "$build_tools/aapt" dump badging "$out" | head -n 2 | sed 's/^/::notice::/'
-          python3 scripts/verify_tdlib_artifacts.py --apk "$out" --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
+          python3 scripts/verify_tdlib_artifacts.py --apk "$out" --require-storage-epoch --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
           mkdir -p "$RUNNER_TEMP/dev-beta"
           cp "$out" "$RUNNER_TEMP/dev-beta/BeyGram-dev-beta.apk"
           size=$(stat -c %s "$out")
@@ -366,8 +376,29 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: Promote accepted closed candidate if specified
+        if: github.event_name == 'workflow_dispatch' && inputs.promote_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
+          EXPECTED_SHA: ${{ inputs.expected_apk_sha256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$EXPECTED_SHA" ]; then
+            echo "::error::expected_apk_sha256 is required when promoting a candidate run." >&2
+            exit 1
+          fi
+          rm -rf "$RUNNER_TEMP/dev-beta"
+          gh run download "$PROMOTE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "dev-closed-candidate-$PROMOTE_RUN_ID" --dir "$RUNNER_TEMP/dev-beta"
+          actual_sha=$(sha256sum "$RUNNER_TEMP/dev-beta/BeyGram-dev-beta.apk" | awk '{print $1}')
+          if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
+            echo "::error::Candidate APK SHA-256 '$actual_sha' != expected '$EXPECTED_SHA'." >&2
+            exit 1
+          fi
+          python3 scripts/verify_tdlib_artifacts.py --apk "$RUNNER_TEMP/dev-beta/BeyGram-dev-beta.apk" --require-storage-epoch --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
+
       - name: Publish DEV prerelease
-        if: (github.event_name == 'push' && vars.TDLIB_DEV_OTA_PAUSE != 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+        if: vars.TDLIB_DEV_OTA_PAUSE != 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
