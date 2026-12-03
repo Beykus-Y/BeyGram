@@ -875,6 +875,9 @@
     <string name="music_provider_preview_play">Écouter un extrait</string>
     <string name="music_provider_preview_stop">Arrêter l&#8217;extrait</string>
     <string name="music_provider_preview_failed">Impossible de lancer l&#8217;extrait</string>
+    <string name="music_provider_preview_badge">Extrait</string>
+    <string name="music_provider_preview_loading">Chargement de l&#8217;extrait…</string>
+    <string name="music_provider_preview_full_action">Lire le titre entier</string>
     <string name="music_provider_karaoke_off">Sans voix</string>
     <string name="music_provider_karaoke_on">Avec voix</string>
     <string name="music_provider_karaoke_loading">Chargement de l&#8217;instrumental…</string>

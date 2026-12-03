@@ -48,8 +48,14 @@ internal object ProviderPreview {
     private val _state = MutableStateFlow<ProviderPreviewState>(ProviderPreviewState.Idle)
     val state: StateFlow<ProviderPreviewState> = _state.asStateFlow()
 
+    private val _positionMs = MutableStateFlow(0L)
+
+    /** Position of the preview currently heard, in milliseconds; 0 when nothing plays. */
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
     private var player: MediaPlayer? = null
     private var load: Job? = null
+    private var ticker: Job? = null
     private var focus: AudioFocusRequest? = null
     private var audioManager: AudioManager? = null
 
@@ -112,10 +118,10 @@ internal object ProviderPreview {
     }
 
     /** Stops the preview and, when it paused the main player, continues the same queue item at the same place. */
-    fun stop() {
+    fun stop(resume: Boolean = true) {
         val hadSomething = player != null || _state.value !is ProviderPreviewState.Idle
         _state.value = ProviderPreviewState.Idle
-        cancelActive(resume = hadSomething)
+        cancelActive(resume = hadSomething && resume)
     }
 
     /** Stops the preview when the account changes or signs out; called once per process from the provider factory. */
@@ -182,8 +188,10 @@ internal object ProviderPreview {
         created.setAudioAttributes(MEDIA_ATTRIBUTES)
         created.setOnPreparedListener { media ->
             if (player !== media) return@setOnPreparedListener
+            _positionMs.value = 0L
             _state.value = ProviderPreviewState.Playing(track, media.duration.coerceAtLeast(0).toLong())
             media.start()
+            startTicker(media, media.duration.coerceAtLeast(0).toLong())
         }
         created.setOnCompletionListener { media ->
             if (player === media) stop()
@@ -210,10 +218,26 @@ internal object ProviderPreview {
     private fun cancelActive(resume: Boolean) {
         load?.cancel()
         load = null
+        ticker?.cancel()
+        ticker = null
+        _positionMs.value = 0L
         releasePlayer()
         abandonFocus()
         generation = null
         if (resume) resumeMainPlayback()
+    }
+
+    /** Follows the decoder position for the small bar; the preview itself is controlled by MediaPlayer. */
+    private fun startTicker(media: MediaPlayer, durationMs: Long) {
+        ticker?.cancel()
+        ticker = scope.launch {
+            while (true) {
+                if (player !== media) break
+                val position = runCatching { media.currentPosition.toLong() }.getOrDefault(0L)
+                _positionMs.value = position.coerceIn(0L, durationMs.coerceAtLeast(0L))
+                kotlinx.coroutines.delay(200L)
+            }
+        }
     }
 
     private fun releasePlayer() {

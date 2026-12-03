@@ -159,8 +159,11 @@ internal fun MyMusicScreen(
         refreshing = refreshing,
         onRefresh = { providerHost?.refresh() },
         bottomBar = {
-            Box(Modifier.padding(bottom = if (design.usesGlassPanels) 10.dp else 0.dp)) {
-                NowPlayingBar(bottomInset = true, floatingDock = design.usesGlassPanels)
+            Column {
+                PreviewNowBar()
+                Box(Modifier.padding(bottom = if (design.usesGlassPanels) 10.dp else 0.dp)) {
+                    NowPlayingBar(bottomInset = true, floatingDock = design.usesGlassPanels)
+                }
             }
         },
     ) { insets, columns ->
