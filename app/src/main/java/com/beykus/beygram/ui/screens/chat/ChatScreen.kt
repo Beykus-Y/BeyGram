@@ -136,7 +136,6 @@ import com.beykus.beygram.ui.screens.playback.receiptsAllowedOf
 import com.beykus.beygram.ui.text.resolve
 import com.beykus.beygram.ui.text.userMessage
 import kotlin.math.roundToInt
-import com.beykus.beygram.data.speech.SpeechService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -453,15 +452,7 @@ fun ChatScreen(
     }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val speech = remember(context) { SpeechService.get(context) }
-    val localSpeechSettings by speech.settings.settings.collectAsStateWithLifecycle()
-    val messageSpeech = remember(accountId, chat.id, chat.hasProtectedContent, localSpeechSettings.enabled, localSpeechSettings.language) {
-        LocalMessageSpeech(context, accountId, scope, speech)
-    }
-    val localTranscriptions by messageSpeech.states.collectAsStateWithLifecycle()
-    DisposableEffect(messageSpeech) {
-        onDispose { messageSpeech.close() }
-    }
+    val speech = rememberChatSpeech(accountId, chat.id, chat.hasProtectedContent)
     val search = rememberChatSearchController(
         chatId = chat.id,
         forumTopicId = forumTopicId,
@@ -735,9 +726,8 @@ fun ChatScreen(
         else -> chat.canSendPolls || info?.kind == ProfileKind.Bot
     }
     ComposerExtraPickers(chat.id, pollsAllowed, conversation, attachments, remember(accountId, chat.isSecret) { if (chat.isSecret) null else ComposerMusicSource(accountId, observeFile, onDownloadFile) })
-    val recordingOwner = remember(chat.id) { Any() }
     // Синхронно со стартом записи (до первого кадра), а не через LaunchedEffect после композиции.
-    val recordingPolicy: (CoexistenceAction?) -> Unit = { action -> PlaybackEngine.updateRecording(context, recordingOwner, action) }
+    val recordingPolicy = rememberRecordingPlaybackPolicy(chat.id)
     val videoNote = rememberVideoNoteRecorder(recordingSettings, recordingRecovery.processingScope, chat.id, sendForumTopicId, accountId = accountId, replyToMessageId = replyId, onCoexistence = recordingPolicy, onError = { error = it })
     // Video delivery, including TDLib send retries, belongs to the app-wide center.
     // Only automatic notes are claimed here; preview and failed notes remain visible.
@@ -821,12 +811,12 @@ fun ChatScreen(
         else error = context.getString(R.string.voice_recorder_permission_denied)
     }
     val dictation = rememberChatDictation(
-        service = speech,
-        language = localSpeechSettings.language,
+        service = speech.service,
+        language = speech.settings.language,
         accountId = accountId,
         chatId = chat.id,
         topicId = forumTopicId,
-        enabled = localSpeechSettings.enabled && localSpeechSettings.dictation && canPostHere && !secretChatClosed,
+        enabled = speech.settings.enabled && speech.settings.dictation && canPostHere && !secretChatClosed,
         microphoneBusy = audioNote.active || videoNote.active || attachments.cameraOpen,
         secure = chat.isSecret || chat.hasProtectedContent,
         onPermissionDenied = { error = context.getString(R.string.voice_recorder_permission_denied) },
@@ -844,12 +834,7 @@ fun ChatScreen(
         audioNote.active -> CoexistenceAction.RecordVoice
         else -> null
     }
-    LaunchedEffect(recordingOwner, recordingAction) {
-        PlaybackEngine.updateRecording(context, recordingOwner, recordingAction)
-    }
-    DisposableEffect(recordingOwner) {
-        onDispose { PlaybackEngine.updateRecording(context, recordingOwner, null) }
-    }
+    ApplyRecordingPlaybackPolicy(recordingPolicy, recordingAction)
     fun startRecording() {
         if (videoNote.active || audioNote.active || dictation.isOpen) return
         if (recordingMode == ComposerRecordingMode.Voice) {
@@ -1838,16 +1823,16 @@ fun ChatScreen(
             onRetryTranslation = ::retryTranslation,
             onCancelTranslation = ::cancelTranslation,
             onDismissTranslation = { translationLanguages = translationLanguages - it },
-            localSpeechEnabled = localSpeechSettings.enabled,
-            localSpeechHighlight = localSpeechSettings.highlight,
-            localTranscriptions = localTranscriptions,
+            localSpeechEnabled = speech.settings.enabled,
+            localSpeechHighlight = speech.settings.highlight,
+            localTranscriptions = speech.transcriptions,
             onLocalSpeech = { message, retry ->
-                if (localSpeechSettings.enabled) {
+                if (speech.settings.enabled) {
                     val persist = !chat.isSecret && !chat.hasProtectedContent && message.media?.isSecret != true
-                    messageSpeech.run(message, localSpeechSettings.language, persist, observeFile, onDownloadFile, retry)
+                    speech.messages.run(message, speech.settings.language, persist, observeFile, onDownloadFile, retry)
                 }
             },
-            onCancelLocalSpeech = messageSpeech::cancel,
+            onCancelLocalSpeech = speech.messages::cancel,
             onTranscribe = ::transcribe,
             onRateTranscription = ::rateTranscription,
             onStickerOpen = { openStickerSetId = it },
