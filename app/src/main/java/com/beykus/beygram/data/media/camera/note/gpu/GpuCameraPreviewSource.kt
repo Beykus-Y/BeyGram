@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Range
 import android.view.Surface
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -24,10 +25,12 @@ internal class GpuCameraPreviewSource(
     private val owner: LifecycleOwner,
     private val input: GpuCameraTexture,
     facing: Int,
-    rotation: Int
+    rotation: Int,
+    private val deadlineElapsedRealtimeMs: Long? = null,
+    private val onSurfaceLost: (() -> Unit)? = null
 ) : AutoCloseable {
     private val appContext = context.applicationContext
-    private val provider = ProcessCameraProvider.getInstance(appContext).get(10, TimeUnit.SECONDS)
+    private val provider = ProcessCameraProvider.getInstance(appContext).get(operationTimeoutMs(), TimeUnit.MILLISECONDS)
     private val executor = appContext.mainExecutor
     private val frontFacing = facing == CameraSelector.LENS_FACING_FRONT
     private val selector = CameraSelector.Builder().requireLensFacing(facing).build()
@@ -49,7 +52,7 @@ internal class GpuCameraPreviewSource(
         preview.setSurfaceProvider(executor) { request ->
             if (!provided.compareAndSet(false, true)) {
                 request.willNotProvideSurface()
-                failure.compareAndSet(null, IllegalStateException("CameraX replaced the GPU input surface"))
+                fail(IllegalStateException("CameraX replaced the GPU input surface"))
             } else {
                 val size = request.resolution
                 input.texture.setDefaultBufferSize(size.width, size.height)
@@ -62,14 +65,14 @@ internal class GpuCameraPreviewSource(
                             info.hasCameraTransform()
                         ))
                     } catch (problem: Exception) {
-                        failure.compareAndSet(null, problem)
+                        fail(problem)
                     }
                 }
                 request.provideSurface(input.surface, executor) { result ->
                     request.clearTransformationInfoListener()
                     returned.countDown()
                     if (result.resultCode != androidx.camera.core.SurfaceRequest.Result.RESULT_SURFACE_USED_SUCCESSFULLY) {
-                        failure.compareAndSet(null, IllegalStateException("CameraX surface result ${result.resultCode}"))
+                        fail(IllegalStateException("CameraX surface result ${result.resultCode}"))
                     }
                 }
             }
@@ -79,17 +82,25 @@ internal class GpuCameraPreviewSource(
     }
 
     override fun close() {
-        onMain {
+        onMain(timeoutMs = TimeUnit.SECONDS.toMillis(10)) {
             preview.setSurfaceProvider(null)
             provider.unbind(preview)
         }
         check(!provided.get() || returned.await(5, TimeUnit.SECONDS)) { "CameraX did not release the GPU input surface" }
     }
 
-    private fun <T> onMain(operation: () -> T): T {
+    private fun <T> onMain(timeoutMs: Long = operationTimeoutMs(), operation: () -> T): T {
         if (Looper.myLooper() == Looper.getMainLooper()) return operation()
         val lock = java.util.concurrent.FutureTask<T> { operation() }
         Handler(Looper.getMainLooper()).post(lock)
-        return lock.get(10, TimeUnit.SECONDS)
+        return lock.get(timeoutMs, TimeUnit.MILLISECONDS)
     }
+
+    private fun fail(problem: Exception) {
+        if (failure.compareAndSet(null, problem)) onSurfaceLost?.invoke()
+    }
+
+    private fun operationTimeoutMs(): Long = deadlineElapsedRealtimeMs?.let {
+        (it - SystemClock.elapsedRealtime()).coerceIn(1L, TimeUnit.SECONDS.toMillis(10))
+    } ?: TimeUnit.SECONDS.toMillis(10)
 }

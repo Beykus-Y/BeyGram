@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.lifecycle.LifecycleOwner
+import android.content.Context
 import com.beykus.beygram.data.media.GpuVideoNoteFormat
 import java.io.File
 import java.nio.ByteBuffer
@@ -45,7 +46,22 @@ internal object GpuVideoNoteWriter {
         val audio = MediaCodec.createByCodecName(audioName)
         try { audio.configure(audioFormat(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE) }
         finally { audio.release() }
-        GpuMicrophone().use { }
+        // Do not create AudioRecord during preflight. The microphone starts only after the
+        // selected session begins a user-authorized take and its own camera has a usable frame.
+    }
+
+    /** Camera bind + masked first-frame proof happens before the backend dispatcher selects GPU. */
+    fun preflightCamera(context: Context, lifecycleOwner: LifecycleOwner, facing: Int) {
+        val clock = object : GpuPreflightClock {
+            override fun elapsedRealtimeMs(): Long = SystemClock.elapsedRealtime()
+            override fun pause(durationMs: Long) { Thread.sleep(durationMs) }
+        }
+        when (val result = GpuCameraPreflightOwner(clock).prepare {
+            GpuCameraVideoPreflightSource(context, lifecycleOwner, facing)
+        }) {
+            is GpuCameraPreflightResult.Ready -> result.close()
+            is GpuCameraPreflightResult.LegacyFallback -> error(result.reason)
+        }
     }
 
     fun record(

@@ -47,6 +47,9 @@ internal class GpuVideoNoteBackendFactory(
     override fun prepare(request: VideoNoteCaptureRequest): VideoNoteBackendSession {
         check(Looper.myLooper() != Looper.getMainLooper()) { "GPU session preparation must run off the main thread" }
         val camera = preflight(request, configureMediaStack = true)
+        // Do not let the dispatcher commit GPU until CameraX has bound and one masked frame has
+        // reached the AVC surface. Failure returns through dispatcher preparation to legacy.
+        GpuVideoNoteWriter.preflightCamera(appContext, lifecycleOwner, camera)
         val parent = checkNotNull(request.output.parentFile)
         check(parent.canonicalPath.startsWith(appContext.noBackupFilesDir.canonicalPath + File.separator)) {
             "GPU source clips must stay in app-private no-backup storage"
