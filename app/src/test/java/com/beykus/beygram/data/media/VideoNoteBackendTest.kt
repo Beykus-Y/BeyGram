@@ -99,7 +99,7 @@ class VideoNoteBackendTest {
     private fun dispatcher(
         legacy: () -> VideoNoteBackendSession,
         gpuFactory: () -> VideoNoteBackendFactory,
-        availability: () -> GpuVideoNoteAvailability
+        availability: (VideoNoteCaptureRequest) -> GpuVideoNoteAvailability
     ) = VideoNoteBackendDispatcher(VideoNoteBackendFactory { legacy() }, gpuFactory, availability)
 
     private class FakeSession(override val kind: VideoNoteBackendKind) : VideoNoteBackendSession {
