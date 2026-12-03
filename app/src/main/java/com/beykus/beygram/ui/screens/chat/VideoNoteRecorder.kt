@@ -96,6 +96,7 @@ import com.beykus.beygram.data.media.VideoNoteBackendSelection
 import com.beykus.beygram.data.media.VideoNoteCaptureRequest
 import com.beykus.beygram.data.media.VideoNoteCaptureResult
 import com.beykus.beygram.data.media.VideoNoteDestinationSnapshot
+import com.beykus.beygram.data.media.isValidFor
 import com.beykus.beygram.data.media.VideoNoteBackendFactory
 import com.beykus.beygram.data.media.VideoNoteBackendSession
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteBackendFactory
@@ -146,6 +147,11 @@ private const val FPS_CHECK_RELEASE_TIMEOUT_MS = 8_000L
 private const val GPU_MAX_DURATION_MS = 15_000L
 private const val GPU_PREVIEW_TIMEOUT_MS = 8_000L
 private const val GPU_PREVIEW_RELEASE_TIMEOUT_MS = 20_000L
+internal fun videoNoteRecordingDurationLimitMs(settings: VideoMessageSettings): Long = when {
+    settings.gpuVideoNotesEnabled -> GPU_MAX_DURATION_MS
+    settings.longRecordingEnabled -> LONG_MAX_DURATION_MS
+    else -> NORMAL_MAX_DURATION_MS
+}
 /** Кадр обрезается по кругу при обработке (маска в VideoNoteProcessor), поэтому запись кружков включена. */
 internal const val VIDEO_NOTE_RECORDING_ENABLED = true
 
@@ -160,6 +166,13 @@ internal data class VideoNoteDestination(
     val topicId: Long,
     val accountId: String,
     val replyToMessageId: Long?
+)
+
+internal fun VideoNoteDestination.captureSnapshot() = VideoNoteDestinationSnapshot(
+    chatId = chatId,
+    topicId = topicId,
+    accountId = accountId,
+    replyToMessageId = replyToMessageId
 )
 
 /** Одна запись: пишется или уже останавливается и ждёт финализации CameraX. */
@@ -445,8 +458,7 @@ internal class VideoNoteRecorder(
         val settings = currentSettings()
         val gpuDestinationSnapshot = if (settings.gpuVideoNotesEnabled) currentDestination() else null
         Log.i(TAG, "video_start_requested preset=${settings.preset} long=${settings.longRecordingEnabled}")
-        maxDurationMs = if (settings.gpuVideoNotesEnabled) GPU_MAX_DURATION_MS
-        else if (settings.longRecordingEnabled) LONG_MAX_DURATION_MS else NORMAL_MAX_DURATION_MS
+        maxDurationMs = videoNoteRecordingDurationLimitMs(settings)
         // Проверяем пиковый объём: RAW с камеры и перекодированные сегменты живут на диске одновременно.
         val requiredBytes = videoPeakStorageBytes(videoCameraBitrate(settings), maxDurationMs / 1000)
         if (StatFs(context.filesDir.absolutePath).availableBytes < requiredBytes) {
@@ -587,9 +599,7 @@ internal class VideoNoteRecorder(
         val request = VideoNoteCaptureRequest(
             output = current.file,
             settings = settings,
-            destination = VideoNoteDestinationSnapshot(
-                destination.chatId, destination.topicId, destination.accountId, destination.replyToMessageId
-            ),
+            destination = destination.captureSnapshot(),
             sessionId = sessionName
         )
         val dispatcher = VideoNoteBackendDispatcher(
@@ -907,11 +917,7 @@ internal class VideoNoteRecorder(
                         if (cancel || result == null) {
                             current.file.parentFile?.deleteRecursively()
                         } else {
-                            val valid = runCatching {
-                                result.file.canonicalFile == current.file.canonicalFile && result.file.isFile &&
-                                    result.file.length() > 0 && result.durationMs >= MIN_DURATION_SECONDS * 1000L &&
-                                    result.maskVerified && result.firstVideoSampleIsSync && result.decodedFrameCount > 0
-                            }.getOrDefault(false)
+                            val valid = result.isValidFor(current.file, minimumDurationMs = MIN_DURATION_SECONDS * 1000L)
                             if (!valid) {
                                 current.file.parentFile?.deleteRecursively()
                                 onError(context.getString(R.string.recorder_save_failed))

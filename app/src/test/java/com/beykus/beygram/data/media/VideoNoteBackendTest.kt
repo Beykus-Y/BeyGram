@@ -150,6 +150,23 @@ class VideoNoteBackendTest {
         assertTrue(tooLong is IllegalArgumentException)
     }
 
+    @Test
+    fun sendGateRequiresTheExactNonEmptyValidatedOutputFile() {
+        val directory = java.nio.file.Files.createTempDirectory("video-note-output").toFile()
+        val expected = File(directory, "take.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val other = File(directory, "other.mp4").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        val valid = VideoNoteCaptureResult(
+            expected, 1_000L, 480, 480, "video/avc", "audio/mp4a-latm", 30,
+            maskVerified = true, firstVideoSampleIsSync = true
+        )
+
+        assertTrue(valid.isValidFor(expected))
+        assertFalse(valid.isValidFor(other))
+        assertFalse(valid.copy(file = File(directory, "missing.mp4")).isValidFor(expected))
+        assertFalse(valid.copy(durationMs = 999L).isValidFor(expected))
+        directory.deleteRecursively()
+    }
+
     private fun dispatcher(
         legacy: () -> VideoNoteBackendSession,
         gpuFactory: () -> VideoNoteBackendFactory,

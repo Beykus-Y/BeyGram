@@ -62,6 +62,15 @@ data class VideoNoteCaptureResult internal constructor(
     }
 }
 
+/** Final filesystem gate used before a capture result can be handed to the existing send queue. */
+internal fun VideoNoteCaptureResult.isValidFor(expectedFile: File, minimumDurationMs: Long = 1_000L): Boolean =
+    runCatching {
+        file.canonicalFile == expectedFile.canonicalFile && file.isFile && file.length() > 0L &&
+            durationMs >= minimumDurationMs && durationMs <= VIDEO_NOTE_MAX_MS &&
+            width == height && width > 0 && videoMime == "video/avc" && audioMime == "audio/mp4a-latm" &&
+            decodedFrameCount > 0 && maskVerified && firstVideoSampleIsSync
+    }.getOrDefault(false)
+
 fun interface VideoNoteBackendFactory {
     /** Preparation may fail before recording; callers can then prepare the legacy backend. */
     fun prepare(request: VideoNoteCaptureRequest): VideoNoteBackendSession
