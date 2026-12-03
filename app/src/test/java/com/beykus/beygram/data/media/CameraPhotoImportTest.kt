@@ -123,6 +123,7 @@ class CameraPhotoImportTest {
         }
         assertTrue(ExifInterface(capture.path).getLatLong(FloatArray(2)))
         val sourceBytes = capture.readBytes()
+        val sourceGainMap = appendedJpegImage(sourceBytes)
         val gainMapNamespace = "http://ns.adobe.com/hdr-gain-map/1.0/"
         val gainMapContainerItem = "Item:Semantic=\"GainMap\""
 
@@ -141,7 +142,9 @@ class CameraPhotoImportTest {
             val stagedData = staged.readBytes().toString(Charsets.ISO_8859_1)
             assertTrue(stagedData.contains(gainMapNamespace))
             assertTrue(stagedData.contains(gainMapContainerItem))
-            assertFalse(sourceBytes.contentEquals(staged.readBytes()))
+            val stagedBytes = staged.readBytes()
+            assertArrayEquals(sourceGainMap, appendedJpegImage(stagedBytes))
+            assertFalse(sourceBytes.contentEquals(stagedBytes))
             assertArrayEquals(sourceBytes, capture.readBytes())
         } finally {
             importer.discard(original)
@@ -166,5 +169,15 @@ class CameraPhotoImportTest {
             saveAttributes()
         }
         return file
+    }
+
+    private fun appendedJpegImage(bytes: ByteArray): ByteArray {
+        val start = (bytes.size - 2 downTo 1).firstOrNull { index ->
+            bytes[index] == 0xFF.toByte() && bytes[index + 1] == 0xD8.toByte()
+        } ?: throw AssertionError("No appended JPEG image found")
+        val end = (start + 2 until bytes.size - 1).firstOrNull { index ->
+            bytes[index] == 0xFF.toByte() && bytes[index + 1] == 0xD9.toByte()
+        } ?: throw AssertionError("Appended JPEG image has no end marker")
+        return bytes.copyOfRange(start, end + 2)
     }
 }
