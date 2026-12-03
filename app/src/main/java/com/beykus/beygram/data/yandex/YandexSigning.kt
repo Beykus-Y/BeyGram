@@ -47,6 +47,25 @@ internal object YandexSigning {
     }
 
     /**
+     * Request signature of `/get-file-info`: Base64(HMAC-SHA256(key, ts + trackId + quality + codecs + transport))
+     * with the commas removed, as the reference client builds it. The trailing Base64 character is dropped for this
+     * endpoint only (the reference does `sg.pop()`); lyrics keep their padding.
+     */
+    fun fileInfoSign(
+        trackId: String,
+        timeStamp: String,
+        quality: String,
+        codecs: String,
+        transport: String,
+        key: String,
+    ): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        val message = (timeStamp + trackId + quality + codecs + transport).replace(",", "")
+        return Base64.getEncoder().encodeToString(mac.doFinal(message.toByteArray(Charsets.UTF_8))).dropLast(1)
+    }
+
+    /**
      * Parses an LRC document. Lines may carry several time tags. Metadata tags such as [ar:...] are skipped.
      * Result is sorted by time and contains only lines with text. A byte order mark at the start is ignored.
      */

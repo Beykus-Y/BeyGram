@@ -8,7 +8,11 @@ import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.ui.components.BeyGramPopoverItem
@@ -27,8 +31,12 @@ import com.beykus.beygram.R
 import com.beykus.beygram.data.music.provider.ProviderArtwork
 import com.beykus.beygram.data.music.provider.ProviderCovers
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
+import com.beykus.beygram.data.music.provider.ProviderSpecialAudio
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderWaves
+import com.beykus.beygram.playback.ProviderPreview
+import com.beykus.beygram.playback.ProviderPreviewState
+import com.beykus.beygram.playback.KaraokePlayback
 
 /**
  * The cached file of a source cover, or null while it downloads or when there is none. A cover this process already
@@ -141,6 +149,30 @@ internal fun ProviderTrackMenuItems(
             startWave(context, track)
         }
     )
+    if (track.isAvailable && ProviderSpecialAudio.SMART_PREVIEW in track.specialAudio) {
+        val preview by ProviderPreview.state.collectAsStateWithLifecycle()
+        val previewing = when (val current = preview) {
+            is ProviderPreviewState.Playing -> current.track.trackId == track.trackId
+            is ProviderPreviewState.Loading -> current.track.trackId == track.trackId
+            else -> false
+        }
+        BeyGramPopoverItem(
+            text = stringResource(
+                if (previewing) R.string.music_provider_preview_stop else R.string.music_provider_preview_play
+            ),
+            leadingIcon = {
+                Icon(
+                    if (previewing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    null,
+                    tint = palette.textSecondary
+                )
+            },
+            onClick = {
+                onDismiss()
+                ProviderPreview.toggle(context, track)
+            }
+        )
+    }
     val startArtistWave = ProviderWaves.fromArtist
     if (startArtistWave != null && track.isAvailable) track.artistRefs.forEach { ref ->
         val label = if (track.artistRefs.size == 1) {
@@ -185,6 +217,36 @@ internal fun ProviderTrackMenuItems(
 internal fun PlayerProviderTrackMenuItems(key: String, onDismiss: () -> Unit, onLeavePlayer: () -> Unit) {
     if (!ProviderTracks.isProviderKey(key)) return
     val track = ProviderTracks.byKey(key) ?: return
+    val context = LocalContext.current
+    val karaoke by KaraokePlayback.state.collectAsStateWithLifecycle()
+    if (ProviderSpecialAudio.KARAOKE in track.specialAudio) {
+        val here = karaoke.trackKey == track.key
+        val enabled = here && karaoke.enabled
+        val loading = here && karaoke.loading
+        BeyGramPopoverItem(
+            text = stringResource(
+                when {
+                    loading -> R.string.music_provider_karaoke_loading
+                    enabled -> R.string.music_provider_karaoke_on
+                    else -> R.string.music_provider_karaoke_off
+                }
+            ),
+            enabled = !loading,
+            leadingIcon = {
+                Icon(
+                    if (enabled) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                    null,
+                    tint = beyGramPalette().textSecondary
+                )
+            },
+            onClick = {
+                onDismiss()
+                KaraokePlayback.toggle(context) {
+                    Toast.makeText(context, R.string.music_provider_karaoke_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
     val openAlbum = LocalOpenProviderAlbum.current
     ProviderTrackMenuItems(
         track = track,

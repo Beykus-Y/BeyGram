@@ -18,4 +18,11 @@
     <string name="yandex_wave_language_russian">Ruso</string>
     <string name="yandex_wave_language_foreign">Extranjero</string>
     <string name="yandex_wave_summary_default">Según tu gusto</string>
+    <string name="yandex_text_wave_title">Onda a partir de una descripción</string>
+    <string name="yandex_text_wave_hint">Ánimo, lugar o historia</string>
+    <string name="yandex_text_wave_create">Crear onda</string>
+    <string name="yandex_text_wave_starting">Creando la onda…</string>
+    <string name="yandex_text_wave_play">Escuchar</string>
+    <string name="yandex_text_wave_retry">Reintentar</string>
+    <string name="yandex_text_wave_rejected">El servicio no aceptó la descripción. Prueba con otras palabras.</string>
 </resources>

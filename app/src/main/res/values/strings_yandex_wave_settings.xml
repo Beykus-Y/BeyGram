@@ -18,4 +18,11 @@
     <string name="yandex_wave_language_russian">Русский</string>
     <string name="yandex_wave_language_foreign">Иностранный</string>
     <string name="yandex_wave_summary_default">По вашему вкусу</string>
+    <string name="yandex_text_wave_title">Волна по описанию</string>
+    <string name="yandex_text_wave_hint">Настроение, место или сюжет</string>
+    <string name="yandex_text_wave_create">Создать волну</string>
+    <string name="yandex_text_wave_starting">Создаём волну…</string>
+    <string name="yandex_text_wave_play">Слушать</string>
+    <string name="yandex_text_wave_retry">Повторить</string>
+    <string name="yandex_text_wave_rejected">Сервис не принял описание. Попробуйте другие слова.</string>
 </resources>

@@ -21,7 +21,7 @@ Upstream sources: [libmihomo-android v0.3.11](https://github.com/oviron/libmihom
 
 ## Other build/runtime dependencies
 
-AndroidX/Jetpack Compose, Kotlin, coroutines and the Android Gradle tooling are resolved through Gradle. Their versions and repositories are declared in `gradle/libs.versions.toml`, the Gradle build scripts and the wrapper configuration; they retain their respective upstream licenses.
+AndroidX/Jetpack Compose, Kotlin, coroutines, OkHttp/Okio (Apache License 2.0) and the Android Gradle tooling are resolved through Gradle. Their versions and repositories are declared in `gradle/libs.versions.toml`, the Gradle build scripts and the wrapper configuration; they retain their respective upstream licenses.
 
 These notices describe third-party components only. BeyGram's own application code is licensed under GPL-3.0; see [LICENSE](LICENSE).
 

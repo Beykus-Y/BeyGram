@@ -124,37 +124,34 @@ class LyricsRepositoryTest {
     }
 
     @Test
-    fun legacyPositiveCacheSurvivesTheLyrics31KeyUpgrade() = runBlocking {
-        val clock = 1_000_000L
-        val calls = AtomicInteger(0)
+    fun legacyCacheWithoutMetadataIsNotReused() = runBlocking {
+        val track = publicTelegramTrack()
+        val disk = LyricsDiskCache(tempFolder.root)
+        val repo = LyricsRepository(emptyList(), diskCache = disk, now = { 1_000_000L })
+        disk.put(repo.legacyCacheKey(track), doc(LyricsSourceId.LrcLib, LyricsSyncMode.LineSynced, "Old text", true), 60_000, 1_000_000L)
+        val states = repo.observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList()
+        assertTrue(states.none { it is LyricsLoadState.Ready })
+    }
+
+    @Test
+    fun changedMetadataDoesNotReusePriorTrackHit() = runBlocking {
+        var calls = 0
         val source = object : LyricsSource {
             override val id = LyricsSourceId.LrcLib
             override val isExternalNetwork = true
             override fun supports(identity: TrackIdentity) = true
             override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
-                calls.incrementAndGet()
-                return LyricsFetchResult.NotFound
+                calls++
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.Plain, identity.title, true))
             }
         }
-        val track = publicTelegramTrack()
+        val repo = LyricsRepository(listOf(source), diskCache = LyricsDiskCache(tempFolder.root))
         val settings = LyricsSourceSettings(externalLookupEnabled = true)
-        val disk = LyricsDiskCache(tempFolder.root)
-        val repo = LyricsRepository(listOf(source), diskCache = disk, now = { clock })
-        disk.put(
-            cacheKey = repo.legacyCacheKey(track),
-            document = doc(LyricsSourceId.LrcLib, LyricsSyncMode.LineSynced, "Old text", true),
-            ttlMs = 7L * 24 * 60 * 60_000L,
-            nowMs = clock,
-        )
-
-        val ready = repo.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
-        assertEquals("Old text", ready.document.lines.single().text)
-        assertEquals(0, calls.get())
-
-        val afterRestart = LyricsRepository(listOf(source), diskCache = LyricsDiskCache(tempFolder.root), now = { clock })
-        val promoted = afterRestart.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
-        assertEquals("Old text", promoted.document.lines.single().text)
-        assertEquals(0, calls.get())
+        val track = publicTelegramTrack()
+        repo.observeLyrics(track, settings).toList()
+        repo.observeLyrics(track, settings).toList()
+        repo.observeLyrics(track.copy(title = track.title + " (Slowed)"), settings).toList()
+        assertEquals(2, calls)
     }
 
     @Test
@@ -437,7 +434,7 @@ class LyricsRepositoryTest {
             LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed),
             retryRepo.observeLyrics(track, settings).toList().last(),
         )
-        assertEquals(1, retryCalls.get())
+        assertEquals(2, retryCalls.get())
     }
 
     @Test
@@ -500,4 +497,255 @@ class LyricsRepositoryTest {
         }
         assertEquals(1, lrcCalls.get())
     }
+    @Test
+    fun alternativesRunOnlyAfterMissStopAtHitAndCacheOriginalTrack() = runBlocking {
+        val track = publicTelegramTrack().copy(artist = "Title", title = "Artist")
+        var originalCalls = 0
+        var alternateCalls = 0
+        var originalFound = true
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                originalCalls++
+                return if (originalFound) LyricsFetchResult.Found(doc(id, LyricsSyncMode.Plain, "original", true))
+                    else LyricsFetchResult.NotFound
+            }
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult {
+                alternateCalls++
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.Plain, "alternative", true))
+            }
+        }
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val fast = LyricsRepository(listOf(source))
+        fast.observeLyrics(track, settings).toList()
+        assertEquals(1, originalCalls)
+        assertEquals(0, alternateCalls)
+        originalFound = false
+        val fallback = LyricsRepository(listOf(source))
+        val first = fallback.observeLyrics(track, settings).toList().last()
+        assertTrue(first is LyricsLoadState.Ready)
+        assertEquals(1, alternateCalls)
+        fallback.observeLyrics(track, settings).toList()
+        assertEquals(2, originalCalls)
+        assertEquals(1, alternateCalls)
+    }
+
+    @Test
+    fun alternateRequestBudgetAndRetryableFailureDoNotBecomeNoText() = runBlocking {
+        val track = publicTelegramTrack().copy(artist = "", title = "one two three four five six seven eight nine ten")
+        var calls = 0
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult {
+                calls++
+                return LyricsFetchResult.NotFound
+            }
+        }
+        val result = LyricsRepository(listOf(source)).observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList().last()
+        assertEquals(12, calls)
+        assertEquals(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed), result)
+    }
+
+    @Test
+    fun alternateRateLimitStopsSearchAndReportsFailure() = runBlocking {
+        val track = publicTelegramTrack().copy(artist = "", title = "Eminem Mockingbird")
+        var calls = 0
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult {
+                calls++
+                return LyricsFetchResult.Unavailable(retryable = true, retryAfterMs = 30_000)
+            }
+        }
+        val repo = LyricsRepository(listOf(source))
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        assertEquals(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed), repo.observeLyrics(track, settings).toList().last())
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun cancellationStopsAlternateLookupWithoutCachingMiss() = runBlocking {
+        val track = publicTelegramTrack().copy(artist = "", title = "Eminem Mockingbird")
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var calls = 0
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult {
+                calls++
+                if (calls == 1) { entered.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+                return LyricsFetchResult.NotFound
+            }
+        }
+        val repo = LyricsRepository(listOf(source))
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val job = launch { repo.observeLyrics(track, settings).toList() }
+        entered.await()
+        job.cancel()
+        job.join()
+        repo.observeLyrics(track, settings).toList()
+        assertTrue(calls > 1)
+    }
+
+    @Test
+    fun alternateDeadlineCancelsActualHttpAndDoesNotCacheFailure() = runBlocking {
+        val server = java.net.ServerSocket(0)
+        server.soTimeout = 5_000
+        val closed = java.util.concurrent.CountDownLatch(1)
+        val worker = Thread {
+            try {
+                server.accept().use { socket ->
+                    socket.soTimeout = 4_000
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) { if (reader.readLine().isNullOrEmpty()) break }
+                    if (reader.read() == -1) closed.countDown()
+                }
+            } catch (_: Exception) { }
+        }.apply { isDaemon = true; start() }
+        val track = publicTelegramTrack().copy(artist = "", title = "Eminem Mockingbird")
+        var calls = 0
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult {
+                calls++
+                LrcLibLyricsSource.DEFAULT_HTTP_CLIENT.get("http://127.0.0.1:${server.localPort}/", "test")
+                return LyricsFetchResult.NotFound
+            }
+        }
+        try {
+            val repo = LyricsRepository(listOf(source), alternateTimeoutMs = 800)
+            val start = System.nanoTime()
+            val result = repo.observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList().last()
+            assertEquals(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed), result)
+            assertTrue((System.nanoTime() - start) / 1_000_000 < 3_000)
+            assertTrue(closed.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(1, calls)
+        } finally { server.close() }
+    }
+
+    @Test
+    fun totalDeadlineStopsOriginalSearchWithoutNegativeCache() = runBlocking {
+        var calls = 0
+        val source = object : LyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                calls++
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val repo = LyricsRepository(listOf(source), totalTimeoutMs = 50)
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val track = publicTelegramTrack()
+        repeat(2) {
+            assertEquals(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed), repo.observeLyrics(track, settings).toList().last())
+        }
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun actualLrcLibAdapterUsesAlternatesAfterOriginalMissAndCachesHit() = runBlocking {
+        var calls = 0
+        val source = LrcLibLyricsSource(isExternalLookupEnabled = { true }, http = LrcLibHttpClient { url, _ ->
+            calls++
+            val decoded = java.net.URLDecoder.decode(url, "UTF-8")
+            when {
+                "/api/get?" in decoded -> LrcLibHttpResponse(404, "")
+                "track_name=Mockingbird&artist_name=Eminem" in decoded -> LrcLibHttpResponse(200,
+                    """[{"trackName":"Mockingbird","artistName":"Eminem","plainLyrics":"A real lyric"}]""")
+                else -> LrcLibHttpResponse(200, "[]")
+            }
+        })
+        val track = publicTelegramTrack().copy(artist = "", title = "Eminem - Mockingbird.mp3", album = "", durationMs = 0)
+        val repo = LyricsRepository(listOf(source))
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val first = repo.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
+        assertEquals("A real lyric", first.document.lines.single().text)
+        assertEquals(5, calls)
+        repo.observeLyrics(track, settings).toList()
+        assertEquals(5, calls)
+    }
+
+    @Test
+    fun yandexAuthDoesNotSuppressSuccessfulLrcLibAlternative() = runBlocking {
+        val yandex = object : LyricsSource {
+            override val id = LyricsSourceId.YandexMusic
+            override val isExternalNetwork = false
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.AuthRequired
+        }
+        var alternatives = 0
+        val external = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult {
+                alternatives++
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.Plain, "text", true))
+            }
+        }
+        val track = publicTelegramTrack().copy(audioSource = TrackAudioSource.YandexMusic, artist = "", title = "Artist Song")
+        val state = LyricsRepository(listOf(yandex, external)).observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList().last()
+        assertTrue(state is LyricsLoadState.Ready)
+        assertEquals(1, alternatives)
+    }
+
+    @Test
+    fun emptyFoundIsNotAccepted() = runBlocking {
+        val source = object : LyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult = LyricsFetchResult.Found(
+                LyricsDocument(syncMode = LyricsSyncMode.Plain, lines = emptyList(), plainText = null,
+                    attribution = LyricsAttribution(id, "LRCLIB", isExternalLookup = true)))
+        }
+        val state = LyricsRepository(listOf(source)).observeLyrics(publicTelegramTrack(), LyricsSourceSettings(externalLookupEnabled = true)).toList().last()
+        assertEquals(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.NoText), state)
+    }
+
+    @Test
+    fun actualAdapterOriginalHitMakesOnlyOneHttpRequest() = runBlocking {
+        var calls = 0
+        val source = LrcLibLyricsSource(isExternalLookupEnabled = { true }, http = LrcLibHttpClient { _, _ ->
+            calls++
+            LrcLibHttpResponse(200, """{"trackName":"Midnight City","artistName":"M83","albumName":"Hurry Up","duration":243,"plainLyrics":"A real lyric"}""")
+        })
+        val track = publicTelegramTrack().copy(album = "Hurry Up")
+        val result = LyricsRepository(listOf(source)).observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList().last()
+        assertTrue(result is LyricsLoadState.Ready)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun versionRemovedFromFilenameDoesNotTransferTimings() = runBlocking {
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult =
+                LyricsFetchResult.Found(doc(id, LyricsSyncMode.LineSynced, "text", true))
+        }
+        val track = publicTelegramTrack().copy(artist = "", title = "unknown", localFilePath = "/music/Artist - Song (Slowed).mp3")
+        val state = LyricsRepository(listOf(source)).observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList().last() as LyricsLoadState.Ready
+        assertEquals(LyricsSyncMode.Plain, state.document.syncMode)
+        assertEquals(null, state.document.lines.single().startMs)
+    }
+
 }

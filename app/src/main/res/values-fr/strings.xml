@@ -872,6 +872,13 @@
     <string name="music_provider_like">J’aime</string>
     <string name="music_provider_unlike">Retirer des titres aimés</string>
     <string name="music_provider_wave_track">Vague à partir de ce titre</string>
+    <string name="music_provider_preview_play">Écouter un extrait</string>
+    <string name="music_provider_preview_stop">Arrêter l&#8217;extrait</string>
+    <string name="music_provider_preview_failed">Impossible de lancer l&#8217;extrait</string>
+    <string name="music_provider_karaoke_off">Sans voix</string>
+    <string name="music_provider_karaoke_on">Avec voix</string>
+    <string name="music_provider_karaoke_loading">Chargement de l&#8217;instrumental…</string>
+    <string name="music_provider_karaoke_failed">L&#8217;instrumental n&#8217;est pas disponible</string>
     <string name="music_provider_wave_artist">Vague de cet artiste</string>
     <string name="music_provider_wave_artist_named">Vague : %1$s</string>
     <string name="music_provider_open_album">Aller à l’album</string>

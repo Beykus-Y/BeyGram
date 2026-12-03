@@ -93,6 +93,9 @@ import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.data.update.UpdateChannel
 import com.beykus.beygram.data.update.updateChannelFor
+import com.beykus.beygram.data.yandex.PendingTextWave
+import com.beykus.beygram.data.yandex.TextWaveOutcome
+import com.beykus.beygram.data.yandex.TextWavePlayOutcome
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexSearchSections
 import com.beykus.beygram.data.yandex.YandexWave
@@ -320,6 +323,10 @@ class YandexMusicHost : ProviderMusicHost {
     /** The «Моя волна» settings of the signed-in account; read on sign-in, saved on «Слушать». */
     private var waveSettings by mutableStateOf(YandexWaveSettings.DEFAULTS)
     private var waveSettingsOpen by mutableStateOf(false)
+    /** The «Волна по описанию» request of the sheet: idle, loading, ready or failed. */
+    private var textWaveState by mutableStateOf<TextWaveUiState>(TextWaveUiState.Idle)
+    /** The confirmed text wave behind [TextWaveUiState.Ready]: it starts only on «Слушать». */
+    private var pendingTextWave by mutableStateOf<PendingTextWave?>(null)
     /** The cached server groups of the account, shown on DEV only; cleared with the account. Session-only, not saved. */
     private var serverCatalog by mutableStateOf<YandexWaveCatalog?>(null)
     /** Chosen server values (group id to value id) and the seeds they add; not saved yet. */
@@ -339,6 +346,9 @@ class YandexMusicHost : ProviderMusicHost {
         val yandex = provider as? YandexMusicProvider ?: return
         if (waveStarting) return
         val mine = ++selectionGeneration
+        pendingTextWave?.let { YandexWaveLauncher.discardText(it) }
+        pendingTextWave = null
+        textWaveState = TextWaveUiState.Idle
         waveStarting = true
         waveFailure = null
         val covered = serverCatalog?.groups?.map { it.id }.orEmpty().toSet()
@@ -360,6 +370,64 @@ class YandexMusicHost : ProviderMusicHost {
                 waveFailure = failure
             },
         )
+    }
+
+    /**
+     * Requests a Q2V wave for [prompt]. One request per tap; a newer selection (another prompt, an ordinary wave or a
+     * track) supersedes it, and a sign-out is caught by the provider generation.
+     */
+    private fun createTextWave(context: Context, provider: MusicProvider, prompt: String) {
+        val yandex = provider as? YandexMusicProvider ?: return
+        if (prompt.isBlank()) return
+        val mine = ++selectionGeneration
+        pendingTextWave?.let { YandexWaveLauncher.discardText(it) }
+        pendingTextWave = null
+        textWaveState = TextWaveUiState.Loading
+        waveFailure = null
+        val extra = serverCatalog?.seedsFor(serverChoice).orEmpty()
+        YandexWaveLauncher.prepareText(
+            context = context,
+            provider = yandex,
+            prompt = prompt,
+            extraSeeds = extra,
+            isCurrent = { mine == selectionGeneration },
+        ) { outcome ->
+            textWaveState = when (outcome) {
+                is TextWaveOutcome.Ready -> {
+                    pendingTextWave = outcome.wave
+                    TextWaveUiState.Ready(outcome.wave.prompt, outcome.wave.name, outcome.wave.description)
+                }
+                is TextWaveOutcome.Failed -> TextWaveUiState.Failed(prompt, waveFailureText(outcome.failure))
+                TextWaveOutcome.Rejected -> TextWaveUiState.Failed(prompt, R.string.yandex_text_wave_rejected)
+                TextWaveOutcome.Cancelled -> TextWaveUiState.Idle
+            }
+        }
+    }
+
+    /** Starts the prepared text wave; on success the sheet closes and the player shows the server's wave name. */
+    private fun playTextWave(context: Context) {
+        val wave = pendingTextWave ?: return
+        val mine = selectionGeneration
+        YandexWaveLauncher.playText(
+            context = context,
+            wave = wave,
+            isCurrent = { mine == selectionGeneration },
+        ) { outcome ->
+            when (outcome) {
+                TextWavePlayOutcome.Started -> {
+                    pendingTextWave = null
+                    textWaveState = TextWaveUiState.Idle
+                    waveSettingsOpen = false
+                    waveFailure = null
+                }
+                is TextWavePlayOutcome.Failed ->
+                    textWaveState = TextWaveUiState.Failed(wave.prompt, waveFailureText(outcome.failure))
+                TextWavePlayOutcome.Superseded -> {
+                    pendingTextWave = null
+                    textWaveState = TextWaveUiState.Idle
+                }
+            }
+        }
     }
 
     /** A direct selection: it supersedes any collection still loading. */
@@ -538,6 +606,9 @@ class YandexMusicHost : ProviderMusicHost {
                     serverCatalog = null
                     serverChoice = YandexWaveSettingsStore.loadServerChoice(context, uid)
                     waveServerSeeds = emptyList()
+                    pendingTextWave?.let { YandexWaveLauncher.discardText(it) }
+                    pendingTextWave = null
+                    textWaveState = TextWaveUiState.Idle
                 }
                 LaunchedEffect(waveSettingsOpen, uid) {
                     if (devChannel && (waveSettingsOpen || serverChoice.isNotEmpty()) && serverCatalog == null) {
@@ -576,6 +647,9 @@ class YandexMusicHost : ProviderMusicHost {
                     initial = waveSettings,
                     serverGroups = if (devChannel) serverCatalog?.groups.orEmpty() else emptyList(),
                     serverChoice = serverChoice,
+                    textWaveState = textWaveState,
+                    onTextWaveCreate = { prompt -> createTextWave(context, provider, prompt) },
+                    onTextWavePlay = { playTextWave(context) },
                     onListen = { chosen, choice ->
                         waveSettingsOpen = false
                         val extra = serverCatalog?.seedsFor(choice).orEmpty()
