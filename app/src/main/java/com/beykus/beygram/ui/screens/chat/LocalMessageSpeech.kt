@@ -1,12 +1,20 @@
 package com.beykus.beygram.ui.screens.chat
 
 import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.data.speech.MessageSpeechCache
 import com.beykus.beygram.data.speech.MessageSpeechKey
 import com.beykus.beygram.data.speech.SpeechError
 import com.beykus.beygram.data.speech.SpeechException
 import com.beykus.beygram.data.speech.SpeechLanguage
 import com.beykus.beygram.data.speech.SpeechService
+import com.beykus.beygram.data.speech.SpeechSettings
 import com.beykus.beygram.data.speech.SpeechTranscript
 import com.beykus.beygram.data.speech.decodeSpeechAudio
 import com.beykus.beygram.domain.model.ChatMessage
@@ -23,6 +31,29 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+internal data class ChatSpeech(
+    val service: SpeechService,
+    val settings: SpeechSettings,
+    val messages: LocalMessageSpeech,
+    val transcriptions: Map<Long, LocalSpeechState>,
+)
+
+@Composable
+internal fun rememberChatSpeech(accountId: String, chatId: Long, protectedChat: Boolean): ChatSpeech {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val service = remember(context) { SpeechService.get(context) }
+    val settings by service.settings.settings.collectAsStateWithLifecycle()
+    val messages = remember(accountId, chatId, protectedChat, settings.enabled, settings.language) {
+        LocalMessageSpeech(context, accountId, scope, service)
+    }
+    val transcriptions by messages.states.collectAsStateWithLifecycle()
+    DisposableEffect(messages) {
+        onDispose { messages.close() }
+    }
+    return ChatSpeech(service, settings, messages, transcriptions)
+}
 
 internal sealed interface LocalSpeechState {
     data class Pending(val fraction: Float?, val downloadingModel: Boolean = false) : LocalSpeechState
