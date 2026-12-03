@@ -3821,6 +3821,7 @@ GlobalSearchScreen(
                         )
                         AppRoute.SpeechSettings -> SpeechSettingsScreen(onBack = { routeName = AppRoute.Settings.name })
                         AppRoute.Experiments -> ExperimentsScreen(
+                            videoSettings = recordingSettings,
                             onBack = { routeName = AppRoute.Settings.name },
                             onMusicAccount = {
                                 musicSignInReturnRouteName = AppRoute.Experiments.name
