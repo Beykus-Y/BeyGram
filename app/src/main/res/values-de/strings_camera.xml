@@ -13,6 +13,10 @@
     <string name="camera_record_stop_description">Aufnahme stoppen</string>
     <string name="camera_recording_description">Videoaufnahme läuft</string>
     <string name="camera_recording_time">%1$s / %2$s</string>
+    <string name="camera_settings_title">Kameraeinstellungen</string>
+    <string name="camera_settings_open">Kameraeinstellungen öffnen</string>
+    <string name="camera_settings_close">Kameraeinstellungen schließen</string>
+    <string name="camera_lens_group_title">Objektiv</string>
     <string name="camera_switch_description">Kamera wechseln</string>
     <string name="camera_preview_description">Kamera-Sucher</string>
     <string name="camera_zoom_in">Vergrößern</string>
