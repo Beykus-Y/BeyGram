@@ -18,6 +18,18 @@ internal class GpuMaskedSurface(private var input: Surface?, private val side: I
     private var display = EGL14.EGL_NO_DISPLAY
     private var context = EGL14.EGL_NO_CONTEXT
     private var surface = EGL14.EGL_NO_SURFACE
+    private val previewOutput = GpuPreviewSurfaceSlot<PreviewSurfaceRequest, PreviewEglTarget>(
+        create = { request ->
+            val output = EGL14.eglCreateWindowSurface(
+                display, checkNotNull(config), request.surface, intArrayOf(EGL14.EGL_NONE), 0
+            )
+            check(output != EGL14.EGL_NO_SURFACE) { "Could not attach the masked preview surface" }
+            PreviewEglTarget(output, request.width, request.height)
+        },
+        release = { target ->
+            check(EGL14.eglDestroySurface(display, target.surface)) { "Could not release the masked preview EGL surface" }
+        }
+    )
     private var config: android.opengl.EGLConfig? = null
     private var encoderOutputAttached = false
     private var program = 0
@@ -92,6 +104,16 @@ internal class GpuMaskedSurface(private var input: Surface?, private val side: I
         encoderOutputAttached = true
     }
 
+    /** Called on the renderer worker. The caller retains ownership of the Android Surface object. */
+    fun attachPreviewSurface(surface: Surface, width: Int, height: Int, generation: Long): Boolean {
+        check(display != EGL14.EGL_NO_DISPLAY && this.surface != EGL14.EGL_NO_SURFACE)
+        require(width > 0 && height > 0)
+        return previewOutput.attach(generation, PreviewSurfaceRequest(surface, width, height))
+    }
+
+    /** Called on the renderer worker; a stale UI destroy cannot detach a newer preview generation. */
+    fun releasePreviewSurface(generation: Long): Boolean = previewOutput.detach(generation)
+
     fun draw(frame: Int, timestampNs: Long) {
         GLES20.glViewport(0, 0, side, side)
         GLES20.glUseProgram(program)
@@ -127,10 +149,21 @@ internal class GpuMaskedSurface(private var input: Surface?, private val side: I
     }
 
     private fun render(position: Int, timestampNs: Long) {
-        GLES20.glEnableVertexAttribArray(position)
-        GLES20.glVertexAttribPointer(position, 2, GLES20.GL_FLOAT, false, 0, quad)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        GLES20.glDisableVertexAttribArray(position)
+        previewOutput.current?.let { target ->
+            check(EGL14.eglMakeCurrent(display, target.surface, target.surface, context)) {
+                "Could not select the masked preview EGL surface"
+            }
+            val side = minOf(target.width, target.height)
+            GLES20.glViewport((target.width - side) / 2, (target.height - side) / 2, side, side)
+            drawQuad(position)
+            check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "Masked GPU preview rendering failed" }
+            check(EGL14.eglSwapBuffers(display, target.surface)) { "Preview surface rejected the masked frame" }
+        }
+        check(EGL14.eglMakeCurrent(display, surface, surface, context)) {
+            "Could not select the GPU encoder EGL surface"
+        }
+        GLES20.glViewport(0, 0, side, side)
+        drawQuad(position)
         check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "Masked GPU frame rendering failed" }
         if (encoderOutputAttached) {
             check(EGLExt.eglPresentationTimeANDROID(display, surface, timestampNs)) { "Could not set video PTS" }
@@ -140,8 +173,16 @@ internal class GpuMaskedSurface(private var input: Surface?, private val side: I
         }
     }
 
+    private fun drawQuad(position: Int) {
+        GLES20.glEnableVertexAttribArray(position)
+        GLES20.glVertexAttribPointer(position, 2, GLES20.GL_FLOAT, false, 0, quad)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(position)
+    }
+
     override fun close() {
         if (display == EGL14.EGL_NO_DISPLAY) return
+        previewOutput.close()
         if (cameraProgram != 0) GLES20.glDeleteProgram(cameraProgram)
         if (program != 0) GLES20.glDeleteProgram(program)
         EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
@@ -150,6 +191,9 @@ internal class GpuMaskedSurface(private var input: Surface?, private val side: I
         EGL14.eglReleaseThread()
         EGL14.eglTerminate(display)
     }
+
+    private data class PreviewSurfaceRequest(val surface: Surface, val width: Int, val height: Int)
+    private data class PreviewEglTarget(val surface: android.opengl.EGLSurface, val width: Int, val height: Int)
 
     private fun link(fragmentSource: String): Int {
         val linked = GLES20.glCreateProgram()

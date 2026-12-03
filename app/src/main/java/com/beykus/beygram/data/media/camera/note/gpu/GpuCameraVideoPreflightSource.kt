@@ -59,6 +59,16 @@ internal class GpuCameraVideoPreflightSource(
         checkNotNull(maskedSurface).attachEncoderSurface(surface)
     }
 
+    internal fun attachPreviewSurface(surface: Surface, width: Int, height: Int, generation: Long): Boolean {
+        check(!closed) { "Prepared GPU camera lease is already closed" }
+        return checkNotNull(maskedSurface).attachPreviewSurface(surface, width, height, generation)
+    }
+
+    internal fun releasePreviewSurface(generation: Long): Boolean {
+        if (closed) return false
+        return checkNotNull(maskedSurface).releasePreviewSurface(generation)
+    }
+
     override fun close() {
         if (closed) return
         closed = true

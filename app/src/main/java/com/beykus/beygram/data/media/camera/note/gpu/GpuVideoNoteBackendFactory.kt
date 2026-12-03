@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.os.Looper
+import android.view.Surface
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -113,7 +114,7 @@ private class GpuVideoNoteCaptureSession(
     private val output: File,
     private val facing: Int,
     private val maxDurationMs: Long
-) : VideoNoteBackendSession {
+) : VideoNoteBackendSession, GpuVideoNotePreviewOutput {
     override val kind = VideoNoteBackendKind.GpuSinglePass
     private val stopRequested = AtomicBoolean()
     private val cancelled = AtomicBoolean()
@@ -195,6 +196,39 @@ private class GpuVideoNoteCaptureSession(
                 }
             }
         }
+    }
+
+    override fun attachPreviewSurface(
+        surface: Surface,
+        width: Int,
+        height: Int,
+        generation: Long
+    ): Future<Boolean>? = synchronized(this) {
+        if (terminal || capture != null) return null
+        val camera = preparedCamera?.sourceForPreview()
+            ?: return null
+        runCatching { worker.submit<Boolean> { camera.attachPreviewSurface(surface, width, height, generation) } }
+            .getOrNull()
+    }
+
+    override fun releasePreviewSurface(generation: Long): Future<Boolean>? = synchronized(this) {
+        if (terminal) return null
+        val running = capture
+        if (running != null) {
+            // The UI output is being destroyed while the GL worker may be drawing it. Cancel the
+            // session on that worker so it closes the preview and encoder surfaces in one owner.
+            terminal = true
+            cancelled.set(true)
+            stopRequested.set(true)
+            running.cancel(true)
+            worker.shutdownNow()
+            output.delete()
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            return null
+        }
+        val camera = preparedCamera?.sourceForPreview()
+            ?: return null
+        runCatching { worker.submit<Boolean> { camera.releasePreviewSurface(generation) } }.getOrNull()
     }
 
     override fun stop(): VideoNoteCaptureResult {

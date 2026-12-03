@@ -206,6 +206,12 @@ internal sealed interface GpuCameraPreflightResult {
             return source
         }
 
+        /** Borrow the prepared source for a serialized preview command before capture is queued. */
+        fun sourceForPreview(): GpuCameraPreflightSource {
+            check(ownership.get() == OWNED) { "GPU camera preflight lease is no longer owned by preparation" }
+            return source
+        }
+
         override fun close() {
             if (ownership.compareAndSet(OWNED, CLOSED)) source.close()
         }
