@@ -11,7 +11,6 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
@@ -163,7 +162,6 @@ internal open class YandexHttp(
 
     private companion object {
         val cancellableClient = OkHttpClient.Builder()
-            .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(YandexConfig.CONNECT_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(YandexConfig.READ_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
