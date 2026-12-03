@@ -554,4 +554,50 @@ class LyricsRepositoryTest {
         assertEquals(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed), result)
     }
 
+    @Test
+    fun alternateRateLimitStopsSearchAndReportsFailure() = runBlocking {
+        val track = publicTelegramTrack().copy(artist = "", title = "Eminem Mockingbird")
+        var calls = 0
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult {
+                calls++
+                return LyricsFetchResult.Unavailable(retryable = true, retryAfterMs = 30_000)
+            }
+        }
+        val repo = LyricsRepository(listOf(source))
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        assertEquals(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed), repo.observeLyrics(track, settings).toList().last())
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun cancellationStopsAlternateLookupWithoutCachingMiss() = runBlocking {
+        val track = publicTelegramTrack().copy(artist = "", title = "Eminem Mockingbird")
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var calls = 0
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult {
+                calls++
+                if (calls == 1) { entered.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+                return LyricsFetchResult.NotFound
+            }
+        }
+        val repo = LyricsRepository(listOf(source))
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val job = launch { repo.observeLyrics(track, settings).toList() }
+        entered.await()
+        job.cancel()
+        job.join()
+        repo.observeLyrics(track, settings).toList()
+        assertTrue(calls > 1)
+    }
+
 }
