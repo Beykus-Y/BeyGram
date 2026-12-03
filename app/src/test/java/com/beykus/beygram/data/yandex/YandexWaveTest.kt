@@ -152,6 +152,31 @@ class YandexWaveTest {
     }
 
     @Test
+    fun moreSendsOnlyTheNewestQueueIdsInOldestToNewestOrder() = runTest {
+        suspend fun requestedQueue(givenIds: List<String>): List<String> {
+            var sentQueue: List<String>? = null
+            val session = YandexWaveSession(
+                seeds = emptyList(),
+                start = { _, _ -> batch() },
+                next = { _, queue ->
+                    if (sentQueue == null) sentQueue = queue
+                    batch()
+                },
+                initialGiven = givenIds,
+            )
+            session.first()
+            session.more()
+            return sentQueue ?: error("next request was not made")
+        }
+
+        assertEquals(emptyList<String>(), requestedQueue(emptyList()))
+        assertEquals(listOf("id-0", "id-1"), requestedQueue(listOf("id-0", "id-1")))
+        assertEquals((0 until 50).map { "id-$it" }, requestedQueue((0 until 50).map { "id-$it" }))
+        assertEquals((1..50).map { "id-$it" }, requestedQueue((0..50).map { "id-$it" }))
+        assertEquals((951 until 1001).map { "id-$it" }, requestedQueue((1..YandexWave.MAX_GIVEN).map { "id-$it" }))
+    }
+
+    @Test
     fun exhaustedSessionResetsAndRecoversWithFreshStartOnNextMore() = runTest {
         var starts = 0
         var nextCalls = 0
