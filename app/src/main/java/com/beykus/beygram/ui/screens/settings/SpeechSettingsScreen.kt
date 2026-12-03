@@ -16,6 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -26,6 +28,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,15 +45,13 @@ import com.beykus.beygram.data.speech.SpeechLanguage
 import com.beykus.beygram.data.speech.SpeechModel
 import com.beykus.beygram.data.speech.SpeechService
 import com.beykus.beygram.data.speech.SpeechSettings
+import com.beykus.beygram.ui.components.BeyGramDialog
 import com.beykus.beygram.ui.components.GlassScreenScaffold
 import com.beykus.beygram.ui.components.Switch
 import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
-import com.beykus.beygram.ui.components.groupSurfaceColor
 import com.beykus.beygram.ui.design.LocalDesignSystem
-import com.beykus.beygram.ui.design.glassCard
 import com.beykus.beygram.ui.design.glassScreenBackground
-import com.beykus.beygram.ui.design.listGroupShape
 import com.beykus.beygram.ui.screens.profile.ProfileToolbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -131,59 +132,96 @@ internal fun SpeechSettingsContent(
     val design = LocalDesignSystem.current
     val palette = beyGramPalette()
     val locale = LocalContext.current.resources.configuration.locales[0]
+    fun languageName(code: String): String = Locale.forLanguageTag(code).getDisplayLanguage(locale)
+        .replaceFirstChar { it.titlecase(locale) }
+    var chooseLanguage by rememberSaveable { mutableStateOf(false) }
+    var chosenCode by rememberSaveable(settings.language.code) { mutableStateOf(settings.language.code) }
+    if (chooseLanguage) {
+        val codes = models.flatMap { it.languages }.distinct().sortedBy(::languageName)
+        BeyGramDialog(
+            title = stringResource(R.string.bg_speech_language),
+            onDismissRequest = { chooseLanguage = false },
+            confirmText = stringResource(R.string.search_filter_apply),
+            onConfirm = {
+                val model = models.filter { chosenCode in it.languages }.firstOrNull { it.id == settings.language.modelId }
+                    ?: models.firstOrNull { chosenCode in it.languages && it.id in installed }
+                    ?: models.firstOrNull { chosenCode in it.languages }
+                if (model != null) onLanguage(SpeechLanguage(model.id, chosenCode))
+                chooseLanguage = false
+            },
+            dismissText = stringResource(R.string.common_cancel),
+            content = {
+                Column(Modifier.selectableGroup()) {
+                    for (code in codes) {
+                        val selected = code == chosenCode
+                        Row(
+                            Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) { chosenCode = code }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Text(languageName(code), color = palette.textPrimary)
+                        }
+                    }
+                }
+            },
+        )
+    }
     GlassScreenScaffold(
         modifier = Modifier.fillMaxSize().glassScreenBackground(design, palette.screen)
             .windowInsetsPadding(WindowInsets.safeDrawing),
         toolbar = { ProfileToolbar(stringResource(R.string.bg_speech_title), onBack) },
     ) { chrome ->
         Column(
-            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Spacer(Modifier.height(chrome.top))
-            Text(stringResource(R.string.bg_speech_intro), color = palette.textSecondary, fontSize = 14.sp)
+            Text(stringResource(R.string.bg_speech_intro), Modifier.padding(horizontal = 20.dp),
+                color = palette.textSecondary, fontSize = 14.sp)
             if (supported == false) {
-                Text(stringResource(R.string.bg_speech_unsupported), color = palette.danger)
+                Text(stringResource(R.string.bg_speech_unsupported), Modifier.padding(horizontal = 20.dp), color = palette.danger)
             }
-            SpeechSettingsCard {
+            SettingsGroup(stringResource(R.string.bg_speech_preferences)) {
                 SpeechSwitch(R.string.bg_speech_enabled, settings.enabled, supported == true, onEnabled)
-                SpeechSwitch(R.string.bg_speech_highlight, settings.highlight, supported == true && settings.enabled, onHighlight)
                 SpeechSwitch(R.string.bg_speech_dictation, settings.dictation, supported == true && settings.enabled, onDictation)
-                SpeechSwitch(R.string.bg_speech_unmetered, settings.unmeteredOnly, pending == null, onNetwork)
+                SpeechSwitch(R.string.bg_speech_highlight, settings.highlight, supported == true && settings.enabled, onHighlight)
+                SettingsLink(Icons.Rounded.Translate, stringResource(R.string.bg_speech_language),
+                    onClick = { chooseLanguage = true }, subtitle = languageName(settings.language.code))
             }
-            error?.let { Text(stringResource(it.messageResource), color = palette.danger) }
-            Text(stringResource(R.string.bg_speech_language), color = palette.textSecondary, fontSize = 14.sp)
-            models.forEach { model ->
-                SpeechSettingsCard {
-                    Column(Modifier.selectableGroup()) {
-                        model.languages.forEach { code ->
-                            val choice = SpeechLanguage(model.id, code)
-                            val chosen = settings.language == choice
-                            Row(
-                                Modifier.fillMaxWidth().selectable(chosen, role = Role.RadioButton) { onLanguage(choice) }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                RadioButton(selected = chosen, onClick = null)
-                                Text(Locale.forLanguageTag(code).getDisplayName(locale), color = palette.textPrimary)
-                            }
+            SettingsGroup(stringResource(R.string.bg_speech_language_downloads)) {
+                SpeechSwitch(R.string.bg_speech_unmetered, settings.unmeteredOnly, pending == null, onNetwork)
+                error?.let {
+                    Text(stringResource(it.messageResource), Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                        color = palette.danger)
+                }
+                models.forEach { model ->
+                    SettingsRowDivider(startInset = 20.dp)
+                    val available = model.id in installed
+                    val busy = pending == model.id
+                    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp)) {
+                        Text(model.languages.joinToString(", ", transform = ::languageName), color = palette.textPrimary)
+                        val summary = when {
+                            busy && !available -> stringResource(R.string.bg_speech_download_percent, (progress * 100).toInt())
+                            available -> stringResource(R.string.bg_speech_downloaded_size, model.installedMiB)
+                            else -> stringResource(R.string.bg_speech_sizes, model.downloadMiB, model.installedMiB)
                         }
-                    }
-                    val downloadBytes = model.recognizer.compressedBytes + model.vad.compressedBytes
-                    val diskBytes = model.recognizer.bytes + model.vad.bytes
-                    Text(
-                        stringResource(R.string.bg_speech_sizes, (downloadBytes + 1_048_575) / 1_048_576,
-                            (diskBytes + 1_048_575) / 1_048_576),
-                        color = palette.textSecondary,
-                        fontSize = 13.sp,
-                    )
-                    if (pending == model.id) {
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                        TextButton(onClick = onCancel) { Text(stringResource(R.string.common_cancel)) }
-                    } else {
-                        TextButton(onClick = { onModel(model) }, enabled = supported == true && pending == null) {
-                            Text(stringResource(if (model.id in installed) R.string.bg_speech_remove else R.string.bg_speech_download))
+                        Text(summary, color = palette.textSecondary, fontSize = 13.sp)
+                        if (busy && !available) {
+                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                        }
+                        TextButton(
+                            onClick = { if (busy && !available) onCancel() else onModel(model) },
+                            enabled = busy && !available || supported == true && pending == null,
+                            modifier = Modifier.align(Alignment.End),
+                        ) {
+                            val label = when {
+                                busy && !available -> R.string.common_cancel
+                                available -> R.string.bg_speech_remove
+                                else -> R.string.bg_speech_download
+                            }
+                            Text(stringResource(label))
                         }
                     }
                 }
@@ -195,20 +233,14 @@ internal fun SpeechSettingsContent(
 
 @Composable
 private fun SpeechSwitch(@StringRes label: Int, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(stringResource(label), Modifier.weight(1f), color = beyGramPalette().textPrimary)
         Switch(checked = checked, onCheckedChange = change, enabled = enabled)
     }
-}
-
-@Composable
-private fun SpeechSettingsCard(content: @Composable () -> Unit) {
-    val palette = beyGramPalette()
-    Column(
-        Modifier.fillMaxWidth().glassCard(LocalDesignSystem.current, groupSurfaceColor(), palette.textSecondary, listGroupShape())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) { content() }
 }
 
 private val SpeechError.messageResource: Int

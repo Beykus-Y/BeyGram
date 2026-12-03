@@ -126,7 +126,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ github.event.label.name }}-${{ github.event.pull_request.head.sha }}
-          path: ${{ contains(fromJSON('["capture-stealth","capture-profile"]'), github.event.label.name) && 'app/build/visual-captures/*.png' || 'app/src/test/screenshots/*.png' }}
+          path: |
+            ${{ contains(fromJSON('["capture-stealth","capture-profile"]'), github.event.label.name) && 'app/build/visual-captures/*.png' || 'app/src/test/screenshots/*.png' }}
+            ${{ github.event.label.name == 'capture-screenshots' && 'app/build/outputs/roborazzi/speech_*.png' || '' }}
           if-no-files-found: error
 
       - name: Check recorded PNGs

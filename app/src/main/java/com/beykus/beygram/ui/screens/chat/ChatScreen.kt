@@ -1828,7 +1828,8 @@ fun ChatScreen(
             localTranscriptions = speech.transcriptions,
             onLocalSpeech = { message, retry ->
                 if (speech.settings.enabled) {
-                    val persist = !chat.isSecret && !chat.hasProtectedContent && message.media?.isSecret != true
+                    val persist = !chat.isSecret && !chat.hasProtectedContent &&
+                        message.autoDeleteInSeconds == null && message.media?.isSecret != true
                     speech.messages.run(message, speech.settings.language, persist, observeFile, onDownloadFile, retry)
                 }
             },

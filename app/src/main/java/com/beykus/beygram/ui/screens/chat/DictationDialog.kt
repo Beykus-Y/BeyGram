@@ -183,7 +183,7 @@ private fun DictationDialog(
     }
 
     val downloading = download?.isActive == true
-    val downloadSize = model?.let { (it.recognizer.compressedBytes + it.vad.compressedBytes + 1_048_575) / 1_048_576 }
+    val downloadSize = model?.downloadMiB
     val failure = error
     BeyGramDialog(
         title = stringResource(R.string.bg_speech_dictation),

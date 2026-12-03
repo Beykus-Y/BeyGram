@@ -17,6 +17,12 @@ internal data class SpeechSettings(
 
 internal class SpeechSettingsStore(context: Context) {
     private val preferences = context.getSharedPreferences("bg-speech", Context.MODE_PRIVATE)
+    private val defaultLanguage = context.resources.configuration.locales[0].language
+        .let { code ->
+            val model = TinyAsrModelSource.models.firstOrNull { code in it.languages }
+            if (model == null) SpeechLanguage(TinyAsrModelSource.models.first().id, "en")
+            else SpeechLanguage(model.id, code)
+        }
     private val mutableSettings = MutableStateFlow(
         SpeechSettings(
             enabled = preferences.getBoolean("enabled", false),
@@ -27,8 +33,8 @@ internal class SpeechSettingsStore(context: Context) {
             verifyLyrics = preferences.getBoolean("verifyLyrics", false),
             alignLyrics = preferences.getBoolean("alignLyrics", false),
             language = SpeechLanguage(
-                preferences.getString("model", "en-ru-uk") ?: "en-ru-uk",
-                preferences.getString("language", "ru") ?: "ru",
+                preferences.getString("model", null) ?: defaultLanguage.modelId,
+                preferences.getString("language", null) ?: defaultLanguage.code,
             ),
         ),
     )

@@ -18,7 +18,10 @@ internal data class SpeechModel(
     val languages: List<String>,
     val recognizer: SpeechArtifact,
     val vad: SpeechArtifact,
-)
+) {
+    val downloadMiB: Long get() = (recognizer.compressedBytes + vad.compressedBytes + 1_048_575) / 1_048_576
+    val installedMiB: Long get() = (recognizer.bytes + vad.bytes + 1_048_575) / 1_048_576
+}
 
 internal interface SpeechModelSource {
     val models: List<SpeechModel>

@@ -86,6 +86,8 @@ internal class LocalMessageSpeech(
     ) {
         if (!message.canTranscribeLocally() || jobs.containsKey(message.id)) return
         val media = message.media ?: return
+        val previousFailure = states.value[message.id] as? LocalSpeechState.Failed
+        val repairModel = retry && previousFailure?.reason == SpeechError.Integrity
         update(message.id, LocalSpeechState.Pending(null))
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -98,10 +100,9 @@ internal class LocalMessageSpeech(
                     update(message.id, LocalSpeechState.Ready(cached))
                     return@launch
                 }
-                if (model.id !in service.models.installed()) {
+                if (repairModel || model.id !in service.models.installed()) {
                     if (!retry) {
-                        val bytes = model.recognizer.compressedBytes + model.vad.compressedBytes
-                        update(message.id, LocalSpeechState.NeedsModel((bytes + 1_048_575) / 1_048_576))
+                        update(message.id, LocalSpeechState.NeedsModel(model.downloadMiB))
                         return@launch
                     }
                     var lastPercent = -1
