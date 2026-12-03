@@ -37,7 +37,7 @@ internal class GpuVideoNoteBackendFactory(
     fun availability(request: VideoNoteCaptureRequest): GpuVideoNoteAvailability {
         check(Looper.myLooper() != Looper.getMainLooper()) { "GPU capability inspection must run off the main thread" }
         return runCatching {
-        preflight(request)
+            preflight(request, configureMediaStack = false)
         }.fold(
             onSuccess = { GpuVideoNoteAvailability(true) },
             onFailure = { GpuVideoNoteAvailability(false, it.message ?: it.javaClass.simpleName) }
@@ -46,7 +46,7 @@ internal class GpuVideoNoteBackendFactory(
 
     override fun prepare(request: VideoNoteCaptureRequest): VideoNoteBackendSession {
         check(Looper.myLooper() != Looper.getMainLooper()) { "GPU session preparation must run off the main thread" }
-        val camera = preflight(request)
+        val camera = preflight(request, configureMediaStack = true)
         val parent = checkNotNull(request.output.parentFile)
         check(parent.canonicalPath.startsWith(appContext.noBackupFilesDir.canonicalPath + File.separator)) {
             "GPU source clips must stay in app-private no-backup storage"
@@ -56,7 +56,7 @@ internal class GpuVideoNoteBackendFactory(
     }
 
     /** Codec support alone is insufficient: include permissions, exact profile, camera and timebase. */
-    private fun preflight(request: VideoNoteCaptureRequest): Int {
+    private fun preflight(request: VideoNoteCaptureRequest, configureMediaStack: Boolean): Int {
         check(request.settings.gpuVideoNotesEnabled) { "GPU video note opt-in is off" }
         check(request.settings.preset == VideoQualityPreset.High) { "GPU recording currently supports the High 480 profile only" }
         check(!request.settings.longRecordingEnabled) { "GPU long recording is not enabled yet" }
@@ -68,6 +68,7 @@ internal class GpuVideoNoteBackendFactory(
         }
         val encoder = GpuVideoNoteCodecSurvey.encoderCapability()
         check(encoder.tupleSupported) { encoder.reason ?: "AVC/AAC encoder tuple is unsupported" }
+        if (configureMediaStack) GpuVideoNoteWriter.preflight()
 
         val provider = ProcessCameraProvider.getInstance(appContext).get(CAMERA_PROVIDER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         val front = CameraSelector.DEFAULT_FRONT_CAMERA
@@ -126,13 +127,25 @@ private class GpuVideoNoteCaptureSession(
         check(!terminal) { "GPU note session is already terminal" }
         val running = checkNotNull(capture) { "GPU note session has not started" }
         stopRequested.set(true)
+        var completed = false
         return try {
+            val result =
             running.get(FINALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            completed = true
+            result
         } catch (failure: ExecutionException) {
+            cancelled.set(true)
+            running.cancel(true)
+            output.delete()
             throw (failure.cause ?: failure)
+        } catch (failure: Exception) {
+            cancelled.set(true)
+            running.cancel(true)
+            output.delete()
+            throw failure
         } finally {
             terminal = true
-            worker.shutdown()
+            if (completed) worker.shutdown() else worker.shutdownNow()
         }
     }
 
@@ -163,6 +176,6 @@ private class GpuVideoNoteCaptureSession(
     }
 
     private companion object {
-        const val FINALIZE_TIMEOUT_SECONDS = 20L
+        const val FINALIZE_TIMEOUT_SECONDS = 40L
     }
 }

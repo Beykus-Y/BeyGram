@@ -22,6 +22,13 @@ internal class GpuMicrophone : AutoCloseable {
             AudioRecord.getMinBufferSize(GpuVideoNoteFormat.AUDIO_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)))
         .build()
 
+    init {
+        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+            recorder.release()
+            error("AudioRecord could not initialize the requested microphone format")
+        }
+    }
+
     fun start() {
         check(recorder.state == AudioRecord.STATE_INITIALIZED)
         recorder.startRecording()

@@ -1,10 +1,12 @@
-# BG Camera 2.0 isolated camera and microphone prototype
+# BG Camera 2.0 GPU camera and microphone prototype
 
-The prototype runs in Android instrumentation. Ordinary Dev/Prod builds keep their application IDs. There is no entry point from the chat or Experiments.
+The synthetic and physical POC harness remains Android instrumentation. A first production capture core now lives in `app/src/main/java/com/beykus/beygram/data/media/camera/note/gpu/`: CameraX Preview supplies an OES texture; GLES applies the circular mask and timestamps frames into an AVC surface encoder; AudioRecord feeds AAC; MediaMuxer waits for both formats and drains bounded EOS. Instrumentation aliases the production mask, texture and geometry classes so its existing fixtures exercise those exact primitives.
+
+The production core is not yet wired into `VideoNoteRecorder` or a visible preview surface. The normal chat path remains legacy, and no GPU toggle is shown in Experiments. `GpuVideoNoteBackendFactory` currently preflights only the High 480 profile, permissions, camera presence and REALTIME timestamp provenance; the actual bind/start can still fail after selection until preparation is split from capture. There is no camera switch, long recording or verified user-facing fallback/recovery flow yet. Ordinary Dev/Prod builds keep their application IDs.
 
 ## Synthetic checks on a clean emulator
 
-Build `:app:assembleDevDebug :app:assembleDevDebugAndroidTest`. Run `com.beykus.beygram.data.media.camera.note.GpuNotePocTest` with AndroidJUnitRunner on the emulator. Cases cover 1, 15 and 59.5 seconds, decoded AVC mask and AAC tone/silence, PTS and track offsets, an OES producer with crop/rotation/mirror, and a fresh take after cancellation or writer failure. The OES fixture uses a Canvas producer with known colors, so it tests the texture pipeline independently of sensor metadata.
+Build `:app:assembleDevDebug :app:assembleDevDebugAndroidTest`. Run `com.beykus.beygram.data.media.camera.note.GpuNotePocTest` with AndroidJUnitRunner on the emulator. Cases cover 1, 15 and 59.5 seconds, decoded AVC mask and AAC tone/silence, PTS and track offsets, an OES producer with crop/rotation/mirror, and a fresh take after cancellation or writer failure. The OES fixture uses a Canvas producer with known colors, so it tests the production shader/geometry pipeline independently of sensor metadata. It does not exercise the production capture-session wiring or prove physical camera compatibility.
 
 ## Physical bench
 

@@ -30,6 +30,24 @@ internal object GpuVideoNoteWriter {
     private const val AAC_FRAME_SAMPLES = 1024
     private const val CODEC_TIMEOUT_MS = 5000L
 
+    /** Exercise actual codec/GL/AudioRecord initialization before the dispatcher commits to GPU. */
+    fun preflight() {
+        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        val videoName = checkNotNull(codecs.findEncoderForFormat(videoFormat())) { "No square AVC surface encoder" }
+        val audioName = checkNotNull(codecs.findEncoderForFormat(audioFormat())) { "No AAC-LC encoder" }
+        val video = MediaCodec.createByCodecName(videoName)
+        try {
+            video.configure(videoFormat(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val surface = video.createInputSurface()
+            try { GpuMaskedSurface(surface, SIDE).use { it.initialize() } }
+            finally { surface.release() }
+        } finally { video.release() }
+        val audio = MediaCodec.createByCodecName(audioName)
+        try { audio.configure(audioFormat(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE) }
+        finally { audio.release() }
+        GpuMicrophone().use { }
+    }
+
     fun record(
         output: File,
         context: Context,
@@ -86,20 +104,8 @@ internal object GpuVideoNoteWriter {
         output: File,
         block: (GpuMaskedSurface, GpuMp4Writer, MediaCodec, MediaCodec) -> T
     ): T {
-        val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, SIDE, SIDE).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
-            setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-            setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
-            setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-            setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-        }
-        val audioFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
-            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BITRATE)
-        }
+        val videoFormat = videoFormat()
+        val audioFormat = audioFormat()
         val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
         val videoName = checkNotNull(codecs.findEncoderForFormat(videoFormat)) { "No square AVC surface encoder" }
         val audioName = checkNotNull(codecs.findEncoderForFormat(audioFormat)) { "No AAC-LC encoder" }
@@ -129,6 +135,22 @@ internal object GpuVideoNoteWriter {
             video.release()
         }
     }
+
+    private fun videoFormat() = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, SIDE, SIDE).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+            setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+            setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+            setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+            setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+        }
+
+    private fun audioFormat() = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
+            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+            setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BITRATE)
+        }
 
     private fun capture(
         gl: GpuMaskedSurface,
