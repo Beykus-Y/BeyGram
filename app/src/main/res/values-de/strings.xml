@@ -1185,4 +1185,11 @@
     <string name="chat_reaction_participants">Wer reagiert hat</string>
     <string name="chat_reaction_participants_unavailable">Die Teilnehmerliste ist nicht verfügbar</string>
     <string name="chat_reaction_search">Reaktionen suchen</string>
+    <string name="settings_experiments_group_video_notes">Videonachrichten</string>
+    <string name="settings_experiments_gpu_video_notes_title">GPU-Maske für Videonachrichten</string>
+    <string name="settings_experiments_gpu_video_notes_desc">Experimenteller Kurzmodus: 480×480, 30 FPS, AVC/AAC. Standardmäßig aus.</string>
+    <string name="settings_experiments_gpu_video_notes_status">Die Kompatibilität von Kamera und Codecs wird beim Start der Aufnahme geprüft. Schlägt die Vorabprüfung fehl, wird der Grund angezeigt und der normale Recorder startet nach Freigabe der GPU-Ressourcen. Nach Aufnahmebeginn wechselt das Backend nicht mehr; geht die Vorschau verloren, wird die GPU-Aufnahme abgebrochen. Bis zu 15 Sekunden; kein Kamerwechsel und keine langen Segmente.</string>
+    <string name="video_note_gpu_fallback">GPU-Videonachricht nicht verfügbar (%1$s). Der normale Recorder wird gestartet.</string>
+    <string name="video_note_gpu_cleanup_failed">Die Freigabe der GPU-Kameraressourcen konnte nicht bestätigt werden. Die normale Kamera wurde nicht gestartet.</string>
+    <string name="recorder_gpu_saving">GPU-Videonachricht wird abgeschlossen…</string>
 </resources>
