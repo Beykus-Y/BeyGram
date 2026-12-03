@@ -124,37 +124,34 @@ class LyricsRepositoryTest {
     }
 
     @Test
-    fun legacyPositiveCacheSurvivesTheLyrics31KeyUpgrade() = runBlocking {
-        val clock = 1_000_000L
-        val calls = AtomicInteger(0)
+    fun legacyCacheWithoutMetadataIsNotReused() = runBlocking {
+        val track = publicTelegramTrack()
+        val disk = LyricsDiskCache(tempFolder.root)
+        val repo = LyricsRepository(emptyList(), diskCache = disk, now = { 1_000_000L })
+        disk.put(repo.legacyCacheKey(track), doc(LyricsSourceId.LrcLib, LyricsSyncMode.LineSynced, "Old text", true), 60_000, 1_000_000L)
+        val states = repo.observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList()
+        assertTrue(states.none { it is LyricsLoadState.Ready })
+    }
+
+    @Test
+    fun changedMetadataDoesNotReusePriorTrackHit() = runBlocking {
+        var calls = 0
         val source = object : LyricsSource {
             override val id = LyricsSourceId.LrcLib
             override val isExternalNetwork = true
             override fun supports(identity: TrackIdentity) = true
             override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
-                calls.incrementAndGet()
-                return LyricsFetchResult.NotFound
+                calls++
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.Plain, identity.title, true))
             }
         }
-        val track = publicTelegramTrack()
+        val repo = LyricsRepository(listOf(source), diskCache = LyricsDiskCache(tempFolder.root))
         val settings = LyricsSourceSettings(externalLookupEnabled = true)
-        val disk = LyricsDiskCache(tempFolder.root)
-        val repo = LyricsRepository(listOf(source), diskCache = disk, now = { clock })
-        disk.put(
-            cacheKey = repo.legacyCacheKey(track),
-            document = doc(LyricsSourceId.LrcLib, LyricsSyncMode.LineSynced, "Old text", true),
-            ttlMs = 7L * 24 * 60 * 60_000L,
-            nowMs = clock,
-        )
-
-        val ready = repo.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
-        assertEquals("Old text", ready.document.lines.single().text)
-        assertEquals(0, calls.get())
-
-        val afterRestart = LyricsRepository(listOf(source), diskCache = LyricsDiskCache(tempFolder.root), now = { clock })
-        val promoted = afterRestart.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
-        assertEquals("Old text", promoted.document.lines.single().text)
-        assertEquals(0, calls.get())
+        val track = publicTelegramTrack()
+        repo.observeLyrics(track, settings).toList()
+        repo.observeLyrics(track, settings).toList()
+        repo.observeLyrics(track.copy(title = track.title + " (Slowed)"), settings).toList()
+        assertEquals(2, calls)
     }
 
     @Test
@@ -437,7 +434,7 @@ class LyricsRepositoryTest {
             LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed),
             retryRepo.observeLyrics(track, settings).toList().last(),
         )
-        assertEquals(1, retryCalls.get())
+        assertEquals(2, retryCalls.get())
     }
 
     @Test

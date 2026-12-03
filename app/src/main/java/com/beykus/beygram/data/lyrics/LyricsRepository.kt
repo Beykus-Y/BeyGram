@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Coordinates multi-source lyrics lookup with bounded concurrency, early usable result emission,
@@ -68,7 +69,6 @@ class LyricsRepository(
     ): Flow<LyricsLoadState> = channelFlow {
         send(LyricsLoadState.Loading)
         val key = cacheKey(identity)
-        val legacyKey = legacyCacheKey(identity)
         val negKey = negativeCacheKey(identity, settings)
         if (forceRefresh) {
             invalidateOffMain(identity)
@@ -78,55 +78,18 @@ class LyricsRepository(
         val startedDiskGen = diskCache?.currentGeneration() ?: 0
 
         val currentMs = now()
-        val currentMemoryHit = readMemoryHit(key, currentMs)
-        val legacyMemoryHit = if (!forceRefresh && currentMemoryHit == null) {
-            readMemoryHit(legacyKey, currentMs)
-        } else {
-            null
-        }
-        val cachedHit = (currentMemoryHit ?: legacyMemoryHit)
+        val cachedHit = readMemoryHit(key, currentMs)
             ?.takeIf { isAllowedBySettingsAndPrivacy(it.document, identity, settings) }
         if (cachedHit != null) {
-            if (currentMemoryHit == null) {
-                writeMemory(key, cachedHit, startedMemGen)
-            }
             send(LyricsLoadState.Ready(cachedHit.document, isUpgrading = false))
             return@channelFlow
         }
-
-        var diskHit = if (diskCache != null) {
+        val diskHit = if (diskCache != null) {
             withContext(Dispatchers.IO) { diskCache.get(key, currentMs) }
-        } else {
-            null
-        }
-        val fromLegacyDisk = diskHit == null && !forceRefresh && diskCache != null
-        if (fromLegacyDisk) {
-            diskHit = withContext(Dispatchers.IO) { diskCache.get(legacyKey, currentMs) }
-        }
+        } else null
         val usableDiskHit = diskHit?.takeIf { isAllowedBySettingsAndPrivacy(it.document, identity, settings) }
         if (usableDiskHit != null) {
-            val entry = MemoryEntry.Hit(
-                document = usableDiskHit.document,
-                score = 1f,
-                storedAtMs = usableDiskHit.storedAtMs,
-                ttlMs = usableDiskHit.ttlMs,
-            )
-            writeMemory(
-                key = key,
-                entry = entry,
-                expectedGen = startedMemGen,
-            )
-            if (fromLegacyDisk && diskCache != null) {
-                withContext(Dispatchers.IO) {
-                    diskCache.put(
-                        key,
-                        usableDiskHit.document,
-                        usableDiskHit.ttlMs,
-                        usableDiskHit.storedAtMs,
-                        expectedGeneration = startedDiskGen,
-                    )
-                }
-            }
+            writeMemory(key, MemoryEntry.Hit(usableDiskHit.document, 1f, usableDiskHit.storedAtMs, usableDiskHit.ttlMs), startedMemGen)
             send(LyricsLoadState.Ready(usableDiskHit.document, isUpgrading = false))
             return@channelFlow
         }
@@ -157,7 +120,6 @@ class LyricsRepository(
         var best: RankedDoc? = null
         var sawAuth = false
         var sawRetryable = false
-        var retryBackoffMs = 0L
         var sawNonRetryableFailure = false
         var remaining = eligibleSources.size
 
@@ -189,8 +151,6 @@ class LyricsRepository(
                             is LyricsFetchResult.Unavailable -> {
                                 if (outcome.retryable) {
                                     sawRetryable = true
-                                    val hint = outcome.retryAfterMs ?: RETRYABLE_BACKOFF_DEFAULT_MS
-                                    if (hint > retryBackoffMs) retryBackoffMs = hint
                                 } else {
                                     sawNonRetryableFailure = true
                                 }
@@ -246,7 +206,6 @@ class LyricsRepository(
                             is LyricsFetchResult.Unavailable -> {
                                 if (outcome.retryable) {
                                     sawRetryable = true
-                                    retryBackoffMs = outcome.retryAfterMs ?: RETRYABLE_BACKOFF_DEFAULT_MS
                                 } else sawNonRetryableFailure = true
                                 break@search
                             }
@@ -271,14 +230,9 @@ class LyricsRepository(
             send(LyricsLoadState.Ready(finalBest.document, isUpgrading = false))
         } else {
             val reason = fallbackUnavailableReason(identity, settings, sawAuth, sawRetryable || sawNonRetryableFailure)
-            if (!sawAuth && !sawNonRetryableFailure) {
-                if (sawRetryable) {
-                    val backoffTtl = retryBackoffMs.coerceIn(RETRYABLE_BACKOFF_MIN_MS, RETRYABLE_BACKOFF_MAX_MS)
-                    writeMemory(negKey, MemoryEntry.Miss(now(), backoffTtl, reason), startedMemGen)
-                } else {
-                    val negTtl = if (identity.audioSource == TrackAudioSource.YandexMusic) YANDEX_NEGATIVE_TTL_MS else EXTERNAL_NEGATIVE_TTL_MS
-                    writeMemory(negKey, MemoryEntry.Miss(now(), negTtl, reason), startedMemGen)
-                }
+            if (!sawAuth && !sawNonRetryableFailure && !sawRetryable) {
+                val negTtl = if (identity.audioSource == TrackAudioSource.YandexMusic) YANDEX_NEGATIVE_TTL_MS else EXTERNAL_NEGATIVE_TTL_MS
+                writeMemory(negKey, MemoryEntry.Miss(now(), negTtl, reason), startedMemGen)
             }
             send(LyricsLoadState.Unavailable(reason))
         }
@@ -418,15 +372,19 @@ class LyricsRepository(
     }
 
     private fun cacheKey(identity: TrackIdentity): String {
-        return "${identity.accountId}|${trackPart(identity)}|${identity.durationMs}|${identity.isrc.orEmpty()}|" +
-            "local=${identity.localFilePath != null}|lyrics3.1-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
+        // Older keys do not contain metadata and cannot safely be migrated across versions.
+        val digest = MessageDigest.getInstance("SHA-256")
+        listOf(identity.title, identity.artist, identity.album, identity.localFilePath.orEmpty()).forEach {
+            val bytes = it.toByteArray(Charsets.UTF_8)
+            digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array())
+            digest.update(bytes)
+        }
+        val metadataHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "${identity.accountId}|${trackPart(identity)}|${identity.durationMs}|${identity.isrc.orEmpty()}|meta=$metadataHash|lyrics1515-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
     }
 
-    /** Read-only bridge for a positive entry written before the lyrics 3.1 cache key. */
-    internal fun legacyCacheKey(identity: TrackIdentity): String {
-        return "${identity.accountId}|${trackPart(identity)}|${identity.durationMs}|${identity.isrc.orEmpty()}|" +
-            "lyrics3-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
-    }
+    internal fun legacyCacheKey(identity: TrackIdentity): String =
+        "${identity.accountId}|${trackPart(identity)}|${identity.durationMs}|${identity.isrc.orEmpty()}|lyrics3-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
 
     private fun trackPart(identity: TrackIdentity): String =
         if (identity.providerTrackId != null) {
