@@ -80,13 +80,18 @@ class CameraVideoStabilizationPolicyTest {
 
     @Test
     fun candidateCreationFailureFallsBackToOriginalUnstabilizedCandidate() {
+        data class VideoCandidate(val profile: String, val stabilized: Boolean)
+
+        val profile = "FullHd"
         val stages = mutableListOf<Pair<Boolean, CameraVideoAttemptStage>>()
-        val bound = mutableListOf<Boolean>()
+        val bound = mutableListOf<VideoCandidate>()
         val selected = selectCameraSession(
-            candidates = cameraVideoCandidates(
-                create = { stabilized ->
-                    if (stabilized) throw IllegalArgumentException("stabilized Preview config rejected")
-                    stabilized
+            candidates = cameraVideoCandidatesForProfile(
+                profile = profile,
+                create = { attemptProfile, stabilized ->
+                    // Production's same factory seam constructs Preview, VideoCapture and SessionConfig here.
+                    if (stabilized) throw IllegalArgumentException("stabilized SessionConfig constructor rejected")
+                    VideoCandidate(attemptProfile, stabilized)
                 },
                 onRecoverableFailure = { stabilized, stage, _ -> stages += stabilized to stage }
             ),
@@ -97,8 +102,8 @@ class CameraVideoStabilizationPolicyTest {
             candidate
         }
 
-        assertEquals(false, selected)
-        assertEquals(listOf(false), bound)
+        assertEquals(VideoCandidate(profile, stabilized = false), selected)
+        assertEquals(listOf(VideoCandidate(profile, stabilized = false)), bound)
         assertEquals(listOf(true to CameraVideoAttemptStage.CandidateCreation), stages)
     }
 

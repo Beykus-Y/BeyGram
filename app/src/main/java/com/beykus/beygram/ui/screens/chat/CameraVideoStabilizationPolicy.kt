@@ -44,6 +44,16 @@ internal fun <T> cameraVideoCandidates(
     }
 }
 
+/** Keeps both stabilization attempts on the exact same requested profile. */
+internal fun <P, T> cameraVideoCandidatesForProfile(
+    profile: P,
+    create: (profile: P, stabilizationEnabled: Boolean) -> T,
+    onRecoverableFailure: (Boolean, CameraVideoAttemptStage, Exception) -> Unit = { _, _, _ -> }
+): Sequence<T> = cameraVideoCandidates(
+    create = { stabilizationEnabled -> create(profile, stabilizationEnabled) },
+    onRecoverableFailure = onRecoverableFailure
+)
+
 /** A failed capability query is unknown for the baseline and never evidence for stabilization. */
 internal fun cameraVideoSessionSupport(
     query: () -> Boolean,

@@ -700,9 +700,10 @@ internal class CameraCaptureController(
                         }
                     }
                     profiles.flatMap { profile ->
-                        cameraVideoCandidates(
-                            create = { stabilize ->
-                                createCandidate(front, rotation, profile, selector, lens, stabilizationEnabled = stabilize)
+                        cameraVideoCandidatesForProfile(
+                            profile = profile,
+                            create = { attemptProfile, stabilize ->
+                                createCandidate(front, rotation, attemptProfile, selector, lens, stabilizationEnabled = stabilize)
                             },
                             onRecoverableFailure = ::logVideoConfigurationFailure
                         )
