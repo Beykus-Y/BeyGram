@@ -1,0 +1,68 @@
+package com.beykus.beygram.ui.screens.chats
+
+import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.unit.dp
+import com.beykus.beygram.R
+import com.beykus.beygram.data.settings.ChatListStorySettingsStore
+import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.model.TelegramChatFolders
+import com.beykus.beygram.domain.model.TelegramConnectionState
+import com.beykus.beygram.ui.theme.BeyGramTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "en-rUS-w360dp-h780dp-xhdpi", application = Application::class)
+class ChatListStoriesVisibilityUiTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun narrowChatList() = verify(compact = true)
+    @Test @Config(qualifiers = "en-rUS-w840dp-h720dp-xhdpi") fun wideChatList() = verify(compact = false)
+
+    private fun verify(compact: Boolean) {
+        val context = RuntimeEnvironment.getApplication()
+        val store = ChatListStorySettingsStore.getInstance(context)
+        store.setVisible(true)
+        val description = context.getString(R.string.stories_a11y_add)
+        try {
+            compose.setContent {
+                BeyGramTheme {
+                    Box(Modifier.width(if (compact) 300.dp else 700.dp).fillMaxHeight()) {
+                        ChatsScreen(
+                            chats = emptyList(), archivedChats = emptyList(), folderSnapshot = TelegramChatFolders(initialized = true),
+                            folderChats = emptyMap(), folderLoadStates = emptyMap(), connectionState = TelegramConnectionState.Connected,
+                            accountId = "test", onFolderLoadMore = {}, onPinFolderChat = { _, _, _ -> Result.success(Unit) },
+                            onLoadFolder = { Result.failure(IllegalStateException()) }, onSaveFolder = { Result.success(1) },
+                            onDeleteFolder = { Result.success(Unit) }, onReorderFolders = { _, _ -> Result.success(Unit) },
+                            myProfile = null, observeFile = { MutableStateFlow(MediaFileState(it)) }, downloadFile = {},
+                            onMyProfile = {}, onArchiveClick = {}, onMarkRead = { true }, onMarkUnread = { Result.success(Unit) },
+                            onArchive = { true }, onPinChat = { _, _ -> Result.success(Unit) }, onMuteChat = { _, _ -> Result.success(Unit) },
+                            onDeleteChat = { Result.success(Unit) }, onNewChat = {}, archiveHidden = false,
+                            onArchiveHiddenChange = {}, onChatClick = {}, compactHeader = compact,
+                        )
+                    }
+                }
+            }
+            compose.onNodeWithContentDescription(description).assertExists()
+            compose.runOnIdle { store.setVisible(false) }
+            compose.onNodeWithContentDescription(description).assertDoesNotExist()
+            compose.runOnIdle { store.setVisible(true) }
+            compose.onNodeWithContentDescription(description).assertExists()
+        } finally { store.setVisible(true) }
+    }
+}
