@@ -88,7 +88,7 @@ internal data class ChatDictation(val isOpen: Boolean, val start: (() -> Unit)?)
 
 internal data class DictationSetupUi(
     val modelAvailable: Boolean,
-    val modelSizeMiB: Int?,
+    val modelSizeMiB: Long?,
     val downloading: Boolean,
     val progress: Float,
     val failure: Int?,

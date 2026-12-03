@@ -154,7 +154,7 @@ class SpeechSettingsScreenshotTest {
         var recordingStarted = false
         val state = mutableStateOf(DictationSetupUi(
             modelAvailable = true,
-            modelSizeMiB = 34,
+            modelSizeMiB = 34L,
             downloading = false,
             progress = 0f,
             failure = null,
@@ -198,7 +198,7 @@ class SpeechSettingsScreenshotTest {
                 DictationSetupDialog(
                     DictationSetupUi(
                         modelAvailable = true,
-                        modelSizeMiB = 34,
+                        modelSizeMiB = 34L,
                         downloading = false,
                         progress = 1f,
                         failure = null,
