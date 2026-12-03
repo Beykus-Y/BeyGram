@@ -7,6 +7,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -29,7 +30,7 @@ internal open class YandexHttp(
 ) {
     private val lock = ReentrantLock()
     private var nextAllowedAt = 0L
-    private var blockedUntil = 0L
+    private val blockedUntil = AtomicLong(0L)
 
     /**
      * Throws [IOException] when the network is unreachable. [paced] false skips the gap between requests: it is for
@@ -70,14 +71,14 @@ internal open class YandexHttp(
     ): YandexResponse {
         val tokenForCancellation = lyricsCancellation.get()
         lock.withLyricsCancellation {
-            var wait = (if (paced) maxOf(nextAllowedAt, blockedUntil) else blockedUntil) - now()
+            var wait = (if (paced) maxOf(nextAllowedAt, blockedUntil.get()) else blockedUntil.get()) - now()
             if (tokenForCancellation == null) {
                 if (wait > 0) pause(wait)
             } else {
                 while (wait > 0) {
                     tokenForCancellation.throwIfCancelled()
                     pause(minOf(wait, 50L))
-                    wait = (if (paced) maxOf(nextAllowedAt, blockedUntil) else blockedUntil) - now()
+                    wait = (if (paced) maxOf(nextAllowedAt, blockedUntil.get()) else blockedUntil.get()) - now()
                 }
                 tokenForCancellation.throwIfCancelled()
             }
@@ -112,7 +113,7 @@ internal open class YandexHttp(
             val retryAfter = if (code == HTTP_TOO_MANY_REQUESTS) {
                 val seconds = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
                 val ms = seconds?.times(1_000L) ?: YandexConfig.DEFAULT_RETRY_AFTER_MS
-                lock.withLyricsCancellation { blockedUntil = now() + ms }
+                lock.withLyricsCancellation { blockedUntil.set(now() + ms) }
                 ms
             } else {
                 null
@@ -140,15 +141,16 @@ internal open class YandexHttp(
         val registration = cancellation.register { call.cancel() }
         try {
             call.execute().use { response ->
-                cancellation.throwIfCancelled()
-                val responseBody = response.body?.string().orEmpty()
-                cancellation.throwIfCancelled()
+                // Preserve a received 429 even if the caller cancels during body reading.
                 val retryAfter = if (response.code == HTTP_TOO_MANY_REQUESTS) {
                     val seconds = response.header("Retry-After")?.trim()?.toLongOrNull()
                     val ms = seconds?.times(1_000L) ?: YandexConfig.DEFAULT_RETRY_AFTER_MS
-                    lock.withLyricsCancellation { blockedUntil = now() + ms }
+                    blockedUntil.updateAndGet { current -> maxOf(current, now() + ms) }
                     ms
                 } else null
+                cancellation.throwIfCancelled()
+                val responseBody = response.body?.byteStream()?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                cancellation.throwIfCancelled()
                 return YandexResponse(response.code, responseBody, retryAfter)
             }
         } catch (e: IOException) {
@@ -165,6 +167,7 @@ internal open class YandexHttp(
             .connectTimeout(YandexConfig.CONNECT_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(YandexConfig.READ_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
+            .followSslRedirects(false)
             .build()
     }
 
