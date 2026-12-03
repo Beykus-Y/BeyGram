@@ -30,4 +30,11 @@ class LyricsQueryCandidatesTest {
             assertEquals(pairs.size, pairs.map { it.first.lowercase() to it.second.lowercase() }.distinct().size)
         }
     }
+    @Test fun stripsPrivateTokensAndAvoidsTitleOnlyWithKnownArtist() {
+        val input = identity("Artist", "Song @private_channel https://t.me/private")
+        val candidates = LyricsQueryCandidates.generate(input)
+        assertTrue(candidates.all { '@' !in it.artist && '@' !in it.title && "t.me" !in it.title })
+        assertTrue(candidates.none { it.artist.isBlank() })
+    }
+
 }

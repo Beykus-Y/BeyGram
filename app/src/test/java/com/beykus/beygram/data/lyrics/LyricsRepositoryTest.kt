@@ -597,4 +597,43 @@ class LyricsRepositoryTest {
         assertTrue(calls > 1)
     }
 
+    @Test
+    fun alternateDeadlineCancelsActualHttpAndDoesNotCacheFailure() = runBlocking {
+        val server = java.net.ServerSocket(0)
+        server.soTimeout = 5_000
+        val closed = java.util.concurrent.CountDownLatch(1)
+        val worker = Thread {
+            try {
+                server.accept().use { socket ->
+                    socket.soTimeout = 4_000
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) { if (reader.readLine().isNullOrEmpty()) break }
+                    if (reader.read() == -1) closed.countDown()
+                }
+            } catch (_: Exception) { }
+        }.apply { isDaemon = true; start() }
+        val track = publicTelegramTrack().copy(artist = "", title = "Eminem Mockingbird")
+        var calls = 0
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult {
+                calls++
+                LrcLibLyricsSource.DEFAULT_HTTP_CLIENT.get("http://127.0.0.1:${server.localPort}/", "test")
+                return LyricsFetchResult.NotFound
+            }
+        }
+        try {
+            val repo = LyricsRepository(listOf(source), alternateTimeoutMs = 300)
+            val start = System.nanoTime()
+            val result = repo.observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList().last()
+            assertEquals(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed), result)
+            assertTrue((System.nanoTime() - start) / 1_000_000 < 2_000)
+            assertTrue(closed.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(1, calls)
+        } finally { server.close() }
+    }
+
 }

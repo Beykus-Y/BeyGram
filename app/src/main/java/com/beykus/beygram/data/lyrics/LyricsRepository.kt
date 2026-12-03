@@ -33,6 +33,7 @@ class LyricsRepository(
     private val diskCache: LyricsDiskCache? = null,
     private val now: () -> Long = { System.currentTimeMillis() },
     private val maxConcurrency: Int = 2,
+    private val alternateTimeoutMs: Long = 12_000L,
 ) {
     private sealed interface MemoryEntry {
         val storedAtMs: Long
@@ -53,6 +54,8 @@ class LyricsRepository(
     }
 
     private val cacheLock = Any()
+    // Provider Retry-After is a temporary cooldown, never a cached NoText result.
+    private val cooldowns = mutableMapOf<String, Long>()
 
     @Volatile
     private var cacheGeneration = 0L
@@ -95,6 +98,14 @@ class LyricsRepository(
         }
 
         if (!forceRefresh) {
+            val coolingDown = synchronized(cacheLock) {
+                val until = cooldowns[negKey] ?: 0L
+                if (currentMs >= until) { cooldowns.remove(negKey); false } else true
+            }
+            if (coolingDown) {
+                send(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed))
+                return@channelFlow
+            }
             readNegativeCacheReason(negKey, currentMs)?.let { cachedReason ->
                 send(LyricsLoadState.Unavailable(cachedReason))
                 return@channelFlow
@@ -120,6 +131,7 @@ class LyricsRepository(
         var best: RankedDoc? = null
         var sawAuth = false
         var sawRetryable = false
+        var retryAfterMs: Long? = null
         var sawNonRetryableFailure = false
         var remaining = eligibleSources.size
 
@@ -151,6 +163,7 @@ class LyricsRepository(
                             is LyricsFetchResult.Unavailable -> {
                                 if (outcome.retryable) {
                                     sawRetryable = true
+                                    outcome.retryAfterMs?.let { retryAfterMs = maxOf(retryAfterMs ?: 0, it) }
                                 } else {
                                     sawNonRetryableFailure = true
                                 }
@@ -179,7 +192,7 @@ class LyricsRepository(
             }
             var exhausted = true
             var attempts = 0
-            val completed = withTimeoutOrNull(ALTERNATE_TIMEOUT_MS) {
+            val completed = withTimeoutOrNull(alternateTimeoutMs) {
                 search@ for (candidate in LyricsQueryCandidates.generate(identity)) {
                     for (source in alternateSources) {
                         if (!source.supports(candidate)) continue
@@ -206,6 +219,7 @@ class LyricsRepository(
                             is LyricsFetchResult.Unavailable -> {
                                 if (outcome.retryable) {
                                     sawRetryable = true
+                                    retryAfterMs = outcome.retryAfterMs
                                 } else sawNonRetryableFailure = true
                                 break@search
                             }
@@ -230,6 +244,9 @@ class LyricsRepository(
             send(LyricsLoadState.Ready(finalBest.document, isUpgrading = false))
         } else {
             val reason = fallbackUnavailableReason(identity, settings, sawAuth, sawRetryable || sawNonRetryableFailure)
+            if (sawRetryable && retryAfterMs != null) synchronized(cacheLock) {
+                if (cacheGeneration == startedMemGen) cooldowns[negKey] = now() + retryAfterMs!!.coerceIn(RETRYABLE_BACKOFF_MIN_MS, RETRYABLE_BACKOFF_MAX_MS)
+            }
             if (!sawAuth && !sawNonRetryableFailure && !sawRetryable) {
                 val negTtl = if (identity.audioSource == TrackAudioSource.YandexMusic) YANDEX_NEGATIVE_TTL_MS else EXTERNAL_NEGATIVE_TTL_MS
                 writeMemory(negKey, MemoryEntry.Miss(now(), negTtl, reason), startedMemGen)
@@ -259,6 +276,7 @@ class LyricsRepository(
         val prefix = "$accountId|"
         synchronized(cacheLock) {
             cacheGeneration += 1
+            cooldowns.keys.removeAll { it.startsWith(prefix) }
             val iter = memoryCache.keys.iterator()
             while (iter.hasNext()) {
                 if (iter.next().startsWith(prefix)) iter.remove()
@@ -284,6 +302,7 @@ class LyricsRepository(
         val negPrefix = "$key|neg|"
         synchronized(cacheLock) {
             memoryCache.remove(key)
+            cooldowns.keys.removeAll { it.startsWith(negPrefix) }
             val iter = memoryCache.keys.iterator()
             while (iter.hasNext()) {
                 if (iter.next().startsWith(negPrefix)) iter.remove()
@@ -295,6 +314,7 @@ class LyricsRepository(
         synchronized(cacheLock) {
             cacheGeneration += 1
             memoryCache.clear()
+            cooldowns.clear()
         }
     }
 
@@ -417,14 +437,12 @@ class LyricsRepository(
     companion object {
         private val VERSION_LABEL = Regex("(?i)\\b(?:slowed|speed(?:ed)?\\s*up|sped\\s*up|reverb|nightcore)\\b")
         private const val ALTERNATE_REQUEST_LIMIT = 12
-        private const val ALTERNATE_TIMEOUT_MS = 12_000L
         private const val MEMORY_CACHE_LIMIT = 64
         private const val YANDEX_POSITIVE_TTL_MS = 10 * 60_000L
         private const val EXTERNAL_POSITIVE_TTL_MS = 7L * 24 * 60 * 60_000L
         private const val YANDEX_NEGATIVE_TTL_MS = 60_000L
         private const val EXTERNAL_NEGATIVE_TTL_MS = 15 * 60_000L
         private const val RETRYABLE_BACKOFF_MIN_MS = 15_000L
-        private const val RETRYABLE_BACKOFF_DEFAULT_MS = 60_000L
         private const val RETRYABLE_BACKOFF_MAX_MS = 10 * 60_000L
     }
 }

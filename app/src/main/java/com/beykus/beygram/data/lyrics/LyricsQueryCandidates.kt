@@ -16,7 +16,7 @@ internal object LyricsQueryCandidates {
     private val technical = Regex("(?i)\\s*[\\[(]\\s*(?:\\d{2,4}\\s*kbps|mp3|flac|aac|opus)\\s*[\\])]\\s*$")
     private val separator = Regex("\\s*[-–—_]+\\s*")
     private val whitespace = Regex("\\s+")
-    private val unreliable = Regex("(?i)^(?:@\\S+|https?://\\S+|t\\.me/\\S+)$")
+    private val privateTokens = Regex("(?i)(?<![\\p{L}\\p{N}])(?:@[^\\s]+|https?://[^\\s]+|t\\.me/[^\\s]+)")
 
     fun generate(identity: TrackIdentity): List<TrackIdentity> {
         val result = mutableListOf<TrackIdentity>()
@@ -27,7 +27,7 @@ internal object LyricsQueryCandidates {
             if (t.isBlank() || !seen.add(key(a, t))) return
             result += identity.copy(artist = a, title = t)
         }
-        val artist = clean(identity.artist).takeUnless { unreliable.matches(it) }.orEmpty()
+        val artist = clean(identity.artist)
         val title = clean(identity.title)
         add(artist, title)
         add(artist, stripVersion(title))
@@ -35,7 +35,7 @@ internal object LyricsQueryCandidates {
         val fields = listOf(title, artist, identity.localFilePath?.let { File(it).name }.orEmpty())
         for (field in fields) {
             val value = stripVersion(clean(field))
-            val pieces = value.split(separator).filter { it.isNotBlank() }
+            val pieces = value.split(separator).filter { it.isNotBlank() }.take(16)
             if (pieces.size > 1) {
                 for (i in 1 until pieces.size) {
                     val left = pieces.take(i).joinToString(" ")
@@ -44,7 +44,7 @@ internal object LyricsQueryCandidates {
                     add(right, left)
                 }
             } else {
-                val words = value.split(' ').filter { it.isNotBlank() }
+                val words = value.split(' ').filter { it.isNotBlank() }.take(16)
                 for (i in 1 until words.size) {
                     val left = words.take(i).joinToString(" ")
                     val right = words.drop(i).joinToString(" ")
@@ -53,12 +53,13 @@ internal object LyricsQueryCandidates {
                 }
             }
         }
-        add("", stripVersion(title))
+        if (artist.isBlank()) add("", stripVersion(title))
         return result
     }
 
     private fun clean(value: String): String {
-        var current = value.trim().replace(extension, "").replace(whitespace, " ")
+        var current = value.take(512).replace(privateTokens, " ").trim()
+            .replace(extension, "").replace(whitespace, " ")
         var previous: String
         do {
             previous = current
