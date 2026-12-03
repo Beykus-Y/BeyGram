@@ -32,7 +32,7 @@ class GpuPreviewSurfaceSlotTest {
         assertTrue(slot.attach(9, "ui-9"))
         assertFalse(slot.attach(8, "late-ui-8"))
         assertFalse(slot.detach(8))
-        assertSame("egl:ui-9", slot.current)
+        assertEquals("egl:ui-9", slot.current)
         assertEquals(listOf("egl:ui-8"), released)
         assertEquals(listOf("egl:ui-8", "egl:ui-9"), created)
     }
