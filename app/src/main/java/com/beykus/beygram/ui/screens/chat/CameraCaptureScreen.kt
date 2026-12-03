@@ -314,7 +314,11 @@ private fun CameraChrome(
                 Spacer(Modifier.width(4.dp))
             }
             if (controller.canSwitchCamera) {
-                CameraIconControl(Icons.Rounded.Cameraswitch, stringResource(R.string.camera_switch_description), controller::switchCamera)
+                CameraSwitchControl(
+                    enabled = controller.cameraSwitchEnabled,
+                    recording = controller.cameraSwitchBlockedByRecording,
+                    onSwitch = controller::switchCamera
+                )
             }
         }
         Spacer(Modifier.weight(1f))
@@ -340,6 +344,10 @@ private fun CameraChrome(
                     color = Color(0xFFFF5A5F),
                     trackColor = Color.White.copy(alpha = 0.25f)
                 )
+                if (controller.cameraSwitchBlockedByRecording) {
+                    Spacer(Modifier.height(8.dp))
+                    CameraSwitchRecordingHint(recording = controller.recording)
+                }
                 Spacer(Modifier.height(10.dp))
             }
             if (!controller.recording && !controller.startingRecording) {
@@ -417,6 +425,35 @@ private fun CameraChrome(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun CameraSwitchControl(
+    enabled: Boolean,
+    recording: Boolean,
+    onSwitch: () -> Unit
+) {
+    val description = stringResource(
+        if (recording) R.string.camera_switch_stop_recording else R.string.camera_switch_description
+    )
+    CameraIconControl(
+        Icons.Rounded.Cameraswitch,
+        description,
+        onSwitch,
+        enabled = enabled
+    )
+}
+
+@Composable
+internal fun CameraSwitchRecordingHint(recording: Boolean) {
+    if (recording) {
+        Text(
+            stringResource(R.string.camera_switch_stop_recording),
+            color = Color.White.copy(alpha = 0.82f),
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -549,16 +586,21 @@ private fun cameraDurationLabel(seconds: Int): String = when (seconds) {
 }
 
 @Composable
-private fun CameraIconControl(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
+private fun CameraIconControl(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true
+) {
     val shape = CircleShape
     Box(
         Modifier.size(48.dp).clip(shape)
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface)
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.45f))
     }
 }
 
