@@ -79,4 +79,30 @@ class YandexLyricsTransportCancellationTest {
             assertTrue(withContext(Dispatchers.IO) { closed.await(3, TimeUnit.SECONDS) })
         } finally { server.close() }
     }
+    @Test fun cancelledLyricsWaitingForSharedQueueDoesNotStartRequest() = runBlocking {
+        val gate = java.util.concurrent.locks.ReentrantLock()
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val attempted = CountDownLatch(1)
+        val entered = AtomicInteger()
+        val holder = Thread {
+            gate.lock()
+            try { holding.countDown(); release.await(4, TimeUnit.SECONDS) } finally { gate.unlock() }
+        }.apply { isDaemon = true; start() }
+        try {
+            assertTrue(withContext(Dispatchers.IO) { holding.await(3, TimeUnit.SECONDS) })
+            val waiting = launch(Dispatchers.IO) { cancellableYandexLyrics {
+                attempted.countDown()
+                gate.withLyricsCancellation { entered.incrementAndGet() }
+            } }
+            assertTrue(withContext(Dispatchers.IO) { attempted.await(3, TimeUnit.SECONDS) })
+            waiting.cancel()
+            withTimeout(2_000) { waiting.join() }
+            assertEquals(0, entered.get())
+            release.countDown()
+            withContext(Dispatchers.IO) { gate.withLyricsCancellation { entered.incrementAndGet() } }
+            assertEquals(1, entered.get())
+        } finally { release.countDown() }
+    }
+
 }
