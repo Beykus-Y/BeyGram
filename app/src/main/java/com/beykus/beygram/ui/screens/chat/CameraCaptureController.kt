@@ -65,6 +65,7 @@ import com.beykus.beygram.data.media.camera.CameraVideoSwitchRecovery
 import com.beykus.beygram.data.media.camera.cameraRecordedVideoOutcome
 import com.beykus.beygram.data.media.camera.cameraVideoSwitchMayStart
 import com.beykus.beygram.data.media.camera.cameraVideoSwitchRecovery
+import com.beykus.beygram.data.media.camera.cameraVideoSwitchUsesSameCapture
 import com.beykus.beygram.data.media.camera.estimateCameraVideoBudget
 import com.beykus.beygram.data.media.camera.CameraSessionOwner
 import com.beykus.beygram.data.media.camera.CameraSessionSupport
@@ -453,7 +454,11 @@ internal class CameraCaptureController(
         val targetCandidate = persistentSwitchCandidate ?: return
         if (camera == null) return
         val capture = videoCapture ?: return
-        if (targetCandidate.video !== capture || currentCandidate.video !== capture) return
+        val currentCapture = currentCandidate.video ?: return
+        val targetCapture = targetCandidate.video ?: return
+        if (!cameraVideoSwitchUsesSameCapture(capture, currentCapture) ||
+            !cameraVideoSwitchUsesSameCapture(capture, targetCapture)
+        ) return
 
         cameraSwitchInProgress = true
         canSwitchDuringRecording = false

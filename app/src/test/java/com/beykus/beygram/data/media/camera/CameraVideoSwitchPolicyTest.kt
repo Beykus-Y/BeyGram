@@ -15,6 +15,12 @@ class CameraVideoSwitchPolicyTest {
         assertFalse(cameraVideoSwitchMayStart(true, true, CameraSessionSupport.Supported, true))
     }
 
+    @Test fun requiresTheSameCaptureInstanceForBothBindings() {
+        val capture = Any()
+        assertTrue(cameraVideoSwitchUsesSameCapture(capture, capture))
+        assertFalse(cameraVideoSwitchUsesSameCapture(capture, Any()))
+    }
+
     @Test fun failedTargetBindKeepsCurrentCameraWhenItWasNotUnbound() {
         assertEquals(
             CameraVideoSwitchRecovery.KeepCurrent,

@@ -9,6 +9,9 @@ internal fun cameraVideoSwitchMayStart(
 ): Boolean = recordingStarted && persistentRecording &&
     targetSessionSupport == CameraSessionSupport.Supported && !switchInProgress
 
+/** Persistent camera switching is safe only when both bindings hold the identical capture object. */
+internal fun <T : Any> cameraVideoSwitchUsesSameCapture(current: T, target: T): Boolean = current === target
+
 /** Keep a recording on its current camera when target binding failed before unbinding it. */
 internal enum class CameraVideoSwitchRecovery {
     KeepCurrent,
