@@ -274,8 +274,13 @@ private fun ActiveDictationDialog(
                     check(target.parentFile?.mkdirs() == true)
                     encodeDictationVoice(raw, target)
                 }
-                onVoice(OutgoingMedia(target.absolutePath, MediaKind.Voice, target.name, "audio/ogg",
-                    durationSeconds = (elapsed / 1000).toInt().coerceAtLeast(1)))
+                onVoice(OutgoingMedia(
+                    path = target.absolutePath,
+                    fileName = target.name,
+                    mimeType = "audio/ogg",
+                    kind = MediaKind.Voice,
+                    durationSeconds = (elapsed / 1000).toInt().coerceAtLeast(1),
+                ))
                 handedOff = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
