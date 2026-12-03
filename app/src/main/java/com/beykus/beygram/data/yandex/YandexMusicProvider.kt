@@ -624,10 +624,15 @@ internal class YandexMusicProvider(
      * of a wave carry the [generation] (see [accountGeneration]) the wave belongs to: the session is captured under
      * the lock only if it is still that sign-in, otherwise the call fails with NotSignedIn before any request.
      */
-    suspend fun waveStart(generation: Long, seeds: List<String>, queue: List<String>): ProviderResult<YandexWaveBatch> =
+    suspend fun waveStart(
+        generation: Long,
+        seeds: List<String>,
+        queue: List<String>,
+        includeWaveModel: Boolean = false,
+    ): ProviderResult<YandexWaveBatch> =
         withSessionGen(generation) { s, _ ->
             if (!s.hasSubscription) ProviderResult.Failure(MusicProviderFailure.SubscriptionRequired)
-            else api.waveStart(s.accessToken, seeds, queue)
+            else api.waveStart(s.accessToken, seeds, queue, includeWaveModel)
         }
 
     suspend fun waveNext(generation: Long, sessionId: String, queue: List<String>): ProviderResult<YandexWaveBatch> =
