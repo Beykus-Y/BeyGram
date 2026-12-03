@@ -5,6 +5,7 @@ import com.beykus.beygram.data.music.provider.ProviderAlbum
 import com.beykus.beygram.data.music.provider.ProviderAlbumTracks
 import com.beykus.beygram.data.music.provider.ProviderArtistRef
 import com.beykus.beygram.data.music.provider.ProviderAudio
+import com.beykus.beygram.data.music.provider.ProviderAudioOrigin
 import com.beykus.beygram.data.music.provider.ProviderLyrics
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
@@ -441,8 +442,11 @@ internal open class YandexApi(
         val tracks = (0 until sequence.length()).mapNotNull { index ->
             val entry = sequence.optJSONObject(index) ?: return@mapNotNull null
             val track = entry.optJSONObject("track") ?: return@mapNotNull null
-            parseTrack(track)?.let { parsed ->
-                if (entry.has("liked") && !entry.isNull("liked")) parsed.copy(liked = entry.optBoolean("liked")) else parsed
+            parseTrack(track, ProviderAudioOrigin.ROTOR)?.let { parsed ->
+                val withParameters = parsed.copy(
+                    audioMetadata = mergeRotorParameters(parsed.audioMetadata, entry.optJSONObject("trackParameters")),
+                )
+                if (entry.has("liked") && !entry.isNull("liked")) withParameters.copy(liked = entry.optBoolean("liked")) else withParameters
             }
         }
         val waveTrackObjects = JSONArray().apply {
@@ -572,7 +576,7 @@ internal open class YandexApi(
     fun trailer(token: String, trackId: String): ProviderResult<YandexTrailer> =
         YandexSpecialAudioApi.trailer(http, token, trackId)
 
-    fun parseTrack(o: JSONObject): ProviderTrack? {
+    fun parseTrack(o: JSONObject, origin: ProviderAudioOrigin = ProviderAudioOrigin.CATALOG): ProviderTrack? {
         val id = o.idOf("id") ?: return null
         val title = o.optionalString("title") ?: return null
         val artistObjects = o.optJSONArray("artists")?.let { array ->
@@ -611,6 +615,7 @@ internal open class YandexApi(
             backgroundVideoUri = videoUri,
             backgroundVideoId = videoId,
             specialAudio = YandexSpecialAudio.fromFlags(specialFlags),
+            audioMetadata = parseAudioMetadata(o, origin),
         )
     }
 

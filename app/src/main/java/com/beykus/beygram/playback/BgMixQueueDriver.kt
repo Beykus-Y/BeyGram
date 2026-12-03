@@ -1,5 +1,6 @@
 package com.beykus.beygram.playback
 
+import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.media.bgmix.BgMixAudible
 import com.beykus.beygram.media.bgmix.BgMixPlayer
 import com.beykus.beygram.media.bgmix.BgMixStatus
@@ -96,6 +97,13 @@ internal class BgMixQueueDriver(private val cacheDir: File) {
     fun itemAt(index: Int): PlaybackItem? = items.getOrNull(index)
 
     /**
+     * The provider's tempo hint for [item], or null. Only a Rotor answer carries one; the native side still builds the
+     * local beat grid, phase and confidence and falls back to the full search when the narrow window is not confident.
+     */
+    private fun bpmOf(item: PlaybackItem): Double? =
+        ProviderTracks.byKey(item.key)?.audioMetadata?.tempoPrior
+
+    /**
      * Gives every queue item with [key] the cover [path], in the active session and in the staged one. The engine copies
      * the queue from here on every status tick, so a cover that arrives later must reach this copy too, or the next tick
      * wipes it from the player, the notification and the lock screen.
@@ -151,7 +159,7 @@ internal class BgMixQueueDriver(private val cacheDir: File) {
                 if (!created.start()) emptyList()
                 else {
                     caller.ensureActive()
-                    created.setQueue(listOf(File(file.path)))
+                    created.setQueue(listOf(File(file.path))) { bpmOf(file) }
                 }
             }
             caller.ensureActive()
@@ -225,7 +233,7 @@ internal class BgMixQueueDriver(private val cacheDir: File) {
         while (appendedUntil < end) {
             val index = appendedUntil
             val file = fileFor(items[index]) ?: break
-            val id = session.addTrack(File(file.path))
+            val id = session.addTrack(File(file.path), bpmOf(file))
             if (id == 0L) break
             nativeIndexById = nativeIndexById + (id to index)
             items = items.toMutableList().also { it[index] = file }

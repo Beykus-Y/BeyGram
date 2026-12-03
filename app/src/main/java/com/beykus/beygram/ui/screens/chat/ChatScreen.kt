@@ -982,7 +982,17 @@ fun ChatScreen(
     val swipeReplyAllowed = (canPostHere || feedSendTarget == ForumFeedSendTarget.Unavailable && chat.canPost) && !search.searching && !deleting && !selection.selectionMode && editMessage == null && actionMessage == null && !videoNote.active && !audioNote.active &&
         !sending && !attachments.sending && !recordingQueueSending && pendingVideoNotes.isEmpty()
     LaunchedEffect(editId) { editEntities = editMessage?.entities.orEmpty() }
-    LaunchedEffect(botKeyboard?.messageId) { if (botKeyboard?.forceReply == true) setReplyTarget(botKeyboard?.messageId) }
+    var forcedReplyMessageId by remember(chat.id) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(botKeyboard?.messageId, botKeyboard?.forceReply) {
+        val current = botKeyboard
+        if (current?.forceReply == true) {
+            forcedReplyMessageId = current.messageId
+            setReplyTarget(current.messageId)
+        } else if (forcedReplyMessageId != null) {
+            if (replyId == forcedReplyMessageId) setReplyTarget(null)
+            forcedReplyMessageId = null
+        }
+    }
     val editLimit = if (editMessage?.media == null) limits.text else limits.caption
     fun closeActions() {
         messageActions.close()
