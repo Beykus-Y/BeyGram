@@ -853,6 +853,9 @@
     <string name="music_provider_preview_play">Play a preview</string>
     <string name="music_provider_preview_stop">Stop the preview</string>
     <string name="music_provider_preview_failed">The preview could not start</string>
+    <string name="music_provider_preview_badge">Preview</string>
+    <string name="music_provider_preview_loading">Loading the preview…</string>
+    <string name="music_provider_preview_full_action">Play the full track</string>
     <string name="music_provider_karaoke_off">Without vocals</string>
     <string name="music_provider_karaoke_on">With vocals</string>
     <string name="music_provider_karaoke_loading">Loading the instrumental…</string>

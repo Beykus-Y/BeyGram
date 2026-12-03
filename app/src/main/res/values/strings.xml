@@ -2605,6 +2605,9 @@
     <string name="music_provider_preview_play">Прослушать фрагмент</string>
     <string name="music_provider_preview_stop">Остановить фрагмент</string>
     <string name="music_provider_preview_failed">Не удалось включить фрагмент</string>
+    <string name="music_provider_preview_badge">Фрагмент</string>
+    <string name="music_provider_preview_loading">Загружаем фрагмент…</string>
+    <string name="music_provider_preview_full_action">Включить целиком</string>
     <string name="music_provider_karaoke_off">Без вокала</string>
     <string name="music_provider_karaoke_on">С вокалом</string>
     <string name="music_provider_karaoke_loading">Загружаем минусовку…</string>
