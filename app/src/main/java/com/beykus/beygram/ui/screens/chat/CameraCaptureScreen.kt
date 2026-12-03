@@ -48,16 +48,15 @@ import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import com.beykus.beygram.ui.components.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import com.beykus.beygram.ui.components.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,7 +85,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.ui.design.GlassPanel
+import com.beykus.beygram.ui.design.LocalGlassBackdrop
 import com.beykus.beygram.ui.design.LocalDesignSystem
+import com.beykus.beygram.ui.design.recordsGlassBackdrop
+import com.beykus.beygram.ui.design.rememberGlassBackdrop
+import com.beykus.beygram.ui.design.glassBackdropSource
 import com.beykus.beygram.ui.design.styledShape
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -117,6 +120,9 @@ internal fun CameraCaptureScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val design = LocalDesignSystem.current
+    val cameraBackdrop = if (design.recordsGlassBackdrop) rememberGlassBackdrop() else null
+    val inheritedBackdrop = LocalGlassBackdrop.current
     var error by remember { mutableStateOf<String?>(null) }
     var settingsExpanded by remember { mutableStateOf(false) }
     var cameraGranted by remember {
@@ -189,13 +195,16 @@ internal fun CameraCaptureScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).overlayPointerBarrier()) {
+    CompositionLocalProvider(LocalGlassBackdrop provides (cameraBackdrop ?: inheritedBackdrop)) {
+      Box(Modifier.fillMaxSize().background(Color.Black).overlayPointerBarrier()) {
         if (cameraGranted) {
             val focusCenter = stringResource(R.string.camera_focus_center)
             val zoomIn = stringResource(R.string.camera_zoom_in)
             val zoomOut = stringResource(R.string.camera_zoom_out)
             Box(
-                Modifier.fillMaxSize().pointerInput(controller) {
+                Modifier.fillMaxSize()
+                    .then(cameraBackdrop?.let { Modifier.glassBackdropSource(it) } ?: Modifier)
+                    .pointerInput(controller) {
                     detectTransformGestures { _, _, zoom, _ -> controller.zoomBy(zoom) }
                 }.pointerInput(controller) {
                     detectTapGestures(onTap = controller::focusAt)
@@ -250,6 +259,7 @@ internal fun CameraCaptureScreen(
                 onClose = onClose
             )
         }
+      }
     }
 }
 

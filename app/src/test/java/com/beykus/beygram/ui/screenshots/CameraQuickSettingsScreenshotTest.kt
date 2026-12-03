@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -18,7 +19,10 @@ import androidx.compose.ui.unit.dp
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.media.CameraCaptureMode
+import com.beykus.beygram.ui.design.LocalGlassBackdrop
 import com.beykus.beygram.ui.design.designFor
+import com.beykus.beygram.ui.design.glassBackdropSource
+import com.beykus.beygram.ui.design.rememberGlassBackdrop
 import com.beykus.beygram.ui.screens.chat.CameraCaptureController
 import com.beykus.beygram.ui.screens.chat.CameraPhotoFlash
 import com.beykus.beygram.ui.screens.chat.CameraPhotoMode
@@ -54,12 +58,18 @@ class CameraQuickSettingsScreenshotTest(
                 tokens = if (dark) DarkTokens else LightTokens,
                 design = designFor(style, GlassQuality.Balanced)
             ) {
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(listOf(Color(0xFF101010), Color(0xFFE8E8E8), Color(0xFF26364A)))
-                    ).padding(12.dp),
-                    contentAlignment = androidx.compose.ui.Alignment.BottomCenter
-                ) {
+                val backdrop = rememberGlassBackdrop()
+                CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+                  Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(listOf(Color(0xFF101010), Color(0xFFE8E8E8), Color(0xFF26364A)))
+                        ).glassBackdropSource(backdrop)
+                    ) {}
+                    Box(
+                        Modifier.fillMaxSize().padding(12.dp),
+                        contentAlignment = androidx.compose.ui.Alignment.BottomCenter
+                    ) {
                     CameraQuickSettingsPanel(
                         mode = mode,
                         photoModes = listOf(CameraPhotoMode.Standard, CameraPhotoMode.Detail, CameraPhotoMode.Hdr, CameraPhotoMode.Night),
@@ -80,6 +90,8 @@ class CameraQuickSettingsScreenshotTest(
                         onSetVideoLimit = {},
                         onSelectLens = {}
                     )
+                    }
+                  }
                 }
             }
         }
