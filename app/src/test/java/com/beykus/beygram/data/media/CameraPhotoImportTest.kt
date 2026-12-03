@@ -124,7 +124,7 @@ class CameraPhotoImportTest {
         assertTrue(ExifInterface(capture.path).getLatLong(FloatArray(2)))
         val sourceBytes = capture.readBytes()
         val gainMapNamespace = "http://ns.adobe.com/hdr-gain-map/1.0/"
-        val isoGainMapNamespace = "urn:iso:std:iso:ts:21496:-1"
+        val gainMapContainerItem = "Item:Semantic=\"GainMap\""
 
         val importer = OutgoingMediaImporter(RuntimeEnvironment.getApplication())
         val original = importer.prepareLocal(
@@ -140,7 +140,7 @@ class CameraPhotoImportTest {
             assertEquals(null, ExifInterface(staged.path).getAttribute(ExifInterface.TAG_GPS_ALTITUDE))
             val stagedData = staged.readBytes().toString(Charsets.ISO_8859_1)
             assertTrue(stagedData.contains(gainMapNamespace))
-            assertTrue(stagedData.contains(isoGainMapNamespace))
+            assertTrue(stagedData.contains(gainMapContainerItem))
             assertFalse(sourceBytes.contentEquals(staged.readBytes()))
             assertArrayEquals(sourceBytes, capture.readBytes())
         } finally {
