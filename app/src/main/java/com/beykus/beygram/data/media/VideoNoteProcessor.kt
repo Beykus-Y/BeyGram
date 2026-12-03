@@ -47,55 +47,50 @@ class VideoNoteProcessor(private val context: Context) {
         outputDirectory: File,
         diagnosticId: String? = null
     ): List<OutgoingMedia> {
-        require(result.file.isFile && result.file.length() > 0L) { "GPU result file is missing or empty" }
-        val inspected = withContext(Dispatchers.IO) {
-            val info = metadata(result.file)
-            val facts = outputFacts(result.file, result.width, info)
-            Triple(info, facts, audioMime(result.file))
-        }
-        val (info, facts, audioMime) = inspected
-        require(result.width == GpuVideoNoteFormat.SIDE && result.height == GpuVideoNoteFormat.SIDE) {
-            "Direct GPU delivery is enabled only for the validated 480x480 profile"
-        }
-        require(info.width == result.width && info.height == result.height) { "GPU result dimensions changed after finalize" }
-        require(kotlin.math.abs(info.durationMs - result.durationMs) <= 500L) { "GPU result duration changed after finalize" }
-        require(videoNoteOutputIssue(facts) == null) { "GPU result failed container/decoder validation" }
-        require(facts.videoMime == "video/avc") { "GPU result must expose an AVC video track" }
-        require(audioMime == "audio/mp4a-latm") { "GPU result has no AAC audio track" }
-        require(result.videoMime == facts.videoMime && result.audioMime == audioMime && result.maskVerified && result.firstVideoSampleIsSync) {
-            "GPU result contract does not match the finalized file"
-        }
-        require(withContext(Dispatchers.IO) { maskOutsideIsBlack(result.file, info.durationMs) }) {
-            "GPU result failed the decoded mask check"
-        }
-        require(withContext(Dispatchers.IO) { firstVideoSampleIsSync(result.file) }) {
-            "GPU result does not start with an independently decodable video sample"
-        }
-        withContext(Dispatchers.IO) { outputDirectory.mkdirs() }
+        val verified = inspectGpuOutput(result.file)
+        require(result == verified) { "GPU result contract does not match the finalized file" }
+        val info = withContext(Dispatchers.IO) { metadata(result.file) }
+        withContext(Dispatchers.IO) { check(outputDirectory.mkdirs() || outputDirectory.isDirectory) { "Cannot create GPU upload directory" } }
         val output = File(outputDirectory, "video-note-1.mp4")
-        try {
+        return try {
             require(result.file.canonicalFile != output.canonicalFile) { "GPU source must remain separate from the upload-owned copy" }
             withContext(Dispatchers.IO) {
                 if (result.file.canonicalFile != output.canonicalFile) result.file.copyTo(output, overwrite = true)
             }
-            val copiedFacts = withContext(Dispatchers.IO) { outputFacts(output, result.width, metadata(output)) }
-            require(videoNoteOutputIssue(copiedFacts) == null && copiedFacts.videoMime == "video/avc" &&
-                audioMime(output) == "audio/mp4a-latm" &&
-                withContext(Dispatchers.IO) { maskOutsideIsBlack(output, info.durationMs) } &&
-                withContext(Dispatchers.IO) { firstVideoSampleIsSync(output) }) {
-                "Copied GPU result failed validation"
-            }
+            val copied = inspectGpuOutput(output)
+            require(copied.width == result.width && copied.height == result.height &&
+                kotlin.math.abs(copied.durationMs - result.durationMs) <= 500L) { "Copied GPU result failed validation" }
             val thumbnail = extractThumbnail(output, File(outputDirectory, "video-note-1-thumb.jpg"))
             if (diagnosticId != null) {
                 VideoNoteDiagnostics.append(diagnosticId, "GPU output validated without transcoding", VideoNoteStatus.PROCESSING)
                 VideoNoteDiagnostics.inspect(diagnosticId, "GPU final", output, output = true,
-                    exportFrameCount = copiedFacts.decodedFrames)
+                    exportFrameCount = copied.decodedFrameCount)
             }
             listOf(outgoingMedia(output, info, 1, thumbnail))
         } catch (failure: Exception) {
             output.delete()
             throw failure
         }
+    }
+
+    /** Produce immutable sendability evidence only after reopening and checking the completed file. */
+    suspend fun inspectGpuOutput(file: File): VideoNoteCaptureResult = withContext(Dispatchers.IO) {
+        require(file.isFile && file.length() > 0L) { "GPU result file is missing or empty" }
+        val info = metadata(file)
+        require(info.width == GpuVideoNoteFormat.SIDE && info.height == GpuVideoNoteFormat.SIDE) {
+            "Direct GPU delivery is enabled only for the validated 480x480 profile"
+        }
+        val facts = outputFacts(file, GpuVideoNoteFormat.SIDE, info)
+        require(videoNoteOutputIssue(facts) == null && facts.videoMime == "video/avc") {
+            "GPU result failed AVC/container/decoder validation"
+        }
+        val audio = audioMime(file)
+        require(audio == "audio/mp4a-latm") { "GPU result has no AAC audio track" }
+        require(maskOutsideIsBlack(file, info.durationMs)) { "GPU result failed the decoded mask check" }
+        val sync = firstVideoSampleIsSync(file)
+        require(sync) { "GPU result does not start with an independently decodable video sample" }
+        VideoNoteCaptureResult(file, info.durationMs, info.width, info.height, facts.videoMime, audio,
+            facts.decodedFrames, maskVerified = true, firstVideoSampleIsSync = sync)
     }
 
     /**
