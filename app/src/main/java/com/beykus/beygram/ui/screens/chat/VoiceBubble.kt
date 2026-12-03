@@ -61,7 +61,8 @@ internal fun VoiceBubble(
     speechRecognitionUi: SpeechRecognitionUi = SpeechRecognitionUi(),
     /** Live growing source for a partially downloaded voice note; null uses the completed file. */
     growing: GrowingPlaybackSource? = null,
-    viewOnce: Boolean = false
+    viewOnce: Boolean = false,
+    localSpeech: LocalSpeechUi? = null,
 ) {
     val context = LocalContext.current
     val palette = beyGramPalette()
@@ -69,6 +70,7 @@ internal fun VoiceBubble(
     val path = file.localPath ?: file.downloadPath?.takeIf { growing != null }
     val label = media.kind.label(context)
     val key = media.playbackKey(accountId, origin)
+    val localControl = localSpeech?.let { rememberLocalSpeechControl(key, it) }
     DisposableEffect(key) {
         onDispose { PlaybackEngine.stopPrivateSpeech(key) }
     }
@@ -143,9 +145,11 @@ internal fun VoiceBubble(
     }
     val voiceDescription = stringResource(R.string.a11y_voice_message, duration(shownSeconds))
     // Промежутки между кнопкой и волной тоже запускают воспроизведение, а не открывают просмотрщик вложения.
-    Column(Modifier.widthIn(max = 244.dp).fillMaxWidth()) {
+    Column(if (localControl == null) Modifier.widthIn(max = 244.dp).fillMaxWidth() else Modifier) {
         Row(
-            Modifier.fillMaxWidth().combinedClickable(onClick = ::togglePlay, onLongClick = onLongPress).padding(horizontal = 12.dp, vertical = 8.dp),
+            (if (localControl == null) Modifier.fillMaxWidth() else Modifier.width(244.dp))
+                .combinedClickable(onClick = ::togglePlay, onLongClick = onLongPress)
+                .padding(horizontal = 12.dp, vertical = if (localControl == null) 8.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -159,7 +163,7 @@ internal fun VoiceBubble(
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(if (localControl == null) 48.dp else 36.dp), contentAlignment = Alignment.Center) {
                     Canvas(
                         Modifier.fillMaxWidth().height(28.dp).pointerInput(media.fileId, path) {
                             detectTapGestures(
@@ -189,11 +193,14 @@ internal fun VoiceBubble(
                         modifier = Modifier.weight(1f).then(if (failed) Modifier.errorAnnouncement() else Modifier)
                     )
                     PlaybackSpeedMenu(Modifier.padding(start = 4.dp))
+                    if (localSpeech != null && localControl != null) LocalSpeechButton(localSpeech, localControl)
                 }
             }
         }
         // The result and controls live inside the same bubble, directly under the waveform.
-        TranscriptionSection(
+        if (localSpeech != null && localControl != null) {
+            LocalSpeechSection(localSpeech, key, localControl.expanded)
+        } else TranscriptionSection(
             media = media,
             requestPending = transcriptionRequestPending,
             requestError = transcriptionRequestError,

@@ -1,17 +1,20 @@
 package com.beykus.beygram.ui.screenshots
 
 import android.app.Application
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Surface
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.appearance.NavigationPlacement
+import com.beykus.beygram.data.speech.SpeechError
 import com.beykus.beygram.data.speech.SpeechLanguage
 import com.beykus.beygram.data.speech.SpeechSettings
 import com.beykus.beygram.data.speech.SpeechTranscript
@@ -24,7 +27,11 @@ import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import com.beykus.beygram.R
 import com.beykus.beygram.ui.design.designFor
-import com.beykus.beygram.ui.screens.chat.LocalSpeechSection
+import com.beykus.beygram.domain.model.ChatMessage
+import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.model.MediaKind
+import com.beykus.beygram.domain.model.MessageMedia
+import com.beykus.beygram.ui.screens.chat.MessageBubble
 import com.beykus.beygram.ui.screens.chat.LocalSpeechState
 import com.beykus.beygram.ui.screens.chat.LocalSpeechUi
 import com.beykus.beygram.ui.screens.playback.KineticSpeechActions
@@ -33,6 +40,7 @@ import com.beykus.beygram.ui.screens.playback.KineticSpeechUi
 import com.beykus.beygram.ui.screens.settings.SpeechSettingsContent
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.github.takahirom.roborazzi.captureRoboImage
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -66,21 +74,18 @@ class SpeechSettingsScreenshotTest {
 
     @Test
     fun firstTranscriptionOffersAOneTapDownload() {
-        var requested = false
-        compose.setContent {
-            BeyGramTheme(darkTheme = true, design = design(DesignStyle.LiquidGlass)) {
-                Surface {
-                    LocalSpeechSection(
-                        LocalSpeechUi(LocalSpeechState.NeedsModel(34), false, false, { requested = it }, {}),
-                        "voice",
-                    )
-                }
-            }
-        }
+        val state = mutableStateOf<LocalSpeechState?>(null)
+        showSpeechBubble(state = { state.value }, dark = true, request = { retry ->
+            state.value = if (retry) LocalSpeechState.Pending(0.42f, downloadingModel = true)
+            else LocalSpeechState.NeedsModel(34)
+        })
+        capture("speech_chat_voice_unrequested")
+        compose.onNodeWithContentDescription("Transcribe").performClick()
         compose.onNodeWithText("Download the model (34 MiB) to continue.").assertExists()
         capture("speech_chat_first_download")
         compose.onNodeWithText("Download model").performClick()
-        assertTrue(requested)
+        compose.onNodeWithText("Downloading model…").assertExists()
+        capture("speech_chat_model_progress")
     }
 
     @Test
@@ -90,24 +95,71 @@ class SpeechSettingsScreenshotTest {
             SpeechWord("you", 400, 800, false),
             SpeechWord("soon.", 800, 1_200, false),
         ))
+        showSpeechBubble(state = { LocalSpeechState.Ready(transcript) }, request = { error("Unexpected retry") })
+        compose.onNodeWithText("See you soon.").assertExists()
+        compose.onNodeWithText("Copy").assertDoesNotExist()
+        capture("speech_chat_transcript")
+        compose.onNodeWithContentDescription("Hide transcription").performClick()
+        compose.onNodeWithText("See you soon.").assertDoesNotExist()
+        capture("speech_chat_voice_collapsed")
+        compose.onNodeWithContentDescription("Show transcription").performClick()
+        compose.onNodeWithText("See you soon.").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "de-rDE-w320dp-h740dp-xhdpi")
+    fun longOutgoingVoiceAndLargeTextFitTheChat() {
+        val sentence = "Wir treffen uns morgen früh am Bahnhof. Bring bitte warme Kleidung und etwas zu trinken mit."
+        val transcript = SpeechTranscript("de", sentence.split(" ").mapIndexed { index, token ->
+            SpeechWord(token, index * 400L, (index + 1) * 400L, false)
+        })
+        showSpeechBubble(state = { LocalSpeechState.Ready(transcript) }, dark = true, outgoing = true,
+            fontScale = 1.35f, style = DesignStyle.Material3)
+        compose.onNodeWithText(sentence).assertExists()
+        capture("speech_chat_voice_long_outgoing")
+    }
+
+    @Test
+    fun videoNoteShowsACompactRetry() {
+        val state = mutableStateOf<LocalSpeechState?>(LocalSpeechState.Failed(SpeechError.Download))
+        showSpeechBubble(state = { state.value }, kind = MediaKind.VideoNote, outgoing = true,
+            request = { state.value = LocalSpeechState.Pending(null) })
+        compose.onNodeWithText("Could not download the model.").assertExists()
+        capture("speech_chat_video_note_error")
+        compose.onNodeWithText("Retry").performClick()
+        compose.onNodeWithContentDescription("Hide transcription").assertExists()
+    }
+
+    private fun showSpeechBubble(
+        state: () -> LocalSpeechState?,
+        kind: MediaKind = MediaKind.Voice,
+        dark: Boolean = false,
+        outgoing: Boolean = false,
+        fontScale: Float = 1f,
+        style: DesignStyle = DesignStyle.LiquidGlass,
+        request: (Boolean) -> Unit = {},
+    ) {
+        val media = MessageMedia(kind, 1, durationSeconds = 12, waveform = List(48) { ((it * 7) % 29) + 2 })
+        val message = ChatMessage(113, 1, "", "12:04", outgoing, media = media)
+        val file = MutableStateFlow(MediaFileState(1))
         compose.setContent {
-            BeyGramTheme(darkTheme = false, design = design(DesignStyle.Default)) {
-                Surface {
-                    Column(Modifier.fillMaxWidth()) {
-                        LocalSpeechSection(
-                            LocalSpeechUi(LocalSpeechState.Ready(transcript), true, false, { error("Unexpected retry") }, {}),
-                            "voice",
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                BeyGramTheme(darkTheme = dark, design = design(style)) {
+                    Surface {
+                        MessageBubble(
+                            message,
+                            observeFile = { file },
+                            onDownloadFile = {},
+                            onOpen = {},
+                            onReaction = { _, _ -> },
+                            observeCustomEmoji = { MutableStateFlow(null) },
+                            localSpeech = LocalSpeechUi(state(), !outgoing, false, request, {}),
                         )
                     }
                 }
             }
         }
-        compose.onNodeWithText("See you soon.").assertExists()
-        capture("speech_chat_transcript")
-        compose.onNodeWithText("Collapse").performClick()
-        compose.onNodeWithText("See you soon.").assertDoesNotExist()
-        compose.onNodeWithText("Expand").performClick()
-        compose.onNodeWithText("See you soon.").assertExists()
     }
 
     @Test

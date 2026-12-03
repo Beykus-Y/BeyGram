@@ -35,7 +35,6 @@ import com.beykus.beygram.deeplink.MessageEntityLink
 import com.beykus.beygram.domain.model.*
 import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.playback.PlaybackOrigin
-import com.beykus.beygram.playback.playbackKey
 import com.beykus.beygram.playback.LocalPlaybackAccountId
 import com.beykus.beygram.ui.components.LocalWindowLayout
 import com.beykus.beygram.ui.components.WindowLayout
@@ -121,6 +120,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
     val isWave = remember(message.id, message.text, message.entities, message.isForwarded, message.senderId, waveAccountId) { waveAccountId != null && bgWaveStateOf(message) != null }
     val showText = hasText && special !is MessageSpecialContent.Contact && !isWave
     val circle = message.media?.kind == MediaKind.VideoNote
+    val hasLocalVoice = localSpeech != null && message.media?.kind == MediaKind.Voice
     // Стикер лежит без пузыря: ни цвета, ни ширины фото.
     val stickerMedia = message.media?.takeIf { it.kind == MediaKind.Sticker }
     val sticker = stickerMedia != null
@@ -183,7 +183,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                 BubbleLayout(
                     Modifier.testTag("message-bubble:${message.id}")
                         .widthIn(max = if (circle) androidx.compose.ui.unit.Dp.Infinity else bubbleMax)
-                        .then(if (message.media != null && !circle && !sticker)
+                        .then(if (message.media != null && !circle && !sticker && !hasLocalVoice)
                              Modifier.width(mediaSize?.width ?: if (message.media.kind == MediaKind.Audio) 280.dp else 244.dp) else Modifier)
                         .then(mediaFlightModifier).clip(shape)
                         .then(if (hideForContextScene) Modifier.alpha(0f) else Modifier)
@@ -258,7 +258,8 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                                 onTranscribe = onTranscribe,
                                 onRateTranscription = onRateTranscription,
                                 speechRecognitionUi = speechRecognitionUi,
-                                autoDownloadFile = onAutoDownloadFile, outgoing = message.isOutgoing, viewOnce = message.isViewOnce)
+                                autoDownloadFile = onAutoDownloadFile, outgoing = message.isOutgoing, viewOnce = message.isViewOnce,
+                                localSpeech = localSpeech)
                             else MediaPreview(media, observeFile, onDownloadFile,
                                 onOpen = if (selectionMode) onToggleSelection else onOpen,
                                 onLongPress = if (selectionMode) onToggleSelection else onActions,
@@ -277,14 +278,11 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                                     stickerMedia?.let { stickerMedia ->
                                         { if (selectionMode) onToggleSelection() else callback(stickerMedia) }
                                     }
-                                }, selectionActive = selectionMode, mediaSize = mediaSize)
-                            if (isSpeech && localSpeech != null) {
-                                LocalSpeechSection(localSpeech, media.playbackKey(LocalPlaybackAccountId.current, playbackOrigin))
-                            }
+                                }, selectionActive = selectionMode, mediaSize = mediaSize, localSpeech = localSpeech)
                         }
                         message.expiredMediaKind?.let { kind -> ExpiredMediaCard(kind) }
                         // Без текста и ответа под фото нет строки: время уже стоит поверх него.
-                        if (showText || renderedSpecial != null || message.reply != null || (!overlayMeta && !compactCollection)) Column(Modifier.padding(start = metrics.textInset, end = metrics.textInset, top = bodyTopInset)) {
+                        if (showText || renderedSpecial != null || message.reply != null || (!overlayMeta && !compactCollection && !hasLocalVoice)) Column(Modifier.padding(start = metrics.textInset, end = metrics.textInset, top = bodyTopInset)) {
                             message.reply?.let { reply ->
                                 ReplyQuote(
                                     reply = reply,

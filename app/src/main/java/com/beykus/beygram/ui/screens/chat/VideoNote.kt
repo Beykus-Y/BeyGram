@@ -155,7 +155,8 @@ internal fun VideoNoteBubble(
     /** Repository-backed automatic thumbnail download; explicit playback still uses [downloadFile]. */
     autoDownloadFile: ((AutoDownloadRequest) -> Unit)? = null,
     outgoing: Boolean = false,
-    viewOnce: Boolean = false
+    viewOnce: Boolean = false,
+    localSpeech: LocalSpeechUi? = null,
 ) {
     // The bubble reads [file] without byte counters; the upload ring reads progress through the handle.
     val fileHandle = rememberMediaFile(media.fileId, observeFile)
@@ -171,6 +172,7 @@ internal fun VideoNoteBubble(
     val autoDownload = autoDownloadFile ?: LocalAutoDownloadFile.current
     val label = media.kind.label(hostContext)
     val key = media.playbackKey(accountId, origin)
+    val localControl = localSpeech?.let { rememberLocalSpeechControl(key, it) }
     val playbackState = PlaybackEngine.speechState.collectAsStateWithLifecycle()
     // Общий плеер читает только кружок, который играет: у остальных значение null, и на каждом шаге прогресса они не перерисовываются.
     val circle = remember(key) { derivedStateOf { playbackState.value.takeIf { it.item?.key == key } } }.value
@@ -273,7 +275,7 @@ internal fun VideoNoteBubble(
             animationSpec = expandMotion.animationSpec(),
             label = "video note size"
         )
-        Column(horizontalAlignment = Alignment.End) {
+        Column(horizontalAlignment = if (localControl != null && !outgoing) Alignment.Start else Alignment.End) {
             Box(Modifier.size(minOf(size, availableWidth)).then(if (highlighted) Modifier.border(2.dp, palette.accent, CircleShape) else Modifier)) {
                 Box(
                     Modifier.fillMaxSize().clip(CircleShape).background(VideoNoteBackground)
@@ -335,7 +337,13 @@ internal fun VideoNoteBubble(
                     durationText = duration(shownSeconds), time = time, statusIcon = statusIcon,
                     statusDescription = statusDescription, outgoing = outgoing, modifier = Modifier.matchParentSize()
                 )
-                if (transcriptEligible) {
+                if (localSpeech != null && localControl != null) {
+                    LocalSpeechButton(
+                        localSpeech, localControl,
+                        modifier = Modifier.align(if (outgoing) Alignment.TopEnd else Alignment.TopStart),
+                        onVideo = true,
+                    )
+                } else if (transcriptEligible) {
                     IconButton(
                         onClick = {
                             transcriptOpen = !transcriptOpen
@@ -362,7 +370,9 @@ internal fun VideoNoteBubble(
             if (playing && showing) Box(Modifier.width(size), contentAlignment = Alignment.Center) {
                 PlaybackSpeedMenu()
             }
-            if (transcriptOpen && transcriptEligible) TranscriptionSection(
+            if (localSpeech != null && localControl != null) {
+                LocalSpeechSection(localSpeech, key, localControl.expanded, Modifier.width(size))
+            } else if (transcriptOpen && transcriptEligible) TranscriptionSection(
                 media = media,
                 requestPending = transcriptionRequestPending,
                 requestError = transcriptionRequestError,

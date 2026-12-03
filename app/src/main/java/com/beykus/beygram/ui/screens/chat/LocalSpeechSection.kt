@@ -1,12 +1,25 @@
 package com.beykus.beygram.ui.screens.chat
 
-import android.content.ClipData
-import android.content.ClipboardManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,13 +29,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +48,10 @@ import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
+import com.beykus.beygram.ui.motion.MotionToken
+import com.beykus.beygram.ui.motion.rememberMotionSpec
+import com.beykus.beygram.ui.theme.LocalMessageLineSpacing
+import com.beykus.beygram.ui.theme.LocalMessageTextSize
 
 internal data class LocalSpeechUi(
     val state: LocalSpeechState?,
@@ -42,71 +61,118 @@ internal data class LocalSpeechUi(
     val cancel: () -> Unit,
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+internal class LocalSpeechControl(
+    val expanded: Boolean,
+    val click: () -> Unit,
+)
+
 @Composable
-internal fun LocalSpeechSection(ui: LocalSpeechUi, playbackKey: String) {
-    val context = LocalContext.current
+internal fun rememberLocalSpeechControl(playbackKey: String, ui: LocalSpeechUi): LocalSpeechControl {
+    var expanded by rememberSaveable(playbackKey) { mutableStateOf(ui.state != null) }
+    return LocalSpeechControl(expanded) {
+        if (ui.state == null) {
+            expanded = true
+            ui.request(false)
+        } else {
+            expanded = !expanded
+        }
+    }
+}
+
+@Composable
+internal fun LocalSpeechButton(
+    ui: LocalSpeechUi,
+    control: LocalSpeechControl,
+    modifier: Modifier = Modifier,
+    onVideo: Boolean = false,
+) {
     val palette = beyGramPalette()
-    var open by rememberSaveable(playbackKey) { mutableStateOf(true) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-        when (val state = ui.state) {
-            null -> TextButton(onClick = { open = true; ui.request(false) }) {
-                Text(stringResource(R.string.bg_speech_transcribe))
-            }
-            is LocalSpeechState.NeedsModel -> {
-                Text(stringResource(R.string.bg_speech_first_download, state.sizeMiB), color = palette.textSecondary, fontSize = 13.sp)
-                TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.bg_speech_download)) }
-            }
-            is LocalSpeechState.Pending -> {
-                val label = if (state.downloadingModel) R.string.bg_speech_downloading_model else R.string.transcription_pending
-                Text(stringResource(label), color = palette.textSecondary, fontSize = 13.sp)
-                val fraction = state.fraction
-                if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                TextButton(onClick = ui.cancel) { Text(stringResource(R.string.common_cancel)) }
-            }
-            is LocalSpeechState.Failed -> {
-                Text(
-                    stringResource(when (state.reason) {
-                        SpeechError.Unsupported -> R.string.bg_speech_unsupported
-                        SpeechError.ModelMissing, SpeechError.LanguageUnavailable -> R.string.bg_speech_model_missing
-                        SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
-                        SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
-                        SpeechError.Storage -> R.string.bg_speech_storage
-                        SpeechError.Download -> R.string.bg_speech_download_error
-                        SpeechError.AudioTooLong -> R.string.bg_speech_audio_long
-                        else -> R.string.bg_speech_recognition_error
-                    }),
-                    modifier = Modifier.errorAnnouncement(),
-                    color = palette.danger,
-                    fontSize = 13.sp,
-                )
-                if (state.reason != SpeechError.Unsupported && state.reason != SpeechError.AudioTooLong) {
-                    TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.common_retry)) }
+    val state = ui.state
+    val error = state is LocalSpeechState.Failed
+    val pending = state as? LocalSpeechState.Pending
+    val label = when {
+        state == null -> R.string.transcription_action
+        control.expanded -> R.string.video_note_hide_transcription
+        else -> R.string.video_note_show_transcription
+    }
+    val status = when {
+        pending?.downloadingModel == true -> stringResource(R.string.bg_speech_downloading_model)
+        pending != null -> stringResource(R.string.transcription_pending)
+        error -> stringResource((state as LocalSpeechState.Failed).reason.messageResource)
+        else -> null
+    }
+    val description = stringResource(label)
+    val statusModifier = Modifier.semantics {
+        contentDescription = description
+        if (status != null) stateDescription = status
+    }
+    val ink = if (onVideo) Color.White else if (error) palette.danger else palette.accentInk
+    val background = if (onVideo) Color.Black.copy(alpha = 0.68f) else palette.accentSoft
+    IconButton(onClick = control.click, modifier = modifier.then(statusModifier)) {
+        Box(Modifier.size(30.dp).background(background, CircleShape), contentAlignment = Alignment.Center) {
+            if (pending != null) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = ink, strokeWidth = 2.dp)
+            } else {
+                val icon = when {
+                    error -> Icons.Rounded.ErrorOutline
+                    control.expanded && state != null -> Icons.Rounded.ExpandLess
+                    else -> Icons.Rounded.Subtitles
                 }
+                Icon(icon, null, Modifier.size(18.dp), tint = ink)
             }
-            is LocalSpeechState.Ready -> {
-                val transcript = state.transcript
-                if (open) {
-                    if (transcript.words.isEmpty()) {
-                        Text(stringResource(R.string.bg_speech_no_words), color = palette.textSecondary, fontSize = 13.sp)
-                    } else {
-                        LocalSpeechText(transcript, playbackKey, ui.highlight)
-                    }
+        }
+    }
+}
+
+@Composable
+internal fun LocalSpeechSection(
+    ui: LocalSpeechUi,
+    playbackKey: String,
+    expanded: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val state = ui.state ?: return
+    val palette = beyGramPalette()
+    val motion = rememberMotionSpec(MotionToken.MediaExpand)
+    AnimatedVisibility(
+        visible = expanded,
+        modifier = modifier,
+        enter = if (motion.isInstant) EnterTransition.None else expandVertically(motion.animationSpec(), expandFrom = Alignment.Top),
+        exit = if (motion.isInstant) ExitTransition.None else shrinkVertically(motion.animationSpec(), shrinkTowards = Alignment.Top),
+    ) {
+        Column(Modifier.padding(start = LocalBubbleMetrics.current.textInset, end = LocalBubbleMetrics.current.textInset, bottom = 4.dp)) {
+            when (state) {
+                is LocalSpeechState.NeedsModel -> {
+                    Text(stringResource(R.string.bg_speech_first_download, state.sizeMiB), color = palette.textSecondary, fontSize = 13.sp)
+                    TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.bg_speech_download)) }
                 }
-                FlowRow {
-                    TextButton(onClick = { open = !open }) {
-                        Text(stringResource(if (open) R.string.bg_speech_hide else R.string.bg_speech_show))
-                    }
-                    if (open && ui.allowCopy && transcript.words.isNotEmpty()) {
-                        TextButton(onClick = {
-                            context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                                ClipData.newPlainText(context.getString(R.string.bg_speech_title), transcript.text)
-                            )
-                        }) { Text(stringResource(R.string.message_selection_copy)) }
-                    }
-                    if (open && transcript.words.isEmpty()) {
+                is LocalSpeechState.Pending -> {
+                    val label = if (state.downloadingModel) R.string.bg_speech_downloading_model else R.string.transcription_pending
+                    Text(stringResource(label), color = palette.textSecondary, fontSize = 13.sp)
+                    val fraction = state.fraction
+                    if (fraction == null) LinearProgressIndicator(Modifier.width(205.dp))
+                    else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.width(205.dp))
+                    TextButton(onClick = ui.cancel) { Text(stringResource(R.string.common_cancel)) }
+                }
+                is LocalSpeechState.Failed -> {
+                    Text(
+                        stringResource(state.reason.messageResource),
+                        modifier = Modifier.errorAnnouncement(),
+                        color = palette.danger,
+                        fontSize = 13.sp,
+                    )
+                    if (state.reason != SpeechError.Unsupported && state.reason != SpeechError.AudioTooLong) {
                         TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.common_retry)) }
+                    }
+                }
+                is LocalSpeechState.Ready -> {
+                    if (state.transcript.words.isEmpty()) {
+                        Text(stringResource(R.string.bg_speech_no_words), color = palette.textSecondary, fontSize = 13.sp)
+                        TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.common_retry)) }
+                    } else if (ui.allowCopy) {
+                        SelectionContainer { LocalSpeechText(state.transcript, playbackKey, ui.highlight) }
+                    } else {
+                        LocalSpeechText(state.transcript, playbackKey, ui.highlight)
                     }
                 }
             }
@@ -114,37 +180,55 @@ internal fun LocalSpeechSection(ui: LocalSpeechUi, playbackKey: String) {
     }
 }
 
+private val SpeechError.messageResource: Int
+    get() = when (this) {
+        SpeechError.Unsupported -> R.string.bg_speech_unsupported
+        SpeechError.ModelMissing, SpeechError.LanguageUnavailable -> R.string.bg_speech_model_missing
+        SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
+        SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
+        SpeechError.Storage -> R.string.bg_speech_storage
+        SpeechError.Download -> R.string.bg_speech_download_error
+        SpeechError.AudioTooLong -> R.string.bg_speech_audio_long
+        else -> R.string.bg_speech_recognition_error
+    }
+
 @Composable
 private fun LocalSpeechText(transcript: SpeechTranscript, key: String, highlight: Boolean) {
     val palette = beyGramPalette()
+    val textSize = LocalMessageTextSize.current
+    val lineHeight = (textSize.value * LocalMessageLineSpacing.current).sp
     if (!highlight) {
-        Text(transcript.text, color = palette.messageText, fontSize = 14.sp, lineHeight = 19.sp)
+        Text(transcript.text, color = palette.messageText, fontSize = textSize, lineHeight = lineHeight)
         return
     }
     val playback = PlaybackEngine.speechState.collectAsStateWithLifecycle()
-    val timedWords = remember(transcript) {
-        transcript.words.withIndex().filter { it.value.startMs < it.value.endMs }.sortedBy { it.value.startMs }
+    val timeline = remember(transcript) { SpeechWordTimeline(transcript.words) }
+    val active = remember(key, timeline, playback) {
+        derivedStateOf { timeline.activeWord(key, playback.value) }
     }
-    val active by remember(key, timedWords, playback) {
-        derivedStateOf {
-            val state = playback.value
-            if (state.item?.key != key) {
-                -1
-            } else {
-                val position = timedWords.binarySearchBy(state.positionMs) { it.value.startMs }
-                timedWords.getOrNull(if (position >= 0) position else -position - 2)?.index ?: -1
-            }
+    val ranges = remember(transcript) {
+        var offset = 0
+        transcript.words.mapIndexed { index, word ->
+            if (index > 0 && !word.join) offset++
+            val start = offset
+            offset += word.text.length
+            start until offset
         }
     }
-    val text = remember(transcript, active, palette.accent) {
-        buildAnnotatedString {
-            transcript.words.forEachIndexed { index, word ->
-                if (index != 0 && !word.join) append(' ')
-                if (index == active) {
-                    withStyle(SpanStyle(color = palette.accent, fontWeight = FontWeight.Bold)) { append(word.text) }
-                } else append(word.text)
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val highlightColor = palette.accent.copy(alpha = 0.24f)
+    Text(
+        transcript.text,
+        modifier = Modifier.drawBehind {
+            val range = ranges.getOrNull(active.value)
+            val textLayout = layout
+            if (range != null && textLayout != null) {
+                drawPath(textLayout.getPathForRange(range.first, range.last + 1), highlightColor)
             }
-        }
-    }
-    Text(text, color = palette.messageText, fontSize = 14.sp, lineHeight = 19.sp)
+        },
+        color = palette.messageText,
+        fontSize = textSize,
+        lineHeight = lineHeight,
+        onTextLayout = { layout = it },
+    )
 }
