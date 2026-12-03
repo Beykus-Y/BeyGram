@@ -636,4 +636,25 @@ class LyricsRepositoryTest {
         } finally { server.close() }
     }
 
+    @Test
+    fun totalDeadlineStopsOriginalSearchWithoutNegativeCache() = runBlocking {
+        var calls = 0
+        val source = object : LyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                calls++
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val repo = LyricsRepository(listOf(source), totalTimeoutMs = 50)
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val track = publicTelegramTrack()
+        repeat(2) {
+            assertEquals(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed), repo.observeLyrics(track, settings).toList().last())
+        }
+        assertEquals(2, calls)
+    }
+
 }
