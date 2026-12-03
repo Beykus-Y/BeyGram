@@ -1140,7 +1140,7 @@ internal class VideoNoteRecorder(
         take = current
         VideoNoteDiagnostics.begin(
             context = context,
-            sessionId = sessionName,
+            sessionId = current.sessionName,
             settings = settings,
             lens = context.getString(if (preferFrontCamera) R.string.camera_facing_front else R.string.camera_facing_back),
             decision = captureFpsDecision,
@@ -1149,46 +1149,46 @@ internal class VideoNoteRecorder(
             captureBitrate = videoCameraBitrate(settings)
         )
         if (settings.diagnosticsEnabled) {
-            VideoNoteDiagnostics.append(sessionName, context.getString(R.string.vn_entry_light,
+            VideoNoteDiagnostics.append(current.sessionName, context.getString(R.string.vn_entry_light,
                 lightSourceLabel(), yesNoUnknown(context, lightEnabled)))
-            VideoNoteDiagnostics.append(sessionName, context.getString(R.string.vn_entry_fov_viewport))
-            VideoNoteDiagnostics.append(sessionName, context.getString(
+            VideoNoteDiagnostics.append(current.sessionName, context.getString(R.string.vn_entry_fov_viewport))
+            VideoNoteDiagnostics.append(current.sessionName, context.getString(
                 if (captureFourThreeFallback) R.string.vn_entry_fov_capture_aspect_fallback
                 else if (capturePrefersFourThree) R.string.vn_entry_fov_capture_aspect_four_three
                 else R.string.vn_entry_fov_capture_aspect_default
             ))
-            recordBoundGeometry(sessionName)
+            recordBoundGeometry(current.sessionName)
             val (sourceWidth, sourceHeight) = captureSourceSize ?: VideoNoteCameraSurvey.sourceSize(settings)
-            VideoNoteDiagnostics.append(sessionName, context.getString(R.string.vn_entry_source_plan,
+            VideoNoteDiagnostics.append(current.sessionName, context.getString(R.string.vn_entry_source_plan,
                 captureQuality?.name ?: "?", sourceWidth, sourceHeight))
-            VideoNoteDiagnostics.append(sessionName, context.getString(R.string.vn_entry_camera, captureCameraId ?: "?", sourceWidth, sourceHeight))
+            VideoNoteDiagnostics.append(current.sessionName, context.getString(R.string.vn_entry_camera, captureCameraId ?: "?", sourceWidth, sourceHeight))
             val manager = context.getSystemService(CameraManager::class.java)
             captureCameraId?.let { id ->
-                VideoNoteDiagnostics.append(sessionName, VideoNoteCameraSurvey.describeCamera(context, manager, id).take(2600))
+                VideoNoteDiagnostics.append(current.sessionName, VideoNoteCameraSurvey.describeCamera(context, manager, id).take(2600))
             }
-            VideoNoteCameraSurvey.thermalLine(context)?.let { VideoNoteDiagnostics.append(sessionName, it) }
+            VideoNoteCameraSurvey.thermalLine(context)?.let { VideoNoteDiagnostics.append(current.sessionName, it) }
         }
         try {
             current.recording = prepare(current, persistent = persistentSupported)
-            Log.i(TAG, "video_recording_started session=$sessionName persistent=$persistentSupported")
+            Log.i(TAG, "video_recording_started session=${current.sessionName} persistent=$persistentSupported")
         } catch (failure: Exception) {
             // Persistent-запись нужна только для смены камеры во время записи: без неё кружок пишется как раньше.
             if (!persistentSupported) {
-                Log.e(TAG, "video_recording_start_failed session=$sessionName")
+                Log.e(TAG, "video_recording_start_failed session=${current.sessionName}")
                 recordRecordingFailure("recording_start", failure)
                 take = null
                 current.file.parentFile?.deleteRecursively()
                 fail(context.getString(R.string.recorder_start_failed))
                 return
             }
-            Log.i(TAG, "video_persistent_unavailable session=$sessionName")
+            Log.i(TAG, "video_persistent_unavailable session=${current.sessionName}")
             persistentSupported = false
             canSwitchCamera = false
             try {
                 current.recording = prepare(current, persistent = false)
-                Log.i(TAG, "video_recording_started session=$sessionName persistent=false")
+                Log.i(TAG, "video_recording_started session=${current.sessionName} persistent=false")
             } catch (retryFailure: Exception) {
-                Log.e(TAG, "video_recording_start_failed session=$sessionName")
+                Log.e(TAG, "video_recording_start_failed session=${current.sessionName}")
                 recordRecordingFailure("recording_start", retryFailure)
                 take = null
                 current.file.parentFile?.deleteRecursively()
@@ -1589,11 +1589,17 @@ private fun GpuVideoNotePreview(recorder: VideoNoteRecorder, modifier: Modifier 
                             return true
                         }
                         Thread({
+                            var detached = false
                             try {
                                 release.get(GPU_PREVIEW_RELEASE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                                detached = true
                             } catch (failure: Exception) {
                                 Log.w(TAG, "gpu_preview_surface_release_failed", failure)
-                            } finally {
+                                // Keep both Android Surface objects alive until EGL confirms the
+                                // detach. This wait is off the UI thread and retains their owner.
+                                detached = runCatching { release.get(); true }.getOrDefault(false)
+                            }
+                            if (detached) {
                                 surface?.release()
                                 surfaceTexture.release()
                             }
