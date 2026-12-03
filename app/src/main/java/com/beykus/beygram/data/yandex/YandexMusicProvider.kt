@@ -11,7 +11,9 @@ import com.beykus.beygram.data.music.provider.ProviderAudio
 import com.beykus.beygram.data.music.provider.ProviderLyrics
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
+import com.beykus.beygram.data.music.provider.ProviderSpecialAudio
 import com.beykus.beygram.data.music.provider.ProviderTrack
+import com.beykus.beygram.data.music.provider.ProviderTrailer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -615,6 +617,20 @@ internal class YandexMusicProvider(
     override suspend fun audio(trackId: String): ProviderResult<ProviderAudio> = withSession { s ->
         if (!s.hasSubscription) ProviderResult.Failure(MusicProviderFailure.SubscriptionRequired)
         else api.audio(s.accessToken, trackId)
+    }
+
+    /**
+     * A karaoke or smart-preview file. The provider does not pre-check the subscription: the service decides what it
+     * serves, and an answer with the original quality instead of the requested one is reported as NotFound.
+     */
+    override suspend fun specialAudio(trackId: String, kind: ProviderSpecialAudio): ProviderResult<ProviderAudio> =
+        withSession { s -> api.specialAudio(s.accessToken, trackId, kind) }
+
+    override suspend fun trailer(trackId: String): ProviderResult<ProviderTrailer> = withSession { s ->
+        when (val result = api.trailer(s.accessToken, trackId)) {
+            is ProviderResult.Failure -> result
+            is ProviderResult.Success -> ProviderResult.Success(ProviderTrailer(result.value.durationMs))
+        }
     }
 
     // «Моя волна» ---------------------------------------------------------------------------------------------------

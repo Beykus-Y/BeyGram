@@ -8,6 +8,7 @@ import com.beykus.beygram.data.music.provider.ProviderAudio
 import com.beykus.beygram.data.music.provider.ProviderLyrics
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
+import com.beykus.beygram.data.music.provider.ProviderSpecialAudio
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import org.json.JSONArray
 import org.json.JSONException
@@ -552,6 +553,25 @@ internal open class YandexApi(
         }
     }
 
+    /**
+     * A special audio file of a track (karaoke or smart preview) from the legacy authorized `/get-file-info`. The
+     * service answers with the original (quality `nq`) when it has no such resource, which is reported as NotFound.
+     * The link is short-lived and never stored.
+     */
+    fun specialAudio(token: String, trackId: String, kind: ProviderSpecialAudio): ProviderResult<ProviderAudio> {
+        val timeStamp = (clock() / 1_000L).toString()
+        val quality = YandexSpecialAudio.qualityOf(kind)
+        return when (val info = YandexSpecialAudioApi.fileInfo(http, token, trackId, quality, timeStamp, lyricsSignKey())) {
+            is ProviderResult.Failure -> info
+            is ProviderResult.Success ->
+                ProviderResult.Success(ProviderAudio(info.value.url, info.value.codec, info.value.bitrateKbps))
+        }
+    }
+
+    /** The short-preview metadata of a track. 404 means the service holds no preview for it. */
+    fun trailer(token: String, trackId: String): ProviderResult<YandexTrailer> =
+        YandexSpecialAudioApi.trailer(http, token, trackId)
+
     fun parseTrack(o: JSONObject): ProviderTrack? {
         val id = o.idOf("id") ?: return null
         val title = o.optionalString("title") ?: return null
@@ -568,6 +588,15 @@ internal open class YandexApi(
         val videoUri = o.optionalString("backgroundVideoUri")
             ?.takeIf { it.startsWith("https://", ignoreCase = true) }
         val videoId = o.idOf("backgroundVideoId")
+        val specialFlags = o.optJSONArray("specialAudioResources")?.let { array ->
+            (0 until array.length()).mapNotNull { index ->
+                when (val entry = array.opt(index)) {
+                    is String -> entry
+                    is JSONObject -> (entry.opt("type") as? String) ?: (entry.opt("name") as? String)
+                    else -> null
+                }
+            }
+        }.orEmpty()
         return ProviderTrack(
             trackId = id,
             title = title,
@@ -581,6 +610,7 @@ internal open class YandexApi(
             albumId = firstAlbum?.idOf("id"),
             backgroundVideoUri = videoUri,
             backgroundVideoId = videoId,
+            specialAudio = YandexSpecialAudio.fromFlags(specialFlags),
         )
     }
 

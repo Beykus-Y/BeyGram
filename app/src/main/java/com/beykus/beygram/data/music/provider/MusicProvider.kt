@@ -76,6 +76,17 @@ interface MusicProvider {
      * when the account has no subscription, so the player never plays 30-second previews as full tracks.
      */
     suspend fun audio(trackId: String): ProviderResult<ProviderAudio>
+
+    /**
+     * A temporary link to a special audio of the track (karaoke or a short smart preview). Sources without such
+     * resources keep the default: the request fails and nothing changes for the listener.
+     */
+    suspend fun specialAudio(trackId: String, kind: ProviderSpecialAudio): ProviderResult<ProviderAudio> =
+        ProviderResult.Failure(MusicProviderFailure.Unavailable)
+
+    /** Length and fades of the short preview, when the service reports them. */
+    suspend fun trailer(trackId: String): ProviderResult<ProviderTrailer> =
+        ProviderResult.Failure(MusicProviderFailure.Unavailable)
 }
 
 /** Key prefix of tracks of the Yandex Music provider. The full key is `ym:<trackId>`. */
@@ -95,6 +106,15 @@ data class MusicProviderAccount(
     val displayName: String,
     val hasSubscription: Boolean,
 )
+
+/** An alternate audio the service may hold for a track, next to the original composition. */
+enum class ProviderSpecialAudio {
+    /** A ready instrumental mix of the same length. */
+    KARAOKE,
+
+    /** A short clip with its own fades, for previewing without queueing the track. */
+    SMART_PREVIEW,
+}
 
 data class ProviderTrack(
     /** Provider track id, stable across sessions. */
@@ -117,6 +137,11 @@ data class ProviderTrack(
     val backgroundVideoUri: String? = null,
     /** Optional provider identifier for the animated cover video. */
     val backgroundVideoId: String? = null,
+    /**
+     * Alternate audio the provider says may exist for this track. A flag says only that the resource may exist:
+     * the requested file is checked when it is fetched. Empty when unknown.
+     */
+    val specialAudio: Set<ProviderSpecialAudio> = emptySet(),
 ) {
     /** Stable player key for this track: `ym:<trackId>`. */
     val key: String get() = YANDEX_TRACK_KEY_PREFIX + trackId
@@ -178,6 +203,9 @@ data class ProviderAudio(
     val codec: String,
     val bitrateKbps: Int,
 )
+
+/** What the provider says about a short preview, when it reports anything: only its length is guaranteed to be known. */
+data class ProviderTrailer(val durationMs: Long?)
 
 /** Failures the UI can explain. Messages are resource strings, never raw server text. */
 enum class MusicProviderFailure {
