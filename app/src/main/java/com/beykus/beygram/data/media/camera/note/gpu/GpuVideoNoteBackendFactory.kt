@@ -10,7 +10,6 @@ import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.beykus.beygram.data.media.GpuVideoNoteAvailability
 import com.beykus.beygram.data.media.GpuVideoNoteCodecSurvey
@@ -34,7 +33,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Camera/permission/codec preflight for the only production tuple currently implemented. */
 internal class GpuVideoNoteBackendFactory(
     context: Context,
-    private val lifecycleOwner: LifecycleOwner
+    private val lifecycleOwner: LifecycleOwner,
+    private val lifecycleRegistration: GpuVideoNoteLifecycleRegistration? = null
 ) : VideoNoteBackendFactory {
     private val appContext = context.applicationContext
 
@@ -56,8 +56,10 @@ internal class GpuVideoNoteBackendFactory(
             "GPU source clips must stay in app-private no-backup storage"
         }
         check(parent.mkdirs() || parent.isDirectory) { "Cannot create private GPU recording directory" }
-        val session = GpuVideoNoteCaptureSession(appContext, lifecycleOwner, request.output, camera, MAX_CAPTURE_MS)
+        val registration = checkNotNull(lifecycleRegistration) { "GPU lifecycle registration is required" }
+        val session = GpuVideoNoteCaptureSession(appContext, lifecycleOwner, registration, request.output, camera, MAX_CAPTURE_MS)
         try {
+            registration.attach(session)
             // Keep CameraX and its GL context on the session's capture worker. The dispatcher
             // commits GPU only after this call completes with a transferable ready lease.
             session.prepareCamera()
@@ -113,6 +115,7 @@ internal class GpuVideoNoteBackendFactory(
 private class GpuVideoNoteCaptureSession(
     private val context: Context,
     private val lifecycleOwner: LifecycleOwner,
+    private val lifecycleRegistration: GpuVideoNoteLifecycleRegistration,
     private val output: File,
     private val facing: Int,
     private val maxDurationMs: Long
@@ -130,13 +133,6 @@ private class GpuVideoNoteCaptureSession(
     private val captureTaskStarted = AtomicBoolean()
     private val preparationTaskStarted = AtomicBoolean()
     private val resourcesReleased = CountDownLatch(1)
-
-    private val lifecycleObserver = object : DefaultLifecycleObserver {
-        override fun onStop(owner: LifecycleOwner) { this@GpuVideoNoteCaptureSession.close() }
-        override fun onDestroy(owner: LifecycleOwner) { this@GpuVideoNoteCaptureSession.close() }
-    }
-
-    init { lifecycleOwner.lifecycle.addObserver(lifecycleObserver) }
 
     fun prepareCamera() {
         val ready = worker.submit {
@@ -181,11 +177,11 @@ private class GpuVideoNoteCaptureSession(
                 runCatching { worker.submit { try { lease.close() } finally { resourcesReleased.countDown() } }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
             }
             if (!runCatching { resourcesReleased.await(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.getOrDefault(false)) {
-                lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                lifecycleRegistration.release(this)
                 worker.shutdownNow()
                 throw GpuResourceReleaseTimeoutException(failure)
             }
-            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            lifecycleRegistration.release(this)
             worker.shutdownNow()
             val cause = (failure as? ExecutionException)?.cause ?: failure
             if (cause is InterruptedException) Thread.currentThread().interrupt()
@@ -268,7 +264,7 @@ private class GpuVideoNoteCaptureSession(
             worker.shutdown()
         }
         output.delete()
-        lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+        lifecycleRegistration.release(this)
     }
 
     override fun stop(): VideoNoteCaptureResult {
@@ -289,7 +285,7 @@ private class GpuVideoNoteCaptureSession(
             if (lease != null) runCatching { worker.submit { try { lease.close() } finally { resourcesReleased.countDown() } }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
             else resourcesReleased.countDown()
             output.delete()
-            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            lifecycleRegistration.release(this)
             worker.shutdownNow()
             error("GPU note was stopped before capture started")
         }
@@ -310,7 +306,7 @@ private class GpuVideoNoteCaptureSession(
             throw failure
         } finally {
             synchronized(this) { terminal = true }
-            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            lifecycleRegistration.release(this)
             if (completed) worker.shutdown() else {
                 worker.shutdownNow()
                 runCatching { resourcesReleased.await(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
@@ -344,7 +340,7 @@ private class GpuVideoNoteCaptureSession(
             throw GpuResourceReleaseTimeoutException()
         }
         output.delete()
-        lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+        lifecycleRegistration.release(this)
         worker.shutdownNow()
     }
 
@@ -378,7 +374,7 @@ private class GpuVideoNoteCaptureSession(
             }
         }
         output.delete()
-        lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+        lifecycleRegistration.release(this)
     }
 
     private companion object {
