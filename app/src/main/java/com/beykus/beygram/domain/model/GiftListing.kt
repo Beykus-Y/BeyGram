@@ -10,7 +10,9 @@ data class GiftListingQuote(
     val eligible: Boolean,
     val minimum: Long,
     val maximum: Long,
-    val earningsPerMille: Long
+    val earningsPerMille: Long,
+    val canBeManaged: Boolean = true,
+    val usesOnChainResale: Boolean = false
 )
 
 sealed interface GiftListingOutcome {
@@ -22,7 +24,8 @@ sealed interface GiftListingOutcome {
 
 /** Null is explicit removal, never a malformed or zero price. */
 fun giftListingAllowed(quote: GiftListingQuote, newStars: Long?): Boolean {
-    if (quote.receivedId.isBlank() || quote.collectibleName.isBlank() || quote.tonOnly) return false
+    if (quote.receivedId.isBlank() || quote.collectibleName.isBlank() ||
+        quote.tonOnly || quote.usesOnChainResale || !quote.canBeManaged) return false
     if (newStars == null) return quote.currentStars != null && quote.currentStars > 0L
     return quote.eligible && quote.minimum > 0L && quote.maximum >= quote.minimum &&
         newStars in quote.minimum..quote.maximum && newStars != quote.currentStars &&
