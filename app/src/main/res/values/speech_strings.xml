@@ -39,4 +39,6 @@
     <string name="bg_speech_lyrics_adjusted">Тайминги скорректированы BG Speech</string>
     <string name="bg_speech_lyrics_show_analysis">Показать результат BG Speech</string>
     <string name="bg_speech_lyrics_show_source">Показать исходный результат</string>
+    <string name="bg_speech_first_download">Для первой расшифровки скачайте модель (%1$d МиБ).</string>
+    <string name="bg_speech_downloading_model">Загрузка модели…</string>
 </resources>

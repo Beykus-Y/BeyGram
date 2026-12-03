@@ -39,4 +39,6 @@
     <string name="bg_speech_lyrics_adjusted">Tiempos ajustados por BG Speech</string>
     <string name="bg_speech_lyrics_show_analysis">Mostrar resultado de BG Speech</string>
     <string name="bg_speech_lyrics_show_source">Mostrar resultado original</string>
+    <string name="bg_speech_first_download">Descarga el modelo (%1$d MiB) para tu primera transcripción.</string>
+    <string name="bg_speech_downloading_model">Descargando modelo…</string>
 </resources>
