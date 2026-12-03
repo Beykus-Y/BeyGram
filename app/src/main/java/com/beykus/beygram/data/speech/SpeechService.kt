@@ -2,6 +2,8 @@ package com.beykus.beygram.data.speech
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
@@ -10,6 +12,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToLong
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 internal enum class SpeechError {
     Unsupported, LanguageUnavailable, ModelMissing, ModelIncompatible, Integrity, Storage,
@@ -41,6 +45,8 @@ internal data class SpeechPcm(val samples: FloatArray, val count: Int = samples.
 
 internal class SpeechService private constructor(context: Context) {
     private val engine = Mutex()
+    private val foreground = AtomicInteger()
+    private val backgroundJob = AtomicReference<Job>()
     val models = SpeechModelStore(context, TinyAsrModelSource, engine)
     val settings = SpeechSettingsStore(context)
 
@@ -51,7 +57,29 @@ internal class SpeechService private constructor(context: Context) {
         progress: (Float) -> Unit = {},
         readPcm: suspend () -> SpeechPcm,
     ): SpeechTranscript = withModel(language) { model ->
-        val pcm = readPcm()
+        recognizeFile(model, language, readPcm(), progress)
+    }
+
+    suspend fun <T> recognizeFiles(
+        language: SpeechLanguage,
+        inputs: Iterable<T>,
+        readPcm: suspend (T) -> SpeechPcm,
+        consume: (T, SpeechTranscript) -> Unit,
+    ) {
+        withModel(language, background = true) { model ->
+            for (input in inputs) {
+                coroutineContext.ensureActive()
+                consume(input, recognizeFile(model, language, readPcm(input)))
+            }
+        }
+    }
+
+    private suspend fun recognizeFile(
+        model: Long,
+        language: SpeechLanguage,
+        pcm: SpeechPcm,
+        progress: (Float) -> Unit = {},
+    ): SpeechTranscript {
         validate(pcm, maxFileSamples)
         coroutineContext.ensureActive()
         val file = NativeSpeech.openFile(model, language.code, pcm.samples, pcm.count)
@@ -67,7 +95,7 @@ internal class SpeechService private constructor(context: Context) {
             }
             coroutineContext.ensureActive()
             progress(1f)
-            SpeechTranscript(language.code, words)
+            return SpeechTranscript(language.code, words)
         } finally {
             NativeSpeech.closeFile(file)
         }
@@ -100,9 +128,22 @@ internal class SpeechService private constructor(context: Context) {
         }
     }
 
-    private suspend fun <T> withModel(language: SpeechLanguage, block: suspend (Long) -> T): T =
-        withContext(Dispatchers.IO) {
+    private suspend fun <T> withModel(
+        language: SpeechLanguage,
+        background: Boolean = false,
+        block: suspend (Long) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        val job = checkNotNull(coroutineContext[Job])
+        if (background) {
+            if (!backgroundJob.compareAndSet(null, job)) throw CancellationException("Background speech busy")
+        } else {
+            foreground.incrementAndGet()
+            backgroundJob.get()?.cancel()
+        }
+        try {
+            if (background && foreground.get() > 0) throw CancellationException("Speech is busy")
             engine.withLock {
+                coroutineContext.ensureActive()
                 val model = models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
                     ?: throw SpeechException(SpeechError.LanguageUnavailable)
                 val handle = models.open(model)
@@ -113,7 +154,11 @@ internal class SpeechService private constructor(context: Context) {
                     NativeSpeech.closeModel(handle)
                 }
             }
+        } finally {
+            if (background) backgroundJob.compareAndSet(job, null)
+            else foreground.decrementAndGet()
         }
+    }
 
     private suspend fun processEvents(
         bytes: ByteArray,

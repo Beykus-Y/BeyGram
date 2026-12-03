@@ -27,6 +27,18 @@
     <string name="bg_speech_use_text">Text einfügen</string>
     <string name="bg_speech_send_voice">Sprachnachricht senden</string>
     <string name="bg_speech_voice_encode_error">Die Sprachnachricht konnte nicht erstellt werden. Der erkannte Text kann eingefügt werden.</string>
+    <string name="bg_speech_lyrics_generate">Liedtext generieren</string>
+    <string name="bg_speech_lyrics_verify">Liedtext-Zeitmarken prüfen</string>
+    <string name="bg_speech_lyrics_align">Liedtext mit Audio abgleichen</string>
+    <string name="bg_speech_lyrics_experiment">Lokales BG-Speech-Experiment. Das Ergebnis hängt von der Aufnahme ab.</string>
+    <string name="bg_speech_lyrics_confirmed">Die Original-Zeitmarken passen zur Aufnahme.</string>
+    <string name="bg_speech_lyrics_mismatch">Zu wenige Treffer. Die Original-Zeitmarken bleiben erhalten.</string>
+    <string name="bg_speech_lyrics_error">Die Aufnahme konnte nicht analysiert werden.</string>
+    <string name="bg_speech_lyrics_pause">Musik für die Analyse pausieren.</string>
+    <string name="bg_speech_lyrics_approximate">Ungefährer Liedtext von BG Speech</string>
+    <string name="bg_speech_lyrics_adjusted">Zeitmarken von BG Speech angepasst</string>
+    <string name="bg_speech_lyrics_show_analysis">BG-Speech-Ergebnis anzeigen</string>
+    <string name="bg_speech_lyrics_show_source">Originalergebnis anzeigen</string>
     <string name="bg_speech_first_download">Lade das Modell (%1$d MiB) für deine erste Transkription.</string>
     <string name="bg_speech_downloading_model">Modell wird geladen…</string>
 </resources>

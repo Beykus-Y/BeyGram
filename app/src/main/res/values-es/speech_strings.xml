@@ -27,6 +27,18 @@
     <string name="bg_speech_use_text">Insertar texto</string>
     <string name="bg_speech_send_voice">Enviar mensaje de voz</string>
     <string name="bg_speech_voice_encode_error">No se pudo crear el mensaje de voz. Aún puedes insertar el texto reconocido.</string>
+    <string name="bg_speech_lyrics_generate">Generar letra</string>
+    <string name="bg_speech_lyrics_verify">Comprobar tiempos de la letra</string>
+    <string name="bg_speech_lyrics_align">Sincronizar letra con el audio</string>
+    <string name="bg_speech_lyrics_experiment">Experimento local de BG Speech. El resultado depende de la grabación.</string>
+    <string name="bg_speech_lyrics_confirmed">Los tiempos originales coinciden con el audio.</string>
+    <string name="bg_speech_lyrics_mismatch">Hay pocas coincidencias. Se conservan los tiempos originales.</string>
+    <string name="bg_speech_lyrics_error">No se pudo analizar el audio.</string>
+    <string name="bg_speech_lyrics_pause">Pausa la música para analizar la pista.</string>
+    <string name="bg_speech_lyrics_approximate">Letra aproximada de BG Speech</string>
+    <string name="bg_speech_lyrics_adjusted">Tiempos ajustados por BG Speech</string>
+    <string name="bg_speech_lyrics_show_analysis">Mostrar resultado de BG Speech</string>
+    <string name="bg_speech_lyrics_show_source">Mostrar resultado original</string>
     <string name="bg_speech_first_download">Descarga el modelo (%1$d MiB) para tu primera transcripción.</string>
     <string name="bg_speech_downloading_model">Descargando modelo…</string>
 </resources>

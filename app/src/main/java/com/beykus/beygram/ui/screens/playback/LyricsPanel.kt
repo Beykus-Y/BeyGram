@@ -279,7 +279,12 @@ internal fun LyricsPanel(
         style = styleConfig.motion,
         reducedMotion = styleConfig.kinetic.reducedMotion || reducedMotion,
     )
-    val ready = v2State as? LyricsLoadState.Ready
+    val speechLyrics = if (fetchLyrics == null) {
+        rememberKineticSpeech(trackIdentity, v2State, player.intentPlaying)
+    } else null
+    val speechDocument = speechLyrics?.state?.let { state -> state.document.takeUnless { state.showOriginal } }
+    val visibleLyrics = speechDocument?.let { LyricsLoadState.Ready(it) } ?: v2State
+    val ready = visibleLyrics as? LyricsLoadState.Ready
     val needsPosition = legacyState is YandexLyricsState.Ready || (ready != null && ready.document.syncMode != LyricsSyncMode.Plain)
     val lyricsPosition = positionMsOverride ?: if (needsPosition) {
         rememberLyricsPosition(player, targetFps = if (kinetic) motion.frameRate else 60)
@@ -300,6 +305,7 @@ internal fun LyricsPanel(
             },
             backFocus = backFocus
         )
+        speechLyrics?.let { KineticSpeechControls(it) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (legacyState != null) {
                 LyricsContent(
@@ -325,7 +331,7 @@ internal fun LyricsPanel(
                     trackKey = player.item.key,
                     accountId = player.item.accountId,
                     motion = motion,
-                    state = v2State,
+                    state = visibleLyrics,
                     positionMs = lyricsPosition,
                     playing = player.playing,
                     style = styleConfig,
