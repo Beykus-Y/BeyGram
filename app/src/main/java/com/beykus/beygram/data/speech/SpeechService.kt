@@ -55,10 +55,31 @@ internal class SpeechService private constructor(context: Context) {
     suspend fun recognize(
         language: SpeechLanguage,
         progress: (Float) -> Unit = {},
-        background: Boolean = false,
         readPcm: suspend () -> SpeechPcm,
-    ): SpeechTranscript = withModel(language, background) { model ->
-        val pcm = readPcm()
+    ): SpeechTranscript = withModel(language) { model ->
+        recognizeFile(model, language, readPcm(), progress)
+    }
+
+    suspend fun <T> recognizeFiles(
+        language: SpeechLanguage,
+        inputs: Iterable<T>,
+        readPcm: suspend (T) -> SpeechPcm,
+        consume: (T, SpeechTranscript) -> Unit,
+    ) {
+        withModel(language, background = true) { model ->
+            for (input in inputs) {
+                coroutineContext.ensureActive()
+                consume(input, recognizeFile(model, language, readPcm(input)))
+            }
+        }
+    }
+
+    private suspend fun recognizeFile(
+        model: Long,
+        language: SpeechLanguage,
+        pcm: SpeechPcm,
+        progress: (Float) -> Unit = {},
+    ): SpeechTranscript {
         validate(pcm, maxFileSamples)
         coroutineContext.ensureActive()
         val file = NativeSpeech.openFile(model, language.code, pcm.samples, pcm.count)
@@ -74,7 +95,7 @@ internal class SpeechService private constructor(context: Context) {
             }
             coroutineContext.ensureActive()
             progress(1f)
-            SpeechTranscript(language.code, words)
+            return SpeechTranscript(language.code, words)
         } finally {
             NativeSpeech.closeFile(file)
         }

@@ -2,7 +2,8 @@ package com.beykus.beygram.ui.screens.playback
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LinearProgressIndicator
@@ -44,6 +45,9 @@ internal class KineticSpeechUi {
     var showOriginal by mutableStateOf(false)
     var progress by mutableFloatStateOf(0f)
     var running by mutableStateOf(false)
+    var downloading by mutableStateOf(false)
+    var missingModelSize by mutableStateOf<Long?>(null)
+    var generateAfterDownload = false
     var status by mutableStateOf<Int?>(null)
     var job: Job? = null
 }
@@ -53,6 +57,7 @@ internal data class KineticSpeechActions(
     @param:StringRes val label: Int,
     val playing: Boolean,
     val start: () -> Unit,
+    val hasOriginal: Boolean,
     val generateAnother: (() -> Unit)?,
 )
 
@@ -86,14 +91,24 @@ internal fun rememberKineticSpeech(
     LaunchedEffect(state, playing) {
         if (playing) state.job?.cancel()
     }
-    fun start(generate: Boolean) {
+    val language = settings.language
+    val model = service.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
+
+    fun start(generate: Boolean, downloadModel: Boolean = false) {
         if (playing || state.running) return
         state.progress = 0f
         state.status = null
+        state.missingModelSize = null
         state.running = true
         state.job = scope.launch {
             try {
-                when (val result = worker.analyze(track, original.takeUnless { generate }, settings.language) { state.progress = it }) {
+                if (downloadModel && model != null) {
+                    state.downloading = true
+                    service.models.download(model, settings.unmeteredOnly) { state.progress = it }
+                    state.downloading = false
+                    state.progress = 0f
+                }
+                when (val result = worker.analyze(track, original.takeUnless { generate }, language) { state.progress = it }) {
                     SpeechLyricAlignment.Confirmed -> state.status = R.string.bg_speech_lyrics_confirmed
                     SpeechLyricAlignment.InsufficientMatch -> {
                         state.status = if (generate || missing) R.string.bg_speech_no_words else R.string.bg_speech_lyrics_mismatch
@@ -106,32 +121,59 @@ internal fun rememberKineticSpeech(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: SpeechException) {
+                if (model != null && (state.downloading || failure.reason == SpeechError.ModelMissing)) {
+                    val bytes = model.recognizer.compressedBytes + model.vad.compressedBytes
+                    state.missingModelSize = (bytes + 1_048_575) / 1_048_576
+                    state.generateAfterDownload = generate
+                }
                 state.status = when (failure.reason) {
-                    SpeechError.ModelMissing, SpeechError.LanguageUnavailable -> R.string.bg_speech_model_missing
+                    SpeechError.ModelMissing -> null
+                    SpeechError.LanguageUnavailable -> R.string.bg_speech_model_missing
                     SpeechError.Unsupported -> R.string.bg_speech_unsupported
+                    SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
+                    SpeechError.Storage -> R.string.bg_speech_storage
+                    SpeechError.Download -> R.string.bg_speech_download_error
+                    SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
                     else -> R.string.bg_speech_lyrics_error
                 }
             } catch (_: Exception) {
                 state.status = R.string.bg_speech_lyrics_error
             } finally {
                 state.running = false
+                state.downloading = false
             }
         }
     }
-    return KineticSpeechActions(state, action, playing, { start(missing) },
-        if (original != null && settings.generateLyrics) ({ start(true) }) else null)
+    return KineticSpeechActions(
+        state = state,
+        label = if (state.missingModelSize != null) R.string.bg_speech_download else action,
+        playing = playing,
+        start = {
+            val needsDownload = state.missingModelSize != null
+            start(if (needsDownload) state.generateAfterDownload else missing, downloadModel = needsDownload)
+        },
+        hasOriginal = original != null,
+        generateAnother = if (original != null && settings.generateLyrics) ({ start(true) }) else null,
+    )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun KineticSpeechControls(actions: KineticSpeechActions) {
     val palette = beyGramPalette()
     val state = actions.state
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         if (state.running) {
+            if (state.downloading) {
+                Text(stringResource(R.string.bg_speech_downloading_model), color = palette.textSecondary, fontSize = 12.sp)
+            }
             LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
             TextButton(onClick = { state.job?.cancel() }) { Text(stringResource(R.string.common_cancel)) }
         } else if (state.document == null) {
-            Row {
+            state.missingModelSize?.let { size ->
+                Text(stringResource(R.string.bg_speech_first_download, size), color = palette.textSecondary, fontSize = 12.sp)
+            }
+            FlowRow {
                 TextButton(onClick = actions.start, enabled = !actions.playing) { Text(stringResource(actions.label)) }
                 val alternate = actions.generateAnother
                 if (state.status == R.string.bg_speech_lyrics_mismatch && alternate != null) {
@@ -147,8 +189,10 @@ internal fun KineticSpeechControls(actions: KineticSpeechActions) {
                 stringResource(if (generated) R.string.bg_speech_lyrics_approximate else R.string.bg_speech_lyrics_adjusted),
                 color = palette.textSecondary, fontSize = 12.sp,
             )
-            TextButton(onClick = { state.showOriginal = !state.showOriginal }) {
-                Text(stringResource(if (state.showOriginal) R.string.bg_speech_lyrics_show_analysis else R.string.bg_speech_lyrics_show_source))
+            if (actions.hasOriginal) {
+                TextButton(onClick = { state.showOriginal = !state.showOriginal }) {
+                    Text(stringResource(if (state.showOriginal) R.string.bg_speech_lyrics_show_analysis else R.string.bg_speech_lyrics_show_source))
+                }
             }
         }
         state.status?.let { Text(stringResource(it), color = palette.textSecondary, fontSize = 12.sp) }

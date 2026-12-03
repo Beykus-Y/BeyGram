@@ -59,13 +59,17 @@ internal class KineticSpeech(context: Context) {
         if (model.id !in speech.models.installed()) throw SpeechException(SpeechError.ModelMissing)
 
         val words = ArrayList<SpeechWord>()
-        var start = 0L
-        while (start < duration) {
-            coroutineContext.ensureActive()
+        speech.recognizeFiles(
+            language = language,
+            inputs = 0L until duration step windowMs,
+            readPcm = { start ->
+                val from = (start - overlapMs).coerceAtLeast(0L)
+                val until = minOf(duration, start + windowMs + overlapMs)
+                decodeSpeechAudio(path, from, until)
+            },
+        ) { start, result ->
             val end = minOf(duration, start + windowMs)
             val readFrom = (start - overlapMs).coerceAtLeast(0L)
-            val readUntil = minOf(duration, end + overlapMs)
-            val result = speech.recognize(language, background = true) { decodeSpeechAudio(path, readFrom, readUntil) }
             for (relative in result.words) {
                 val word = relative.copy(startMs = relative.startMs + readFrom, endMs = relative.endMs + readFrom)
                 val center = (word.startMs + word.endMs) / 2
@@ -73,8 +77,7 @@ internal class KineticSpeech(context: Context) {
                 val last = words.lastOrNull()
                 if (last == null || word.startMs >= last.endMs || word.text != last.text) words += word
             }
-            start = end
-            progress(start.toFloat() / duration)
+            progress(end.toFloat() / duration)
         }
         if (audio.length() != length || audio.lastModified() != modified) throw SpeechException(SpeechError.InvalidAudio)
         coroutineContext.ensureActive()
