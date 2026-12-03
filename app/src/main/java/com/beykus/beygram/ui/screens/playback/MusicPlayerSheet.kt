@@ -1389,6 +1389,10 @@ private fun TrackMetadata(player: MusicPlayerUi, mediaMotion: MotionSpec) {
             }
         }
     }
+    KaraokeVocalSwitch(
+        trackKey = player.item.key,
+        modifier = Modifier.padding(top = 10.dp),
+    )
     PlayerStatusLine(player)
 }
 
