@@ -107,6 +107,47 @@ class CameraPhotoImportTest {
         }
     }
 
+    @Test
+    fun stagedUltraHdrOriginalStripsGpsExifAndRetainsGainMapXmp(): Unit = runBlocking {
+        val capture = temp.newFile("ultra-hdr-with-location.jpg")
+        checkNotNull(javaClass.getResourceAsStream("/media/camera-ultra-hdr.jpg")).use { resource ->
+            capture.outputStream().use { resource.copyTo(it) }
+        }
+        ExifInterface(capture.path).apply {
+            setAttribute(ExifInterface.TAG_GPS_LATITUDE, "37/1,25/1,19/1")
+            setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, "N")
+            setAttribute(ExifInterface.TAG_GPS_LONGITUDE, "122/1,5/1,6/1")
+            setAttribute(ExifInterface.TAG_GPS_LONGITUDE_REF, "W")
+            setAttribute(ExifInterface.TAG_GPS_ALTITUDE, "15/1")
+            saveAttributes()
+        }
+        assertTrue(ExifInterface(capture.path).getLatLong(FloatArray(2)))
+        val sourceBytes = capture.readBytes()
+        val gainMapNamespace = "http://ns.adobe.com/hdr-gain-map/1.0/"
+        val isoGainMapNamespace = "urn:iso:std:iso:ts:21496:-1"
+
+        val importer = OutgoingMediaImporter(RuntimeEnvironment.getApplication())
+        val original = importer.prepareLocal(
+            capture,
+            asDocument = true,
+            displayName = "original.jpg",
+            stripCameraOriginalGpsExif = true
+        )
+        try {
+            assertEquals(MediaKind.Document, original.kind)
+            val staged = File(original.path)
+            assertFalse(ExifInterface(staged.path).getLatLong(FloatArray(2)))
+            assertEquals(null, ExifInterface(staged.path).getAttribute(ExifInterface.TAG_GPS_ALTITUDE))
+            val stagedData = staged.readBytes().toString(Charsets.ISO_8859_1)
+            assertTrue(stagedData.contains(gainMapNamespace))
+            assertTrue(stagedData.contains(isoGainMapNamespace))
+            assertFalse(sourceBytes.contentEquals(staged.readBytes()))
+            assertArrayEquals(sourceBytes, capture.readBytes())
+        } finally {
+            importer.discard(original)
+        }
+    }
+
     private fun cameraJpeg(): File {
         val file = temp.newFile("capture.jpg")
         val bitmap = Bitmap.createBitmap(2800, 1400, Bitmap.Config.ARGB_8888)
