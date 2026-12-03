@@ -18,6 +18,7 @@
     <string name="camera_settings_close">Close camera settings</string>
     <string name="camera_lens_group_title">Lens</string>
     <string name="camera_switch_description">Switch camera</string>
+    <string name="camera_switch_stop_recording">Stop recording to switch cameras</string>
     <string name="camera_preview_description">Camera viewfinder</string>
     <string name="camera_zoom_in">Zoom in</string>
     <string name="camera_zoom_out">Zoom out</string>

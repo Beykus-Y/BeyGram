@@ -57,6 +57,7 @@ import com.beykus.beygram.data.media.cameraVideoLimitSeconds
 import com.beykus.beygram.data.media.cameraZoomShortcuts
 import com.beykus.beygram.data.media.cameraZoomTarget
 import com.beykus.beygram.data.media.camera.CAMERA_VIDEO_FREE_RESERVE_BYTES
+import com.beykus.beygram.data.media.camera.cameraSwitchControlEnabled
 import com.beykus.beygram.data.media.camera.CameraCapabilities
 import com.beykus.beygram.data.media.camera.CameraPreviewWatchdog
 import com.beykus.beygram.data.media.camera.CameraVideoBudget
@@ -110,6 +111,16 @@ internal class CameraCaptureController(
         private set
     var canSwitchCamera by mutableStateOf(false)
         private set
+    val cameraSwitchEnabled: Boolean
+        get() = cameraSwitchControlEnabled(
+            targetCameraAvailable = canSwitchCamera,
+            recording = recording,
+            startingRecording = startingRecording,
+            countdownActive = countdown > 0,
+            photoCaptureBusy = photoBusy
+        )
+    val cameraSwitchBlockedByRecording: Boolean
+        get() = recording || startingRecording
     var flashAvailable by mutableStateOf(false)
         private set
     var flashEnabled by mutableStateOf(false)
@@ -408,7 +419,7 @@ internal class CameraCaptureController(
     }
 
     fun switchCamera() {
-        if (recording || startingRecording || countdown > 0 || photoBusy || !canSwitchCamera) return
+        if (!cameraSwitchEnabled) return
         camcorderTorchOff()
         frontCamera = !frontCamera
         requestedLens = null

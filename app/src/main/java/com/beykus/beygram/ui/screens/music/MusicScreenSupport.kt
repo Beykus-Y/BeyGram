@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -199,7 +202,11 @@ internal fun MusicTrackRowLayout(
     current: Boolean,
     onClick: (() -> Unit)?,
     trailing: @Composable () -> Unit = {},
-    number: Int? = null
+    number: Int? = null,
+    /** True while this row's short preview is the sound heard; the cover badge becomes a stop button. */
+    previewing: Boolean = false,
+    /** When set, a small headphones badge on the cover starts or stops the short preview. */
+    onPreview: (() -> Unit)? = null,
 ) {
     val palette = beyGramPalette()
     val untitled = stringResource(R.string.music_untitled)
@@ -238,6 +245,28 @@ internal fun MusicTrackRowLayout(
                     tint = Color.White,
                     modifier = Modifier.size(22.dp)
                 )
+            }
+            if (onPreview != null && !current) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(1.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.58f))
+                        .clickable(role = Role.Button, onClick = onPreview),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (previewing) Icons.Rounded.Stop else Icons.Rounded.Headphones,
+                        contentDescription = stringResource(
+                            if (previewing) R.string.music_provider_preview_stop
+                            else R.string.music_provider_preview_play
+                        ),
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
             }
         }
         Spacer(Modifier.width(12.dp))

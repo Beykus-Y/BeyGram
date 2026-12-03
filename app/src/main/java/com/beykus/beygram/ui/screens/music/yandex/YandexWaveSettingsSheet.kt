@@ -7,17 +7,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,7 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
-import com.beykus.beygram.data.yandex.YandexQ2v
 import com.beykus.beygram.data.yandex.YandexWave
 import com.beykus.beygram.data.yandex.YandexWaveCatalog
 import com.beykus.beygram.data.yandex.YandexWaveSettingGroup
@@ -38,22 +33,6 @@ import com.beykus.beygram.data.yandex.titlesFor
 import com.beykus.beygram.ui.components.BeyGramSheet
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.music.MusicChoiceChip
-
-/**
- * State of the «Волна по описанию» section of the wave settings. The request runs once per explicit tap; the field
- * only holds the text. [Ready] waits for «Слушать», [Failed] keeps the prompt for a retry.
- */
-internal sealed interface TextWaveUiState {
-    data object Idle : TextWaveUiState
-
-    data object Loading : TextWaveUiState
-
-    /** The service confirmed the prompt: [name] and [description] are its words for the wave. */
-    data class Ready(val prompt: String, val name: String, val description: String?) : TextWaveUiState
-
-    /** [messageRes] is a resource string: a rejected prompt has its own explanation, other failures the usual one. */
-    data class Failed(val prompt: String, val messageRes: Int) : TextWaveUiState
-}
 
 /** The label of each option of the «Моя волна» settings. The default of a group reads as «any». */
 internal fun YandexWaveSettings.Activity.labelRes(): Int = when (this) {
@@ -121,25 +100,12 @@ internal fun YandexWaveSettingsSheet(
     /** Server groups from the cached catalog (DEV only). Empty keeps the sheet as it was. */
     serverGroups: List<YandexWaveSettingGroup> = emptyList(),
     serverChoice: Map<String, String> = emptyMap(),
-    /** State of the text wave section: idle, loading, ready to play or failed with a retry. */
-    textWaveState: TextWaveUiState = TextWaveUiState.Idle,
-    onTextWaveCreate: (String) -> Unit = {},
-    onTextWavePlay: () -> Unit = {},
     onListen: (YandexWaveSettings, Map<String, String>) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = beyGramPalette()
     var draft by remember(initial) { mutableStateOf(initial) }
     var choice by remember(serverChoice) { mutableStateOf(serverChoice) }
-    var prompt by remember { mutableStateOf("") }
-    // The result of a request keeps its words: a retry sends exactly the same prompt, not a lost or half-typed one.
-    LaunchedEffect(textWaveState) {
-        when (val state = textWaveState) {
-            is TextWaveUiState.Ready -> prompt = state.prompt
-            is TextWaveUiState.Failed -> prompt = state.prompt
-            else -> Unit
-        }
-    }
     val coveredIds = remember(serverGroups) { serverGroups.map { it.id }.toSet() }
     BeyGramSheet(onDismissRequest = onDismiss) {
         Column(
@@ -216,15 +182,6 @@ internal fun YandexWaveSettingsSheet(
                     }
                 }
             }
-            TextWaveSection(
-                prompt = prompt,
-                onPromptChange = { text ->
-                    if (text.length <= YandexQ2v.MAX_PROMPT_CHARS) prompt = text
-                },
-                state = textWaveState,
-                onCreate = { onTextWaveCreate(prompt) },
-                onPlay = onTextWavePlay,
-            )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
                     draft = YandexWaveSettings.DEFAULTS
@@ -253,85 +210,6 @@ private fun SettingGroup(title: String, content: @Composable () -> Unit) {
     }
 }
 
-/**
- * «Волна по описанию»: one text seed, sent only on «Создать». A prepared wave shows its server name and description
- * and waits for «Слушать»; a failure keeps the words for «Повторить».
- */
-@Composable
-internal fun TextWaveSection(
-    prompt: String,
-    onPromptChange: (String) -> Unit,
-    state: TextWaveUiState,
-    onCreate: () -> Unit,
-    onPlay: () -> Unit,
-) {
-    val palette = beyGramPalette()
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = palette.textPrimary,
-        unfocusedTextColor = palette.textPrimary,
-        focusedBorderColor = palette.accent,
-        unfocusedBorderColor = palette.divider,
-        focusedLabelColor = palette.accent,
-        unfocusedLabelColor = palette.textSecondary,
-        cursorColor = palette.accent,
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(stringResource(R.string.yandex_text_wave_title), color = palette.textSecondary, fontSize = 13.sp)
-        OutlinedTextField(
-            value = prompt,
-            onValueChange = onPromptChange,
-            label = { Text(stringResource(R.string.yandex_text_wave_hint)) },
-            maxLines = 3,
-            enabled = state !is TextWaveUiState.Loading,
-            colors = fieldColors,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        when (state) {
-            TextWaveUiState.Idle, is TextWaveUiState.Loading -> Unit
-            is TextWaveUiState.Ready -> {
-                Text(state.name, color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                state.description?.let { description ->
-                    Text(description, color = palette.textSecondary, fontSize = 13.sp)
-                }
-            }
-            is TextWaveUiState.Failed -> Text(
-                stringResource(state.messageRes),
-                color = palette.danger,
-                fontSize = 13.sp,
-            )
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (state is TextWaveUiState.Ready) {
-                Button(onClick = onPlay, modifier = Modifier.heightIn(min = 44.dp)) {
-                    Text(stringResource(R.string.yandex_text_wave_play))
-                }
-                TextButton(
-                    onClick = onCreate,
-                    enabled = prompt.isNotBlank() && prompt.trim() != state.prompt,
-                ) {
-                    Text(stringResource(R.string.yandex_text_wave_create))
-                }
-            } else {
-                Button(
-                    onClick = onCreate,
-                    enabled = prompt.isNotBlank() && state !is TextWaveUiState.Loading,
-                    modifier = Modifier.heightIn(min = 44.dp),
-                ) {
-                    Text(
-                        if (state is TextWaveUiState.Failed) {
-                            stringResource(R.string.yandex_text_wave_retry)
-                        } else {
-                            stringResource(R.string.yandex_text_wave_create)
-                        }
-                    )
-                }
-                if (state is TextWaveUiState.Loading) {
-                    Text(stringResource(R.string.yandex_text_wave_starting), color = palette.textSecondary, fontSize = 13.sp)
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun SettingChip(label: String, selected: Boolean, onClick: () -> Unit) {

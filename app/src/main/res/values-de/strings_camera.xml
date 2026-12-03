@@ -18,6 +18,7 @@
     <string name="camera_settings_close">Kameraeinstellungen schließen</string>
     <string name="camera_lens_group_title">Objektiv</string>
     <string name="camera_switch_description">Kamera wechseln</string>
+    <string name="camera_switch_stop_recording">Aufnahme beenden, um die Kamera zu wechseln</string>
     <string name="camera_preview_description">Kamera-Sucher</string>
     <string name="camera_zoom_in">Vergrößern</string>
     <string name="camera_zoom_out">Verkleinern</string>
