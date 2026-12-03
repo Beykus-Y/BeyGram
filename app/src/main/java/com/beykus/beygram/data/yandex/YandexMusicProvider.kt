@@ -46,7 +46,7 @@ internal class YandexMusicProvider(
     private val mutableState = MutableStateFlow<MusicProviderState>(MusicProviderState.SignedOut)
     override val state: StateFlow<MusicProviderState> = mutableState.asStateFlow()
 
-    private val refreshLock = Any()
+    private val refreshLock = java.util.concurrent.locks.ReentrantLock()
 
     /**
      * Identifies the signed-in account. Bumped, under [refreshLock], whenever the account is replaced or removed:
@@ -189,7 +189,7 @@ internal class YandexMusicProvider(
                         )
                         // A cancelled screen does not interrupt the blocking requests above, so check again here.
                         ensureActive()
-                        val committed = synchronized(refreshLock) {
+                        val committed = refreshLock.withLyricsCancellation {
                             val current = synchronized(pendingLock) {
                                 isCurrentAttempt(code).also {
                                     if (it) {
@@ -255,7 +255,7 @@ internal class YandexMusicProvider(
 
     /** Deletes the stored session and publishes SignedOut. Under the lock, so a refresh cannot write it back. */
     private fun clearSession() {
-        synchronized(refreshLock) {
+        refreshLock.withLyricsCancellation {
             synchronized(pendingLock) {
                 attemptId += 1
                 pending = null
@@ -272,7 +272,7 @@ internal class YandexMusicProvider(
      * belonged to a previous account must not delete the account that signed in since. True when it cleared.
      */
     private fun clearSessionIf(gen: Long): Boolean {
-        val cleared = synchronized(refreshLock) {
+        val cleared = refreshLock.withLyricsCancellation {
             if (generation != gen) {
                 false
             } else {
@@ -295,7 +295,7 @@ internal class YandexMusicProvider(
                 // Write back only if the account is still the one this request started with: a sign-out (or a
                 // sign-in with another account) during the request must not be undone. The stored session is used
                 // as the base, so a token refreshed meanwhile in the same generation is kept.
-                val saved = synchronized(refreshLock) {
+                val saved = refreshLock.withLyricsCancellation {
                     val current = store.load()
                     if (generation == gen && current != null) {
                         val updated = current.copy(
@@ -574,7 +574,11 @@ internal class YandexMusicProvider(
         }
     }
 
-    override suspend fun lyrics(trackId: String): ProviderResult<ProviderLyrics> {
+    override suspend fun lyrics(trackId: String): ProviderResult<ProviderLyrics> = cancellableYandexLyrics {
+        lookupLyrics(trackId)
+    }
+
+    private suspend fun lookupLyrics(trackId: String): ProviderResult<ProviderLyrics> {
         val gen = generation
         val key = "$gen:$trackId"
         val at = now()
@@ -671,7 +675,7 @@ internal class YandexMusicProvider(
     ): ProviderResult<T> =
         withContext(Dispatchers.IO) {
             if (!isConfigured()) return@withContext ProviderResult.Failure(MusicProviderFailure.Unavailable)
-            val (stored, gen) = synchronized(refreshLock) { store.load() to generation }
+            val (stored, gen) = refreshLock.withLyricsCancellation { store.load() to generation }
             if (expectedGeneration != null && gen != expectedGeneration) {
                 return@withContext ProviderResult.Failure(MusicProviderFailure.NotSignedIn)
             }
@@ -710,7 +714,7 @@ internal class YandexMusicProvider(
     /** Refreshes the token of the session of generation [gen]. When the account changed meanwhile, nothing is done. */
     private fun refresh(session: YandexSession, gen: Long): ProviderResult<YandexSession> {
         var signedOut = false
-        val result: ProviderResult<YandexSession> = synchronized(refreshLock) {
+        val result: ProviderResult<YandexSession> = refreshLock.withLyricsCancellation {
             if (generation != gen) {
                 ProviderResult.Failure(MusicProviderFailure.NotSignedIn)
             } else {
