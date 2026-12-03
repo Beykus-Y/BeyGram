@@ -70,7 +70,8 @@ class VideoNoteBackendDispatcher(
     private val gpuFactory: () -> VideoNoteBackendFactory,
     private val gpuAvailability: () -> GpuVideoNoteAvailability
 ) {
-    fun prepare(request: VideoNoteCaptureRequest, gpuOptIn: Boolean): VideoNoteBackendSelection {
+    fun prepare(request: VideoNoteCaptureRequest): VideoNoteBackendSelection {
+        val gpuOptIn = request.settings.gpuVideoNotesEnabled
         if (!gpuOptIn) {
             return VideoNoteBackendSelection(legacyFactory.prepare(request), requestedGpu = false)
         }

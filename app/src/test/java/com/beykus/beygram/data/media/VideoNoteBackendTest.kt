@@ -22,7 +22,7 @@ class VideoNoteBackendTest {
             legacy = { FakeSession(VideoNoteBackendKind.LegacyCameraX) },
             gpuFactory = { gpuTouched = true; error("GPU factory must stay lazy") },
             availability = { gpuTouched = true; GpuVideoNoteAvailability(true) }
-        ).prepare(request, gpuOptIn = false)
+        ).prepare(request)
 
         assertEquals(VideoNoteBackendKind.LegacyCameraX, selection.session.kind)
         assertFalse(selection.requestedGpu)
@@ -37,7 +37,7 @@ class VideoNoteBackendTest {
             legacy = { FakeSession(VideoNoteBackendKind.LegacyCameraX).also { starts++ } },
             gpuFactory = { error("unsupported must not construct GPU factory") },
             availability = { GpuVideoNoteAvailability(false, "No compatible AVC surface encoder") }
-        ).prepare(request, gpuOptIn = true)
+        ).prepare(request.copy(settings = VideoMessageSettings(gpuVideoNotesEnabled = true)))
 
         assertEquals(VideoNoteBackendKind.LegacyCameraX, selection.session.kind)
         assertTrue(selection.requestedGpu)
@@ -52,7 +52,7 @@ class VideoNoteBackendTest {
             legacy = { legacyPrepared = true; FakeSession(VideoNoteBackendKind.LegacyCameraX) },
             gpuFactory = { VideoNoteBackendFactory { throw IllegalStateException("codec configure") } },
             availability = { GpuVideoNoteAvailability(true) }
-        ).prepare(request, gpuOptIn = true)
+        ).prepare(request.copy(settings = VideoMessageSettings(gpuVideoNotesEnabled = true)))
 
         assertTrue(legacyPrepared)
         assertEquals(VideoNoteBackendKind.LegacyCameraX, selection.session.kind)
@@ -65,7 +65,7 @@ class VideoNoteBackendTest {
             legacy = { error("legacy must not prepare") },
             gpuFactory = { VideoNoteBackendFactory { FakeSession(VideoNoteBackendKind.GpuSinglePass) } },
             availability = { GpuVideoNoteAvailability(true) }
-        ).prepare(request, gpuOptIn = true)
+        ).prepare(request.copy(settings = VideoMessageSettings(gpuVideoNotesEnabled = true)))
 
         assertEquals(VideoNoteBackendKind.GpuSinglePass, selection.session.kind)
         assertNull(selection.fallbackReason)
