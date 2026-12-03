@@ -3630,7 +3630,7 @@ GlobalSearchScreen(
                             if (tabVisibility.isVisible(MainTab.Music)) {
                                 MainTabsScaffold(
                                     "${selectedAccountId}:${MainTab.Music.route.name}", MainTab.Music,
-                                    tabVisibility, selectTab, tabStateHolder
+                                    tabVisibility, selectTab, tabStateHolder, player = { _, _ -> }
                                 ) { content() }
                             } else content()
                         }

@@ -683,9 +683,12 @@ internal fun MainTabsScaffold(
      * content above the dock.
      */
     contentUnderDock: Boolean = false,
+    player: @Composable (Boolean, Boolean) -> Unit = { floatingDock, railCover ->
+        NowPlayingBar(hideWhenImeVisible = true, floatingDock = floatingDock, railCover = railCover)
+    },
     content: @Composable () -> Unit
 ) {
-    MainTabsChrome(selected, visibility, onSelect, contentUnderDock) {
+    MainTabsChrome(selected, visibility, onSelect, contentUnderDock, player) {
         ContentWidthCap(selected != MainTab.Chats) {
             stateHolder.SaveableStateProvider(key) { content() }
         }
