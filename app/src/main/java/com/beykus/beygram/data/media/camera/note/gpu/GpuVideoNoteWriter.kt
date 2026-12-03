@@ -30,7 +30,7 @@ internal object GpuVideoNoteWriter {
     private const val AAC_FRAME_SAMPLES = 1024
     private const val CODEC_TIMEOUT_MS = 5000L
 
-    /** Exercise actual codec/GL/AudioRecord initialization before the dispatcher commits to GPU. */
+    /** Exercise codec/GL initialization only; microphone capture is deferred to an active take. */
     fun preflight() {
         val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
         val videoName = checkNotNull(codecs.findEncoderForFormat(videoFormat())) { "No square AVC surface encoder" }
