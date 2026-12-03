@@ -814,7 +814,7 @@ private fun MusicStorageSettingsPage() {
 }
 
 @Composable
-private fun SettingsChip(text: String, selected: Boolean, onClick: () -> Unit) {
+internal fun SettingsChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val palette = beyGramPalette()
     val shape = styledShape(24.dp)
     Box(
@@ -829,7 +829,7 @@ private fun SettingsChip(text: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Text(
             text,
-            color = if (selected) palette.accentInk else palette.textPrimary,
+            color = if (selected) palette.onAccent else palette.textPrimary,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
