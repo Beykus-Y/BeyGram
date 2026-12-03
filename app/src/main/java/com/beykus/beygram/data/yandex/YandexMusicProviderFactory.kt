@@ -6,6 +6,7 @@ import com.beykus.beygram.R
 import com.beykus.beygram.data.music.provider.MusicProviderFactory
 import com.beykus.beygram.data.music.provider.ProviderWaves
 import com.beykus.beygram.playback.PlaybackEngine
+import com.beykus.beygram.playback.ProviderPreview
 import com.beykus.beygram.ui.screens.music.yandex.YandexLibrarySnapshots
 
 /** Shared optional factory for DEV and Stable; missing configuration disables the provider. */
@@ -23,6 +24,8 @@ class YandexMusicProviderFactory : MusicProviderFactory {
             onSignedOut = { YandexLibrarySnapshots.clear(appContext) },
         )
         providerRef = provider
+        // A preview of the previous account is dropped when the account changes or signs out.
+        ProviderPreview.watch(provider)
         // A wave saved before the last restart comes back paused, and a sign-out removes it.
         YandexWaveResume.watchProvider(appContext, provider)
         // «Волна по треку» from the shared track menus, wherever the track is listed.
