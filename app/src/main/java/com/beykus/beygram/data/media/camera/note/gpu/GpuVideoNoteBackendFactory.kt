@@ -122,6 +122,8 @@ private class GpuVideoNoteCaptureSession(
     private var preparedCamera: GpuCameraPreflightResult.Ready? = null
     private var preparation: Future<*>? = null
     private var capture: Future<VideoNoteCaptureResult>? = null
+    private var latestPreviewGeneration = Long.MIN_VALUE
+    private var previewAttached = false
     private var terminal = false
 
     private val lifecycleObserver = object : DefaultLifecycleObserver {
@@ -204,31 +206,43 @@ private class GpuVideoNoteCaptureSession(
         height: Int,
         generation: Long
     ): Future<Boolean>? = synchronized(this) {
-        if (terminal || capture != null) return null
-        val camera = preparedCamera?.sourceForPreview()
+        if (terminal || generation <= latestPreviewGeneration) return null
+        if (capture != null) {
+            cancelForPreviewLifecycleChangeLocked()
+            return null
+        }
+        val camera = preparedCamera?.sourceForPreview() as? GpuCameraVideoPreflightSource
             ?: return null
-        runCatching { worker.submit<Boolean> { camera.attachPreviewSurface(surface, width, height, generation) } }
-            .getOrNull()
+        val task = runCatching { worker.submit<Boolean> { camera.attachPreviewSurface(surface, width, height, generation) } }
+            .getOrNull() ?: return null
+        latestPreviewGeneration = generation
+        previewAttached = true
+        task
     }
 
     override fun releasePreviewSurface(generation: Long): Future<Boolean>? = synchronized(this) {
-        if (terminal) return null
+        if (terminal || !previewAttached || generation != latestPreviewGeneration) return null
+        previewAttached = false
         val running = capture
         if (running != null) {
             // The UI output is being destroyed while the GL worker may be drawing it. Cancel the
             // session on that worker so it closes the preview and encoder surfaces in one owner.
-            terminal = true
-            cancelled.set(true)
-            stopRequested.set(true)
-            running.cancel(true)
-            worker.shutdownNow()
-            output.delete()
-            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            cancelForPreviewLifecycleChangeLocked()
             return null
         }
-        val camera = preparedCamera?.sourceForPreview()
+        val camera = preparedCamera?.sourceForPreview() as? GpuCameraVideoPreflightSource
             ?: return null
         runCatching { worker.submit<Boolean> { camera.releasePreviewSurface(generation) } }.getOrNull()
+    }
+
+    private fun cancelForPreviewLifecycleChangeLocked() {
+        terminal = true
+        cancelled.set(true)
+        stopRequested.set(true)
+        capture?.cancel(true)
+        worker.shutdownNow()
+        output.delete()
+        lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
     }
 
     override fun stop(): VideoNoteCaptureResult {

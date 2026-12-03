@@ -155,6 +155,8 @@ internal class GpuMaskedSurface(private var input: Surface?, private val side: I
             }
             val side = minOf(target.width, target.height)
             GLES20.glViewport((target.width - side) / 2, (target.height - side) / 2, side, side)
+            GLES20.glClearColor(0f, 0f, 0f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             drawQuad(position)
             check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "Masked GPU preview rendering failed" }
             check(EGL14.eglSwapBuffers(display, target.surface)) { "Preview surface rejected the masked frame" }
@@ -163,6 +165,8 @@ internal class GpuMaskedSurface(private var input: Surface?, private val side: I
             "Could not select the GPU encoder EGL surface"
         }
         GLES20.glViewport(0, 0, side, side)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         drawQuad(position)
         check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "Masked GPU frame rendering failed" }
         if (encoderOutputAttached) {
