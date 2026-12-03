@@ -54,12 +54,22 @@ class VideoNoteProcessor(private val context: Context) {
             Triple(info, facts, audioMime(result.file))
         }
         val (info, facts, audioMime) = inspected
+        require(result.width == GpuVideoNoteFormat.SIDE && result.height == GpuVideoNoteFormat.SIDE) {
+            "Direct GPU delivery is enabled only for the validated 480x480 profile"
+        }
         require(info.width == result.width && info.height == result.height) { "GPU result dimensions changed after finalize" }
         require(kotlin.math.abs(info.durationMs - result.durationMs) <= 500L) { "GPU result duration changed after finalize" }
         require(videoNoteOutputIssue(facts) == null) { "GPU result failed container/decoder validation" }
+        require(facts.videoMime == "video/avc") { "GPU result must expose an AVC video track" }
         require(audioMime == "audio/mp4a-latm") { "GPU result has no AAC audio track" }
-        require(result.videoMime == "video/avc" && result.audioMime == audioMime && result.maskVerified) {
+        require(result.videoMime == facts.videoMime && result.audioMime == audioMime && result.maskVerified && result.firstVideoSampleIsSync) {
             "GPU result contract does not match the finalized file"
+        }
+        require(withContext(Dispatchers.IO) { maskOutsideIsBlack(result.file, info.durationMs) }) {
+            "GPU result failed the decoded mask check"
+        }
+        require(withContext(Dispatchers.IO) { firstVideoSampleIsSync(result.file) }) {
+            "GPU result does not start with an independently decodable video sample"
         }
         withContext(Dispatchers.IO) { outputDirectory.mkdirs() }
         val output = File(outputDirectory, "video-note-1.mp4")
@@ -69,7 +79,10 @@ class VideoNoteProcessor(private val context: Context) {
                 if (result.file.canonicalFile != output.canonicalFile) result.file.copyTo(output, overwrite = true)
             }
             val copiedFacts = withContext(Dispatchers.IO) { outputFacts(output, result.width, metadata(output)) }
-            require(videoNoteOutputIssue(copiedFacts) == null && audioMime(output) == "audio/mp4a-latm") {
+            require(videoNoteOutputIssue(copiedFacts) == null && copiedFacts.videoMime == "video/avc" &&
+                audioMime(output) == "audio/mp4a-latm" &&
+                withContext(Dispatchers.IO) { maskOutsideIsBlack(output, info.durationMs) } &&
+                withContext(Dispatchers.IO) { firstVideoSampleIsSync(output) }) {
                 "Copied GPU result failed validation"
             }
             val thumbnail = extractThumbnail(output, File(outputDirectory, "video-note-1-thumb.jpg"))
@@ -320,6 +333,44 @@ class VideoNoteProcessor(private val context: Context) {
         }
     }.getOrNull()
 
+    /** Check well outside the circular edge so a missing shader mask fails closed after encoding. */
+    private fun maskOutsideIsBlack(file: File, durationMs: Long): Boolean = runCatching {
+        MediaMetadataRetriever().let { retriever ->
+            try {
+                retriever.setDataSource(file.absolutePath)
+                val atMs = listOf(0L, durationMs / 2, (durationMs * 9 / 10).coerceAtLeast(1L))
+                atMs.all { position ->
+                    val frame = retriever.getFrameAtTime(position * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: return@all false
+                    try {
+                        val points = listOf(
+                            1 to 1, frame.width / 2 to 1, frame.width - 2 to 1, 1 to frame.height / 2,
+                            frame.width - 2 to frame.height / 2, 1 to frame.height - 2,
+                            frame.width / 2 to frame.height - 2, frame.width - 2 to frame.height - 2
+                        )
+                        points.all { (x, y) ->
+                            val color = frame.getPixel(x, y)
+                            maxOf(Color.red(color), Color.green(color), Color.blue(color)) <= MASK_BLACK_MAX_CHANNEL
+                        }
+                    } finally { frame.recycle() }
+                }
+            } finally { retriever.release() }
+        }
+    }.getOrDefault(false)
+
+    private fun firstVideoSampleIsSync(file: File): Boolean = runCatching {
+        MediaExtractor().let { extractor ->
+            try {
+                extractor.setDataSource(file.absolutePath)
+                val track = (0 until extractor.trackCount).firstOrNull {
+                    extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == "video/avc"
+                } ?: return@let false
+                extractor.selectTrack(track)
+                extractor.sampleTime >= 0L && extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+            } finally { extractor.release() }
+        }
+    }.getOrDefault(false)
+
     private data class VideoMetadata(val width: Int, val height: Int, val durationMs: Long)
     private data class TargetProfile(val side: Int, val videoBitrate: Int, val audioBitrate: Int)
 
@@ -384,6 +435,7 @@ private const val THUMBNAIL_SIDE = 320
 private const val THUMBNAIL_QUALITY = 85
 /** Кадр берётся не с нулевой секунды: первые миллисекунды после старта кодировщика часто чёрные. */
 private const val THUMBNAIL_TIME_US = 200_000L
+private const val MASK_BLACK_MAX_CHANNEL = 24
 
 /**
  * Длина сегмента при нарезке. Перекодированный клип выходит длиннее заданного на несколько десятков миллисекунд

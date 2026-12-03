@@ -38,7 +38,7 @@ interface VideoNoteBackendSession : AutoCloseable {
     override fun close()
 }
 
-data class VideoNoteCaptureResult(
+data class VideoNoteCaptureResult internal constructor(
     val file: File,
     val durationMs: Long,
     val width: Int,
@@ -46,7 +46,8 @@ data class VideoNoteCaptureResult(
     val videoMime: String,
     val audioMime: String,
     val decodedFrameCount: Int,
-    val maskVerified: Boolean
+    val maskVerified: Boolean,
+    val firstVideoSampleIsSync: Boolean
 ) {
     init {
         require(durationMs in 1L..VIDEO_NOTE_MAX_MS) { "Video note duration is outside the sendable range" }
@@ -55,6 +56,7 @@ data class VideoNoteCaptureResult(
         require(audioMime == "audio/mp4a-latm") { "Video note output must contain AAC audio" }
         require(decodedFrameCount > 0) { "Video note output must contain decodable frames" }
         require(maskVerified) { "An unmasked video note must never be delivered" }
+        require(firstVideoSampleIsSync) { "Video note output must start at a sync sample" }
     }
 }
 

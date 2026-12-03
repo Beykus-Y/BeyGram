@@ -86,12 +86,12 @@ class VideoNoteBackendTest {
     @Test
     fun unmaskedOrTooLongResultCannotBecomeSendable() {
         val unmasked = runCatching {
-            VideoNoteCaptureResult(File("note.mp4"), 1000, 480, 480, "video/avc", "audio/mp4a-latm", 30, maskVerified = false)
+            VideoNoteCaptureResult(File("note.mp4"), 1000, 480, 480, "video/avc", "audio/mp4a-latm", 30, maskVerified = false, firstVideoSampleIsSync = true)
         }.exceptionOrNull()
         assertTrue(unmasked is IllegalArgumentException)
 
         val tooLong = runCatching {
-            VideoNoteCaptureResult(File("note.mp4"), VIDEO_NOTE_MAX_MS + 1, 480, 480, "video/avc", "audio/mp4a-latm", 30, maskVerified = true)
+            VideoNoteCaptureResult(File("note.mp4"), VIDEO_NOTE_MAX_MS + 1, 480, 480, "video/avc", "audio/mp4a-latm", 30, maskVerified = true, firstVideoSampleIsSync = true)
         }.exceptionOrNull()
         assertTrue(tooLong is IllegalArgumentException)
     }
@@ -105,7 +105,8 @@ class VideoNoteBackendTest {
     private class FakeSession(override val kind: VideoNoteBackendKind) : VideoNoteBackendSession {
         override fun start() = Unit
         override fun stop() = VideoNoteCaptureResult(
-            File("masked.mp4"), 1000, 480, 480, "video/avc", "audio/mp4a-latm", 30, maskVerified = true
+            File("masked.mp4"), 1000, 480, 480, "video/avc", "audio/mp4a-latm", 30,
+            maskVerified = true, firstVideoSampleIsSync = true
         )
         override fun cancel() = Unit
         override fun close() = Unit
