@@ -2,23 +2,19 @@ package com.beykus.beygram.ui.screens.chat
 
 import com.beykus.beygram.data.speech.SpeechWord
 import com.beykus.beygram.playback.PlaybackState
-import com.beykus.beygram.playback.SPEECH_POSITION_UPDATE_INTERVAL_MS
+
+internal fun speechPositionAt(anchorPositionMs: Long, elapsedMs: Long, speed: Float): Long =
+    anchorPositionMs + (elapsedMs.coerceAtLeast(0L) * speed.coerceAtLeast(0f)).toLong()
 
 /** Recognition and the player both use milliseconds on the source media timeline. */
 internal class SpeechWordTimeline(words: List<SpeechWord>) {
     private val timed = words.withIndex()
         .filter { (_, word) -> word.startMs >= 0L && word.endMs > word.startMs }
         .sortedBy { it.value.startMs }
-    private val latestEnd = LongArray(timed.size).also { ends ->
-        var previous = 0L
-        timed.forEachIndexed { index, (_, word) ->
-            previous = maxOf(previous, word.endMs)
-            ends[index] = previous
-        }
-    }
-
     fun activeWord(key: String, playback: PlaybackState): Int {
-        if (playback.item?.key != key || !playback.started || playback.ended || playback.failed) return -1
+        if (playback.item?.key != key || !playback.started || !playback.playing ||
+            playback.isBuffering || playback.ended || playback.failed
+        ) return -1
         val position = playback.positionMs
         if (position < 0L || playback.durationMs > 0L && position >= playback.durationMs) return -1
 
@@ -29,16 +25,18 @@ internal class SpeechWordTimeline(words: List<SpeechWord>) {
             if (timed[middle].value.startMs <= position) low = middle + 1
             else high = middle
         }
-        var previous = low - 1
-        while (previous >= 0 && latestEnd[previous] > position) {
-            val word = timed[previous]
-            if (word.value.endMs > position) return word.index
-            previous--
-        }
-        val last = timed.getOrNull(low - 1) ?: return -1
-        val next = timed.getOrNull(low) ?: return -1
-        // Keep a highlight across gaps shorter than one regular position update, never across silence at the end.
-        val gap = next.value.startMs - last.value.endMs
-        return if (gap in 0..SPEECH_POSITION_UPDATE_INTERVAL_MS) last.index else -1
+        if (low == 0) return -1
+        // The latest word to have started remains current through pauses between words.
+        val current = timed[low - 1]
+        // Keep the latest started word current throughout any gap before the next word.
+        val isLastStartedWord = low == timed.size
+        return current.index.takeIf {
+            !isLastStartedWord || current.value.endMs > position ||
+                position - current.value.endMs in 0L..FINAL_WORD_HOLD_MS
+        } ?: -1
+    }
+
+    private companion object {
+        const val FINAL_WORD_HOLD_MS = 300L
     }
 }

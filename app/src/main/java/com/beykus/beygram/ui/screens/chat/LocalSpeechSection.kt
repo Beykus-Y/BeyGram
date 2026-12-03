@@ -23,21 +23,24 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -170,9 +173,9 @@ internal fun LocalSpeechSection(
                         Text(stringResource(R.string.bg_speech_no_words), color = palette.textSecondary, fontSize = 13.sp)
                         TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.common_retry)) }
                     } else if (ui.allowCopy) {
-                        SelectionContainer { LocalSpeechText(state.transcript, playbackKey, ui.highlight) }
+                        SelectionContainer { LocalSpeechText(state.transcript, playbackKey, ui.highlight, expanded) }
                     } else {
-                        LocalSpeechText(state.transcript, playbackKey, ui.highlight)
+                        LocalSpeechText(state.transcript, playbackKey, ui.highlight, expanded)
                     }
                 }
             }
@@ -193,21 +196,75 @@ private val SpeechError.messageResource: Int
     }
 
 @Composable
-private fun LocalSpeechText(transcript: SpeechTranscript, key: String, highlight: Boolean) {
-    if (!highlight) {
+private fun LocalSpeechText(
+    transcript: SpeechTranscript,
+    key: String,
+    highlight: Boolean,
+    expanded: Boolean,
+) {
+    if (!highlight || !expanded) {
         SpeechTranscriptText(transcript)
         return
     }
     val playback = PlaybackEngine.speechState.collectAsStateWithLifecycle()
     val timeline = remember(transcript) { SpeechWordTimeline(transcript.words) }
-    val active = remember(key, timeline, playback) {
-        derivedStateOf { timeline.activeWord(key, playback.value) }
+    val isPlaying = playback.value.item?.key == key && playback.value.playing &&
+        !playback.value.isBuffering && playback.value.started && !playback.value.ended && !playback.value.failed
+    val displayPosition = remember(key, timeline) { mutableLongStateOf(playback.value.positionMs) }
+    LaunchedEffect(key, timeline, isPlaying) {
+        if (!isPlaying) {
+            displayPosition.longValue = playback.value.positionMs
+            return@LaunchedEffect
+        }
+        var observed = playback.value
+        var anchorPositionMs = observed.positionMs
+        var anchorFrameNs = 0L
+        var frameCount = 0
+        while (true) {
+            val frameNs = withFrameNanos { it }
+            val latest = playback.value
+            if (latest != observed) {
+                observed = latest
+                anchorPositionMs = latest.positionMs
+                anchorFrameNs = frameNs
+                displayPosition.longValue = latest.positionMs
+                frameCount = 0
+            }
+            if (latest.item?.key == key && latest.playing && !latest.isBuffering &&
+                latest.started && !latest.ended && !latest.failed
+            ) {
+                if (anchorFrameNs == 0L) {
+                    anchorPositionMs = latest.positionMs
+                    anchorFrameNs = frameNs
+                }
+                if (++frameCount >= 2) {
+                    val elapsedMs = (frameNs - anchorFrameNs).coerceAtLeast(0L) / 1_000_000L
+                    displayPosition.longValue = speechPositionAt(anchorPositionMs, elapsedMs, latest.speed)
+                    frameCount = 0
+                }
+            } else {
+                anchorPositionMs = latest.positionMs
+                anchorFrameNs = frameNs
+                displayPosition.longValue = latest.positionMs
+                frameCount = 0
+            }
+        }
     }
-    SpeechTranscriptText(transcript) { active.value }
+    val active = remember(key, timeline, playback, displayPosition) {
+        derivedStateOf {
+            timeline.activeWord(key, playback.value.copy(positionMs = displayPosition.longValue))
+        }
+    }
+    if (isPlaying) SpeechTranscriptText(transcript, highlightedWord = { active.value }, dimUnspoken = true)
+    else SpeechTranscriptText(transcript)
 }
 
 @Composable
-internal fun SpeechTranscriptText(transcript: SpeechTranscript, highlightedWord: (() -> Int)? = null) {
+internal fun SpeechTranscriptText(
+    transcript: SpeechTranscript,
+    highlightedWord: (() -> Int)? = null,
+    dimUnspoken: Boolean = false,
+) {
     val palette = beyGramPalette()
     val textSize = LocalMessageTextSize.current
     val lineHeight = (textSize.value * LocalMessageLineSpacing.current).sp
@@ -224,20 +281,26 @@ internal fun SpeechTranscriptText(transcript: SpeechTranscript, highlightedWord:
             start until offset
         }
     }
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val highlightColor = palette.accent.copy(alpha = 0.24f)
-    Text(
-        transcript.text,
-        modifier = Modifier.drawBehind {
-            val range = ranges.getOrNull(highlightedWord())
-            val textLayout = layout
-            if (range != null && !range.isEmpty() && textLayout != null && range.last < textLayout.layoutInput.text.length) {
-                drawPath(textLayout.getPathForRange(range.first, range.last + 1), highlightColor)
+    val activeWord = highlightedWord()
+    val annotatedText = remember(transcript, ranges, activeWord, dimUnspoken, palette) {
+        buildAnnotatedString {
+            append(transcript.text)
+            ranges.forEachIndexed { index, range ->
+                val color = when {
+                    index == activeWord -> palette.accent
+                    dimUnspoken && index > activeWord -> palette.messageText.copy(alpha = 0.5f)
+                    else -> null
+                } ?: return@forEachIndexed
+                if (!range.isEmpty() && range.first >= 0 && range.last < transcript.text.length) {
+                    addStyle(SpanStyle(color = color), range.first, range.last + 1)
+                }
             }
-        },
+        }
+    }
+    Text(
+        annotatedText,
         color = palette.messageText,
         fontSize = textSize,
         lineHeight = lineHeight,
-        onTextLayout = { layout = it },
     )
 }

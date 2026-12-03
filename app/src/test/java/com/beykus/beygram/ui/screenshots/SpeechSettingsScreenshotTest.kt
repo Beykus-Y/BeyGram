@@ -11,13 +11,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.appearance.NavigationPlacement
@@ -51,6 +56,7 @@ import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -146,20 +152,63 @@ class SpeechSettingsScreenshotTest {
             SpeechWord(token, index * 400L, (index + 1) * 400L, false)
         })
         val active = mutableIntStateOf(-1)
+        var accent = androidx.compose.ui.graphics.Color.Unspecified
         compose.setContent {
             BeyGramTheme(darkTheme = false, design = design(DesignStyle.LiquidGlass)) {
+                accent = beyGramPalette().accent
                 Surface {
                     Box(Modifier.width(180.dp).padding(10.dp)) {
-                        SpeechTranscriptText(transcript) { active.intValue }
+                        SpeechTranscriptText(transcript, highlightedWord = { active.intValue }, dimUnspoken = true)
                     }
                 }
             }
         }
         val text = compose.onNodeWithText(sentence)
         val before = text.fetchSemanticsNode().boundsInRoot
+        val initialLayouts = mutableListOf<TextLayoutResult>()
+        text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(initialLayouts) }
+        val beforeStartSpans = initialLayouts.single().layoutInput.text.spanStyles
+        assertTrue(beforeStartSpans.isNotEmpty())
+        assertTrue(beforeStartSpans.all { it.item.color.alpha == 0.5f })
         compose.runOnIdle { active.intValue = 5 }
         assertEquals(before, text.fetchSemanticsNode().boundsInRoot)
+        val layouts = mutableListOf<TextLayoutResult>()
+        text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(initialLayouts.single().lineCount, layouts.single().lineCount)
+        val spans = layouts.single().layoutInput.text.spanStyles
+        assertTrue(spans.any { it.item.color == accent })
+        val faded = spans.filter { it.item.color != accent }
+        assertTrue(faded.isNotEmpty())
+        assertTrue(faded.all { it.item.color.alpha == 0.5f })
         capture("speech_chat_highlight")
+    }
+
+    @Test
+    fun rtlTranscriptKeepsItsTextAndBounds() {
+        val text = "שלום עולם"
+        val transcript = SpeechTranscript("he", listOf(
+            SpeechWord("שלום", 0, 300, false),
+            SpeechWord("עולם", 300, 700, false),
+        ))
+        val active = mutableIntStateOf(0)
+        compose.setContent {
+            BeyGramTheme(darkTheme = true, design = design(DesignStyle.Material3)) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Surface {
+                        Box(Modifier.width(180.dp).padding(10.dp)) {
+                            SpeechTranscriptText(transcript, highlightedWord = { active.intValue }, dimUnspoken = true)
+                        }
+                    }
+                }
+            }
+        }
+        val node = compose.onNodeWithText(text)
+        val bounds = node.fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds.width > 0f && bounds.height > 0f)
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(layouts.single().lineCount > 0)
+        capture("speech_chat_rtl_highlight")
     }
 
     private fun showSpeechBubble(
