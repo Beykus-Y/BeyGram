@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="yandex_wave_settings_open">Radio anpassen</string>
+    <string name="yandex_wave_describe">Beschreiben</string>
+    <string name="yandex_wave_play_short">Anhören</string>
     <string name="yandex_wave_settings_title">Radio-Einstellungen</string>
     <string name="yandex_wave_settings_reset">Zurücksetzen</string>
     <string name="yandex_wave_settings_listen">Anhören</string>
@@ -19,10 +21,29 @@
     <string name="yandex_wave_language_foreign">Fremdsprachig</string>
     <string name="yandex_wave_summary_default">Nach deinem Geschmack</string>
     <string name="yandex_text_wave_title">Welle aus einer Beschreibung</string>
-    <string name="yandex_text_wave_hint">Stimmung, Ort oder Geschichte</string>
     <string name="yandex_text_wave_create">Welle erstellen</string>
     <string name="yandex_text_wave_starting">Welle wird erstellt…</string>
     <string name="yandex_text_wave_play">Anhören</string>
     <string name="yandex_text_wave_retry">Erneut versuchen</string>
     <string name="yandex_text_wave_rejected">Der Dienst hat die Beschreibung nicht angenommen. Versuche andere Wörter.</string>
+    <string name="yandex_lumen_entry_title">Welle aus einer Beschreibung</string>
+    <string name="yandex_lumen_entry_subtitle">Nachtstadt, Regen und Jazz — nur mit Worten</string>
+    <string name="yandex_lumen_entry_ready">Bereit: %1$s</string>
+    <string name="yandex_text_wave_field_label">Deine Beschreibung</string>
+    <string name="yandex_text_wave_placeholder">Nachtstadt, Regen und Jazz</string>
+    <string name="yandex_text_wave_hint">Eine Beschreibung, eine Welle</string>
+    <string name="yandex_text_wave_clear">Löschen</string>
+    <string name="yandex_text_wave_examples">Probieren</string>
+    <string name="yandex_text_wave_example_1">Tokio bei Nacht</string>
+    <string name="yandex_text_wave_example_2">Regen und Jazz</string>
+    <string name="yandex_text_wave_example_3">Morgenkaffee</string>
+    <string name="yandex_text_wave_example_4">Rock der 90er</string>
+    <string name="yandex_text_wave_badge">BG LUMEN</string>
+    <string name="yandex_text_wave_sheet_title">Beschreibe deine Welle</string>
+    <string name="yandex_text_wave_sheet_subtitle">Sag, was du hören möchtest. Der Dienst baut die Welle, du kannst sie sofort abspielen.</string>
+    <string name="yandex_text_wave_loading_title">Welle wird gebaut…</string>
+    <string name="yandex_text_wave_loading_hint">Meist ein paar Sekunden</string>
+    <string name="yandex_text_wave_loading_subtitle">Titel passend zu deinen Worten</string>
+    <string name="yandex_text_wave_ready_badge">WELLE BEREIT</string>
+    <string name="yandex_text_wave_edit">Andere Beschreibung</string>
 </resources>

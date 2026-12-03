@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
@@ -325,6 +326,10 @@ class YandexMusicHost : ProviderMusicHost {
     private var waveSettingsOpen by mutableStateOf(false)
     /** The «Волна по описанию» request of the sheet: idle, loading, ready or failed. */
     private var textWaveState by mutableStateOf<TextWaveUiState>(TextWaveUiState.Idle)
+    /** Whether the full Lumen composer is open. */
+    private var textWaveSheetOpen by mutableStateOf(false)
+    /** The words last typed in the composer, kept when the sheet closes so reopening does not lose them. */
+    private var textWavePrompt by mutableStateOf("")
     /** The confirmed text wave behind [TextWaveUiState.Ready]: it starts only on «Слушать». */
     private var pendingTextWave by mutableStateOf<PendingTextWave?>(null)
     /** The cached server groups of the account, shown on DEV only; cleared with the account. Session-only, not saved. */
@@ -349,6 +354,7 @@ class YandexMusicHost : ProviderMusicHost {
         pendingTextWave?.let { YandexWaveLauncher.discardText(it) }
         pendingTextWave = null
         textWaveState = TextWaveUiState.Idle
+        textWaveSheetOpen = false
         waveStarting = true
         waveFailure = null
         val covered = serverCatalog?.groups?.map { it.id }.orEmpty().toSet()
@@ -383,6 +389,8 @@ class YandexMusicHost : ProviderMusicHost {
         pendingTextWave?.let { YandexWaveLauncher.discardText(it) }
         pendingTextWave = null
         textWaveState = TextWaveUiState.Loading
+        textWaveSheetOpen = true
+        textWavePrompt = prompt
         waveFailure = null
         val extra = serverCatalog?.seedsFor(serverChoice).orEmpty()
         YandexWaveLauncher.prepareText(
@@ -417,6 +425,7 @@ class YandexMusicHost : ProviderMusicHost {
                 TextWavePlayOutcome.Started -> {
                     pendingTextWave = null
                     textWaveState = TextWaveUiState.Idle
+                    textWaveSheetOpen = false
                     waveSettingsOpen = false
                     waveFailure = null
                 }
@@ -609,6 +618,8 @@ class YandexMusicHost : ProviderMusicHost {
                     pendingTextWave?.let { YandexWaveLauncher.discardText(it) }
                     pendingTextWave = null
                     textWaveState = TextWaveUiState.Idle
+                    textWaveSheetOpen = false
+                    textWavePrompt = ""
                 }
                 LaunchedEffect(waveSettingsOpen, uid) {
                     if (devChannel && (waveSettingsOpen || serverChoice.isNotEmpty()) && serverCatalog == null) {
@@ -642,14 +653,12 @@ class YandexMusicHost : ProviderMusicHost {
                     rhythmSignalProvider = { rhythmSignal ?: IdleRhythmSignal },
                     onPrimaryAction = primaryAction,
                     onSettings = { waveSettingsOpen = true },
+                    onDescribe = { textWaveSheetOpen = true },
                 )
                 if (waveSettingsOpen) YandexWaveSettingsSheet(
                     initial = waveSettings,
                     serverGroups = if (devChannel) serverCatalog?.groups.orEmpty() else emptyList(),
                     serverChoice = serverChoice,
-                    textWaveState = textWaveState,
-                    onTextWaveCreate = { prompt -> createTextWave(context, provider, prompt) },
-                    onTextWavePlay = { playTextWave(context) },
                     onListen = { chosen, choice ->
                         waveSettingsOpen = false
                         val extra = serverCatalog?.seedsFor(choice).orEmpty()
@@ -686,6 +695,33 @@ class YandexMusicHost : ProviderMusicHost {
                         }
                     },
                     onDismiss = { waveSettingsOpen = false },
+                )
+            }
+        }
+        if (account.hasSubscription) item(key = "yandex-lumen") {
+            val context = LocalContext.current
+            Column(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(8.dp))
+                YandexLumenEntryCard(
+                    readyName = (textWaveState as? TextWaveUiState.Ready)?.name,
+                    onOpen = { textWaveSheetOpen = true },
+                )
+                Spacer(Modifier.height(6.dp))
+                if (textWaveSheetOpen) YandexTextWaveSheet(
+                    state = textWaveState,
+                    initialPrompt = textWavePrompt,
+                    onPromptChange = { text -> textWavePrompt = text },
+                    onCreate = { prompt ->
+                        textWavePrompt = prompt
+                        createTextWave(context, provider, prompt)
+                    },
+                    onPlay = { playTextWave(context) },
+                    onEdit = {
+                        pendingTextWave?.let { YandexWaveLauncher.discardText(it) }
+                        pendingTextWave = null
+                        textWaveState = TextWaveUiState.Idle
+                    },
+                    onDismiss = { textWaveSheetOpen = false },
                 )
             }
         }
@@ -1067,6 +1103,7 @@ internal fun YandexWaveHeroStage(
     rhythmSignalProvider: () -> BgRhythmSignal = { IdleRhythmSignal },
     onPrimaryAction: (() -> Unit)?,
     onSettings: () -> Unit,
+    onDescribe: (() -> Unit)? = null,
     deterministicTimeSec: Float? = null,
 ) {
     val palette = beyGramPalette()
@@ -1175,7 +1212,7 @@ internal fun YandexWaveHeroStage(
             ) {
                 val buttonLabel = when {
                     active && playing -> stringResource(R.string.common_pause)
-                    else -> stringResource(R.string.yandex_wave_play)
+                    else -> stringResource(R.string.yandex_wave_play_short)
                 }
                 Row(
                     Modifier
@@ -1210,6 +1247,33 @@ internal fun YandexWaveHeroStage(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
+                }
+
+                if (onDescribe != null) {
+                    Row(
+                        Modifier
+                            .heightIn(min = 44.dp)
+                            .clip(CircleShape)
+                            .glassCard(design, palette.surface.copy(alpha = 0.78f), palette.textSecondary, CircleShape)
+                            .clickable(role = Role.Button, onClick = onDescribe)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            null,
+                            tint = palette.accentInk,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(R.string.yandex_wave_describe),
+                            color = palette.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
                 }
 
                 Box(
