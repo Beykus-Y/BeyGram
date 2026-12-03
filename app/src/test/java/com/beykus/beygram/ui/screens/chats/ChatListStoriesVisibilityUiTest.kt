@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
@@ -19,6 +20,8 @@ import com.beykus.beygram.domain.model.TelegramChatFolders
 import com.beykus.beygram.domain.model.TelegramConnectionState
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.screens.settings.SettingsScreen
+import com.github.takahirom.roborazzi.captureRoboImage
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
@@ -82,10 +85,18 @@ class ChatListStoriesVisibilityUiTest {
                 }
             }
             compose.onNodeWithContentDescription(description).assertExists()
+            capture(if (compact) "narrow-visible" else "wide-visible")
             compose.runOnIdle { store.setVisible(false) }
             compose.onNodeWithContentDescription(description).assertDoesNotExist()
+            capture(if (compact) "narrow-hidden" else "wide-hidden")
             compose.runOnIdle { store.setVisible(true) }
             compose.onNodeWithContentDescription(description).assertExists()
         } finally { store.setVisible(true) }
     }
+    private fun capture(name: String) {
+        System.getenv("BEYGRAM_CHAT_STORY_CAPTURE_DIR")?.let { dir ->
+            compose.onRoot().captureRoboImage(File(dir, "$name.png").also { it.parentFile?.mkdirs() })
+        }
+    }
+
 }
