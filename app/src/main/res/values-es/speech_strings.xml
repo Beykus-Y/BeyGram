@@ -27,4 +27,6 @@
     <string name="bg_speech_use_text">Insertar texto</string>
     <string name="bg_speech_send_voice">Enviar mensaje de voz</string>
     <string name="bg_speech_voice_encode_error">No se pudo crear el mensaje de voz. Aún puedes insertar el texto reconocido.</string>
+    <string name="bg_speech_first_download">Descarga el modelo (%1$d MiB) para tu primera transcripción.</string>
+    <string name="bg_speech_downloading_model">Descargando modelo…</string>
 </resources>

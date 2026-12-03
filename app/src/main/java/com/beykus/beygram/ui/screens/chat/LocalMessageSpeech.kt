@@ -25,7 +25,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal sealed interface LocalSpeechState {
-    data class Pending(val fraction: Float?) : LocalSpeechState
+    data class Pending(val fraction: Float?, val downloadingModel: Boolean = false) : LocalSpeechState
+    data class NeedsModel(val sizeMiB: Long) : LocalSpeechState
     data class Ready(val transcript: SpeechTranscript) : LocalSpeechState
     data class Failed(val reason: SpeechError) : LocalSpeechState
 }
@@ -66,7 +67,22 @@ internal class LocalMessageSpeech(
                     update(message.id, LocalSpeechState.Ready(cached))
                     return@launch
                 }
-                if (model.id !in service.models.installed()) throw SpeechException(SpeechError.ModelMissing)
+                if (model.id !in service.models.installed()) {
+                    if (!retry) {
+                        val bytes = model.recognizer.compressedBytes + model.vad.compressedBytes
+                        update(message.id, LocalSpeechState.NeedsModel((bytes + 1_048_575) / 1_048_576))
+                        return@launch
+                    }
+                    var lastPercent = -1
+                    service.models.download(model, service.settings.settings.value.unmeteredOnly) { fraction ->
+                        val percent = (fraction * 100).toInt()
+                        if (percent != lastPercent) {
+                            lastPercent = percent
+                            update(message.id, LocalSpeechState.Pending(fraction, downloadingModel = true))
+                        }
+                    }
+                    update(message.id, LocalSpeechState.Pending(null))
+                }
                 val file = observeFile(media.fileId)
                 val path = file.value.localPath ?: run {
                     if (!file.value.isDownloading) downloadFile(media.fileId)

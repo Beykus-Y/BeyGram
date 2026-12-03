@@ -27,4 +27,6 @@
     <string name="bg_speech_use_text">Вставить текст</string>
     <string name="bg_speech_send_voice">Отправить голосовое</string>
     <string name="bg_speech_voice_encode_error">Не удалось создать голосовое. Можно вставить распознанный текст.</string>
+    <string name="bg_speech_first_download">Для первой расшифровки скачайте модель (%1$d МиБ).</string>
+    <string name="bg_speech_downloading_model">Загрузка модели…</string>
 </resources>

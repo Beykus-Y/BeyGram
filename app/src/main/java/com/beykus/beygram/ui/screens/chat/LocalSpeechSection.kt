@@ -51,8 +51,13 @@ internal fun LocalSpeechSection(ui: LocalSpeechUi, playbackKey: String) {
             null -> TextButton(onClick = { open = true; ui.request(false) }) {
                 Text(stringResource(R.string.bg_speech_transcribe))
             }
+            is LocalSpeechState.NeedsModel -> {
+                Text(stringResource(R.string.bg_speech_first_download, state.sizeMiB), color = palette.textSecondary, fontSize = 13.sp)
+                TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.bg_speech_download)) }
+            }
             is LocalSpeechState.Pending -> {
-                Text(stringResource(R.string.transcription_pending), color = palette.textSecondary, fontSize = 13.sp)
+                val label = if (state.downloadingModel) R.string.bg_speech_downloading_model else R.string.transcription_pending
+                Text(stringResource(label), color = palette.textSecondary, fontSize = 13.sp)
                 val fraction = state.fraction
                 if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
@@ -64,6 +69,9 @@ internal fun LocalSpeechSection(ui: LocalSpeechUi, playbackKey: String) {
                         SpeechError.Unsupported -> R.string.bg_speech_unsupported
                         SpeechError.ModelMissing, SpeechError.LanguageUnavailable -> R.string.bg_speech_model_missing
                         SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
+                        SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
+                        SpeechError.Storage -> R.string.bg_speech_storage
+                        SpeechError.Download -> R.string.bg_speech_download_error
                         SpeechError.AudioTooLong -> R.string.bg_speech_audio_long
                         else -> R.string.bg_speech_recognition_error
                     }),
@@ -71,7 +79,9 @@ internal fun LocalSpeechSection(ui: LocalSpeechUi, playbackKey: String) {
                     color = palette.danger,
                     fontSize = 13.sp,
                 )
-                TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.common_retry)) }
+                if (state.reason != SpeechError.Unsupported && state.reason != SpeechError.AudioTooLong) {
+                    TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.common_retry)) }
+                }
             }
             is LocalSpeechState.Ready -> {
                 val transcript = state.transcript
@@ -93,7 +103,7 @@ internal fun LocalSpeechSection(ui: LocalSpeechUi, playbackKey: String) {
                             )
                         }) { Text(stringResource(R.string.message_selection_copy)) }
                     }
-                    if (open) {
+                    if (open && transcript.words.isEmpty()) {
                         TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.common_retry)) }
                     }
                 }
