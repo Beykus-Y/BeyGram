@@ -41,7 +41,7 @@ class YandexMultivibeApiTest {
         val http = FixtureHttp().apply { response = YandexResponse(200, roomFixture, null) }
         val result = YandexApi(http).multivibeRename("fixture", "r-1", "New name")
         assertEquals("r-1", (result as ProviderResult.Success).value.id)
-        assertTrue(http.calls.single().endsWith(" PUT {\"name\":\"New name\"}"))
+        assertEquals("PUT ${YandexConfig.API_BASE}/wave/rooms/r-1 {\"name\":\"New name\"}", http.calls.single())
     }
 
     @Test fun `DTO keeps server status opaque and gates Rotor seeds by exact string shape`() {
