@@ -43,9 +43,12 @@ import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageMedia
+import com.beykus.beygram.playback.PlaybackItem
+import com.beykus.beygram.playback.PlaybackState
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.chat.MessageBubble
 import com.beykus.beygram.ui.screens.chat.SpeechTranscriptText
+import com.beykus.beygram.ui.screens.chat.SpeechWordTimeline
 import com.beykus.beygram.ui.screens.chat.LocalSpeechState
 import com.beykus.beygram.ui.screens.chat.LocalSpeechUi
 import com.beykus.beygram.ui.screens.chat.DictationSetupDialog
@@ -260,6 +263,44 @@ class SpeechSettingsScreenshotTest {
             fadedAlphas.all { abs(it - 0.5f) <= SRGB_ALPHA_HALF_STEP },
         )
         capture("speech_chat_highlight")
+    }
+
+    @Test
+    fun longSilenceClearsThePreviousWordHighlight() {
+        val key = "voice-with-long-silence"
+        val transcript = SpeechTranscript("en", listOf(
+            SpeechWord("Wait", 0, 300, false),
+            SpeechWord("here.", 400, 700, false),
+            SpeechWord("Thanks", 4_000, 4_500, false),
+        ))
+        val timeline = SpeechWordTimeline(transcript.words)
+        val playback = PlaybackState(
+            item = PlaybackItem(key, MediaKind.Voice, "/offline.ogg", "", 6),
+            started = true,
+            playing = true,
+            intentPlaying = true,
+            positionMs = 2_000,
+            durationMs = 6_000,
+        )
+        val active = mutableIntStateOf(timeline.activeWord(key, playback))
+        var accent = androidx.compose.ui.graphics.Color.Unspecified
+        compose.setContent {
+            BeyGramTheme(darkTheme = false, design = design(DesignStyle.LiquidGlass)) {
+                accent = beyGramPalette().accent
+                Surface {
+                    Box(Modifier.width(180.dp).padding(10.dp)) {
+                        SpeechTranscriptText(transcript, highlightedWord = { active.intValue }, dimUnspoken = true)
+                    }
+                }
+            }
+        }
+        val text = compose.onNodeWithText(transcript.text)
+        val layouts = mutableListOf<TextLayoutResult>()
+        text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(-1, active.intValue)
+        assertTrue("Long silence should clear the stale word highlight", layouts.single()
+            .layoutInput.text.spanStyles.none { it.item.color == accent })
+        capture("speech_chat_highlight_long_silence_after")
     }
 
     @Test
