@@ -114,6 +114,9 @@ import com.beykus.beygram.navigation.MainTab
 import com.beykus.beygram.navigation.MainTabPreferences
 import com.beykus.beygram.navigation.TabVisibility
 import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.hasConfirmedForumTopics
+import com.beykus.beygram.ui.screens.chat.isCurrentForumRequest
+import com.beykus.beygram.ui.screens.chat.forumTopicsResultAtRequestStart
 import com.beykus.beygram.domain.model.canOpenGroupStatistics
 import com.beykus.beygram.domain.model.PublicChatOpenResult
 import com.beykus.beygram.domain.model.InteractionEffect
@@ -2144,9 +2147,24 @@ internal fun BeyGramAppContent(
             // Capture this screen's destination, rather than reading the mutable selection inside a suspended action.
             val forumChatId = chat.id
             val forumAccountId = selectedAccountId
-            fun isCurrentForum(): Boolean = selectedAccountId == forumAccountId && selectedChatId == forumChatId
-            var topicsResult by remember(repository, selectedChatId) {
+            val forumRepository = repository
+            val currentRepositoryState = rememberUpdatedState(repository)
+            val confirmedForumState = rememberUpdatedState(chat.hasConfirmedForumTopics())
+            fun isCurrentForum(): Boolean =
+                isCurrentForumRequest(
+                    targetAccountId = forumAccountId,
+                    currentAccountId = selectedAccountId,
+                    targetChatId = forumChatId,
+                    currentChatId = selectedChatId,
+                    targetRepository = forumRepository,
+                    currentRepository = currentRepositoryState.value,
+                    forumConfirmed = confirmedForumState.value
+                )
+            var topicsResult by remember(repository, selectedAccountId, selectedChatId) {
                 mutableStateOf<Result<com.beykus.beygram.domain.model.ForumTopicsPage?>?>(null)
+            }
+            var wasForumConfirmed by remember(repository, selectedAccountId, selectedChatId) {
+                mutableStateOf<Boolean?>(null)
             }
             // A topic found through server search may not be in the loaded pages yet. Keep the tapped row so the
             // chat header still has its title, icon and closed state while the background list catches up, including
@@ -2160,7 +2178,7 @@ internal fun BeyGramAppContent(
             }
             // A removed topic or a forum turned into a regular group must fall back to the parent chat.
             val activeTopicId = if (
-                selectedTopicChatId == selectedChatId &&
+                chat.hasConfirmedForumTopics() && selectedTopicChatId == selectedChatId &&
                 (
                     topicsResult?.getOrNull()?.topics?.any { it.id == selectedForumTopicId } == true ||
                         // A hidden General topic may not appear in the visible topics list;
@@ -2170,7 +2188,7 @@ internal fun BeyGramAppContent(
                 )
             ) selectedForumTopicId else 0L
             // The all-messages feed is ChatScreen without a topic: the chat's history of every topic. It never coexists with a topic.
-            val allMessagesOpen = forumAllMessages && activeTopicId == 0L
+            val allMessagesOpen = chat.hasConfirmedForumTopics() && forumAllMessages && activeTopicId == 0L
             // A link can lead to a forum group, whose first screen is the topic list rather than ChatScreen. Every
             // Back path in this route consumes the same saved origin so it does not fall through to the chat list.
             fun restoreLinkReturnChat(): Boolean {
@@ -2189,15 +2207,20 @@ internal fun BeyGramAppContent(
                 linkReturnRouteName = null
                 return true
             }
-            var topicsReload by remember(repository, selectedChatId) { mutableIntStateOf(0) }
-            var topicsLoading by remember(repository, selectedChatId) { mutableStateOf(true) }
-            var topicsLoadError by remember(repository, selectedChatId) { mutableStateOf(false) }
-            var canCreateTopic by remember(repository, selectedChatId) { mutableStateOf(false) }
-            var forumBusy by remember(repository, selectedChatId) { mutableStateOf(false) }
-            var forumActionError by remember(repository, selectedChatId) { mutableStateOf<String?>(null) }
+            var topicsReload by remember(repository, selectedAccountId, selectedChatId) { mutableIntStateOf(0) }
+            var topicsLoading by remember(repository, selectedAccountId, selectedChatId) { mutableStateOf(true) }
+            var topicsLoadError by remember(repository, selectedAccountId, selectedChatId) { mutableStateOf(false) }
+            var canCreateTopic by remember(repository, selectedAccountId, selectedChatId) { mutableStateOf(false) }
+            var forumBusy by remember(repository, selectedAccountId, selectedChatId) { mutableStateOf(false) }
+            var forumActionError by remember(repository, selectedAccountId, selectedChatId) { mutableStateOf<String?>(null) }
             val forumScope = rememberCoroutineScope()
-            LaunchedEffect(repository, selectedChatId) {
-                canCreateTopic = repository.canCreateForumTopic(selectedChatId).getOrDefault(false)
+            LaunchedEffect(repository, selectedAccountId, selectedChatId, chat.hasConfirmedForumTopics()) {
+                if (!chat.hasConfirmedForumTopics()) {
+                    canCreateTopic = false
+                    return@LaunchedEffect
+                }
+                val canCreate = repository.canCreateForumTopic(selectedChatId).getOrDefault(false)
+                if (isCurrentForum()) canCreateTopic = canCreate
             }
             fun forumAction(action: suspend () -> Result<Unit>) {
                 if (forumBusy || !isCurrentForum()) return
@@ -2232,7 +2255,19 @@ internal fun BeyGramAppContent(
                     }
                 }
             }
-            LaunchedEffect(repository, selectedChatId, topicsReload) {
+            LaunchedEffect(repository, selectedAccountId, selectedChatId, chat.hasConfirmedForumTopics(), topicsReload) {
+                val forumConfirmed = chat.hasConfirmedForumTopics()
+                topicsResult = forumTopicsResultAtRequestStart(
+                    previous = topicsResult,
+                    wasForumConfirmed = wasForumConfirmed,
+                    isForumConfirmed = forumConfirmed
+                )
+                wasForumConfirmed = forumConfirmed
+                if (!forumConfirmed) {
+                    topicsLoading = false
+                    topicsLoadError = false
+                    return@LaunchedEffect
+                }
                 topicsLoading = true
                 topicsLoadError = false
                 try {
@@ -2252,10 +2287,10 @@ internal fun BeyGramAppContent(
                         if (completed.isFailure && topicsResult?.isSuccess == true) topicsLoadError = true
                     }
                 } finally {
-                    topicsLoading = false
+                    if (isCurrentForum()) topicsLoading = false
                 }
             }
-            val topicsPage = topicsResult?.getOrNull()
+            val topicsPage = topicsResult?.getOrNull().takeIf { chat.hasConfirmedForumTopics() }
             val topics = topicsPage?.topics
             // The feed names each message's topic and opens it; this lookup keeps those labels off the list scan.
             val forumTopicsById = remember(topics) { topics.orEmpty().associateBy { it.id } }
@@ -2290,7 +2325,7 @@ internal fun BeyGramAppContent(
             val forumMode = forumNavigationModes[forumChatId] ?: ForumNavigationMode.Classic
             // "All topics" in a panel view shows the list while the open topic stays open, and Back returns to that topic.
             var forumListRequested by rememberSaveable(selectedAccountId, selectedChatId) { mutableStateOf(false) }
-            val topicPanelsActive = topics != null && forumMode != ForumNavigationMode.Classic
+            val topicPanelsActive = chat.hasConfirmedForumTopics() && topics != null && forumMode != ForumNavigationMode.Classic
             val topicTabsActive = topicPanelsActive && forumMode == ForumNavigationMode.Tabs
             val topicRailActive = topicPanelsActive && forumMode == ForumNavigationMode.Rail
             // A panel view with no open topic opens one at once, so the topic list does not flash in between.
@@ -2356,13 +2391,13 @@ internal fun BeyGramAppContent(
                 )
             }
             when {
-                topicsResult == null -> ForumTopicsLoadingScreen(
+                chat.hasConfirmedForumTopics() && topicsResult == null -> ForumTopicsLoadingScreen(
                     chat = chat,
                     onBack = { if (!restoreLinkReturnChat()) routeName = chatBackRouteName },
                     observeFile = repository::observeFile,
                     downloadFile = repository::downloadFile
                 )
-                topicsResult?.isFailure == true && activeTopicId == 0L && !allMessagesOpen -> ForumTopicsFailureScreen(
+                chat.hasConfirmedForumTopics() && topicsResult?.isFailure == true && activeTopicId == 0L && !allMessagesOpen -> ForumTopicsFailureScreen(
                     chat = chat,
                     onBack = { if (!restoreLinkReturnChat()) routeName = chatBackRouteName },
                     onRetry = { topicsReload++ },
@@ -2376,7 +2411,7 @@ internal fun BeyGramAppContent(
                     observeFile = repository::observeFile,
                     downloadFile = repository::downloadFile
                 )
-                topics != null && !allMessagesOpen && (activeTopicId == 0L || topicPanelsActive && forumListRequested) -> ForumTopicsScreen(
+                chat.hasConfirmedForumTopics() && topics != null && !allMessagesOpen && (activeTopicId == 0L || topicPanelsActive && forumListRequested) -> ForumTopicsScreen(
                     accountId = selectedAccountId,
                     chatId = selectedChatId,
                     chat = chat,

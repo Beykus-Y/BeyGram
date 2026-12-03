@@ -86,6 +86,54 @@ internal fun ApplyRecordingPlaybackPolicy(
 
 internal data class ChatDictation(val isOpen: Boolean, val start: (() -> Unit)?)
 
+internal data class DictationSetupUi(
+    val modelAvailable: Boolean,
+    val modelSizeMiB: Long?,
+    val downloading: Boolean,
+    val progress: Float,
+    val failure: Int?,
+    val readyToStart: Boolean,
+)
+
+@Composable
+internal fun DictationSetupDialog(
+    state: DictationSetupUi,
+    secure: Boolean,
+    onDownload: () -> Unit,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val unavailable = state.failure == R.string.bg_speech_unsupported || !state.modelAvailable
+    BeyGramDialog(
+        title = stringResource(if (state.readyToStart) R.string.bg_speech_ready_title else R.string.bg_speech_dictation),
+        message = when {
+            state.failure != null -> stringResource(state.failure)
+            state.readyToStart -> stringResource(R.string.bg_speech_ready_to_start)
+            state.downloading -> stringResource(R.string.bg_speech_downloading_model)
+            state.modelSizeMiB != null -> stringResource(R.string.bg_speech_first_download, state.modelSizeMiB)
+            else -> null
+        },
+        secure = secure,
+        onDismissRequest = onCancel,
+        content = if (state.downloading) {
+            { LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth()) }
+        } else null,
+        confirmText = stringResource(when {
+            unavailable -> R.string.common_cancel
+            state.readyToStart -> R.string.bg_speech_start
+            else -> R.string.bg_speech_download
+        }),
+        confirmEnabled = !state.downloading,
+        onConfirm = when {
+            unavailable -> onCancel
+            state.readyToStart -> onStart
+            else -> onDownload
+        },
+        dismissText = if (unavailable) null else stringResource(R.string.common_cancel),
+        onDismiss = onCancel,
+    )
+}
+
 @Composable
 internal fun rememberChatDictation(
     service: SpeechService,
@@ -161,6 +209,7 @@ private fun DictationDialog(
     val scope = rememberCoroutineScope()
     var checked by remember(language) { mutableStateOf(false) }
     var ready by remember(language) { mutableStateOf(false) }
+    var startCapture by remember(language) { mutableStateOf(false) }
     var error by remember(language) { mutableStateOf<Int?>(null) }
     var progress by remember(language) { mutableStateOf(0f) }
     var download by remember(language) { mutableStateOf<Job?>(null) }
@@ -174,10 +223,11 @@ private fun DictationDialog(
             else -> null
         }
         ready = error == null && model?.id in service.models.installed()
+        startCapture = ready
         checked = true
     }
     if (!checked) return
-    if (ready) {
+    if (ready && startCapture) {
         ActiveDictationDialog(service, language, secure, onRecording, onText, onVoice, onClose)
         return
     }
@@ -185,53 +235,41 @@ private fun DictationDialog(
     val downloading = download?.isActive == true
     val downloadSize = model?.downloadMiB
     val failure = error
-    BeyGramDialog(
-        title = stringResource(R.string.bg_speech_dictation),
-        message = when {
-            failure != null -> stringResource(failure)
-            downloading -> stringResource(R.string.bg_speech_downloading_model)
-            downloadSize != null -> stringResource(R.string.bg_speech_first_download, downloadSize)
-            else -> null
-        },
+    DictationSetupDialog(
+        state = DictationSetupUi(
+            modelAvailable = model != null,
+            modelSizeMiB = downloadSize,
+            downloading = downloading,
+            progress = progress,
+            failure = failure,
+            readyToStart = ready,
+        ),
         secure = secure,
-        onDismissRequest = {
-            download?.cancel()
-            onClose()
-        },
-        content = if (downloading) {
-            { LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()) }
-        } else null,
-        confirmText = stringResource(if (failure == R.string.bg_speech_unsupported || model == null) R.string.common_cancel else R.string.bg_speech_download),
-        confirmEnabled = !downloading,
-        onConfirm = {
-            if (model == null || failure == R.string.bg_speech_unsupported) {
-                onClose()
-            } else {
-                progress = 0f
-                error = null
-                download = scope.launch {
-                    try {
-                        service.models.download(model, service.settings.settings.value.unmeteredOnly) { progress = it }
-                        ready = true
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: SpeechException) {
-                        error = when (failure.reason) {
-                            SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
-                            SpeechError.Storage -> R.string.bg_speech_storage
-                            SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
-                            else -> R.string.bg_speech_download_error
-                        }
-                    } catch (_: Exception) {
-                        error = R.string.bg_speech_download_error
-                    } finally {
-                        download = null
+        onDownload = {
+            progress = 0f
+            error = null
+            download = scope.launch {
+                try {
+                    service.models.download(checkNotNull(model), service.settings.settings.value.unmeteredOnly) { progress = it }
+                    ready = true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: SpeechException) {
+                    error = when (failure.reason) {
+                        SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
+                        SpeechError.Storage -> R.string.bg_speech_storage
+                        SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
+                        else -> R.string.bg_speech_download_error
                     }
+                } catch (_: Exception) {
+                    error = R.string.bg_speech_download_error
+                } finally {
+                    download = null
                 }
             }
         },
-        dismissText = if (failure == R.string.bg_speech_unsupported || model == null) null else stringResource(R.string.common_cancel),
-        onDismiss = {
+        onStart = { startCapture = true },
+        onCancel = {
             download?.cancel()
             onClose()
         },

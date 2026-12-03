@@ -2499,10 +2499,10 @@ private fun QueuePanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Rounded.PlayArrow, null, tint = palette.accentInk, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.PlayArrow, null, tint = palette.onAccent, modifier = Modifier.size(16.dp))
                 Text(
                     stringResource(R.string.queue_jump_to_current),
-                    color = palette.accentInk,
+                    color = palette.onAccent,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
