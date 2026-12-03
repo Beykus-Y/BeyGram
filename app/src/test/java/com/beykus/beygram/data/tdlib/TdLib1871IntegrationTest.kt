@@ -7,7 +7,13 @@ import com.beykus.beygram.domain.model.GiftChatContent
 import com.beykus.beygram.domain.model.GiftChatKind
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageSendState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import org.junit.Assert.assertEquals
@@ -178,47 +184,200 @@ class TdLib1871IntegrationTest {
     }
 
     @Test
-    fun `mutation gate drops stale GetMessage refresh after regular content update or new overlay or delete`() {
-        val gate = TdEphemeralMutationGate(maxEntries = 3)
+    fun `mutation gate prevents ABA token reuse across eviction, invalidate, clearAll, and apply`() {
+        val gate = TdEphemeralMutationGate(maxEntries = 1)
         val store = MessageHistoryStore()
-        val initial = ChatMessage(id = 10L, chatId = 1L, text = "overlay", time = "12:00", isOutgoing = false, isEphemeral = true, hasEphemeralOverlay = true)
-        store.put(initial)
+        store.put(ChatMessage(id = 10L, chatId = 1L, text = "overlay", time = "12:00", isOutgoing = false, isEphemeral = true, hasEphemeralOverlay = true))
 
-        // 1. Clear -> delayed GetMessage(old A) -> UpdateMessageContent(B) -> A arrives -> B preserved
-        val clearRev1 = gate.beginClear(1L, 10L) {
-            store.update(1L, 10L, ::clearEphemeralProjection)
-        }
-        gate.mutate(1L, 10L) {
-            store.update(1L, 10L) { it.copy(text = "regular B", isEphemeral = false, isEphemeralClearing = false) }
-        }
-        val staleOldA = ChatMessage(id = 10L, chatId = 1L, text = "stale A", time = "12:00", isOutgoing = false)
-        assertFalse(gate.applyRefreshIfCurrent(1L, 10L, clearRev1) {
-            store.update(1L, 10L) { staleOldA }
-        })
-        assertEquals("regular B", store.observe(1L).value.messages.single().text)
+        // 1. Eviction ABA: beginClear(A) -> mutate(B) evicts A -> beginClear(A) -> stale A token must NOT match
+        val tokenA1 = gate.beginClear(1L, 10L) {}
+        gate.mutate(1L, 20L) {} // evicts (1L, 10L) because maxEntries = 1
+        assertFalse(gate.isCurrent(1L, 10L, tokenA1))
+        val tokenA2 = gate.beginClear(1L, 10L) {}
+        assertTrue(tokenA2 > tokenA1)
+        assertFalse(gate.applyRefreshIfCurrent(1L, 10L, tokenA1) {})
+        assertTrue(gate.applyRefreshIfCurrent(1L, 10L, tokenA2) {})
 
-        // 2. Clear -> delayed GetMessage -> new overlay C -> delayed refresh dropped
-        val clearRev2 = gate.beginClear(1L, 10L) {
-            store.update(1L, 10L, ::clearEphemeralProjection)
-        }
-        gate.mutate(1L, 10L) {
-            store.update(1L, 10L) { it.copy(text = "overlay C", isEphemeral = true, hasEphemeralOverlay = true, isEphemeralClearing = false) }
-        }
-        assertFalse(gate.applyRefreshIfCurrent(1L, 10L, clearRev2) {
-            store.update(1L, 10L) { staleOldA }
-        })
-        assertEquals("overlay C", store.observe(1L).value.messages.single().text)
-
-        // 3. Delete invalidates pending clear
-        val clearRev3 = gate.beginClear(1L, 10L) {}
+        // 2. Invalidate ABA: beginClear(A) -> invalidate(A) -> beginClear(A) -> old token rejected
+        val tokenA3 = gate.beginClear(1L, 10L) {}
         gate.invalidate(1L, listOf(10L))
-        assertFalse(gate.applyRefreshIfCurrent(1L, 10L, clearRev3) {})
+        val tokenA4 = gate.beginClear(1L, 10L) {}
+        assertTrue(tokenA4 > tokenA3)
+        assertFalse(gate.applyRefreshIfCurrent(1L, 10L, tokenA3) {})
+        assertTrue(gate.applyRefreshIfCurrent(1L, 10L, tokenA4) {})
 
-        // 4. Bounded eviction
-        for (id in 100L..105L) {
-            gate.mutate(1L, id) {}
+        // 3. clearAll ABA: beginClear(A) -> clearAll() -> beginClear(A) -> old token rejected
+        val tokenA5 = gate.beginClear(1L, 10L) {}
+        gate.clearAll()
+        val tokenA6 = gate.beginClear(1L, 10L) {}
+        assertTrue(tokenA6 > tokenA5)
+        assertFalse(gate.applyRefreshIfCurrent(1L, 10L, tokenA5) {})
+        assertTrue(gate.applyRefreshIfCurrent(1L, 10L, tokenA6) {})
+    }
+
+    @Test
+    fun `production coordinator recovers clearing message across regular content, edit, and transient GetMessage error`() = runBlocking {
+        val mainStore = MessageHistoryStore()
+        val forumStore = MessageHistoryStore()
+        val initial = ChatMessage(
+            id = 10L,
+            chatId = 1L,
+            text = "overlay",
+            time = "12:00",
+            isOutgoing = false,
+            isEphemeral = true,
+            hasEphemeralOverlay = true,
+            canBeSaved = false
+        )
+        mainStore.put(initial)
+        forumStore.put(initial)
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val firstFetch = CompletableDeferred<TdApi.Message>()
+            val secondFetch = CompletableDeferred<TdApi.Message>()
+            var fetchCalls = 0
+            val coordinator = TdEphemeralMessageCoordinator(
+                gate = TdEphemeralMutationGate(),
+                scope = scope,
+                updateStores = { chatId, messageId, transform ->
+                    mainStore.update(chatId, messageId, transform)
+                    forumStore.update(chatId, messageId, transform)
+                },
+                fetchMessage = { _, _ ->
+                    fetchCalls++
+                    when (fetchCalls) {
+                        1 -> firstFetch.await()
+                        else -> secondFetch.await()
+                    }
+                },
+                mapMessage = { msg ->
+                    val body = (msg.content as TdApi.MessageText).text.text
+                    ChatMessage(
+                        id = msg.id,
+                        chatId = msg.chatId,
+                        text = body,
+                        time = "12:01",
+                        isOutgoing = false,
+                        isEphemeral = msg.isEphemeralMessage(),
+                        canBeSaved = msg.effectiveCanBeSaved()
+                    )
+                },
+                keepsChatMemory = { false },
+                recordChatMemoryChange = { _, _, _ -> },
+                maxRefreshRetries = 1,
+                retryDelayMillis = 1L
+            )
+
+            // Scenario 1: clear -> UpdateMessageContent(B) arrives while clearing -> late A arrives -> re-armed B recovers both stores
+            coordinator.onEphemeralClear(1L, 10L)
+            assertTrue(mainStore.observe(1L).value.messages.single().isEphemeralClearing)
+            assertFalse(mainStore.observe(1L).value.messages.single().canBeSaved)
+
+            coordinator.onMessageContent(
+                chatId = 1L,
+                messageId = 10L,
+                newContentTransform = { it.copy(text = "should not bypass while clearing") },
+                snapshot = null
+            )
+            // Restrictions stay strict until authoritative GetMessage(B) completes
+            assertTrue(mainStore.observe(1L).value.messages.single().isEphemeralClearing)
+            assertFalse(mainStore.observe(1L).value.messages.single().canBeSaved)
+
+            // Late A arrives for the invalidated first clear -> ignored
+            firstFetch.complete(TdApi.Message().apply {
+                id = 10L
+                chatId = 1L
+                canBeSaved = true
+                content = TdApi.MessageText(TdApi.FormattedText("stale A", emptyArray()), null, null)
+            })
+            yield()
+            assertTrue(mainStore.observe(1L).value.messages.single().isEphemeralClearing)
+
+            // Re-armed refresh B arrives -> both mainStore and forumStore recover from blank clearing!
+            secondFetch.complete(TdApi.Message().apply {
+                id = 10L
+                chatId = 1L
+                canBeSaved = true
+                content = TdApi.MessageText(TdApi.FormattedText("recovered B", emptyArray()), null, null)
+            })
+            yield()
+            assertEquals("recovered B", mainStore.observe(1L).value.messages.single().text)
+            assertEquals("recovered B", forumStore.observe(1L).value.messages.single().text)
+            assertFalse(mainStore.observe(1L).value.messages.single().isEphemeralClearing)
+            assertTrue(mainStore.observe(1L).value.messages.single().canBeSaved)
+        } finally {
+            scope.cancel()
         }
-        assertTrue(gate.trackedCount() <= 3)
+    }
+
+    @Test
+    fun `production coordinator recovers on UpdateMessageEdited and bounded retry after transient GetMessage failure`() = runBlocking {
+        val mainStore = MessageHistoryStore()
+        val forumStore = MessageHistoryStore()
+        val initial = ChatMessage(
+            id = 11L,
+            chatId = 1L,
+            text = "overlay",
+            time = "12:00",
+            isOutgoing = false,
+            isEphemeral = true,
+            hasEphemeralOverlay = true,
+            canBeSaved = false
+        )
+        mainStore.put(initial)
+        forumStore.put(initial)
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            var attempts = 0
+            val coordinator = TdEphemeralMessageCoordinator(
+                gate = TdEphemeralMutationGate(),
+                scope = scope,
+                updateStores = { chatId, messageId, transform ->
+                    mainStore.update(chatId, messageId, transform)
+                    forumStore.update(chatId, messageId, transform)
+                },
+                fetchMessage = { _, _ ->
+                    attempts++
+                    if (attempts <= 2) throw RuntimeException("transient TDLib error")
+                    TdApi.Message().apply {
+                        id = 11L
+                        chatId = 1L
+                        editDate = 100
+                        canBeSaved = true
+                        content = TdApi.MessageText(TdApi.FormattedText("edited recovered", emptyArray()), null, null)
+                    }
+                },
+                mapMessage = { msg ->
+                    val body = (msg.content as TdApi.MessageText).text.text
+                    ChatMessage(
+                        id = msg.id,
+                        chatId = msg.chatId,
+                        text = body,
+                        time = "12:02",
+                        isOutgoing = false,
+                        isEdited = msg.editDate > 0,
+                        canBeSaved = msg.effectiveCanBeSaved()
+                    )
+                },
+                keepsChatMemory = { false },
+                recordChatMemoryChange = { _, _, _ -> },
+                maxRefreshRetries = 2,
+                retryDelayMillis = 1L
+            )
+
+            coordinator.onEphemeralClear(1L, 11L)
+            coordinator.onMessageEdited(1L, 11L, editDate = 100, keyboard = emptyList())
+            kotlinx.coroutines.delay(50L)
+
+            assertEquals("edited recovered", mainStore.observe(1L).value.messages.single().text)
+            assertEquals("edited recovered", forumStore.observe(1L).value.messages.single().text)
+            assertTrue(mainStore.observe(1L).value.messages.single().isEdited)
+            assertFalse(mainStore.observe(1L).value.messages.single().isEphemeralClearing)
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test

@@ -2,9 +2,14 @@ package com.beykus.beygram.data.tdlib
 
 import com.beykus.beygram.data.chatmemory.MemoryObservation
 import com.beykus.beygram.data.chatmemory.MemorySnapshot
+import com.beykus.beygram.domain.model.BotButton
 import com.beykus.beygram.domain.model.BotCommand
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.MessageCapabilities
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.drinkless.tdlib.TdApi
 
 /**
@@ -78,22 +83,23 @@ internal fun ChatMessage.toChatMemoryObservation(): MemoryObservation? {
 
 /**
  * Single sequential mutation boundary for message-level ephemeral overlay/refresh transitions.
- * Guarantees that regular edits, content updates, deletions, and new overlays invalidate any
- * in-flight `GetMessage` refresh, and that revision check + store mutation execute atomically
- * under the same lock without unbounded key growth.
+ * Uses a gate-wide monotonic [nextToken] that is never reset by eviction, invalidation, or [clearAll],
+ * preventing ABA token reuse across `GetMessage` refreshes.
  */
 internal class TdEphemeralMutationGate(private val maxEntries: Int = 4096) {
     private val lock = Any()
     private val revisions = LinkedHashMap<Pair<Long, Long>, Long>()
+    private var nextToken = 0L
 
     private fun bumpLocked(key: Pair<Long, Long>): Long {
-        val next = (revisions.remove(key) ?: 0L) + 1L
-        revisions[key] = next
+        val token = ++nextToken
+        revisions.remove(key)
+        revisions[key] = token
         while (revisions.size > maxEntries) {
             val eldest = revisions.entries.iterator().next().key
             revisions.remove(eldest)
         }
-        return next
+        return token
     }
 
     inline fun <T> mutate(chatId: Long, messageId: Long, block: () -> T): T = synchronized(lock) {
@@ -101,10 +107,28 @@ internal class TdEphemeralMutationGate(private val maxEntries: Int = 4096) {
         block()
     }
 
+    inline fun mutateAndRearmIfClearing(
+        chatId: Long,
+        messageId: Long,
+        block: () -> Boolean
+    ): Long? = synchronized(lock) {
+        val key = chatId to messageId
+        bumpLocked(key)
+        if (block()) bumpLocked(key) else null
+    }
+
+    fun armCheck(chatId: Long, messageId: Long): Long = synchronized(lock) {
+        bumpLocked(chatId to messageId)
+    }
+
+    fun isCurrent(chatId: Long, messageId: Long, expectedToken: Long): Boolean = synchronized(lock) {
+        revisions[chatId to messageId] == expectedToken
+    }
+
     inline fun beginClear(chatId: Long, messageId: Long, clearBlock: () -> Unit): Long = synchronized(lock) {
-        val rev = bumpLocked(chatId to messageId)
+        val token = bumpLocked(chatId to messageId)
         clearBlock()
-        rev
+        token
     }
 
     inline fun applyRefreshIfCurrent(
@@ -131,6 +155,151 @@ internal class TdEphemeralMutationGate(private val maxEntries: Int = 4096) {
     }
 
     internal fun trackedCount(): Int = synchronized(lock) { revisions.size }
+}
+
+/**
+ * Coordinates ephemeral overlay/clear transitions, recovery from ordinary updates while clearing,
+ * and fail-closed Chat Memory policy verification across both UI message stores.
+ */
+internal class TdEphemeralMessageCoordinator(
+    private val gate: TdEphemeralMutationGate,
+    private val scope: CoroutineScope,
+    private val updateStores: (chatId: Long, messageId: Long, transform: (ChatMessage) -> ChatMessage) -> Unit,
+    private val fetchMessage: suspend (chatId: Long, messageId: Long) -> TdApi.Message,
+    private val mapMessage: (TdApi.Message) -> ChatMessage,
+    private val keepsChatMemory: (chatId: Long) -> Boolean,
+    private val recordChatMemoryChange: (chatId: Long, messageId: Long, snapshot: MemorySnapshot) -> Unit,
+    private val maxRefreshRetries: Int = 2,
+    private val retryDelayMillis: Long = 150L
+) {
+    fun onMessageContent(
+        chatId: Long,
+        messageId: Long,
+        newContentTransform: (ChatMessage) -> ChatMessage,
+        snapshot: MemorySnapshot?
+    ) {
+        var matchedInStore = false
+        var blockedByEphemeralOrUnsavable = false
+        val rearmedToken = gate.mutateAndRearmIfClearing(chatId, messageId) {
+            var sawClearing = false
+            updateStores(chatId, messageId) { message ->
+                matchedInStore = true
+                if (message.hasEphemeralOverlay || message.isEphemeralClearing) {
+                    blockedByEphemeralOrUnsavable = true
+                    if (message.isEphemeralClearing) sawClearing = true
+                    message
+                } else {
+                    if (message.isEphemeral || !message.canBeSaved) {
+                        blockedByEphemeralOrUnsavable = true
+                    }
+                    newContentTransform(message)
+                }
+            }
+            sawClearing
+        }
+        if (rearmedToken != null) {
+            launchGuardedRefresh(chatId, messageId, rearmedToken)
+        }
+        if (snapshot != null && keepsChatMemory(chatId)) {
+            if (matchedInStore) {
+                if (!blockedByEphemeralOrUnsavable) {
+                    recordChatMemoryChange(chatId, messageId, snapshot)
+                }
+            } else {
+                // Off-screen update: absence from UI stores is never treated as permission.
+                val checkToken = gate.armCheck(chatId, messageId)
+                scope.launch {
+                    val authoritative = try {
+                        fetchMessage(chatId, messageId)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    } ?: return@launch
+                    if (!authoritative.isEphemeralMessage() &&
+                        authoritative.effectiveCanBeSaved() &&
+                        keepsChatMemory(chatId) &&
+                        gate.isCurrent(chatId, messageId, checkToken)
+                    ) {
+                        recordChatMemoryChange(chatId, messageId, snapshot)
+                    }
+                }
+            }
+        }
+    }
+
+    fun onMessageEdited(
+        chatId: Long,
+        messageId: Long,
+        editDate: Int,
+        keyboard: List<List<BotButton>>
+    ) {
+        val rearmedToken = gate.mutateAndRearmIfClearing(chatId, messageId) {
+            var sawClearing = false
+            updateStores(chatId, messageId) { message ->
+                if (message.hasEphemeralOverlay || message.isEphemeralClearing) {
+                    if (message.isEphemeralClearing) sawClearing = true
+                    message.copy(isEdited = editDate > 0)
+                } else {
+                    message.copy(isEdited = editDate > 0, inlineKeyboard = keyboard)
+                }
+            }
+            sawClearing
+        }
+        if (rearmedToken != null) {
+            launchGuardedRefresh(chatId, messageId, rearmedToken)
+        }
+    }
+
+    fun onEphemeralOverlay(
+        chatId: Long,
+        messageId: Long,
+        overlayTransform: (ChatMessage) -> ChatMessage
+    ) {
+        gate.mutate(chatId, messageId) {
+            updateStores(chatId, messageId, overlayTransform)
+        }
+    }
+
+    fun onEphemeralClear(chatId: Long, messageId: Long) {
+        val clearToken = gate.beginClear(chatId, messageId) {
+            updateStores(chatId, messageId, ::clearEphemeralProjection)
+        }
+        launchGuardedRefresh(chatId, messageId, clearToken)
+    }
+
+    fun onDeleteMessages(chatId: Long, messageIds: List<Long>) {
+        gate.invalidate(chatId, messageIds)
+    }
+
+    fun onReset() {
+        gate.clearAll()
+    }
+
+    private fun launchGuardedRefresh(chatId: Long, messageId: Long, token: Long) {
+        scope.launch {
+            for (attempt in 0..maxRefreshRetries) {
+                if (!gate.isCurrent(chatId, messageId, token)) return@launch
+                val refreshed = try {
+                    fetchMessage(chatId, messageId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (refreshed != null) {
+                    val mapped = mapMessage(refreshed)
+                    gate.applyRefreshIfCurrent(chatId, messageId, token) {
+                        updateStores(chatId, messageId) { mapped }
+                    }
+                    return@launch
+                }
+                if (attempt < maxRefreshRetries && retryDelayMillis > 0L) {
+                    delay(retryDelayMillis)
+                }
+            }
+        }
+    }
 }
 
 /**
