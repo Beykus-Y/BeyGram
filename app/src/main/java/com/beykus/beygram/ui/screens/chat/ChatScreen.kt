@@ -820,32 +820,25 @@ fun ChatScreen(
         if (granted) Toast.makeText(context, context.getString(R.string.voice_recorder_permission_granted_retry), Toast.LENGTH_SHORT).show()
         else error = context.getString(R.string.voice_recorder_permission_denied)
     }
-    var dictationOpen by remember(accountId, chat.id) { mutableStateOf(false) }
-    val dictationOwner = remember(accountId, chat.id) { Any() }
+    var dictationOpen by remember(accountId, chat.id, forumTopicId, localSpeechSettings.language) { mutableStateOf(false) }
+    val dictationOwner = remember(accountId, chat.id, forumTopicId) { Any() }
     val dictationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && localSpeechSettings.enabled && localSpeechSettings.dictation &&
-            canPostHere && !secretChatClosed && !audioNote.active && !videoNote.active
+            canPostHere && !secretChatClosed && !audioNote.active && !videoNote.active && !attachments.cameraOpen
         ) dictationOpen = true
         else if (!granted) error = context.getString(R.string.voice_recorder_permission_denied)
     }
     fun startDictation() {
         if (dictationOpen || audioNote.active || videoNote.active || attachments.cameraOpen ||
-            !localSpeechSettings.enabled || !localSpeechSettings.dictation
+            !localSpeechSettings.enabled || !localSpeechSettings.dictation || !canPostHere || secretChatClosed
         ) return
-        scope.launch {
-            if (!speech.isSupported()) {
-                error = context.getString(R.string.bg_speech_unsupported)
-            } else if (localSpeechSettings.language.modelId !in speech.models.installed()) {
-                error = context.getString(R.string.bg_speech_model_missing)
-            } else if (!audioNote.active && !videoNote.active && !attachments.cameraOpen && !dictationOpen) {
-                if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) dictationOpen = true
-                else {
-                    AppLockManager.get(context).expectExternalActivity()
-                    dictationPermission.launch(android.Manifest.permission.RECORD_AUDIO)
-                }
-            }
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            dictationOpen = true
+        } else {
+            AppLockManager.get(context).expectExternalActivity()
+            dictationPermission.launch(android.Manifest.permission.RECORD_AUDIO)
         }
     }
     LaunchedEffect(localSpeechSettings.enabled, localSpeechSettings.dictation, canPostHere, secretChatClosed) {

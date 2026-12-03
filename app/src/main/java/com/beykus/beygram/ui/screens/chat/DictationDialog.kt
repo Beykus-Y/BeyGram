@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.chat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +23,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.beykus.beygram.R
+import com.beykus.beygram.data.speech.SpeechError
+import com.beykus.beygram.data.speech.SpeechException
 import com.beykus.beygram.data.speech.SpeechLanguage
 import com.beykus.beygram.data.speech.SpeechPartial
 import com.beykus.beygram.data.speech.SpeechPcm
@@ -37,6 +40,9 @@ import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -58,12 +64,102 @@ internal fun DictationDialog(
     onVoice: (OutgoingMedia) -> Unit,
     onClose: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    var checked by remember(language) { mutableStateOf(false) }
+    var ready by remember(language) { mutableStateOf(false) }
+    var error by remember(language) { mutableStateOf<Int?>(null) }
+    var progress by remember(language) { mutableStateOf(0f) }
+    var download by remember(language) { mutableStateOf<Job?>(null) }
+    val model = remember(service, language) {
+        service.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
+    }
+    LaunchedEffect(service, language) {
+        error = when {
+            !service.isSupported() -> R.string.bg_speech_unsupported
+            model == null -> R.string.bg_speech_model_missing
+            else -> null
+        }
+        ready = error == null && model?.id in service.models.installed()
+        checked = true
+    }
+    if (!checked) return
+    if (ready) {
+        ActiveDictationDialog(service, language, secure, onRecording, onText, onVoice, onClose)
+        return
+    }
+
+    val downloading = download?.isActive == true
+    val downloadSize = model?.let { (it.recognizer.compressedBytes + it.vad.compressedBytes + 1_048_575) / 1_048_576 }
+    val failure = error
+    BeyGramDialog(
+        title = stringResource(R.string.bg_speech_dictation),
+        message = when {
+            failure != null -> stringResource(failure)
+            downloading -> stringResource(R.string.bg_speech_downloading_model)
+            downloadSize != null -> stringResource(R.string.bg_speech_first_download, downloadSize)
+            else -> null
+        },
+        secure = secure,
+        onDismissRequest = {
+            download?.cancel()
+            onClose()
+        },
+        content = if (downloading) {
+            { LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()) }
+        } else null,
+        confirmText = stringResource(if (failure == R.string.bg_speech_unsupported || model == null) R.string.common_cancel else R.string.bg_speech_download),
+        confirmEnabled = !downloading,
+        onConfirm = {
+            if (model == null || failure == R.string.bg_speech_unsupported) {
+                onClose()
+            } else {
+                progress = 0f
+                error = null
+                download = scope.launch {
+                    try {
+                        service.models.download(model, service.settings.settings.value.unmeteredOnly) { progress = it }
+                        ready = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: SpeechException) {
+                        error = when (failure.reason) {
+                            SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
+                            SpeechError.Storage -> R.string.bg_speech_storage
+                            SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
+                            else -> R.string.bg_speech_download_error
+                        }
+                    } catch (_: Exception) {
+                        error = R.string.bg_speech_download_error
+                    } finally {
+                        download = null
+                    }
+                }
+            }
+        },
+        dismissText = if (failure == R.string.bg_speech_unsupported || model == null) null else stringResource(R.string.common_cancel),
+        onDismiss = {
+            download?.cancel()
+            onClose()
+        },
+    )
+}
+
+@Composable
+private fun ActiveDictationDialog(
+    service: SpeechService,
+    language: SpeechLanguage,
+    secure: Boolean,
+    onRecording: (Boolean) -> Unit,
+    onText: (String) -> Unit,
+    onVoice: (OutgoingMedia) -> Unit,
+    onClose: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val paused = remember { AtomicBoolean() }
+    val paused = remember(lifecycle) { AtomicBoolean(!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     val finish = remember { AtomicBoolean() }
-    var pausedUi by remember { mutableStateOf(false) }
+    var pausedUi by remember { mutableStateOf(paused.get()) }
     var captureComplete by remember { mutableStateOf(false) }
     var textComplete by remember { mutableStateOf(false) }
     var finishing by remember { mutableStateOf(false) }
@@ -144,6 +240,7 @@ internal fun DictationDialog(
                     null
                 }
                 finalText = result?.text.orEmpty()
+                if (finalText.isBlank() && failure == null) failure = R.string.bg_speech_no_words
                 textComplete = true
             }
         } catch (cancelled: CancellationException) {
@@ -156,13 +253,12 @@ internal fun DictationDialog(
         } finally {
             channel.close()
             onRecording(false)
-            if (rawAudio == null) temporary?.deleteRecursively()
+            try {
+                if (rawAudio != null) awaitCancellation()
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) { temporary?.deleteRecursively() }
+            }
         }
-    }
-
-    val directory = rawAudio?.parentFile
-    DisposableEffect(directory) {
-        onDispose { directory?.deleteRecursively() }
     }
 
     fun sendVoice() {
@@ -175,7 +271,6 @@ internal fun DictationDialog(
             var handedOff = false
             try {
                 withContext(Dispatchers.IO) {
-                    if (raw.length() < 96_000L) throw IllegalArgumentException("Recording is too short")
                     check(target.parentFile?.mkdirs() == true)
                     encodeDictationVoice(raw, target)
                 }
@@ -187,7 +282,7 @@ internal fun DictationDialog(
             } catch (_: Exception) {
                 failure = R.string.bg_speech_voice_encode_error
             } finally {
-                if (!handedOff) target.parentFile?.deleteRecursively()
+                if (!handedOff) withContext(NonCancellable + Dispatchers.IO) { target.parentFile?.deleteRecursively() }
                 encoding = false
             }
         }
@@ -228,6 +323,9 @@ internal fun DictationDialog(
                         value = finalText, onValueChange = { finalText = it },
                         modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.bg_speech_dictation)) },
                     )
+                }
+                if (captureComplete && !textComplete) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 failure?.let { Text(stringResource(it), color = palette.danger) }
                 if (captureComplete && rawAudio != null && elapsed >= 1_000L) {
