@@ -77,11 +77,14 @@ internal class GpuCameraPreflightOwner(
             finishFailure(attemptId, failure.message ?: failure.javaClass.simpleName)
             return GpuCameraPreflightResult.LegacyFallback(failure.message ?: failure.javaClass.simpleName)
         } finally {
-            if (!transferred) source?.close()
-            synchronized(lock) {
-                if (activeAttemptId == attemptId) {
-                    activeAttemptId = null
-                    outcome = null
+            try {
+                if (!transferred) source?.close()
+            } finally {
+                synchronized(lock) {
+                    if (activeAttemptId == attemptId) {
+                        activeAttemptId = null
+                        outcome = null
+                    }
                 }
             }
         }
