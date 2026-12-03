@@ -11,7 +11,8 @@
     "commitHashEvidence": "Generated into td/telegram/GitCommitHash.cpp from the pinned Git checkout d18edaa2992e9caf2968d44b5fb8bec52ebd1e66 and embedded in libtdjni.so.",
     "apiTypeCount": 3925,
     "classCount": 3933,
-    "mtprotoLayer": 234
+    "mtprotoLayer": 234,
+    "storageEpoch": 61
   },
   "toolchain": {
     "ndkRelease": "r27d",

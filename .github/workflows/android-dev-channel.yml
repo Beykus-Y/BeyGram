@@ -238,6 +238,9 @@ jobs:
           path: ${{ runner.temp }}/beygram-openssl
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
+      - name: Verify TDLib artifacts against the recorded provenance
+        run: python3 scripts/verify_tdlib_artifacts.py --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
+
       - name: Build DEV beta (unsigned)
         env:
           BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
@@ -330,6 +333,7 @@ jobs:
             exit 1
           fi
           "$build_tools/aapt" dump badging "$out" | head -n 2 | sed 's/^/::notice::/'
+          python3 scripts/verify_tdlib_artifacts.py --apk "$out" --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
           mkdir -p "$RUNNER_TEMP/dev-beta"
           cp "$out" "$RUNNER_TEMP/dev-beta/BeyGram-dev-beta.apk"
           size=$(stat -c %s "$out")

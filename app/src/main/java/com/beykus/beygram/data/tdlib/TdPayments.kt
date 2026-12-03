@@ -508,11 +508,8 @@ internal class TdPayments(
         return try {
             val recipient = giftOwner(profileId)
             val gift = requests(TdApi.GetUpgradedGift(name))
-            val price = gift.resaleParameters
-            val owner = gift.ownerId as? TdApi.MessageSenderUser
             val ownId = myUserId()
-            if (gift.name != name || owner?.userId == ownId ||
-                !resalePriceMatches(confirmedStars, price?.starCount, price?.gramOnly != false)) {
+            if (!canDispatchStarResalePurchase(name, gift, ownId, confirmedStars)) {
                 return blocked()
             }
             val balance = currentBalanceOrNull()
@@ -888,7 +885,9 @@ internal class TdPayments(
             eligible = now > 0L && received.nextResaleDate > 0 && received.nextResaleDate.toLong() <= now,
             minimum = minimum,
             maximum = maximum,
-            earningsPerMille = earnings
+            earningsPerMille = earnings,
+            canBeManaged = listed?.canBeManaged ?: true,
+            usesOnChainResale = gift.usesOnChainResale
         )
     }
 

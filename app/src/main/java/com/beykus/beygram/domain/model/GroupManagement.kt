@@ -407,6 +407,7 @@ fun constrainAdministratorRights(
         canDeleteStories = requested.canDeleteStories && viewerRights.canDeleteStories,
         canManageDirectMessages = requested.canManageDirectMessages && viewerRights.canManageDirectMessages,
         canManageTags = requested.canManageTags && viewerRights.canManageTags,
+        canSendWelcomeMessages = requested.canSendWelcomeMessages && viewerRights.canSendWelcomeMessages,
         isAnonymous = requested.isAnonymous
     )
 }

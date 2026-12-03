@@ -60,6 +60,8 @@ data class ChatMessage(
     val expiredMediaKind: MediaKind? = null,
     /** TDLib's Message.effectId: the effect chosen by the sender, or zero when the message has none. */
     val effectId: Long = 0L,
+    /** True while TDLib's ephemeralMessageContent overrides the regular message content/markup. */
+    val isEphemeral: Boolean = false,
     /** What Chat Memory kept for this message: a deletion by the other side and earlier versions. Null when nothing was kept. */
     val memory: ChatMemoryMark? = null,
     /** Failure reason reported by TDLib or local send attempt when [sendState] is [MessageSendState.Failed]. */

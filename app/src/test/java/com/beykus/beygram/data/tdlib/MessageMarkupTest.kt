@@ -128,6 +128,41 @@ class MessageMarkupTest {
         }
         val keyboardButton = botKeyboard(reply)!!.rows.single().single()
         assertEquals(BotButtonKind.WebApp, keyboardButton.kind)
+        assertFalse(botKeyboard(reply)!!.forceReply)
+
+        val showForce = TdApi.Message().apply {
+            id = 790
+            replyMarkup = TdApi.ReplyMarkupShowKeyboard().apply {
+                forceReply = true
+                rows = arrayOf(arrayOf(TdApi.KeyboardButton().apply {
+                    text = "Confirm"
+                    type = TdApi.KeyboardButtonTypeText()
+                }))
+            }
+        }
+        val showForceBoard = botKeyboard(showForce)!!
+        assertTrue(showForceBoard.forceReply)
+        assertEquals(1, showForceBoard.rows.size)
+
+        val inlineForce = TdApi.Message().apply {
+            id = 791
+            replyMarkup = TdApi.ReplyMarkupInlineKeyboard(
+                arrayOf(arrayOf(TdApi.InlineKeyboardButton().apply {
+                    text = "Go"
+                    type = TdApi.InlineKeyboardButtonTypeCallback(byteArrayOf(1))
+                })),
+                true
+            )
+        }
+        val inlineForceBoard = botKeyboard(inlineForce)!!
+        assertTrue(inlineForceBoard.forceReply)
+        assertTrue(inlineForceBoard.rows.isEmpty())
+
+        val inlineNoForce = TdApi.Message().apply {
+            id = 792
+            replyMarkup = markup
+        }
+        assertNull(botKeyboard(inlineNoForce))
         assertEquals("https://mini.example/reply", keyboardButton.value)
     }
 

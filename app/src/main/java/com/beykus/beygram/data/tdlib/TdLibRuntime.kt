@@ -5,7 +5,23 @@ sealed interface TdLibRuntimeStatus {
     data class Missing(val reason: String) : TdLibRuntimeStatus
 }
 
+data class TdLibRuntimeHealth(
+    val version: String,
+    val commitHash: String
+)
+
 object TdLibRuntime {
+    @Volatile
+    var lastObservedHealth: TdLibRuntimeHealth? = null
+        internal set
+
+    fun recordObservedHealth(version: String?, commitHash: String?) {
+        val cleanVersion = version?.trim().orEmpty()
+        val cleanCommit = commitHash?.trim().orEmpty()
+        if (cleanVersion.isEmpty() && cleanCommit.isEmpty()) return
+        lastObservedHealth = TdLibRuntimeHealth(cleanVersion, cleanCommit)
+    }
+
     fun checkJavaBindings(): TdLibRuntimeStatus =
         runCatching {
             Class.forName("org.drinkless.tdlib.Client")

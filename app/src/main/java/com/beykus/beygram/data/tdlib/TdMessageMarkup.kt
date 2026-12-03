@@ -105,15 +105,26 @@ internal fun inlineKeyboard(markup: TdApi.ReplyMarkup?): List<List<BotButton>> =
     }
 } }
 
-internal fun botKeyboard(message: TdApi.Message?): BotKeyboard? = when (val markup = message?.replyMarkup) {
-    is TdApi.ReplyMarkupShowKeyboard -> BotKeyboard(message.id, markup.rows.orEmpty().map { row -> row.map {
-        val kind = when (it.type) {
-            is TdApi.KeyboardButtonTypeText -> BotButtonKind.Text
-            is TdApi.KeyboardButtonTypeWebApp -> BotButtonKind.WebApp
-            else -> BotButtonKind.Unsupported
-        }
-        BotButton(it.text, kind, (it.type as? TdApi.KeyboardButtonTypeWebApp)?.url.orEmpty())
-    } }, markup.oneTime, markup.isPersistent, markup.inputFieldPlaceholder.orEmpty())
+internal fun botKeyboard(message: TdApi.Message?): BotKeyboard? = when (val markup = message?.effectiveReplyMarkup()) {
+    is TdApi.ReplyMarkupShowKeyboard -> BotKeyboard(
+        message.id,
+        markup.rows.orEmpty().map { row ->
+            row.map {
+                val kind = when (it.type) {
+                    is TdApi.KeyboardButtonTypeText -> BotButtonKind.Text
+                    is TdApi.KeyboardButtonTypeWebApp -> BotButtonKind.WebApp
+                    else -> BotButtonKind.Unsupported
+                }
+                BotButton(it.text, kind, (it.type as? TdApi.KeyboardButtonTypeWebApp)?.url.orEmpty())
+            }
+        },
+        markup.oneTime,
+        markup.isPersistent,
+        markup.inputFieldPlaceholder.orEmpty(),
+        forceReply = markup.forceReply
+    )
+    is TdApi.ReplyMarkupInlineKeyboard ->
+        if (markup.forceReply) BotKeyboard(message.id, emptyList(), forceReply = true) else null
     is TdApi.ReplyMarkupForceReply -> BotKeyboard(message.id, emptyList(), placeholder = markup.inputFieldPlaceholder.orEmpty(), forceReply = true)
     else -> null
 }

@@ -1,14 +1,20 @@
 package com.beykus.beygram.data.tdlib
 
+import com.beykus.beygram.domain.model.GiftListingQuote
+import com.beykus.beygram.domain.model.GroupAdminRights
 import com.beykus.beygram.domain.model.GroupAdministratorRights
+import com.beykus.beygram.domain.model.ManagedChatKind
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageSendOptions
 import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.OutgoingMedia
 import com.beykus.beygram.domain.model.TextStyleKind
+import com.beykus.beygram.domain.model.constrainAdministratorRights
+import com.beykus.beygram.domain.model.giftListingAllowed
 import org.drinkless.tdlib.TdApi
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -70,7 +76,7 @@ class TdLib1871MigrationTest {
     }
 
     @Test
-    fun `administrator rights round-trip preserves canSendWelcomeMessages`() {
+    fun `administrator rights round-trip and delegation constrain canSendWelcomeMessages`() {
         val rights = GroupAdministratorRights(
             canManageChat = true,
             canSendWelcomeMessages = true,
@@ -81,11 +87,74 @@ class TdLib1871MigrationTest {
         assertTrue(td.canSendWelcomeMessages)
         assertTrue(td.isAnonymous)
         assertEquals(rights, td.toGroupAdministratorRights())
+
+        val nonOwner = GroupAdminRights(kind = ManagedChatKind.Supergroup, isOwner = false, isAdministrator = true)
+        val withoutWelcome = GroupAdministratorRights(canManageChat = true, canSendWelcomeMessages = false)
+        assertFalse(constrainAdministratorRights(rights, nonOwner, withoutWelcome).canSendWelcomeMessages)
+
+        val withWelcome = GroupAdministratorRights(canManageChat = true, canSendWelcomeMessages = true)
+        assertTrue(constrainAdministratorRights(rights, nonOwner, withWelcome).canSendWelcomeMessages)
+
+        val owner = GroupAdminRights(kind = ManagedChatKind.Supergroup, isOwner = true)
+        assertTrue(constrainAdministratorRights(rights, owner, withoutWelcome).canSendWelcomeMessages)
     }
 
     @Test
-    fun `unknown message content maps safely to null gift content`() {
-        val unknownContent = TdApi.MessageUnsupported()
-        assertNull(giftChatContent(unknownContent))
+    fun `on-chain and unmanaged gifts are blocked before dispatch`() {
+        val baseQuote = GiftListingQuote(
+            receivedId = "r1",
+            collectibleName = "Gift-1",
+            currentStars = 100L,
+            tonOnly = false,
+            eligible = true,
+            minimum = 50L,
+            maximum = 500L,
+            earningsPerMille = 850L,
+            canBeManaged = true,
+            usesOnChainResale = false
+        )
+        assertTrue(giftListingAllowed(baseQuote, 200L))
+        assertFalse(giftListingAllowed(baseQuote.copy(canBeManaged = false), 200L))
+        assertFalse(giftListingAllowed(baseQuote.copy(usesOnChainResale = true), 200L))
+        assertFalse(giftListingAllowed(baseQuote.copy(canBeManaged = false), null))
+
+        val offChainGift = TdApi.UpgradedGift().apply {
+            name = "Gift-1"
+            usesOnChainResale = false
+            ownerId = TdApi.MessageSenderUser(10L)
+            resaleParameters = TdApi.GiftResaleParameters().apply {
+                starCount = 250L
+                gramOnly = false
+            }
+        }
+        assertTrue(canDispatchStarResalePurchase("Gift-1", offChainGift, ownId = 99L, confirmedStars = 250L))
+        offChainGift.usesOnChainResale = true
+        assertFalse(canDispatchStarResalePurchase("Gift-1", offChainGift, ownId = 99L, confirmedStars = 250L))
+    }
+
+    @Test
+    fun `ephemeral message content overrides content markup and canBeSaved until cleared`() {
+        val regularText = TdApi.MessageText(TdApi.FormattedText("regular", emptyArray()), null, null)
+        val ephemeralText = TdApi.MessageText(TdApi.FormattedText("ephemeral", emptyArray()), null, null)
+        val regularMarkup = TdApi.ReplyMarkupInlineKeyboard(emptyArray(), false)
+        val ephemeralMarkup = TdApi.ReplyMarkupInlineKeyboard(emptyArray(), true)
+
+        val message = TdApi.Message().apply {
+            content = regularText
+            replyMarkup = regularMarkup
+            canBeSaved = true
+            ephemeralContent = TdApi.EphemeralMessageContent(false, false, ephemeralText, ephemeralMarkup)
+        }
+
+        assertTrue(message.hasEphemeralContent())
+        assertEquals(ephemeralText, message.effectiveContent())
+        assertEquals(ephemeralMarkup, message.effectiveReplyMarkup())
+        assertFalse(message.effectiveCanBeSaved())
+
+        message.ephemeralContent = null
+        assertFalse(message.hasEphemeralContent())
+        assertEquals(regularText, message.effectiveContent())
+        assertEquals(regularMarkup, message.effectiveReplyMarkup())
+        assertTrue(message.effectiveCanBeSaved())
     }
 }
