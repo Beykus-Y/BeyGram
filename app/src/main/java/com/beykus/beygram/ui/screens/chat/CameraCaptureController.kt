@@ -11,6 +11,7 @@ import android.view.Surface
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
 import androidx.camera.core.SessionConfig
+import androidx.camera.core.featuregroup.GroupableFeature
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DynamicRange
@@ -26,6 +27,7 @@ import androidx.camera.extensions.ExtensionSessionConfig
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.GroupableFeatures
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
@@ -690,7 +692,11 @@ internal class CameraCaptureController(
                             profile == VideoProfile.Compact || profile.quality in qualities
                         }
                     }
-                    profiles.map { profile -> createCandidate(front, rotation, profile, selector, lens) }
+                    profiles.flatMap { profile ->
+                        CameraVideoStabilizationPolicy.attempts().asSequence().map { stabilize ->
+                            createCandidate(front, rotation, profile, selector, lens, stabilizationEnabled = stabilize)
+                        }
+                    }
                 }
             }
             val candidates = sequence {
@@ -708,14 +714,20 @@ internal class CameraCaptureController(
                     }
                 },
                 allowUnknown = { candidate ->
-                    candidate.profile == VideoProfile.Compact || (candidate.profile == null &&
-                        candidate.photoMode in listOf(CameraPhotoMode.Standard, CameraPhotoMode.Detail))
+                    (candidate.profile != null && CameraVideoStabilizationPolicy.allowsUnknown(
+                            isCompactProfile = candidate.profile == VideoProfile.Compact,
+                            stabilizationEnabled = candidate.stabilizationEnabled
+                        )) ||
+                        (candidate.profile == null && candidate.photoMode in
+                            listOf(CameraPhotoMode.Standard, CameraPhotoMode.Detail))
                 },
             ) { candidate, support ->
                 try {
                     val bound = bindCandidate(cameraProvider, candidate, support)
                     candidate to bound
                 } catch (_: IllegalArgumentException) {
+                    null
+                } catch (_: IllegalStateException) {
                     null
                 }
             } ?: error("No compatible camera session")
@@ -777,13 +789,22 @@ internal class CameraCaptureController(
         val profile: VideoProfile?,
         val lens: Lens?,
         val photoMode: CameraPhotoMode,
-        val extensions: ExtensionsManager?
+        val extensions: ExtensionsManager?,
+        val stabilizationEnabled: Boolean
     ) {
         val output = photo ?: checkNotNull(video)
         val config = photoMode.extension?.let { extension ->
             ExtensionSessionConfig(extension, checkNotNull(extensions), preview, output)
         } ?: SessionConfig.Builder(preview, output)
-            .apply { profile?.frameRate?.let { setFrameRateRange(it) } }
+            .apply {
+                profile?.frameRate?.let { setFrameRateRange(it) }
+                if (stabilizationEnabled) {
+                    setRequiredFeatureGroup(
+                        GroupableFeature.PREVIEW_STABILIZATION,
+                        GroupableFeatures.VIDEO_STABILIZATION
+                    )
+                }
+            }
             .build()
     }
 
@@ -807,12 +828,15 @@ internal class CameraCaptureController(
         profile: VideoProfile?,
         selector: CameraSelector = cameraSelector(front),
         lens: Lens? = null,
-        photoMode: CameraPhotoMode = CameraPhotoMode.Standard
+        photoMode: CameraPhotoMode = CameraPhotoMode.Standard,
+        stabilizationEnabled: Boolean = false
     ): Candidate {
+        val stabilize = mode == CameraCaptureMode.Video && stabilizationEnabled
         val view = newPreviewView()
         val preview = Preview.Builder()
             .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
             .setTargetRotation(rotation)
+            .setPreviewStabilizationEnabled(stabilize)
             .build().also { it.setSurfaceProvider(view.surfaceProvider) }
         val photo = if (mode == CameraCaptureMode.Photo) {
             ImageCapture.Builder().setCaptureMode(photoMode.captureMode)
@@ -832,9 +856,10 @@ internal class CameraCaptureController(
                 .build()
             VideoCapture.Builder(recorder).setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
                 .setTargetRotation(rotation)
+                .setVideoStabilizationEnabled(stabilize)
                 .build()
         }
-        return Candidate(front, selector, view, preview, photo, video, profile, lens, photoMode, extensions)
+        return Candidate(front, selector, view, preview, photo, video, profile, lens, photoMode, extensions, stabilize)
     }
 
     private fun bindCandidate(
