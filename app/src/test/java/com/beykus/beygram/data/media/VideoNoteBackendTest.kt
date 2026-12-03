@@ -71,6 +71,18 @@ class VideoNoteBackendTest {
         assertNull(selection.fallbackReason)
     }
 
+    @Test
+    fun gpuFactoryReturningLegacyIsRejectedBeforeSelection() {
+        val selection = dispatcher(
+            legacy = { FakeSession(VideoNoteBackendKind.LegacyCameraX) },
+            gpuFactory = { VideoNoteBackendFactory { FakeSession(VideoNoteBackendKind.LegacyCameraX) } },
+            availability = { GpuVideoNoteAvailability(true) }
+        ).prepare(request.copy(settings = VideoMessageSettings(gpuVideoNotesEnabled = true)))
+
+        assertEquals(VideoNoteBackendKind.LegacyCameraX, selection.session.kind)
+        assertTrue(selection.fallbackReason.orEmpty().contains("IllegalStateException"))
+    }
+
     private fun dispatcher(
         legacy: () -> VideoNoteBackendSession,
         gpuFactory: () -> VideoNoteBackendFactory,
@@ -79,7 +91,9 @@ class VideoNoteBackendTest {
 
     private class FakeSession(override val kind: VideoNoteBackendKind) : VideoNoteBackendSession {
         override fun start() = Unit
-        override fun stop() = VideoNoteCaptureResult(File("masked.mp4"), 1000, masked = true)
+        override fun stop() = VideoNoteCaptureResult(
+            File("masked.mp4"), 1000, 480, 480, "video/avc", "audio/mp4a-latm", 30, maskVerified = true
+        )
         override fun cancel() = Unit
         override fun close() = Unit
     }

@@ -38,10 +38,23 @@ interface VideoNoteBackendSession : AutoCloseable {
     override fun close()
 }
 
-data class VideoNoteCaptureResult(val file: File, val durationMs: Long, val masked: Boolean) {
+data class VideoNoteCaptureResult(
+    val file: File,
+    val durationMs: Long,
+    val width: Int,
+    val height: Int,
+    val videoMime: String,
+    val audioMime: String,
+    val decodedFrameCount: Int,
+    val maskVerified: Boolean
+) {
     init {
-        require(durationMs > 0)
-        require(masked) { "An unmasked video note must never be delivered" }
+        require(durationMs in 1L..VIDEO_NOTE_MAX_MS) { "Video note duration is outside the sendable range" }
+        require(width == height && width > 0) { "Video note output must be square" }
+        require(videoMime == "video/avc") { "Video note output must use AVC" }
+        require(audioMime == "audio/mp4a-latm") { "Video note output must contain AAC audio" }
+        require(decodedFrameCount > 0) { "Video note output must contain decodable frames" }
+        require(maskVerified) { "An unmasked video note must never be delivered" }
     }
 }
 
@@ -73,7 +86,7 @@ class VideoNoteBackendDispatcher(
     fun prepare(request: VideoNoteCaptureRequest): VideoNoteBackendSelection {
         val gpuOptIn = request.settings.gpuVideoNotesEnabled
         if (!gpuOptIn) {
-            return VideoNoteBackendSelection(legacyFactory.prepare(request), requestedGpu = false)
+            return VideoNoteBackendSelection(prepareLegacy(request), requestedGpu = false)
         }
 
         val availability = runCatching(gpuAvailability).getOrElse {
@@ -83,7 +96,11 @@ class VideoNoteBackendDispatcher(
             return fallback(request, availability.reason ?: "GPU backend is unsupported")
         }
 
-        val attempted = runCatching { gpuFactory().prepare(request) }
+        val attempted = runCatching {
+            gpuFactory().prepare(request).also {
+                check(it.kind == VideoNoteBackendKind.GpuSinglePass) { "GPU factory returned a non-GPU session" }
+            }
+        }
         return attempted.fold(
             onSuccess = { VideoNoteBackendSelection(it, requestedGpu = true) },
             onFailure = { failure ->
@@ -93,5 +110,10 @@ class VideoNoteBackendDispatcher(
     }
 
     private fun fallback(request: VideoNoteCaptureRequest, reason: String): VideoNoteBackendSelection =
-        VideoNoteBackendSelection(legacyFactory.prepare(request), requestedGpu = true, fallbackReason = reason)
+        VideoNoteBackendSelection(prepareLegacy(request), requestedGpu = true, fallbackReason = reason)
+
+    private fun prepareLegacy(request: VideoNoteCaptureRequest): VideoNoteBackendSession =
+        legacyFactory.prepare(request).also {
+            check(it.kind == VideoNoteBackendKind.LegacyCameraX) { "Legacy factory returned a non-legacy session" }
+        }
 }
