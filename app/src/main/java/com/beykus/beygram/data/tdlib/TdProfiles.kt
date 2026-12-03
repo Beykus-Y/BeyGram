@@ -566,8 +566,8 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
     /** Adds a track from a chat to the start of the own profile list. The file must be known to TDLib for this account. */
     suspend fun addProfileAudio(fileId: Int, title: String, performer: String, durationSeconds: Int): Result<Unit> =
         changeProfileAudios(R.string.player_add_to_profile_failed) {
-            // The file is already known to TDLib from a chat, so its id is enough; the binding in app/libs takes the fields flat.
-            request(TdApi.AddProfileAudio(TdApi.InputFileId(fileId), durationSeconds, title, performer))
+            // The file is already known to TDLib from a chat, so its id is enough.
+            request(TdApi.AddProfileAudio(TdApi.InputAudio(TdApi.InputFileId(fileId), null, durationSeconds, title, performer)))
         }
 
     suspend fun removeProfileAudio(fileId: Int): Result<Unit> = changeProfileAudios(R.string.profile_music_failed) {

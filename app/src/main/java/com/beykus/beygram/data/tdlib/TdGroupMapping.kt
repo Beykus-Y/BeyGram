@@ -35,6 +35,7 @@ internal fun TdApi.ChatAdministratorRights.toGroupAdministratorRights(): GroupAd
     canDeleteStories = canDeleteStories,
     canManageDirectMessages = canManageDirectMessages,
     canManageTags = canManageTags,
+    canSendWelcomeMessages = canSendWelcomeMessages,
     isAnonymous = isAnonymous
 )
 
@@ -55,6 +56,7 @@ internal fun GroupAdministratorRights.toTdAdministratorRights(): TdApi.ChatAdmin
     canDeleteStories,
     canManageDirectMessages,
     canManageTags,
+    canSendWelcomeMessages,
     isAnonymous
 )
 

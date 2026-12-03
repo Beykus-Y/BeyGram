@@ -74,6 +74,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.CancellationException
 import java.util.UUID
 
 /**
@@ -216,7 +217,13 @@ internal class CameraCaptureController(
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             if (disposed) return@addListener
-            val cameraProvider = runCatching { future.get() }.getOrElse {
+            val cameraProvider = try {
+                future.get()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                val reportedFailure = failure.cause ?: failure
+                Log.e("BGCamera", "camera_provider_init_failed type=${reportedFailure.javaClass.simpleName}")
                 ready = false
                 onError(context.getString(R.string.camera_error_open))
                 return@addListener
@@ -684,18 +691,28 @@ internal class CameraCaptureController(
                 }
                 CameraCaptureMode.Video -> {
                     val profiles = if (compactVideo) sequenceOf(VideoProfile.Compact) else {
-                        val qualities = runCatching {
+                        val qualities = try {
                             val info = cameraProvider.getCameraInfo(selector)
                             Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR)
-                        }.getOrDefault(emptyList())
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (failure: Exception) {
+                            if (!failure.isRecoverableCameraVideoFailure()) throw failure
+                            logVideoSessionFailure(CameraVideoAttemptStage.SessionSupport, failure)
+                            emptyList()
+                        }
                         VideoProfile.entries.asSequence().filter { profile ->
                             profile == VideoProfile.Compact || profile.quality in qualities
                         }
                     }
                     profiles.flatMap { profile ->
-                        CameraVideoStabilizationPolicy.attempts().asSequence().map { stabilize ->
-                            createCandidate(front, rotation, profile, selector, lens, stabilizationEnabled = stabilize)
-                        }
+                        cameraVideoCandidatesForProfile(
+                            profile = profile,
+                            create = { attemptProfile, stabilize ->
+                                createCandidate(front, rotation, attemptProfile, selector, lens, stabilizationEnabled = stabilize)
+                            },
+                            onRecoverableFailure = ::logVideoConfigurationFailure
+                        )
                     }
                 }
             }
@@ -709,8 +726,25 @@ internal class CameraCaptureController(
             val pairing = selectCameraSession(
                 candidates = candidates,
                 supported = { candidate ->
-                    CameraCapabilities.sessionSupport(candidate.config) {
-                        cameraProvider.getCameraInfo(candidate.selector)
+                    if (candidate.profile != null) {
+                        val support = cameraVideoSessionSupport(
+                            query = {
+                                cameraProvider.getCameraInfo(candidate.selector)
+                                    .isSessionConfigSupported(candidate.config)
+                            },
+                            onRecoverableFailure = ::logVideoSessionFailure
+                        )
+                        if (support != CameraSessionSupport.Supported) {
+                            Log.i(
+                                "BGCamera",
+                                "video_session_rejected support=$support profile=${candidate.profile} stabilization=${candidate.stabilizationEnabled}"
+                            )
+                        }
+                        support
+                    } else {
+                        CameraCapabilities.sessionSupport(candidate.config) {
+                            cameraProvider.getCameraInfo(candidate.selector)
+                        }
                     }
                 },
                 allowUnknown = { candidate ->
@@ -722,16 +756,33 @@ internal class CameraCaptureController(
                             listOf(CameraPhotoMode.Standard, CameraPhotoMode.Detail))
                 },
             ) { candidate, support ->
-                try {
-                    val bound = bindCandidate(cameraProvider, candidate, support)
-                    candidate to bound
-                } catch (_: IllegalArgumentException) {
-                    null
-                } catch (_: IllegalStateException) {
-                    null
+                if (candidate.profile != null) {
+                    cameraVideoBindCandidate(
+                        stabilizationEnabled = candidate.stabilizationEnabled,
+                        bind = { bindCandidate(cameraProvider, candidate, support) },
+                        onRecoverableFailure = ::logVideoSessionFailure
+                    )?.let { candidate to it }
+                } else {
+                    try {
+                        val bound = bindCandidate(cameraProvider, candidate, support)
+                        candidate to bound
+                    } catch (_: IllegalArgumentException) {
+                        null
+                    } catch (_: IllegalStateException) {
+                        null
+                    }
                 }
-            } ?: error("No compatible camera session")
+            } ?: run {
+                if (mode == CameraCaptureMode.Video) Log.e("BGCamera", "video_session_selection_failed")
+                error("No compatible camera session")
+            }
             val (candidate, bound) = pairing
+            if (candidate.profile != null) {
+                Log.i(
+                    "BGCamera",
+                    "video_session_selected profile=${candidate.profile} stabilization=${candidate.stabilizationEnabled}"
+                )
+            }
             if (preferredLens != null && candidate.lens != preferredLens) {
                 rejectedLenses.add(mode to preferredLens)
             }
@@ -772,11 +823,30 @@ internal class CameraCaptureController(
                 it.info.cameraIdentifier == bound.cameraInfo.cameraIdentifier
             }
             watchPreview(candidate.view, requestAt)
-        } catch (_: Exception) {
+        } catch (cancellation: CancellationException) {
             closeBinding()
+            throw cancellation
+        } catch (failure: Exception) {
+            closeBinding()
+            if (mode == CameraCaptureMode.Video && !failure.isRecoverableCameraVideoFailure()) throw failure
+            if (mode == CameraCaptureMode.Video) {
+                Log.e("BGCamera", "video_camera_open_failed type=${failure.javaClass.simpleName}")
+            }
             previewFailed = true
             onError(context.getString(R.string.camera_error_open))
         }
+    }
+
+    private fun logVideoConfigurationFailure(
+        stabilizationEnabled: Boolean,
+        stage: CameraVideoAttemptStage,
+        failure: Exception
+    ) {
+        Log.w("BGCamera", "video_session_attempt_failed stage=$stage stabilization=$stabilizationEnabled type=${failure.javaClass.simpleName}")
+    }
+
+    private fun logVideoSessionFailure(stage: CameraVideoAttemptStage, failure: Exception) {
+        Log.w("BGCamera", "video_session_attempt_failed stage=$stage type=${failure.javaClass.simpleName}")
     }
 
     private class Candidate(
@@ -960,6 +1030,7 @@ internal class CameraCaptureController(
         val generation = session.generation
         previewWatchdog.arm {
             if (generation == session.generation && !ready && !closing && activeTake == null && !photoBusy) {
+                if (mode == CameraCaptureMode.Video) Log.e("BGCamera", "video_preview_timeout")
                 cancelCountdown()
                 closeBinding()
                 previewFailed = true

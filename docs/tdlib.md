@@ -39,19 +39,15 @@ Assembling or installing a Dev or Prod APK without these values stops the build 
 
 Build TDLib with JNI enabled and package the result into the Android app:
 
-To rebuild, first obtain the official [TDLib source](https://github.com/tdlib/td) in the ignored `td-master` directory. The following commands describe the local development environment; adapt SDK/NDK paths and versions for another machine.
+To rebuild, first clone the official [TDLib source](https://github.com/tdlib/td) in the ignored `td-master` directory (or `/home/beykus/td-1.8.71` in WSL Ubuntu) and check out the pinned commit recorded in [`docs/tdlib-artifacts.json`](tdlib-artifacts.json) (`d18edaa2992e9caf2968d44b5fb8bec52ebd1e66` for 1.8.71). The authoritative TDLib NDK is `27.3.13750724` (`r27d`), with static OpenSSL `3.5.10` (exception to `app/build.gradle.kts`'s `ndkVersion = "30.0.15729638"` used by BG Media/Speech).
 
-- Java bindings under package `org.drinkless.tdlib`.
-- Native `libtdjni.so` for Android ABIs such as `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`.
-Build the Java interface using the official TDLib Android scripts from a Bash environment
-(WSL is suitable on Windows). The current TDLib checkout requires `gperf`, `php`, a JDK,
-Ninja, and OpenSSL in addition to the Android SDK/NDK. The Android script also expects
-CMake 3.22.1; install that SDK component or update the script's CMake path before running it.
+- Java bindings under package `org.drinkless.tdlib` (compiled with `-source 17 -target 17`).
+- Native `libtdjni.so` for Android ABIs such as `arm64-v8a` (packaged by default).
+Build using WSL Ubuntu (canonical path in [`docs/tdlib-reproducibility.md`](tdlib-reproducibility.md)) or `scripts/build-tdlib.sh`:
 
 ```bash
-cd /mnt/f/BeyGram/td-master/example/android
-./build-openssl.sh /mnt/c/Users/Beykus/AppData/Local/Android/Sdk 30.0.15729638
-./build-tdlib.sh /mnt/c/Users/Beykus/AppData/Local/Android/Sdk 30.0.15729638
+# Canonical WSL Ubuntu build (NDK r27d = 27.3.13750724, OpenSSL 3.5.10):
+# See docs/tdlib-reproducibility.md §4 for the full OpenSSL + TDLib commands.
 ```
 
 For the current Windows setup, Git Bash can be used instead of WSL. After installing
