@@ -487,7 +487,7 @@ internal class TdPayments(
                     title = gift.title.orEmpty(),
                     number = gift.number,
                     emoji = gift.symbol?.sticker?.emoji.orEmpty(),
-                    starCount = price.starCount.takeIf { it > 0L && !price.toncoinOnly },
+                    starCount = price.starCount.takeIf { it > 0L && !price.gramOnly },
                     isOwned = listing.receivedGiftId.orEmpty().isNotBlank(),
                     visual = giftVisual(gift.model?.sticker),
                     collectible = giftCollectible(gift)
@@ -508,11 +508,8 @@ internal class TdPayments(
         return try {
             val recipient = giftOwner(profileId)
             val gift = requests(TdApi.GetUpgradedGift(name))
-            val price = gift.resaleParameters
-            val owner = gift.ownerId as? TdApi.MessageSenderUser
             val ownId = myUserId()
-            if (gift.name != name || owner?.userId == ownId ||
-                !resalePriceMatches(confirmedStars, price?.starCount, price?.toncoinOnly != false)) {
+            if (!canDispatchStarResalePurchase(name, gift, ownId, confirmedStars)) {
                 return blocked()
             }
             val balance = currentBalanceOrNull()
@@ -520,8 +517,16 @@ internal class TdPayments(
                 return GiftSendOutcome.Blocked(UiText.Res(R.string.err_gift_insufficient_stars))
             }
             dispatched = true
-            when (requests(TdApi.SendResoldGift(name, recipient, TdApi.GiftResalePriceStar(confirmedStars)),
-                timeoutMillis = GIFT_SEND_TIMEOUT_MS)) {
+            when (requests(
+                TdApi.SendResoldGift(
+                    name,
+                    recipient,
+                    TdApi.GiftResalePriceStar(confirmedStars),
+                    TdApi.FormattedText("", emptyArray()),
+                    false
+                ),
+                timeoutMillis = GIFT_SEND_TIMEOUT_MS
+            )) {
                 is TdApi.GiftResaleResultOk -> GiftSendOutcome.Sent
                 is TdApi.GiftResaleResultPriceIncreased -> blocked()
                 else -> GiftSendOutcome.Uncertain
@@ -875,12 +880,14 @@ internal class TdPayments(
         GiftListingQuote(
             receivedId = receivedId,
             collectibleName = gift.name.orEmpty(),
-            currentStars = listed?.takeUnless { it.toncoinOnly }?.starCount?.takeIf { it > 0L },
-            tonOnly = listed?.toncoinOnly == true,
+            currentStars = listed?.takeUnless { it.gramOnly }?.starCount?.takeIf { it > 0L },
+            tonOnly = listed?.gramOnly == true,
             eligible = now > 0L && received.nextResaleDate > 0 && received.nextResaleDate.toLong() <= now,
             minimum = minimum,
             maximum = maximum,
-            earningsPerMille = earnings
+            earningsPerMille = earnings,
+            canBeManaged = listed?.canBeManaged ?: true,
+            usesOnChainResale = gift.usesOnChainResale
         )
     }
 
