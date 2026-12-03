@@ -5,6 +5,8 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.widget.Toast
+import com.beykus.beygram.R
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
 import com.beykus.beygram.data.music.provider.MusicProviderState
 import com.beykus.beygram.data.music.provider.MusicProviders
@@ -59,26 +61,32 @@ internal object ProviderPreview {
     private var generation: Long? = null
 
     private var watched: YandexMusicProvider? = null
+    private var appContext: Context? = null
 
     fun toggle(context: Context, track: ProviderTrack) {
-        val playing = (_state.value as? ProviderPreviewState.Playing)?.track
-        if (playing?.trackId == track.trackId) stop() else start(context, track)
+        val active = when (val state = _state.value) {
+            is ProviderPreviewState.Playing -> state.track
+            is ProviderPreviewState.Loading -> state.track
+            else -> null
+        }
+        if (active?.trackId == track.trackId) stop() else start(context, track)
     }
 
     fun start(context: Context, track: ProviderTrack) {
         val hadActive = player != null || load != null
         cancelActive(resume = !hadActive)
         val app = context.applicationContext
+        appContext = app
         if (!track.isAvailable || ProviderSpecialAudio.SMART_PREVIEW !in track.specialAudio) {
-            _state.value = ProviderPreviewState.Failed(track, MusicProviderFailure.NotFound)
+            fail(track, MusicProviderFailure.NotFound)
             return
         }
         val provider = (MusicProviders.yandex(app) as? YandexMusicProvider) ?: run {
-            _state.value = ProviderPreviewState.Failed(track, MusicProviderFailure.Unavailable)
+            fail(track, MusicProviderFailure.Unavailable)
             return
         }
         val current = provider.accountGeneration() ?: run {
-            _state.value = ProviderPreviewState.Failed(track, MusicProviderFailure.NotSignedIn)
+            fail(track, MusicProviderFailure.NotSignedIn)
             return
         }
         generation = current
@@ -195,6 +203,7 @@ internal object ProviderPreview {
     private fun fail(track: ProviderTrack, failure: MusicProviderFailure) {
         _state.value = ProviderPreviewState.Failed(track, failure)
         cancelActive(resume = true)
+        appContext?.let { Toast.makeText(it, R.string.music_provider_preview_failed, Toast.LENGTH_SHORT).show() }
     }
 
     /** Releases everything a playing or loading preview owns. With [resume] the paused main player continues. */
