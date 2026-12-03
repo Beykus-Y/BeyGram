@@ -18,7 +18,8 @@
     },
     "apiTypeCount": 3329,
     "classCount": 3547,
-    "mtprotoLayer": "not extracted from the binary"
+    "mtprotoLayer": "not extracted from the binary",
+    "storageEpoch": 60
   },
   "toolchain": {
     "ndkRelease": "r27d",

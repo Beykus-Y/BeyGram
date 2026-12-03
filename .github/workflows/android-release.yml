@@ -199,9 +199,9 @@ jobs:
           } > secrets.properties
 
       - name: Verify TDLib artifacts against the recorded provenance
-        # libtdjni.so and tdlib-java.jar have no build log in Git. docs/tdlib-artifacts.json records their sha256 and
-        # size; a replacement that changes neither is the only one CI can accept without a dedicated rebuild.
-        run: python3 scripts/verify_tdlib_artifacts.py
+        # libtdjni.so and tdlib-java.jar have no build log in Git. docs/tdlib-artifacts.json records their sha256,
+        # size, ELF 16 KiB alignment, bytecode policy, and storageEpoch; CI must stop on mismatch or downgrade.
+        run: python3 scripts/verify_tdlib_artifacts.py --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 60 }}"
 
       - name: Run unit tests
         # JVM tests of the dev debug variant. They run before the APKs are built, so a failing test fails this job,
@@ -361,6 +361,8 @@ jobs:
           fi
           echo "APKs prepared in $out:"
           find "$out" -name '*.apk' -exec ls -l {} + | sed 's/^/::notice::/'
+          python3 scripts/verify_tdlib_artifacts.py --apk "$out/dev-debug/BeyGram-dev-debug.apk" --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 60 }}"
+          python3 scripts/verify_tdlib_artifacts.py --apk "$release_out" --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 60 }}"
 
       - name: Upload prod release APK
         uses: actions/upload-artifact@v4
@@ -527,6 +529,7 @@ jobs:
             echo "::error::APK signer digest '${digest:-none}' ($signers signer(s)) is not the pinned release key. Refusing to publish." >&2
             exit 1
           fi
+          python3 scripts/verify_tdlib_artifacts.py --apk "$apk" --require-storage-epoch --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
           mv "$apk" "apks/BeyGram-$VERSION-prod-release.apk"
 
       - name: Validate embedded APK version and generate update manifest
