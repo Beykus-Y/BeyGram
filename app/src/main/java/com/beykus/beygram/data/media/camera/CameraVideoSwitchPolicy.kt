@@ -1,5 +1,14 @@
 package com.beykus.beygram.data.media.camera
 
+/** Ordinary video camera switching remains unavailable during a take; one recording stays intact. */
+internal fun cameraSwitchControlEnabled(
+    targetCameraAvailable: Boolean,
+    recording: Boolean,
+    startingRecording: Boolean,
+    countdownActive: Boolean,
+    photoCaptureBusy: Boolean
+): Boolean = targetCameraAvailable && !recording && !startingRecording && !countdownActive && !photoCaptureBusy
+
 /** A live switch is allowed only after the recording has started and CameraX confirms the target. */
 internal fun cameraVideoSwitchMayStart(
     recordingStarted: Boolean,

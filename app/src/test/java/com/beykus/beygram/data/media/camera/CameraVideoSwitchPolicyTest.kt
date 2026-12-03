@@ -6,6 +6,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CameraVideoSwitchPolicyTest {
+    @Test fun cameraControlIsUnavailableUntilIdleAndTargetIsAvailable() {
+        assertTrue(cameraSwitchControlEnabled(true, false, false, false, false))
+        assertFalse(cameraSwitchControlEnabled(false, false, false, false, false))
+        assertFalse(cameraSwitchControlEnabled(true, true, false, false, false))
+        assertFalse(cameraSwitchControlEnabled(true, false, true, false, false))
+        assertFalse(cameraSwitchControlEnabled(true, false, false, true, false))
+        assertFalse(cameraSwitchControlEnabled(true, false, false, false, true))
+    }
+
     @Test fun requiresStartedPersistentRecordingAndConfirmedTargetSession() {
         assertTrue(cameraVideoSwitchMayStart(true, true, CameraSessionSupport.Supported, false))
         assertFalse(cameraVideoSwitchMayStart(false, true, CameraSessionSupport.Supported, false))
