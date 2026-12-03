@@ -46,7 +46,9 @@ data class MessageMedia(
     /** Emoji TDLib associated with the sticker; empty for non-sticker media and some old stickers. */
     val stickerEmoji: String = "",
     /** The sticker may only be sent by an account with Telegram Premium. */
-    val isPremiumSticker: Boolean = false
+    val isPremiumSticker: Boolean = false,
+    /** TDLib's optional video companion on an incoming MessagePhoto (Live Photo); never downloaded implicitly. */
+    val livePhotoVideoFileId: Int? = null
 ) {
     /** True while TDLib is still recognizing this voice/video note. */
     val isTranscribing: Boolean get() = transcriptionPending != null

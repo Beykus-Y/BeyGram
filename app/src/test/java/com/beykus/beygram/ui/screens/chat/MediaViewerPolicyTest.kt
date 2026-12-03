@@ -5,6 +5,9 @@ import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageCapabilities
 import com.beykus.beygram.domain.model.MessageMedia
 import com.beykus.beygram.domain.model.MessagePaidMediaInfo
+import com.beykus.beygram.domain.model.ChatMessage
+import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.UiText
 import com.beykus.beygram.ui.accessibility.hasMouseInputDevice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +20,32 @@ class MediaViewerPolicyTest {
     private val secret = MessageMedia(MediaKind.Photo, fileId = 2, mimeType = "image/jpeg", isSecret = true)
     private val secretVideo = MessageMedia(MediaKind.Video, fileId = 3, mimeType = "video/mp4", isSecret = true)
     private val savable = MessageRights(messageId = 10, capabilities = MessageCapabilities(canSave = true, canForward = true))
+
+    @Test fun livePhotoIsExplicitOnlyForOrdinaryVisibleIncomingPhoto() {
+        val live = plain.copy(livePhotoVideoFileId = 7)
+        val item = MediaViewerItem(20, live, chatId = 1, livePhotoAllowed = true)
+        assertTrue(MediaViewerPolicy.canOfferLivePhoto(item, active = true, forceSecure = false, spoilerHidden = false))
+        assertFalse(MediaViewerPolicy.canOfferLivePhoto(item.copy(livePhotoAllowed = false), true, false, false))
+        assertFalse(MediaViewerPolicy.canOfferLivePhoto(item, active = false, forceSecure = false, spoilerHidden = false))
+        assertFalse(MediaViewerPolicy.canOfferLivePhoto(item, active = true, forceSecure = true, spoilerHidden = false))
+        assertFalse(MediaViewerPolicy.canOfferLivePhoto(item.copy(viewOnce = true), true, false, false))
+        assertFalse(MediaViewerPolicy.canOfferLivePhoto(item, active = true, forceSecure = false, spoilerHidden = true))
+        assertFalse(MediaViewerPolicy.canOfferLivePhoto(item.copy(media = live.copy(isSecret = true)), true, false, false))
+        assertFalse(MediaViewerPolicy.canOfferLivePhoto(item.copy(media = live.copy(isSecretChat = true)), true, false, false))
+        assertFalse(MediaViewerPolicy.canOfferLivePhoto(item.copy(media = plain), true, false, false))
+    }
+
+    @Test fun livePhotoIsNotOfferedForOutgoingProtectedOrExpiringMessages() {
+        val chat = ChatPreview(1, "chat", "c", UiText.Raw(""), "", 0, 0)
+        val live = MessageMedia(MediaKind.Photo, 1, mimeType = "image/jpeg", livePhotoVideoFileId = 7)
+        val incoming = ChatMessage(20, 1, "", "", isOutgoing = false, media = live)
+        assertTrue(incoming.allowsIncomingLivePhotoIn(chat))
+        assertFalse(incoming.copy(isOutgoing = true).allowsIncomingLivePhotoIn(chat))
+        assertFalse(incoming.copy(autoDeleteInSeconds = 60).allowsIncomingLivePhotoIn(chat))
+        assertFalse(incoming.copy(selfDestructInSeconds = 5).allowsIncomingLivePhotoIn(chat))
+        assertFalse(incoming.allowsIncomingLivePhotoIn(chat.copy(isSecret = true)))
+        assertFalse(incoming.allowsIncomingLivePhotoIn(chat.copy(hasProtectedContent = true)))
+    }
 
     private fun concealedWhenSettledOn(pages: List<MessageMedia>, settled: Int): List<Boolean> =
         pages.mapIndexed { index, media -> MediaViewerPolicy.concealed(media, active = index == settled) }

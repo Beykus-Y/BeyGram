@@ -25,9 +25,26 @@ class MediaMappingTest {
         assertEquals(3, media.fileId)
         assertEquals(2, media.thumbnailFileId)
         assertEquals(1280, media.width)
+        assertNull(media.livePhotoVideoFileId)
         assertTrue(media.hasSpoiler)
         assertEquals("caption", mapper.caption(content))
         assertEquals(100L, store.observe(3).value.size)
+    }
+
+    @Test fun incomingLivePhotoKeepsTheStaticPhotoAndRegistersItsVideoCompanion() {
+        val store = MediaFileStore()
+        val mapper = TdMediaMapper(store)
+        val content = TdApi.MessagePhoto().apply {
+            photo = TdApi.Photo(false, null, arrayOf(TdApi.PhotoSize("x", file(3), 1280, 960, intArrayOf())))
+            video = TdApi.Video().apply { video = file(4); duration = 3; width = 640; height = 480 }
+        }
+
+        val media = mapper.media(content)!!
+
+        assertEquals(MediaKind.Photo, media.kind)
+        assertEquals(3, media.fileId)
+        assertEquals(4, media.livePhotoVideoFileId)
+        assertEquals(100L, store.observe(4).value.size)
     }
 
     @Test fun photoRequestUsesLocalFileCaptionAndActualThumbnailDimensions() {

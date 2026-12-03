@@ -2044,11 +2044,11 @@ fun ChatScreen(
         }
         if (liveViewed?.media != null && liveViewed.isViewOnce) retainedViewOnce = liveViewed
     }
-    val windowPages = mediaWindow.messages.mapNotNull { m -> m.media?.let { MediaViewerItem(m.id, it, m.isViewOnce, chat.id, m.text) } }
+    val windowPages = mediaWindow.messages.mapNotNull { m -> m.media?.let { MediaViewerItem(m.id, it, m.isViewOnce, chat.id, m.text, m.allowsIncomingLivePhotoIn(chat)) } }
     // Only an open viewer pages through the whole history; while it is closed, the scan of every update is skipped.
     val viewerOpen = selectedMediaId != null
     val historyPages = remember(messages, viewerOpen) {
-        if (!viewerOpen) emptyList<MediaViewerItem>() else messages.mapNotNull { m -> m.media?.takeIf { it.kind in viewerSwipeKinds }?.let { MediaViewerItem(m.id, it, m.isViewOnce, chat.id, m.text) } }
+        if (!viewerOpen) emptyList<MediaViewerItem>() else messages.mapNotNull { m -> m.media?.takeIf { it.kind in viewerSwipeKinds }?.let { MediaViewerItem(m.id, it, m.isViewOnce, chat.id, m.text, m.allowsIncomingLivePhotoIn(chat)) } }
     }
     val historyRange = remember(messages, viewerOpen) {
         if (!viewerOpen || messages.isEmpty()) null
@@ -2057,7 +2057,7 @@ fun ChatScreen(
     val liveHistoryIds = remember(messages, viewerOpen) {
         if (!viewerOpen) null else messages.mapTo(HashSet(messages.size)) { it.id }
     }
-    val fallbackItem = viewed?.let { m -> m.media?.let { MediaViewerItem(m.id, it, m.isViewOnce, chat.id, m.text) } }
+    val fallbackItem = viewed?.let { m -> m.media?.let { MediaViewerItem(m.id, it, m.isViewOnce, chat.id, m.text, m.allowsIncomingLivePhotoIn(chat)) } }
     // Объединяем пересекающиеся страницы окна и живой истории чата с дедупликацией, чтобы не терять крайнее фото.
     val viewerPages = resolveMediaViewerPages(
         windowPages = windowPages,

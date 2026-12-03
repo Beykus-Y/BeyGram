@@ -2,6 +2,8 @@ package com.beykus.beygram.ui.screens.chat
 
 import com.beykus.beygram.domain.model.MessageCapabilities
 import com.beykus.beygram.domain.model.MessageMedia
+import com.beykus.beygram.domain.model.ChatMessage
+import com.beykus.beygram.domain.model.ChatPreview
 
 /** Права на сообщение, которые TDLib вернул для конкретного вложения. */
 internal class MessageRights(val messageId: Long, val capabilities: MessageCapabilities)
@@ -11,6 +13,12 @@ internal class MessageRights(val messageId: Long, val capabilities: MessageCapab
  * а не наличие файла: локальный путь у секретного вложения может появиться раньше, чем его открыли.
  */
 internal object MediaViewerPolicy {
+    fun canOfferLivePhoto(item: MediaViewerItem, active: Boolean, forceSecure: Boolean, spoilerHidden: Boolean): Boolean =
+        item.livePhotoAllowed && active && !forceSecure && !item.viewOnce && !spoilerHidden &&
+            item.media.kind == com.beykus.beygram.domain.model.MediaKind.Photo &&
+            item.media.livePhotoVideoFileId?.let { it > 0 } == true &&
+            !item.media.isSecret && !item.media.isSecretChat
+
     /** Секретная страница, которую сейчас не видно целиком, не грузится и ничего не показывает, даже с готовым файлом. */
     fun concealed(media: MessageMedia, active: Boolean): Boolean = media.isSecret && !active
 
@@ -67,3 +75,9 @@ internal object MediaViewerPolicy {
         fileReady: Boolean
     ): Boolean = isStillImage && controlsVisible && !menuOpen && !touchExploration && !spoilerHidden && fileReady
 }
+
+internal fun ChatMessage.allowsIncomingLivePhotoIn(chat: ChatPreview): Boolean =
+    !isOutgoing && !chat.isSecret && !chat.hasProtectedContent && !isViewOnce &&
+        selfDestruct == null && selfDestructInSeconds == null && autoDeleteInSeconds == null &&
+        !isEphemeral && !hasEphemeralOverlay && !isStandaloneEphemeral &&
+        media?.let { it.kind == com.beykus.beygram.domain.model.MediaKind.Photo && it.livePhotoVideoFileId?.let { id -> id > 0 } == true } == true
