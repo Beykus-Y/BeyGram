@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.beykus.beygram.R
 import com.beykus.beygram.data.media.VideoMessageSettings
+import com.beykus.beygram.data.media.VideoNoteCaptureResult
 import com.beykus.beygram.data.media.VideoNoteProcessor
 import com.beykus.beygram.data.media.VideoNoteDiagnostics
 import com.beykus.beygram.data.media.VideoNoteSendTracking
@@ -259,7 +260,7 @@ internal object VideoNoteExportCenter {
         }
     }
 
-    fun enqueue(context: Context, chatId: Long, source: File, settings: VideoMessageSettings, sessionName: String, previewFirst: Boolean, topicId: Long = 0L, accountId: String = com.beykus.beygram.data.tdlib.TdAccountStorageLayout.LEGACY_ACCOUNT_ID, replyToMessageId: Long? = null) {
+    fun enqueue(context: Context, chatId: Long, source: File, settings: VideoMessageSettings, sessionName: String, previewFirst: Boolean, topicId: Long = 0L, accountId: String = com.beykus.beygram.data.tdlib.TdAccountStorageLayout.LEGACY_ACCOUNT_ID, replyToMessageId: Long? = null, gpuDirectResult: VideoNoteCaptureResult? = null) {
         val appContext = context.applicationContext
         VideoNoteDiagnostics.append(sessionName, VideoNoteDiagnostics.text(R.string.vn_entry_export_queued, VideoNoteDiagnostics.text(if (previewFirst) R.string.loss_yes else R.string.loss_no)), VideoNoteStatus.QUEUED)
         // Автоматический кружок виден в ленте сразу после отпускания, а не когда обработка закончится.
@@ -277,7 +278,15 @@ internal object VideoNoteExportCenter {
                     com.beykus.beygram.data.tdlib.markUploadDirectoryOwner(this, accountId)
                 }
                 Log.i(TAG, "video_processing_started session=" + sessionName + " chatId=" + chatId)
-                val media = VideoNoteProcessor(appContext).process(source, settings, outputDirectory, sessionName)
+                val processor = VideoNoteProcessor(appContext)
+                val media = if (gpuDirectResult == null) {
+                    processor.process(source, settings, outputDirectory, sessionName)
+                } else {
+                    require(gpuDirectResult.file.canonicalFile == source.canonicalFile) {
+                        "GPU result and retained source must identify the same finalized take"
+                    }
+                    processor.processDirect(gpuDirectResult, outputDirectory, sessionName)
+                }
                 Log.i(TAG, "video_processing_completed session=" + sessionName + " segments=" + media.size)
                 recordAppEvent(EventKind.OTHER, "video_note_processed", "Кружок: обработка завершена", attrs = mapOf("segments" to media.size.toString()))
                 VideoNoteDiagnostics.append(sessionName, VideoNoteDiagnostics.text(R.string.vn_entry_export_succeeded, media.size), if (previewFirst) VideoNoteStatus.PREVIEW else VideoNoteStatus.READY)

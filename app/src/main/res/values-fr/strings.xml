@@ -1211,4 +1211,11 @@
     <string name="chat_reaction_participants">Qui a réagi</string>
     <string name="chat_reaction_participants_unavailable">La liste des participants est indisponible</string>
     <string name="chat_reaction_search">Rechercher des réactions</string>
+    <string name="settings_experiments_group_video_notes">Messages vidéo</string>
+    <string name="settings_experiments_gpu_video_notes_title">Masque GPU pour les messages vidéo</string>
+    <string name="settings_experiments_gpu_video_notes_desc">Mode court expérimental : 480×480, 30 FPS, AVC/AAC. Désactivé par défaut.</string>
+    <string name="settings_experiments_gpu_video_notes_status">La compatibilité de la caméra et des codecs est vérifiée au début de l’enregistrement. Si la vérification préalable échoue, la raison s’affiche et l’enregistreur habituel démarre après la libération des ressources GPU. Le moteur ne change pas après le début de l’enregistrement ; la perte de l’aperçu annule la prise GPU. Jusqu’à 15 secondes ; pas de changement de caméra ni de longs segments.</string>
+    <string name="video_note_gpu_fallback">Message vidéo GPU indisponible (%1$s). Démarrage de l’enregistreur habituel.</string>
+    <string name="video_note_gpu_cleanup_failed">Impossible de confirmer la libération des ressources de la caméra GPU. La caméra habituelle n’a pas été démarrée.</string>
+    <string name="recorder_gpu_saving">Finalisation du message vidéo GPU…</string>
 </resources>

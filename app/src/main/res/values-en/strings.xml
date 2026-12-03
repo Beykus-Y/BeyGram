@@ -963,6 +963,13 @@
     <string name="player_speed_bgmix_hint">Speed is not available in smooth transitions mode</string>
     <string name="settings_experiments_title">Experiments</string>
     <string name="settings_experiments_intro">Features that are still being refined. You can turn them on and off at any time.</string>
+    <string name="settings_experiments_group_video_notes">Video messages</string>
+    <string name="settings_experiments_gpu_video_notes_title">GPU mask for video notes</string>
+    <string name="settings_experiments_gpu_video_notes_desc">Experimental short mode: 480×480, 30 FPS, AVC/AAC. Off by default.</string>
+    <string name="settings_experiments_gpu_video_notes_status">Camera and codec compatibility is checked when recording starts. If preflight fails, the reason is shown and the regular recorder starts after GPU resources are released. The backend never changes after recording starts; losing the preview cancels the GPU take. Up to 15 seconds; camera switching and long segments are not supported.</string>
+    <string name="video_note_gpu_fallback">GPU video note unavailable (%1$s). Starting the regular recorder.</string>
+    <string name="video_note_gpu_cleanup_failed">Could not confirm GPU camera resources were released. The regular camera was not started.</string>
+    <string name="recorder_gpu_saving">Finishing GPU video note…</string>
     <string name="settings_experiments_group_music">Music</string>
     <string name="settings_experiments_group_transitions">Gaps and transitions</string>
     <string name="settings_experiments_transitions_note">Skip silence and crossfade belong to the regular player and do not depend on BG Mix. While music plays through BG Mix, it uses its own smooth transitions and these two settings do not apply to it.</string>

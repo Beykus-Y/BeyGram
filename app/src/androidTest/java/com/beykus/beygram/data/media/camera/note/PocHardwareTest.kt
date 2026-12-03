@@ -7,6 +7,9 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.beykus.beygram.MainActivity
+import com.beykus.beygram.data.media.VideoNoteProcessor
+import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteWriter
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.UUID
 import kotlin.math.abs
@@ -36,11 +39,14 @@ class PocHardwareTest {
         val file = File(context.cacheDir, "camera-poc-${UUID.randomUUID()}.mp4")
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                val timings = GpuNotePoc.recordCameraClip(file, instrumentation, facing, requestedDuration)
+                lateinit var lifecycleOwner: MainActivity
+                it.onActivity { activity -> lifecycleOwner = activity }
+                val timings = GpuVideoNoteWriter.record(file, context, lifecycleOwner, facing, requestedDuration)
+                val validated = runBlocking { VideoNoteProcessor(context).inspectGpuOutput(file) }
                 val tracks = checkPocTracks(file)
                 checkPocMask(file, listOf(tracks.video.firstUs, (tracks.video.firstUs + tracks.video.lastUs) / 2,
                     tracks.video.lastUs), synthetic = false)
-                Log.i("BGCameraPoc", "lens=$lens requestedMs=$requestedDuration capture=$timings mux=$tracks")
+                Log.i("BGCameraPoc", "backend=production lens=$lens requestedMs=$requestedDuration capture=$timings mux=$tracks validated=$validated")
                 assertTrue(abs(tracks.offsetUs) <= 100_000)
                 assertTrue(abs(tracks.driftUs) <= 100_000)
                 assertTrue(abs(timings.audioClockDriftNs) <= 100_000_000L)
