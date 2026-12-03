@@ -100,6 +100,7 @@ import com.beykus.beygram.data.media.isValidFor
 import com.beykus.beygram.data.media.VideoNoteBackendFactory
 import com.beykus.beygram.data.media.VideoNoteBackendSession
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteBackendFactory
+import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteLifecycleRegistration
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNotePreviewOutput
 import com.beykus.beygram.data.media.camera.note.gpu.GpuResourceReleaseTimeoutException
 import com.beykus.beygram.data.media.VideoNoteDiagnostics
@@ -596,6 +597,9 @@ internal class VideoNoteRecorder(
             gpuRequested = true
         }
         take = current
+        val lifecycleRegistration = GpuVideoNoteLifecycleRegistration(lifecycleOwner) {
+            gpuStartJob?.cancel()
+        }
         val request = VideoNoteCaptureRequest(
             output = current.file,
             settings = settings,
@@ -604,7 +608,7 @@ internal class VideoNoteRecorder(
         )
         val dispatcher = VideoNoteBackendDispatcher(
             legacyFactory = VideoNoteBackendFactory { error("Legacy video-note capture remains owned by VideoNoteRecorder") },
-            gpuFactory = { GpuVideoNoteBackendFactory(context, lifecycleOwner) },
+            gpuFactory = { GpuVideoNoteBackendFactory(context, lifecycleOwner, lifecycleRegistration) },
             gpuAvailability = { GpuVideoNoteBackendFactory(context, lifecycleOwner).availability(it) }
         )
         gpuStartJob = scope.launch {
@@ -650,6 +654,7 @@ internal class VideoNoteRecorder(
                 startClock()
                 recordStarted()
             } catch (cancelled: CancellationException) {
+                lifecycleRegistration.cancel()
                 withContext(NonCancellable + Dispatchers.IO) {
                     runCatching { selection?.cancelBeforeStart() }
                 }
@@ -668,13 +673,13 @@ internal class VideoNoteRecorder(
             } catch (failure: Exception) {
                 Log.w(TAG, "gpu_video_note_prestart_fallback", failure)
                 val cleanupUnconfirmed = failure.hasGpuCleanupTimeout()
-                if (active && currentAttempt == attempt && !current.gpuStarted && selection?.hasStarted != true && !cleanupUnconfirmed) {
+                if (active && currentAttempt == attempt && !lifecycleRegistration.hasLifecycleEnded && !current.gpuStarted && selection?.hasStarted != true && !cleanupUnconfirmed) {
                     val releaseFailure = withContext(Dispatchers.IO) {
                         runCatching { selection?.let { dispatcher.releaseGpuBeforeLegacyFallback(it) {} } }
                             .exceptionOrNull()
                     }
                     withContext(Dispatchers.Main.immediate) {
-                        if (active && currentAttempt == attempt && releaseFailure == null) {
+                        if (active && currentAttempt == attempt && !lifecycleRegistration.hasLifecycleEnded && releaseFailure == null) {
                             current.gpuSelection = null
                             current.gpuRequested = false
                             take = null
@@ -698,6 +703,7 @@ internal class VideoNoteRecorder(
                         }
                     }
                 } else {
+                    lifecycleRegistration.cancel()
                     withContext(NonCancellable + Dispatchers.IO) { runCatching { selection?.cancelBeforeStart() } }
                     withContext(Dispatchers.Main.immediate) {
                         current.file.parentFile?.deleteRecursively()
