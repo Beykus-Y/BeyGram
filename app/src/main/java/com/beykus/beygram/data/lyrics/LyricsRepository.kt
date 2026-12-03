@@ -230,7 +230,15 @@ class LyricsRepository(
                         attempts++
                         when (val outcome = (source as AlternateLyricsSource).fetchAlternative(candidate)) {
                             is LyricsFetchResult.Found -> {
-                                best = RankedDoc(outcome.document, outcome.matchScore)
+                                // A simplified version label cannot establish that timings match
+                                // the playing recording. Keep the words but discard those timings.
+                                val strippedVersion = VERSION_LABEL.containsMatchIn(identity.title) &&
+                                    !VERSION_LABEL.containsMatchIn(candidate.title)
+                                val document = if (strippedVersion) outcome.document.copy(
+                                    syncMode = LyricsSyncMode.Plain,
+                                    lines = outcome.document.lines.map { it.copy(startMs = null, endMs = null, words = emptyList()) },
+                                ) else outcome.document
+                                best = RankedDoc(document, outcome.matchScore)
                                 break@search
                             }
                             LyricsFetchResult.NotFound -> Unit
@@ -449,6 +457,7 @@ class LyricsRepository(
     }
 
     companion object {
+        private val VERSION_LABEL = Regex("(?i)\\b(?:slowed|speed(?:ed)?\\s*up|sped\\s*up|reverb|nightcore)\\b")
         private const val ALTERNATE_REQUEST_LIMIT = 12
         private const val ALTERNATE_TIMEOUT_MS = 12_000L
         private const val MEMORY_CACHE_LIMIT = 64
