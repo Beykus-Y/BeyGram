@@ -21,9 +21,12 @@
 #include <iomanip>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #define BGMIX_LOG_TAG "BgMixJNI"
@@ -107,6 +110,21 @@ const char* queueStateName(QueueState state) {
     return "pending";
 }
 
+// A server tempo hint for one file: the local analyzer searches this narrow window but still builds its own phase,
+// beat grid, downbeats and confidence. 0 is not a hint.
+struct TempoPrior {
+    double minBpm = 0.0;
+    double maxBpm = 0.0;
+    double preferredBpm = 0.0;
+};
+
+// A hint outside this range is a broken answer, not a tempo: the full local search runs instead.
+constexpr double kMinPlausibleBpm = 20.0;
+constexpr double kMaxPlausibleBpm = 400.0;
+constexpr double kTempoPriorSpread = 0.03;
+// Below this local confidence the narrow search is not trusted and the full one runs once as a fallback.
+constexpr float kMinConfidentBpm = 0.5f;
+
 // Host state behind the Java handle. The control mutex serialises every call
 // that touches the session (queue, transport, update, status). nativeRender()
 // takes no lock: MixEngine::render() is designed to be pumped from one audio
@@ -119,18 +137,66 @@ struct MixHost {
     explicit MixHost(std::filesystem::path cacheDirectory) {
         session = std::make_unique<bgmedia::mix::MixSession>(
             engine,
-            [cacheDirectory](const std::filesystem::path& path,
-                             bgmedia::mix::PreparedMixTrack& out, std::string& error,
-                             std::function<void(float, std::string_view)> progress) {
+            [this, cacheDirectory](const std::filesystem::path& path,
+                                   bgmedia::mix::PreparedMixTrack& out, std::string& error,
+                                   std::function<void(float, std::string_view)> progress) {
                 bgmedia::MixTrackLoadOptions options;
                 options.cacheDirectory = cacheDirectory;
                 options.targetSampleRate = kMixSampleRate;
                 // Bound each full source/output buffer on mobile; oversized tracks stay on ExoPlayer.
                 options.maxPcmBytes = kMaxTrackPcmBytes;
-                return bgmedia::prepareMixTrack(path, options, out, error, progress);
+                const std::optional<TempoPrior> prior = priorFor(path);
+                if (prior) {
+                    options.analysis.minBpm = prior->minBpm;
+                    options.analysis.maxBpm = prior->maxBpm;
+                    options.analysis.preferredBpm = prior->preferredBpm;
+                }
+                if (!bgmedia::prepareMixTrack(path, options, out, error, progress)) return false;
+                if (!prior) return true;
+                const auto* analysis = out.analysis.get();
+                const bool uncertain = analysis == nullptr ||
+                    analysis->bpmConfidence < kMinConfidentBpm ||
+                    analysis->octaveAmbiguous ||
+                    analysis->hasTempoChange();
+                if (!uncertain) return true;
+
+                // The narrow window did not produce a trustworthy tempo (or the track changes tempo): search the whole
+                // range once. A failed fallback keeps the first result, so a playable track never becomes an error.
+                bgmedia::MixTrackLoadOptions fallback = options;
+                fallback.analysis.minBpm = 55.0;
+                fallback.analysis.maxBpm = 200.0;
+                fallback.analysis.preferredBpm = 120.0;
+                bgmedia::mix::PreparedMixTrack retried;
+                std::string retryError;
+                if (!bgmedia::prepareMixTrack(path, fallback, retried, retryError, progress)) return true;
+                out = std::move(retried);
+                return true;
             }, bgmedia::mix::MixPlanner{}, bgmedia::mix::MixPcmBudget{
                 kMaxTrackPcmBytes, kPreparationPcmReserve, kSessionPcmBudget});
     }
+
+    /** Remembers the server BPM for [path]; a value outside the plausible range removes any previous hint. */
+    void setTempoPrior(const std::string& path, double bpm) {
+        std::lock_guard lock(priors);
+        if (bpm >= kMinPlausibleBpm && bpm <= kMaxPlausibleBpm) {
+            tempoPriors[path] = TempoPrior{
+                bpm * (1.0 - kTempoPriorSpread), bpm * (1.0 + kTempoPriorSpread), bpm};
+        } else {
+            tempoPriors.erase(path);
+        }
+    }
+
+    [[nodiscard]] std::optional<TempoPrior> priorFor(const std::filesystem::path& path) {
+        std::lock_guard lock(priors);
+        const auto it = tempoPriors.find(path.string());
+        if (it == tempoPriors.end()) return std::nullopt;
+        return it->second;
+    }
+
+private:
+    // Separate from `control`: preparation runs on the session worker thread while the control thread must stay free.
+    std::mutex priors;
+    std::unordered_map<std::string, TempoPrior> tempoPriors;
 };
 
 MixHost* hostFrom(jlong handle) {
@@ -229,16 +295,19 @@ Java_com_beykus_beygram_media_bgmix_BgMixNative_nativeDestroy(JNIEnv*, jclass, j
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_beykus_beygram_media_bgmix_BgMixNative_nativeAddTrack(JNIEnv* env, jclass, jlong handle, jbyteArray path) {
+Java_com_beykus_beygram_media_bgmix_BgMixNative_nativeAddTrack(JNIEnv* env, jclass, jlong handle, jbyteArray path, jdouble bpm) {
 #if defined(HAVE_BGMEDIA) && HAVE_BGMEDIA
     MixHost* host = hostFrom(handle);
     if (!host) return 0;
     std::lock_guard lock(host->control);
-    return static_cast<jlong>(host->session->addTrack(std::filesystem::path(bytesToString(env, path))));
+    const std::string file = bytesToString(env, path);
+    host->setTempoPrior(file, static_cast<double>(bpm));
+    return static_cast<jlong>(host->session->addTrack(std::filesystem::path(file)));
 #else
     (void)env;
     (void)handle;
     (void)path;
+    (void)bpm;
     return 0;
 #endif
 }
