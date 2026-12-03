@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed DEV & Stable OTA gate checks for epoch transition, pause, and candidate promotion."""
+"""KISS/YAGNI DEV & Stable OTA gate backed by durable remote epoch tags (zero manual repo variables)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from typing import Any
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 DEV_PACKAGE = "com.beykus.beygram.dev"
+DEFAULT_BASELINE_EPOCH = 60
 
 
 class GateError(ValueError):
@@ -61,39 +62,54 @@ def read_storage_epoch(manifest_path: Path) -> int:
     return epoch
 
 
-def validate_epoch_gate(
+def parse_epoch_tags(ls_remote_output: str, channel: str) -> int:
+    """Return highest N from `refs/tags/tdlib-<channel>-epoch-<N>` lines, or 0 if none exist."""
+    pattern = re.compile(rf"refs/tags/tdlib-{re.escape(channel)}-epoch-([0-9]+)$")
+    highest = 0
+    for line in ls_remote_output.splitlines():
+        parts = line.strip().split()
+        if len(parts) < 2:
+            continue
+        match = pattern.match(parts[1])
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return highest
+
+
+def evaluate_publish_gate(
     *,
-    manifest_storage_epoch: int,
-    min_storage_epoch_raw: str | None,
-    released_storage_epoch_raw: str | None,
-    apk_sha256: str,
-    commit: str,
-    accepted_epoch_token: str | None,
-    pause_flag: str | None,
-) -> None:
-    """Enforce fail-closed pause, irreversible floor, and mandatory acceptance on epoch transition."""
-    if (pause_flag or "").strip().lower() == "true":
-        raise GateError("OTA publishing is paused via pause flag.")
+    candidate_epoch: int,
+    tag_floor: int,
+    latest_manifest_epoch: int = 0,
+    allow_epoch_bump: bool = False,
+    baseline_epoch: int = DEFAULT_BASELINE_EPOCH,
+) -> dict[str, Any]:
+    """
+    Evaluate whether an OTA release may be published:
+    - Normal updates (candidate_epoch == durable_floor) publish automatically.
+    - Incompatible downgrades/reverts (candidate_epoch < durable_floor) are always blocked.
+    - StorageEpoch bumps (candidate_epoch > durable_floor) are blocked on automatic push and
+      allowed only via explicit promotion/approval (recording the new durable tag first).
+    """
+    epoch = _parse_positive_int(candidate_epoch, "candidate_epoch")
+    if tag_floor < 0 or latest_manifest_epoch < 0 or baseline_epoch <= 0:
+        raise GateError("Epoch floors must be non-negative (baseline > 0).")
 
-    min_epoch = _parse_positive_int(min_storage_epoch_raw, "TDLIB_MIN_STORAGE_EPOCH")
-    released_epoch = _parse_positive_int(released_storage_epoch_raw, "TDLIB_RELEASED_STORAGE_EPOCH")
-    epoch = _parse_positive_int(manifest_storage_epoch, "tdlib.storageEpoch")
-    sha = _require_hex(apk_sha256, HEX64_RE, "apk_sha256")
-    commit_sha = _require_hex(commit, HEX40_RE, "commit")
-
-    if epoch < min_epoch:
+    durable_floor = max(tag_floor, latest_manifest_epoch, baseline_epoch)
+    if epoch < durable_floor:
         raise GateError(
-            f"Candidate storageEpoch {epoch} is below required floor {min_epoch}; refusing downgrade."
+            f"Candidate storageEpoch {epoch} is below durable floor {durable_floor}; refusing incompatible downgrade/revert."
         )
-
-    if epoch > released_epoch:
-        expected_token = f"{epoch}:{sha}:{commit_sha}"
-        actual_token = (accepted_epoch_token or "").strip().lower()
-        if actual_token != expected_token:
-            raise GateError(
-                f"storageEpoch transition ({released_epoch} -> {epoch}) requires physical-device acceptance token "
-                f"'{expected_token}', got {actual_token!r}."
-            )
+    if epoch > durable_floor and not allow_epoch_bump:
+        raise GateError(
+            f"storageEpoch bump ({durable_floor} -> {epoch}) requires closed-candidate acceptance and explicit promotion/approval."
+        )
+    return {
+        "allowed": True,
+        "durableFloor": durable_floor,
+        "nextFloor": epoch,
+        "recordEpochTag": (tag_floor < epoch),
+    }
 
 
 def verify_promotion(
@@ -110,10 +126,8 @@ def verify_promotion(
     actual_run_id: str,
     latest_published_build_number: int,
     latest_published_version_code: int,
-    min_storage_epoch_raw: str | None,
-    released_storage_epoch_raw: str | None,
-    accepted_epoch_token: str | None,
-    pause_flag: str | None,
+    tag_floor: int,
+    latest_manifest_epoch: int = 0,
 ) -> dict[str, Any]:
     """Validate an already-signed closed candidate artifact before public prerelease promotion."""
     if not manifest_path.is_file():
@@ -190,14 +204,11 @@ def verify_promotion(
             f"Candidate versionCode {man_code} is not newer than latest published {latest_published_version_code}."
         )
 
-    validate_epoch_gate(
-        manifest_storage_epoch=man_epoch,
-        min_storage_epoch_raw=min_storage_epoch_raw,
-        released_storage_epoch_raw=released_storage_epoch_raw,
-        apk_sha256=actual_sha,
-        commit=man_commit,
-        accepted_epoch_token=accepted_epoch_token,
-        pause_flag=pause_flag,
+    gate = evaluate_publish_gate(
+        candidate_epoch=man_epoch,
+        tag_floor=tag_floor,
+        latest_manifest_epoch=latest_manifest_epoch,
+        allow_epoch_bump=True,
     )
 
     return {
@@ -210,6 +221,7 @@ def verify_promotion(
         "sha256": actual_sha,
         "size": man_size,
         "runId": man_run_id,
+        "recordEpochTag": gate["recordEpochTag"],
     }
 
 
@@ -220,14 +232,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_read = sub.add_parser("read-storage-epoch")
     p_read.add_argument("--manifest", type=Path, required=True)
 
-    p_epoch = sub.add_parser("validate-epoch-gate")
-    p_epoch.add_argument("--manifest-storage-epoch", type=int, required=True)
-    p_epoch.add_argument("--min-storage-epoch-env", default="")
-    p_epoch.add_argument("--released-storage-epoch-env", default="")
-    p_epoch.add_argument("--apk-sha256", required=True)
-    p_epoch.add_argument("--commit", required=True)
-    p_epoch.add_argument("--accepted-epoch-token", default="")
-    p_epoch.add_argument("--pause-flag", default="")
+    p_tags = sub.add_parser("parse-epoch-tags")
+    p_tags.add_argument("--channel", choices=["dev", "stable"], required=True)
+
+    p_check = sub.add_parser("check-publish")
+    p_check.add_argument("--candidate-epoch", type=int, required=True)
+    p_check.add_argument("--tag-floor", type=int, required=True)
+    p_check.add_argument("--latest-manifest-epoch", type=int, default=0)
+    p_check.add_argument("--allow-epoch-bump", action="store_true")
 
     p_promo = sub.add_parser("verify-promotion")
     p_promo.add_argument("--manifest", type=Path, required=True)
@@ -242,10 +254,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_promo.add_argument("--actual-run-id", required=True)
     p_promo.add_argument("--latest-published-build-number", type=int, required=True)
     p_promo.add_argument("--latest-published-version-code", type=int, required=True)
-    p_promo.add_argument("--min-storage-epoch-env", default="")
-    p_promo.add_argument("--released-storage-epoch-env", default="")
-    p_promo.add_argument("--accepted-epoch-token", default="")
-    p_promo.add_argument("--pause-flag", default="")
+    p_promo.add_argument("--tag-floor", type=int, required=True)
+    p_promo.add_argument("--latest-manifest-epoch", type=int, default=0)
     return parser
 
 
@@ -255,17 +265,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "read-storage-epoch":
             print(read_storage_epoch(args.manifest))
             return 0
-        if args.command == "validate-epoch-gate":
-            validate_epoch_gate(
-                manifest_storage_epoch=args.manifest_storage_epoch,
-                min_storage_epoch_raw=args.min_storage_epoch_env,
-                released_storage_epoch_raw=args.released_storage_epoch_env,
-                apk_sha256=args.apk_sha256,
-                commit=args.commit,
-                accepted_epoch_token=args.accepted_epoch_token,
-                pause_flag=args.pause_flag,
+        if args.command == "parse-epoch-tags":
+            print(parse_epoch_tags(sys.stdin.read(), args.channel))
+            return 0
+        if args.command == "check-publish":
+            result = evaluate_publish_gate(
+                candidate_epoch=args.candidate_epoch,
+                tag_floor=args.tag_floor,
+                latest_manifest_epoch=args.latest_manifest_epoch,
+                allow_epoch_bump=args.allow_epoch_bump,
             )
-            print("OTA epoch gate passed.")
+            print(json.dumps(result))
             return 0
         if args.command == "verify-promotion":
             summary = verify_promotion(
@@ -281,10 +291,8 @@ def main(argv: list[str] | None = None) -> int:
                 actual_run_id=args.actual_run_id,
                 latest_published_build_number=args.latest_published_build_number,
                 latest_published_version_code=args.latest_published_version_code,
-                min_storage_epoch_raw=args.min_storage_epoch_env,
-                released_storage_epoch_raw=args.released_storage_epoch_env,
-                accepted_epoch_token=args.accepted_epoch_token,
-                pause_flag=args.pause_flag,
+                tag_floor=args.tag_floor,
+                latest_manifest_epoch=args.latest_manifest_epoch,
             )
             print(json.dumps(summary))
             return 0

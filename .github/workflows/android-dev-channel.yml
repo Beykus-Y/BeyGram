@@ -299,7 +299,14 @@ jobs:
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
       - name: Verify TDLib artifacts against the recorded provenance
-        run: python3 scripts/verify_tdlib_artifacts.py --require-storage-epoch --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags=$(git ls-remote --tags "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" 'refs/tags/tdlib-dev-epoch-*')
+          tag_floor=$(printf '%s\n' "$tags" | python3 scripts/dev_ota_gate.py parse-epoch-tags --channel dev)
+          dev_floor=$(( tag_floor > 60 ? tag_floor : 60 ))
+          python3 scripts/verify_tdlib_artifacts.py --require-storage-epoch --min-storage-epoch "$dev_floor"
 
       - name: Build DEV beta (unsigned)
         env:
@@ -418,7 +425,7 @@ jobs:
             exit 1
           fi
           "$build_tools/aapt" dump badging "$out" | head -n 2 | sed 's/^/::notice::/'
-          python3 scripts/verify_tdlib_artifacts.py --manifest .candidate-src/docs/tdlib-artifacts.json --root .candidate-src --apk "$out" --require-storage-epoch --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
+          python3 scripts/verify_tdlib_artifacts.py --manifest .candidate-src/docs/tdlib-artifacts.json --root .candidate-src --apk "$out" --require-storage-epoch --min-storage-epoch 60
           candidate_epoch=$(python3 scripts/dev_ota_gate.py read-storage-epoch --manifest .candidate-src/docs/tdlib-artifacts.json)
           mkdir -p "$RUNNER_TEMP/dev-beta"
           cp "$out" "$RUNNER_TEMP/dev-beta/BeyGram-dev-beta.apk"
@@ -446,17 +453,32 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      - name: Validate OTA epoch and pause gate before public DEV publish
+      - name: Check durable epoch gate and record epoch tag before public DEV publish
         if: github.event_name == 'push' || inputs.mode == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_COMMIT: ${{ needs.build.outputs.commit }}
+          CANDIDATE_EPOCH: ${{ steps.sign.outputs.storage_epoch }}
         run: |
-          python3 scripts/dev_ota_gate.py validate-epoch-gate \
-            --manifest-storage-epoch "${{ steps.sign.outputs.storage_epoch }}" \
-            --min-storage-epoch-env "${{ vars.TDLIB_MIN_STORAGE_EPOCH || '' }}" \
-            --released-storage-epoch-env "${{ vars.TDLIB_RELEASED_STORAGE_EPOCH || '' }}" \
-            --apk-sha256 "${{ steps.sign.outputs.apk_sha256 }}" \
-            --commit "${{ needs.build.outputs.commit }}" \
-            --accepted-epoch-token "${{ vars.TDLIB_ACCEPTED_EPOCH_SHA256 || '' }}" \
-            --pause-flag "${{ vars.TDLIB_DEV_OTA_PAUSE || '' }}"
+          set -euo pipefail
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          tags=$(git ls-remote --tags "$remote" 'refs/tags/tdlib-dev-epoch-*')
+          tag_floor=$(printf '%s\n' "$tags" | python3 scripts/dev_ota_gate.py parse-epoch-tags --channel dev)
+          latest_tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName \
+            --jq '[.[] | select(.tagName | startswith("dev-")) | .tagName] | first // empty')
+          latest_epoch=0
+          if [ -n "$latest_tag" ]; then
+            gh release download "$latest_tag" --repo "$GITHUB_REPOSITORY" --pattern "manifest.json" --dir "$RUNNER_TEMP/latest-manifest" --clobber
+            latest_epoch=$(python3 -c 'import json; print(json.load(open("'"$RUNNER_TEMP"'/latest-manifest/manifest.json")).get("storageEpoch", 0))')
+          fi
+          gate_json=$(python3 scripts/dev_ota_gate.py check-publish \
+            --candidate-epoch "$CANDIDATE_EPOCH" \
+            --tag-floor "$tag_floor" \
+            --latest-manifest-epoch "$latest_epoch")
+          record_tag=$(printf '%s' "$gate_json" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin)["recordEpochTag"] else "false")')
+          if [ "$record_tag" = "true" ]; then
+            git push "$remote" "${CANDIDATE_COMMIT}:refs/tags/tdlib-dev-epoch-${CANDIDATE_EPOCH}"
+          fi
 
       - name: Publish DEV prerelease
         if: github.event_name == 'push' || inputs.mode == 'publish'
@@ -579,6 +601,11 @@ jobs:
           "$build_tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signer.txt" 2>&1
           actual_signers=$(grep 'certificate SHA-256 digest' "$RUNNER_TEMP/signer.txt" | awk '{print $NF}' | sort -u | paste -sd, - || true)
 
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          tags=$(git ls-remote --tags "$remote" 'refs/tags/tdlib-dev-epoch-*')
+          tag_floor=$(printf '%s\n' "$tags" | python3 scripts/dev_ota_gate.py parse-epoch-tags --channel dev)
+          dev_floor=$(( tag_floor > 60 ? tag_floor : 60 ))
+
           mkdir -p "$RUNNER_TEMP/candidate-src"
           git archive "$EXPECTED_COMMIT" \
             docs/tdlib-artifacts.json \
@@ -590,16 +617,18 @@ jobs:
             --root "$RUNNER_TEMP/candidate-src" \
             --apk "$apk" \
             --require-storage-epoch \
-            --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
+            --min-storage-epoch "$dev_floor"
 
           latest_tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName \
             --jq '[.[] | select(.tagName | startswith("dev-")) | .tagName] | first // empty')
           latest_build=0
           latest_code=0
+          latest_epoch=0
           if [ -n "$latest_tag" ]; then
             gh release download "$latest_tag" --repo "$GITHUB_REPOSITORY" --pattern "manifest.json" --dir "$RUNNER_TEMP/latest-manifest" --clobber
             latest_build=$(python3 -c 'import json; d=json.load(open("'"$RUNNER_TEMP"'/latest-manifest/manifest.json")); print(d.get("buildNumber", 0))')
             latest_code=$(python3 -c 'import json; d=json.load(open("'"$RUNNER_TEMP"'/latest-manifest/manifest.json")); print(d.get("versionCode", 0))')
+            latest_epoch=$(python3 -c 'import json; d=json.load(open("'"$RUNNER_TEMP"'/latest-manifest/manifest.json")); print(d.get("storageEpoch", 0))')
           fi
 
           summary=$(python3 scripts/dev_ota_gate.py verify-promotion \
@@ -615,10 +644,14 @@ jobs:
             --actual-run-id "$PROMOTE_RUN_ID" \
             --latest-published-build-number "$latest_build" \
             --latest-published-version-code "$latest_code" \
-            --min-storage-epoch-env "${{ vars.TDLIB_MIN_STORAGE_EPOCH || '' }}" \
-            --released-storage-epoch-env "${{ vars.TDLIB_RELEASED_STORAGE_EPOCH || '' }}" \
-            --accepted-epoch-token "${{ vars.TDLIB_ACCEPTED_EPOCH_SHA256 || '' }}" \
-            --pause-flag "${{ vars.TDLIB_DEV_OTA_PAUSE || '' }}")
+            --tag-floor "$tag_floor" \
+            --latest-manifest-epoch "$latest_epoch")
+
+          record_tag=$(printf '%s' "$summary" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin)["recordEpochTag"] else "false")')
+          cand_epoch=$(printf '%s' "$summary" | python3 -c 'import json,sys; print(json.load(sys.stdin)["storageEpoch"])')
+          if [ "$record_tag" = "true" ]; then
+            git push "$remote" "${EXPECTED_COMMIT}:refs/tags/tdlib-dev-epoch-${cand_epoch}"
+          fi
 
           echo "tag=$(printf '%s' "$summary" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag"])')" >> "$GITHUB_OUTPUT"
           echo "build_number=$(printf '%s' "$summary" | python3 -c 'import json,sys; print(json.load(sys.stdin)["buildNumber"])')" >> "$GITHUB_OUTPUT"
