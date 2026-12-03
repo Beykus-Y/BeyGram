@@ -926,7 +926,7 @@ fun ChatsScreen(
                     )
                 }
             }
-            if (activeFolderId == null && query.isBlank()) {
+            if (showStoryBar) {
                 item(key = "story_bar") {
                     StoryBarSection(
                         stories = stories,
