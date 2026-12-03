@@ -63,6 +63,27 @@ import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
+@Composable
+internal fun rememberRecordingPlaybackPolicy(ownerKey: Long): (CoexistenceAction?) -> Unit {
+    val context = LocalContext.current
+    return remember(context, ownerKey) {
+        val owner = Any()
+        val policy: (CoexistenceAction?) -> Unit = { action -> PlaybackEngine.updateRecording(context, owner, action) }
+        policy
+    }
+}
+
+@Composable
+internal fun ApplyRecordingPlaybackPolicy(
+    policy: (CoexistenceAction?) -> Unit,
+    action: CoexistenceAction?,
+) {
+    LaunchedEffect(policy, action) { policy(action) }
+    DisposableEffect(policy) {
+        onDispose { policy(null) }
+    }
+}
+
 internal data class ChatDictation(val isOpen: Boolean, val start: (() -> Unit)?)
 
 @Composable
