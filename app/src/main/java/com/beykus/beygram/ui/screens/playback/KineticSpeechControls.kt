@@ -122,8 +122,7 @@ internal fun rememberKineticSpeech(
                 throw cancelled
             } catch (failure: SpeechException) {
                 if (model != null && (state.downloading || failure.reason == SpeechError.ModelMissing)) {
-                    val bytes = model.recognizer.compressedBytes + model.vad.compressedBytes
-                    state.missingModelSize = (bytes + 1_048_575) / 1_048_576
+                    state.missingModelSize = model.downloadMiB
                     state.generateAfterDownload = generate
                 }
                 state.status = when (failure.reason) {

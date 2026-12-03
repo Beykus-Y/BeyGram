@@ -69,8 +69,7 @@ internal class LocalMessageSpeech(
                 }
                 if (model.id !in service.models.installed()) {
                     if (!retry) {
-                        val bytes = model.recognizer.compressedBytes + model.vad.compressedBytes
-                        update(message.id, LocalSpeechState.NeedsModel((bytes + 1_048_575) / 1_048_576))
+                        update(message.id, LocalSpeechState.NeedsModel(model.downloadMiB))
                         return@launch
                     }
                     var lastPercent = -1

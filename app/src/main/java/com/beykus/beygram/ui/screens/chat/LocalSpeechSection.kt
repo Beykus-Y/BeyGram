@@ -3,7 +3,8 @@ package com.beykus.beygram.ui.screens.chat
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,6 +42,7 @@ internal data class LocalSpeechUi(
     val cancel: () -> Unit,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LocalSpeechSection(ui: LocalSpeechUi, playbackKey: String) {
     val context = LocalContext.current
@@ -92,7 +94,7 @@ internal fun LocalSpeechSection(ui: LocalSpeechUi, playbackKey: String) {
                         LocalSpeechText(transcript, playbackKey, ui.highlight)
                     }
                 }
-                Row {
+                FlowRow {
                     TextButton(onClick = { open = !open }) {
                         Text(stringResource(if (open) R.string.bg_speech_hide else R.string.bg_speech_show))
                     }
@@ -120,11 +122,17 @@ private fun LocalSpeechText(transcript: SpeechTranscript, key: String, highlight
         return
     }
     val playback = PlaybackEngine.speechState.collectAsStateWithLifecycle()
-    val active by remember(key, transcript, playback) {
+    val timedWords = remember(transcript) {
+        transcript.words.withIndex().filter { it.value.startMs < it.value.endMs }.sortedBy { it.value.startMs }
+    }
+    val active by remember(key, timedWords, playback) {
         derivedStateOf {
             val state = playback.value
-            if (state.item?.key != key) -1 else transcript.words.indexOfFirst { word ->
-                word.startMs < word.endMs && state.positionMs >= word.startMs && state.positionMs < word.endMs
+            if (state.item?.key != key) {
+                -1
+            } else {
+                val position = timedWords.binarySearchBy(state.positionMs) { it.value.startMs }
+                timedWords.getOrNull(if (position >= 0) position else -position - 2)?.index ?: -1
             }
         }
     }

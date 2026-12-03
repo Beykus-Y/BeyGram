@@ -1,6 +1,6 @@
 <resources>
     <string name="bg_speech_title">BG Speech</string>
-    <string name="bg_speech_intro">Téléchargez les modèles à la demande. La reconnaissance est ensuite effectuée sur cet appareil.</string>
+    <string name="bg_speech_intro">La transcription et la dictée traitent le son sur cet appareil. Après téléchargement du pack de langue, elles fonctionnent hors ligne.</string>
     <string name="bg_speech_unsupported">BG Speech est indisponible sur cet appareil.</string>
     <string name="bg_speech_enabled">Reconnaissance vocale locale</string>
     <string name="bg_speech_unmetered">Télécharger uniquement sur les réseaux non limités</string>
@@ -39,6 +39,10 @@
     <string name="bg_speech_lyrics_adjusted">Synchronisation ajustée par BG Speech</string>
     <string name="bg_speech_lyrics_show_analysis">Afficher le résultat BG Speech</string>
     <string name="bg_speech_lyrics_show_source">Afficher le résultat original</string>
-    <string name="bg_speech_first_download">Téléchargez le modèle (%1$d Mio) pour votre première transcription.</string>
+    <string name="bg_speech_first_download">Téléchargez le modèle (%1$d Mio) pour continuer.</string>
     <string name="bg_speech_downloading_model">Téléchargement du modèle…</string>
+    <string name="bg_speech_preferences">Paramètres de reconnaissance</string>
+    <string name="bg_speech_language_downloads">Packs de langues</string>
+    <string name="bg_speech_downloaded_size">Téléchargé · %1$d Mio</string>
+    <string name="bg_speech_download_percent">Téléchargement · %1$d%%</string>
 </resources>

@@ -1,6 +1,6 @@
 <resources>
     <string name="bg_speech_title">BG Speech</string>
-    <string name="bg_speech_intro">Download models on demand. Recognition runs on this device after download.</string>
+    <string name="bg_speech_intro">Transcription and dictation process audio on this device. After downloading a language pack, you can use it offline.</string>
     <string name="bg_speech_unsupported">BG Speech is unavailable on this device.</string>
     <string name="bg_speech_enabled">Local speech recognition</string>
     <string name="bg_speech_unmetered">Download on unmetered networks only</string>
@@ -39,6 +39,10 @@
     <string name="bg_speech_lyrics_adjusted">Timings adjusted by BG Speech</string>
     <string name="bg_speech_lyrics_show_analysis">Show BG Speech result</string>
     <string name="bg_speech_lyrics_show_source">Show original result</string>
-    <string name="bg_speech_first_download">Download the model (%1$d MiB) to transcribe your first recording.</string>
+    <string name="bg_speech_first_download">Download the model (%1$d MiB) to continue.</string>
     <string name="bg_speech_downloading_model">Downloading model…</string>
+    <string name="bg_speech_preferences">Recognition settings</string>
+    <string name="bg_speech_language_downloads">Language packs</string>
+    <string name="bg_speech_downloaded_size">Downloaded · %1$d MiB</string>
+    <string name="bg_speech_download_percent">Downloading · %1$d%%</string>
 </resources>

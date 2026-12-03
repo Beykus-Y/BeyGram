@@ -1,6 +1,6 @@
 <resources>
     <string name="bg_speech_title">BG Speech</string>
-    <string name="bg_speech_intro">Модели загружаются по запросу. После загрузки распознавание работает на устройстве.</string>
+    <string name="bg_speech_intro">Для расшифровки и диктовки аудио обрабатывается на устройстве. После загрузки языкового пакета интернет не нужен.</string>
     <string name="bg_speech_unsupported">BG Speech недоступен на этом устройстве.</string>
     <string name="bg_speech_enabled">Локальное распознавание</string>
     <string name="bg_speech_unmetered">Загрузка только без тарификации</string>
@@ -39,6 +39,10 @@
     <string name="bg_speech_lyrics_adjusted">Тайминги скорректированы BG Speech</string>
     <string name="bg_speech_lyrics_show_analysis">Показать результат BG Speech</string>
     <string name="bg_speech_lyrics_show_source">Показать исходный результат</string>
-    <string name="bg_speech_first_download">Для первой расшифровки скачайте модель (%1$d МиБ).</string>
+    <string name="bg_speech_first_download">Чтобы продолжить, скачайте модель (%1$d МиБ).</string>
     <string name="bg_speech_downloading_model">Загрузка модели…</string>
+    <string name="bg_speech_preferences">Настройки распознавания</string>
+    <string name="bg_speech_language_downloads">Языковые пакеты</string>
+    <string name="bg_speech_downloaded_size">Скачано · %1$d МиБ</string>
+    <string name="bg_speech_download_percent">Загрузка · %1$d%%</string>
 </resources>
