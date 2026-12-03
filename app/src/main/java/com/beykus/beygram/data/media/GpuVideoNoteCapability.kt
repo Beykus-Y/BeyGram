@@ -34,14 +34,19 @@ data class GpuVideoNoteEncoderEvidence(
     val audioTupleSupported: Boolean
 )
 
+/** Encoder support is one preflight input; it must not be mistaken for end-to-end camera readiness. */
+data class GpuVideoNoteEncoderCapability(val tupleSupported: Boolean, val reason: String? = null) {
+    init { require(tupleSupported || !reason.isNullOrBlank()) }
+}
+
 /** Pure policy kept separate from MediaCodec queries so tuple/fallback reasons are unit-testable. */
 object GpuVideoNoteCapabilityPolicy {
-    fun availability(evidence: GpuVideoNoteEncoderEvidence): GpuVideoNoteAvailability = when {
-        !evidence.videoTupleSupported -> GpuVideoNoteAvailability(false,
+    fun encoderCapability(evidence: GpuVideoNoteEncoderEvidence): GpuVideoNoteEncoderCapability = when {
+        !evidence.videoTupleSupported -> GpuVideoNoteEncoderCapability(false,
             "No AVC surface encoder supports ${GpuVideoNoteFormat.SIDE}x${GpuVideoNoteFormat.SIDE}@${GpuVideoNoteFormat.FPS}")
-        !evidence.audioTupleSupported -> GpuVideoNoteAvailability(false,
+        !evidence.audioTupleSupported -> GpuVideoNoteEncoderCapability(false,
             "No AAC-LC encoder supports ${GpuVideoNoteFormat.AUDIO_SAMPLE_RATE} Hz mono at ${GpuVideoNoteFormat.AUDIO_BITRATE} bps")
-        else -> GpuVideoNoteAvailability(true)
+        else -> GpuVideoNoteEncoderCapability(true)
     }
 }
 
@@ -79,5 +84,5 @@ object GpuVideoNoteCodecSurvey {
         GpuVideoNoteEncoderEvidence(null, false, null, false)
     }
 
-    fun availability(): GpuVideoNoteAvailability = GpuVideoNoteCapabilityPolicy.availability(inspect())
+    fun encoderCapability(): GpuVideoNoteEncoderCapability = GpuVideoNoteCapabilityPolicy.encoderCapability(inspect())
 }
