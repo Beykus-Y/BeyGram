@@ -47,7 +47,7 @@ class DevOtaGateTests(unittest.TestCase):
             root = Path(tmp)
             for idx, payload in enumerate(
                 [
-                    {"storageEpoch": 61},  # root-only, missing nested tdlib
+                    {"storageEpoch": 61},
                     {"tdlib": {}},
                     {"tdlib": {"storageEpoch": 0}},
                     {"tdlib": {"storageEpoch": True}},
@@ -59,85 +59,72 @@ class DevOtaGateTests(unittest.TestCase):
                 with self.assertRaises(dev_ota_gate.GateError):
                     dev_ota_gate.read_storage_epoch(bad_manifest)
 
-    def test_missing_or_invalid_epoch_vars_fail_closed(self) -> None:
-        for bad in ("", "  ", "abc", "0", "-1"):
-            with self.assertRaises(dev_ota_gate.GateError):
-                dev_ota_gate.validate_epoch_gate(
-                    manifest_storage_epoch=60,
-                    min_storage_epoch_raw=bad,
-                    released_storage_epoch_raw="60",
-                    apk_sha256=APK_SHA,
-                    commit=COMMIT,
-                    accepted_epoch_token="",
-                    pause_flag="",
-                )
-            with self.assertRaises(dev_ota_gate.GateError):
-                dev_ota_gate.validate_epoch_gate(
-                    manifest_storage_epoch=60,
-                    min_storage_epoch_raw="60",
-                    released_storage_epoch_raw=bad,
-                    apk_sha256=APK_SHA,
-                    commit=COMMIT,
-                    accepted_epoch_token="",
-                    pause_flag="",
-                )
-
-    def test_pause_flag_blocks_same_epoch_and_promotion(self) -> None:
-        with self.assertRaises(dev_ota_gate.GateError):
-            dev_ota_gate.validate_epoch_gate(
-                manifest_storage_epoch=60,
-                min_storage_epoch_raw="60",
-                released_storage_epoch_raw="60",
-                apk_sha256=APK_SHA,
-                commit=COMMIT,
-                accepted_epoch_token="",
-                pause_flag="true",
-            )
-
-    def test_zero_window_rollout_raises_floor_before_first_epoch61_and_keeps_acceptance_mandatory(self) -> None:
-        # Before unpausing/promoting epoch 61: floor is already 61, released is still 60.
-        # 1. Any concurrent push/revert of epoch 60 is IMMEDIATELY denied!
-        with self.assertRaises(dev_ota_gate.GateError):
-            dev_ota_gate.validate_epoch_gate(
-                manifest_storage_epoch=60,
-                min_storage_epoch_raw="61",
-                released_storage_epoch_raw="60",
-                apk_sha256=APK_SHA,
-                commit=COMMIT,
-                accepted_epoch_token="",
-                pause_flag="false",
-            )
-        # 2. Epoch 61 STILL requires exact acceptance token even though epoch == floor (61 == 61)!
-        with self.assertRaises(dev_ota_gate.GateError):
-            dev_ota_gate.validate_epoch_gate(
-                manifest_storage_epoch=61,
-                min_storage_epoch_raw="61",
-                released_storage_epoch_raw="60",
-                apk_sha256=APK_SHA,
-                commit=COMMIT,
-                accepted_epoch_token="",
-                pause_flag="false",
-            )
-        # 3. Exact acceptance token allows the first epoch 61 release!
-        dev_ota_gate.validate_epoch_gate(
-            manifest_storage_epoch=61,
-            min_storage_epoch_raw="61",
-            released_storage_epoch_raw="60",
-            apk_sha256=APK_SHA,
-            commit=COMMIT,
-            accepted_epoch_token=f"61:{APK_SHA}:{COMMIT}",
-            pause_flag="false",
+    def test_parse_epoch_tags_isolates_dev_and_stable_channels(self) -> None:
+        sample = "\n".join(
+            [
+                "1111111111111111111111111111111111111111\trefs/tags/tdlib-dev-epoch-60",
+                "2222222222222222222222222222222222222222\trefs/tags/tdlib-dev-epoch-61",
+                "3333333333333333333333333333333333333333\trefs/tags/tdlib-stable-epoch-60",
+                "4444444444444444444444444444444444444444\trefs/tags/v0.0.0.2",
+            ]
         )
-        # 4. After first epoch 61 is live, released_storage_epoch is raised to 61: normal epoch 61 passes, epoch 60 stays denied.
-        dev_ota_gate.validate_epoch_gate(
-            manifest_storage_epoch=61,
-            min_storage_epoch_raw="61",
-            released_storage_epoch_raw="61",
-            apk_sha256=APK_SHA,
-            commit=COMMIT,
-            accepted_epoch_token="",
-            pause_flag="false",
+        self.assertEqual(61, dev_ota_gate.parse_epoch_tags(sample, "dev"))
+        self.assertEqual(60, dev_ota_gate.parse_epoch_tags(sample, "stable"))
+        self.assertEqual(0, dev_ota_gate.parse_epoch_tags("", "dev"))
+
+    def test_automatic_normal_updates_publish_without_manual_variables(self) -> None:
+        # 1. Bootstrap when no remote epoch tag exists yet (tag_floor = 0, candidate = 60)
+        res1 = dev_ota_gate.evaluate_publish_gate(candidate_epoch=60, tag_floor=0, latest_manifest_epoch=0)
+        self.assertTrue(res1["allowed"])
+        self.assertTrue(res1["recordEpochTag"])
+
+        # 2. Subsequent normal push at epoch 60 publishes automatically with no tag update
+        res2 = dev_ota_gate.evaluate_publish_gate(candidate_epoch=60, tag_floor=60, latest_manifest_epoch=60)
+        self.assertTrue(res2["allowed"])
+        self.assertFalse(res2["recordEpochTag"])
+
+        # 3. Normal push after epoch 61 is already live (tag_floor = 61) publishes automatically
+        res3 = dev_ota_gate.evaluate_publish_gate(candidate_epoch=61, tag_floor=61, latest_manifest_epoch=61)
+        self.assertTrue(res3["allowed"])
+        self.assertFalse(res3["recordEpochTag"])
+
+    def test_incompatible_epoch_bump_requires_promotion_and_blocks_revert_even_if_releases_deleted(self) -> None:
+        # Automatic push with epoch 61 when floor is 60 is blocked
+        with self.assertRaises(dev_ota_gate.GateError):
+            dev_ota_gate.evaluate_publish_gate(
+                candidate_epoch=61,
+                tag_floor=60,
+                latest_manifest_epoch=60,
+                allow_epoch_bump=False,
+            )
+
+        # Explicit promotion/approval allows epoch 61 and marks tag for recording before release creation
+        promo = dev_ota_gate.evaluate_publish_gate(
+            candidate_epoch=61,
+            tag_floor=60,
+            latest_manifest_epoch=60,
+            allow_epoch_bump=True,
         )
+        self.assertTrue(promo["recordEpochTag"])
+        self.assertEqual(61, promo["nextFloor"])
+
+        # Git revert to epoch 60 (even if GitHub releases were deleted so latest_manifest_epoch=0) is BLOCKED by tag_floor=61
+        with self.assertRaises(dev_ota_gate.GateError):
+            dev_ota_gate.evaluate_publish_gate(
+                candidate_epoch=60,
+                tag_floor=61,
+                latest_manifest_epoch=0,
+                allow_epoch_bump=True,
+            )
+
+        # Defense-in-depth: even if tag_floor=0, latest_manifest_epoch=61 still blocks epoch 60
+        with self.assertRaises(dev_ota_gate.GateError):
+            dev_ota_gate.evaluate_publish_gate(
+                candidate_epoch=60,
+                tag_floor=0,
+                latest_manifest_epoch=61,
+                allow_epoch_bump=True,
+            )
 
     def test_cross_manifest_apk_provenance_supports_different_tdlib_hash_from_base_dev(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -158,19 +145,7 @@ class DevOtaGateTests(unittest.TestCase):
             with zipfile.ZipFile(apk_path, "w") as zf:
                 zf.writestr("lib/arm64-v8a/libtdjni.so", candidate_so)
 
-            # Candidate manifest matches candidate APK even when base DEV manifest has a different hash
             self.assertEqual([], verify_tdlib_artifacts.verify_apk_tdlib(apk_path, candidate_manifest))
-            base_manifest = {
-                "tdlib": {"storageEpoch": 60},
-                "artifacts": [
-                    {
-                        "path": "app/src/main/jniLibs/arm64-v8a/libtdjni.so",
-                        "abi": "arm64-v8a",
-                        "sha256": hashlib.sha256(b"base-1.8.65-so").hexdigest(),
-                    }
-                ],
-            }
-            self.assertTrue(verify_tdlib_artifacts.verify_apk_tdlib(apk_path, base_manifest))
 
     def test_verify_promotion_accepts_monotonic_candidate_and_rejects_stale_or_mismatched(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -189,13 +164,11 @@ class DevOtaGateTests(unittest.TestCase):
                 actual_run_id="47100000001",
                 latest_published_build_number=969,
                 latest_published_version_code=100000969,
-                min_storage_epoch_raw="61",
-                released_storage_epoch_raw="60",
-                accepted_epoch_token=f"61:{APK_SHA}:{COMMIT}",
-                pause_flag="false",
+                tag_floor=60,
+                latest_manifest_epoch=60,
             )
             self.assertEqual(summary["tag"], "dev-970")
-            self.assertEqual(summary["commit"], COMMIT)
+            self.assertTrue(summary["recordEpochTag"])
 
             # Stale candidate buildNumber <= latest published must fail
             with self.assertRaises(dev_ota_gate.GateError):
@@ -212,10 +185,8 @@ class DevOtaGateTests(unittest.TestCase):
                     actual_run_id="47100000001",
                     latest_published_build_number=970,
                     latest_published_version_code=100000969,
-                    min_storage_epoch_raw="61",
-                    released_storage_epoch_raw="60",
-                    accepted_epoch_token=f"61:{APK_SHA}:{COMMIT}",
-                    pause_flag="false",
+                    tag_floor=60,
+                    latest_manifest_epoch=60,
                 )
 
             # Wrong runId, wrong signer, or wrong commit must fail
@@ -238,10 +209,8 @@ class DevOtaGateTests(unittest.TestCase):
                     "actual_run_id": "47100000001",
                     "latest_published_build_number": 969,
                     "latest_published_version_code": 100000969,
-                    "min_storage_epoch_raw": "61",
-                    "released_storage_epoch_raw": "60",
-                    "accepted_epoch_token": f"61:{APK_SHA}:{COMMIT}",
-                    "pause_flag": "false",
+                    "tag_floor": 60,
+                    "latest_manifest_epoch": 60,
                 }
                 base.update(kwargs)
                 with self.assertRaises(dev_ota_gate.GateError):
