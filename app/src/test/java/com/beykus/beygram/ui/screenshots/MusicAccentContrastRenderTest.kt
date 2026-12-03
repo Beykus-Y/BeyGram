@@ -61,6 +61,7 @@ class MusicAccentContrastRenderTest {
         assertEquals(tokens.onAccent, textColor("Sound selected"))
         assertEquals(tokens.text, textColor("Settings unselected"))
         assertEquals(tokens.text, textColor("Sound unselected"))
+        println("$name: accent=${tokens.accent}, old=${tokens.accentInk}, new=${tokens.onAccent}, oldRatio=${contrastRatio(tokens.accentInk, tokens.accent)}, newRatio=${contrastRatio(tokens.onAccent, tokens.accent)}")
         assertTrue(contrastRatio(tokens.onAccent, tokens.accent) >= 4.5f)
         System.getenv("BEYGRAM_MUSIC_CONTRAST_CAPTURE_DIR")?.let { dir ->
             compose.onRoot().captureRoboImage(File(dir, "$name.png").also { it.parentFile?.mkdirs() })
