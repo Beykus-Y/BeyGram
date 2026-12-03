@@ -2719,6 +2719,13 @@
     <string name="player_speed_bgmix_hint">Скорость недоступна в режиме плавных переходов</string>
     <string name="settings_experiments_title">Эксперименты</string>
     <string name="settings_experiments_intro">Функции, которые ещё дорабатываются. Их можно включать и выключать в любой момент.</string>
+    <string name="settings_experiments_group_video_notes">Видеосообщения</string>
+    <string name="settings_experiments_gpu_video_notes_title">GPU-маска для кружков</string>
+    <string name="settings_experiments_gpu_video_notes_desc">Экспериментальный короткий режим 480×480, 30 FPS, AVC/AAC. Выключен по умолчанию.</string>
+    <string name="settings_experiments_gpu_video_notes_status">Совместимость камеры и кодеков проверяется при начале записи. При отказе до старта появится причина, после освобождения GPU ресурсов начнётся обычная запись. После старта запись не меняет backend; смена или потеря предпросмотра отменяет GPU-запись. До 15 секунд, без переключения камеры и длинных сегментов.</string>
+    <string name="video_note_gpu_fallback">GPU-кружок недоступен (%1$s). Запускается обычная запись.</string>
+    <string name="video_note_gpu_cleanup_failed">Не удалось подтвердить освобождение ресурсов GPU-камеры. Обычная камера не запущена.</string>
+    <string name="recorder_gpu_saving">Завершаем GPU-кружок…</string>
     <string name="settings_experiments_group_music">Музыка</string>
     <string name="settings_experiments_group_transitions">Паузы и переходы</string>
     <string name="settings_experiments_transitions_note">Пропуск тишины и плавные переходы относятся к обычному плееру и не зависят от BG Mix. Пока музыка играет через BG Mix, у него свои плавные переходы, и эти две настройки на неё не действуют.</string>
