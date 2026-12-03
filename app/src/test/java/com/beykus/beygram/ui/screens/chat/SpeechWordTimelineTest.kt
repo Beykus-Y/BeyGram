@@ -1,0 +1,55 @@
+package com.beykus.beygram.ui.screens.chat
+
+import com.beykus.beygram.data.speech.SpeechWord
+import com.beykus.beygram.domain.model.MediaKind
+import com.beykus.beygram.playback.PlaybackItem
+import com.beykus.beygram.playback.PlaybackState
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class SpeechWordTimelineTest {
+    private val item = PlaybackItem("voice-in-this-message", MediaKind.Voice, "/offline.ogg", "", 4)
+    private val playback = PlaybackState(item = item, started = true, durationMs = 4_000)
+    private val timeline = SpeechWordTimeline(listOf(
+        SpeechWord("Hello", 200, 520, false),
+        SpeechWord("there", 580, 930, false),
+        SpeechWord(".", 930, 930, true),
+        SpeechWord("Again", 1_950, 2_500, false),
+    ))
+
+    @Test
+    fun usesMediaPositionForPausingAndSeekingInBothDirectionsAtEverySpeed() {
+        for (speed in listOf(0.5f, 1f, 1.5f, 2f)) {
+            val first = playback.copy(positionMs = 210, speed = speed, playing = true)
+            val seekForward = first.copy(positionMs = 2_100)
+            val pause = seekForward.copy(playing = false, intentPlaying = false)
+            assertEquals(0, timeline.activeWord(item.key, first))
+            assertEquals(3, timeline.activeWord(item.key, seekForward))
+            assertEquals(3, timeline.activeWord(item.key, pause))
+            assertEquals(1, timeline.activeWord(item.key, pause.copy(positionMs = 600)))
+        }
+    }
+
+    @Test
+    fun holdsAcrossBriefGapsAndClearsAtSilenceEndAnotherMessageAndReplayStart() {
+        assertEquals(0, timeline.activeWord(item.key, playback.copy(positionMs = 550)))
+        assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 1_000)))
+        assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 2_800)))
+        assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 600, ended = true)))
+        assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 600, item = item.copy(key = "different"))))
+        assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 0, started = false)))
+        assertEquals(0, timeline.activeWord(item.key, playback.copy(positionMs = 300)))
+    }
+
+    @Test
+    fun prefersLatestActiveWordAndFallsBackToAnEarlierOverlappingWord() {
+        val overlapping = SpeechWordTimeline(listOf(
+            SpeechWord("long", 200, 1_000, false),
+            SpeechWord("short", 400, 500, false),
+            SpeechWord("invalid", 550, 540, false),
+        ))
+        assertEquals(1, overlapping.activeWord(item.key, playback.copy(positionMs = 450)))
+        assertEquals(0, overlapping.activeWord(item.key, playback.copy(positionMs = 550)))
+        assertEquals(-1, overlapping.activeWord(item.key, playback.copy(positionMs = 1_000)))
+    }
+}

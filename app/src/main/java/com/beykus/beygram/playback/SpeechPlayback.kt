@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+internal const val SPEECH_POSITION_UPDATE_INTERVAL_MS = 100L
+
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class SpeechPlayback(
     private val scope: CoroutineScope,
@@ -112,7 +114,7 @@ internal class SpeechPlayback(
         }
         ticker = scope.launch {
             while (isActive && player === target) {
-                delay(100)
+                delay(SPEECH_POSITION_UPDATE_INTERVAL_MS)
                 if (player !== target) break
                 val deferred = pendingSeek
                 if (deferred != null && !shouldDeferGrowingSeek(item.growing, deferred)) {

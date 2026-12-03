@@ -608,6 +608,7 @@ internal fun MediaPreview(
     /** Selection mode is on: a tap on the bubble selects the message instead of opening it. */
     selectionActive: Boolean = false,
     mediaSize: DpSize? = null,
+    localSpeech: LocalSpeechUi? = null,
 ) {
     // The bubble reads [file] and [thumb] without byte counters; progress is read only in deferred lambdas through the handles.
     val thumbId = media.thumbnailFileId ?: media.fileId
@@ -727,7 +728,7 @@ internal fun MediaPreview(
             onTranscribe = onTranscribe,
             onRateTranscription = onRateTranscription,
             speechRecognitionUi = speechRecognitionUi,
-            growing = partialGrowing, viewOnce = viewOnce)
+            growing = partialGrowing, viewOnce = viewOnce, localSpeech = localSpeech)
         return
     }
     if (media.kind == MediaKind.VideoNote) {
@@ -738,7 +739,7 @@ internal fun MediaPreview(
             onTranscribe = onTranscribe,
             onRateTranscription = onRateTranscription,
             speechRecognitionUi = speechRecognitionUi,
-            autoDownloadFile = autoDownload, viewOnce = viewOnce)
+            autoDownloadFile = autoDownload, viewOnce = viewOnce, localSpeech = localSpeech)
         return
     }
     if (media.kind == MediaKind.Sticker) {

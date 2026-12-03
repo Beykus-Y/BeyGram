@@ -252,9 +252,12 @@ class LyricsPanelUiTest {
                 )
             }
         }
-        compose.waitForIdle()
+        val optInMessage = context.getString(R.string.lyrics_external_disabled)
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(optInMessage).fetchSemanticsNodes().isNotEmpty()
+        }
 
-        compose.onNodeWithText(context.getString(R.string.lyrics_external_disabled)).assertIsDisplayed()
+        compose.onNodeWithText(optInMessage).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.lyrics_enable_external)).assertIsDisplayed()
     }
 
