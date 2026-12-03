@@ -217,7 +217,13 @@ internal class CameraCaptureController(
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             if (disposed) return@addListener
-            val cameraProvider = runCatching { future.get() }.getOrElse {
+            val cameraProvider = try {
+                future.get()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                val reportedFailure = failure.cause ?: failure
+                Log.e("BGCamera", "camera_provider_init_failed type=${reportedFailure.javaClass.simpleName}")
                 ready = false
                 onError(context.getString(R.string.camera_error_open))
                 return@addListener
@@ -721,13 +727,20 @@ internal class CameraCaptureController(
                 candidates = candidates,
                 supported = { candidate ->
                     if (candidate.profile != null) {
-                        cameraVideoSessionSupport(
+                        val support = cameraVideoSessionSupport(
                             query = {
                                 cameraProvider.getCameraInfo(candidate.selector)
                                     .isSessionConfigSupported(candidate.config)
                             },
                             onRecoverableFailure = ::logVideoSessionFailure
                         )
+                        if (support != CameraSessionSupport.Supported) {
+                            Log.i(
+                                "BGCamera",
+                                "video_session_rejected support=$support profile=${candidate.profile} stabilization=${candidate.stabilizationEnabled}"
+                            )
+                        }
+                        support
                     } else {
                         CameraCapabilities.sessionSupport(candidate.config) {
                             cameraProvider.getCameraInfo(candidate.selector)
@@ -759,8 +772,17 @@ internal class CameraCaptureController(
                         null
                     }
                 }
-            } ?: error("No compatible camera session")
+            } ?: run {
+                if (mode == CameraCaptureMode.Video) Log.e("BGCamera", "video_session_selection_failed")
+                error("No compatible camera session")
+            }
             val (candidate, bound) = pairing
+            if (candidate.profile != null) {
+                Log.i(
+                    "BGCamera",
+                    "video_session_selected profile=${candidate.profile} stabilization=${candidate.stabilizationEnabled}"
+                )
+            }
             if (preferredLens != null && candidate.lens != preferredLens) {
                 rejectedLenses.add(mode to preferredLens)
             }
@@ -807,6 +829,9 @@ internal class CameraCaptureController(
         } catch (failure: Exception) {
             closeBinding()
             if (mode == CameraCaptureMode.Video && !failure.isRecoverableCameraVideoFailure()) throw failure
+            if (mode == CameraCaptureMode.Video) {
+                Log.e("BGCamera", "video_camera_open_failed type=${failure.javaClass.simpleName}")
+            }
             previewFailed = true
             onError(context.getString(R.string.camera_error_open))
         }
@@ -948,6 +973,7 @@ internal class CameraCaptureController(
         val generation = session.generation
         previewWatchdog.arm {
             if (generation == session.generation && !ready && !closing && activeTake == null && !photoBusy) {
+                if (mode == CameraCaptureMode.Video) Log.e("BGCamera", "video_preview_timeout")
                 cancelCountdown()
                 closeBinding()
                 previewFailed = true
