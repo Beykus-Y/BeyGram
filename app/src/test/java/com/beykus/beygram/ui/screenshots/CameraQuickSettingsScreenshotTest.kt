@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -59,6 +61,7 @@ class CameraQuickSettingsScreenshotTest(
                 design = designFor(style, GlassQuality.Balanced)
             ) {
                 val backdrop = rememberGlassBackdrop()
+                val selectedDuration = remember { mutableIntStateOf(60) }
                 CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
                   Box(Modifier.fillMaxSize()) {
                     Box(
@@ -79,7 +82,7 @@ class CameraQuickSettingsScreenshotTest(
                         photoFlash = CameraPhotoFlash.Auto,
                         compactVideo = false,
                         boundVideoProfile = CameraCaptureController.VideoProfile.FullHd,
-                        videoLimitSeconds = 60,
+                        videoLimitSeconds = selectedDuration.intValue,
                         estimatedVideoSeconds = 45,
                         lenses = emptyList(),
                         selectedLens = null,
@@ -87,7 +90,7 @@ class CameraQuickSettingsScreenshotTest(
                         onNextTimer = {},
                         onCyclePhotoFlash = {},
                         onSelectCompactVideo = {},
-                        onSetVideoLimit = {},
+                        onSetVideoLimit = { selectedDuration.intValue = it },
                         onSelectLens = {}
                     )
                     }
@@ -101,7 +104,8 @@ class CameraQuickSettingsScreenshotTest(
             compose.onNodeWithContentDescription("Night").assertExists()
             compose.onNodeWithContentDescription("Retouch").assertDoesNotExist()
         } else {
-            compose.onNodeWithContentDescription("Duration: 1 min").performClick().assertIsSelected()
+            compose.onNodeWithContentDescription("Duration: 10:00").performClick()
+            compose.onNodeWithContentDescription("Duration: 10:00").assertIsSelected()
             compose.onNodeWithText("Estimated at selected quality: up to 0:45").assertExists()
         }
         compose.waitForIdle()
