@@ -2047,7 +2047,7 @@ fun ChatScreen(
     val windowPages = mediaWindow.messages.mapNotNull { m -> m.media?.let { MediaViewerItem(m.id, it, m.isViewOnce, chat.id, m.text, m.allowsIncomingLivePhotoIn(chat)) } }
     // Only an open viewer pages through the whole history; while it is closed, the scan of every update is skipped.
     val viewerOpen = selectedMediaId != null
-    val historyPages = remember(messages, viewerOpen) {
+    val historyPages = remember(messages, viewerOpen, chat.isSecret, chat.hasProtectedContent) {
         if (!viewerOpen) emptyList<MediaViewerItem>() else messages.mapNotNull { m -> m.media?.takeIf { it.kind in viewerSwipeKinds }?.let { MediaViewerItem(m.id, it, m.isViewOnce, chat.id, m.text, m.allowsIncomingLivePhotoIn(chat)) } }
     }
     val historyRange = remember(messages, viewerOpen) {

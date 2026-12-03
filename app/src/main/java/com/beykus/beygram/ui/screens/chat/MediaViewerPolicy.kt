@@ -77,7 +77,7 @@ internal object MediaViewerPolicy {
 }
 
 internal fun ChatMessage.allowsIncomingLivePhotoIn(chat: ChatPreview): Boolean =
-    !isOutgoing && !chat.isSecret && !chat.hasProtectedContent && !isViewOnce &&
+    !isOutgoing && canBeSaved && !chat.isSecret && !chat.hasProtectedContent && !isViewOnce &&
         selfDestruct == null && selfDestructInSeconds == null && autoDeleteInSeconds == null &&
         !isEphemeral && !hasEphemeralOverlay && !isStandaloneEphemeral &&
         media?.let { it.kind == com.beykus.beygram.domain.model.MediaKind.Photo && it.livePhotoVideoFileId?.let { id -> id > 0 } == true } == true

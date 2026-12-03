@@ -40,6 +40,7 @@ class MediaViewerPolicyTest {
         val live = MessageMedia(MediaKind.Photo, 1, mimeType = "image/jpeg", livePhotoVideoFileId = 7)
         val incoming = ChatMessage(20, 1, "", "", isOutgoing = false, media = live)
         assertTrue(incoming.allowsIncomingLivePhotoIn(chat))
+        assertFalse(incoming.copy(canBeSaved = false).allowsIncomingLivePhotoIn(chat))
         assertFalse(incoming.copy(isOutgoing = true).allowsIncomingLivePhotoIn(chat))
         assertFalse(incoming.copy(autoDeleteInSeconds = 60).allowsIncomingLivePhotoIn(chat))
         assertFalse(incoming.copy(selfDestructInSeconds = 5).allowsIncomingLivePhotoIn(chat))
