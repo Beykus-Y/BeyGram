@@ -27,6 +27,7 @@ data class GroupAdministratorRights(
     val canDeleteStories: Boolean = false,
     val canManageDirectMessages: Boolean = false,
     val canManageTags: Boolean = false,
+    val canSendWelcomeMessages: Boolean = false,
     val isAnonymous: Boolean = false
 )
 

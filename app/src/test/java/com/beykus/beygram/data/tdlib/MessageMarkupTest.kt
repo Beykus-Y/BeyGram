@@ -47,7 +47,7 @@ class MessageMarkupTest {
         val markup = TdApi.ReplyMarkupInlineKeyboard(arrayOf(
             arrayOf(TdApi.InlineKeyboardButton().apply { text = "Go"; type = TdApi.InlineKeyboardButtonTypeCallback(data) }),
             arrayOf(TdApi.InlineKeyboardButton().apply { text = "Copy"; type = TdApi.InlineKeyboardButtonTypeCopyText("value") })
-        ))
+        ), false)
         val keyboard = inlineKeyboard(markup)
         assertEquals(2, keyboard.size)
         assertArrayEquals(data, keyboard[0][0].data.toByteArray())
@@ -112,7 +112,7 @@ class MessageMarkupTest {
                 text = "Mini App"
                 type = TdApi.InlineKeyboardButtonTypeWebApp("https://mini.example/app")
             })
-        ))
+        ), false)
         val button = inlineKeyboard(markup).single().single()
         assertEquals(BotButtonKind.WebApp, button.kind)
         assertEquals("https://mini.example/app", button.value)

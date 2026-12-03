@@ -121,5 +121,5 @@ internal fun botKeyboard(message: TdApi.Message?): BotKeyboard? = when (val mark
 internal fun MessageSendOptions.toInputTextQuote(): TdApi.InputTextQuote? {
     val text = replyQuote?.takeIf { it.isNotBlank() } ?: return null
     if (replyQuotePosition < 0) return null
-    return TdApi.InputTextQuote(formattedText(text, replyQuoteEntities), replyQuotePosition)
+    return TdApi.InputTextQuote(formattedText(text, replyQuoteEntities), emptyArray(), replyQuotePosition)
 }

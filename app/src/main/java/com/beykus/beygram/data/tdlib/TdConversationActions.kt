@@ -307,7 +307,19 @@ internal class TdConversationActions(
                 cursorRepeated = true
                 break
             }
-            val page = request(TdApi.GetForumTopics(chatId, query.trim(), offsetDate, offsetMessageId, offsetTopicId, FORUM_TOPIC_PAGE_SIZE))
+            val page = request(
+                TdApi.GetForumTopics(
+                    chatId,
+                    query.trim(),
+                    0L,
+                    false,
+                    false,
+                    offsetDate,
+                    offsetMessageId,
+                    offsetTopicId,
+                    FORUM_TOPIC_PAGE_SIZE
+                )
+            )
             // TDLib's total is approximate and can be zero on a later page; the newest non-zero answer is the best one.
             if (page.totalCount > 0) totalCount = page.totalCount
             page.topics.filter { !it.info.isHidden }
