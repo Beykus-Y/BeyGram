@@ -184,10 +184,12 @@ internal fun KineticSpeechControls(actions: KineticSpeechActions) {
             if (actions.playing) Text(stringResource(R.string.bg_speech_lyrics_pause), color = palette.textSecondary, fontSize = 12.sp)
         } else {
             val generated = state.document?.attribution?.sourceId == LyricsSourceId.LocalSpeech
-            Text(
-                stringResource(if (generated) R.string.bg_speech_lyrics_approximate else R.string.bg_speech_lyrics_adjusted),
-                color = palette.textSecondary, fontSize = 12.sp,
-            )
+            val description = when {
+                state.showOriginal -> R.string.bg_speech_lyrics_original
+                generated -> R.string.bg_speech_lyrics_approximate
+                else -> R.string.bg_speech_lyrics_adjusted
+            }
+            Text(stringResource(description), color = palette.textSecondary, fontSize = 12.sp)
             if (actions.hasOriginal) {
                 TextButton(onClick = { state.showOriginal = !state.showOriginal }) {
                     Text(stringResource(if (state.showOriginal) R.string.bg_speech_lyrics_show_analysis else R.string.bg_speech_lyrics_show_source))

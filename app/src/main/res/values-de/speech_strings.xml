@@ -45,4 +45,5 @@
     <string name="bg_speech_language_downloads">Sprachpakete</string>
     <string name="bg_speech_downloaded_size">Heruntergeladen · %1$d MiB</string>
     <string name="bg_speech_download_percent">Download · %1$d%%</string>
+    <string name="bg_speech_lyrics_original">Originalergebnis</string>
 </resources>

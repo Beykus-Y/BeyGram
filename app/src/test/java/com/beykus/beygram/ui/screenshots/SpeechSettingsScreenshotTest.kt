@@ -112,6 +112,22 @@ class SpeechSettingsScreenshotTest {
 
     @Test
     fun generatedLyricsAreLabeledWithoutAnEmptyOriginal() {
+        renderLyricsControls(hasOriginal = false)
+        compose.onNodeWithText("Approximate lyrics from BG Speech").assertExists()
+        compose.onNodeWithText("Show original result").assertDoesNotExist()
+        capture("speech_lyrics_generated")
+    }
+
+    @Test
+    fun switchingToOriginalUpdatesTheLabel() {
+        renderLyricsControls(hasOriginal = true)
+        compose.onNodeWithText("Show original result").performClick()
+        compose.onNodeWithText("Original result").assertExists()
+        compose.onNodeWithText("Approximate lyrics from BG Speech").assertDoesNotExist()
+        capture("speech_lyrics_original")
+    }
+
+    private fun renderLyricsControls(hasOriginal: Boolean) {
         val state = KineticSpeechUi().apply {
             document = LyricsDocument(
                 syncMode = LyricsSyncMode.LineSynced,
@@ -128,15 +144,12 @@ class SpeechSettingsScreenshotTest {
                         label = R.string.bg_speech_lyrics_generate,
                         playing = false,
                         start = {},
-                        hasOriginal = false,
+                        hasOriginal = hasOriginal,
                         generateAnother = null,
                     ))
                 }
             }
         }
-        compose.onNodeWithText("Approximate lyrics from BG Speech").assertExists()
-        compose.onNodeWithText("Show original result").assertDoesNotExist()
-        capture("speech_lyrics_generated")
     }
 
     private fun renderSettings(style: DesignStyle, dark: Boolean, downloading: Boolean) {
