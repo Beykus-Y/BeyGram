@@ -9,18 +9,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 @LooperMode(LooperMode.Mode.PAUSED)
 class GpuVideoNoteLifecycleRegistrationTest {
-    private class Owner : LifecycleOwner {
+    private class Owner(started: Boolean = true) : LifecycleOwner {
         override val lifecycle = LifecycleRegistry(this)
         init {
             lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-            lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            if (started) lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
         }
     }
 
@@ -71,5 +73,26 @@ class GpuVideoNoteLifecycleRegistrationTest {
 
         assertTrue(failure is IllegalStateException)
         assertEquals(1, closes.get())
+    }
+
+    @Test fun lateGpuStartIsRejectedBeforePreparingWhenOwnerHasNotStarted() {
+        val owner = Owner(started = false)
+
+        assertFalse(canStartGpuVideoNote(owner.lifecycle.currentState))
+        owner.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        assertTrue(canStartGpuVideoNote(owner.lifecycle.currentState))
+    }
+
+    @Test fun staleLifecycleCallbackCannotCancelTheNextTake() {
+        val previousTake = Any()
+        val nextTake = Any()
+        var nextJobCancelled = false
+
+        if (isCurrentGpuVideoNoteLifecycleCallback(4, 5, previousTake, nextTake)) {
+            nextJobCancelled = true
+        }
+
+        assertFalse(nextJobCancelled)
+        assertTrue(isCurrentGpuVideoNoteLifecycleCallback(5, 5, nextTake, nextTake))
     }
 }

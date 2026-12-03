@@ -101,6 +101,8 @@ import com.beykus.beygram.data.media.VideoNoteBackendFactory
 import com.beykus.beygram.data.media.VideoNoteBackendSession
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteBackendFactory
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteLifecycleRegistration
+import com.beykus.beygram.data.media.camera.note.gpu.canStartGpuVideoNote
+import com.beykus.beygram.data.media.camera.note.gpu.isCurrentGpuVideoNoteLifecycleCallback
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNotePreviewOutput
 import com.beykus.beygram.data.media.camera.note.gpu.GpuResourceReleaseTimeoutException
 import com.beykus.beygram.data.media.VideoNoteDiagnostics
@@ -587,6 +589,18 @@ internal class VideoNoteRecorder(
 
     private fun beginGpuTake(currentAttempt: Int, settings: VideoMessageSettings, destination: VideoNoteDestination) {
         if (!active || currentAttempt != attempt) return
+        // A queued gesture can outlive the screen lifecycle (for example while waiting for a
+        // cancelled FPS probe). Treat it as a cancelled start before creating files or a session.
+        if (!canStartGpuVideoNote(lifecycleOwner.lifecycle.currentState)) {
+            active = false
+            started = false
+            gpuPreviewVisible = false
+            gpuPreviewFinalizing = false
+            timer?.cancel()
+            timer = null
+            onCoexistence(null)
+            return
+        }
         val sessionName = UUID.randomUUID().toString()
         val rawDirectory = File(context.noBackupFilesDir, "uploads").resolve(sessionName)
         if (!rawDirectory.mkdirs()) {
@@ -598,7 +612,9 @@ internal class VideoNoteRecorder(
         }
         take = current
         val lifecycleRegistration = GpuVideoNoteLifecycleRegistration(lifecycleOwner) {
-            gpuStartJob?.cancel()
+            if (isCurrentGpuVideoNoteLifecycleCallback(currentAttempt, attempt, current, take)) {
+                gpuStartJob?.cancel()
+            }
         }
         val request = VideoNoteCaptureRequest(
             output = current.file,

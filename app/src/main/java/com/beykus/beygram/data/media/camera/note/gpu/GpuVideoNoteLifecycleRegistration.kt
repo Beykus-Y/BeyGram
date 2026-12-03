@@ -24,7 +24,7 @@ internal class GpuVideoNoteLifecycleRegistration(
 
     init {
         checkMainThread()
-        check(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+        check(canStartGpuVideoNote(owner.lifecycle.currentState)) {
             "GPU video note requires a started screen"
         }
         owner.lifecycle.addObserver(observer)
@@ -88,3 +88,13 @@ internal class GpuVideoNoteLifecycleRegistration(
         }
     }
 }
+
+internal fun canStartGpuVideoNote(state: Lifecycle.State): Boolean =
+    state.isAtLeast(Lifecycle.State.STARTED)
+
+internal fun isCurrentGpuVideoNoteLifecycleCallback(
+    callbackAttempt: Int,
+    activeAttempt: Int,
+    callbackTake: Any,
+    activeTake: Any?
+): Boolean = callbackAttempt == activeAttempt && callbackTake === activeTake
