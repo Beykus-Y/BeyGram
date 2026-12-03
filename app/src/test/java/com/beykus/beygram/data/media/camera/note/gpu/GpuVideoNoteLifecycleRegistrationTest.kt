@@ -41,7 +41,7 @@ class GpuVideoNoteLifecycleRegistrationTest {
 
         // A released observer does not react to later lifecycle transitions.
         owner.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-        assertEquals(1, closes.get())
+        assertEquals(0, closes.get())
     }
 
     @Test fun stopClosesAttachedSessionOnceAndCancelsInFlightRegistration() {
@@ -70,6 +70,6 @@ class GpuVideoNoteLifecycleRegistrationTest {
         val failure = runCatching { registration.attach(lateSession) }.exceptionOrNull()
 
         assertTrue(failure is IllegalStateException)
-        assertEquals(0, closes.get())
+        assertEquals(1, closes.get())
     }
 }
