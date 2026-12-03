@@ -88,7 +88,7 @@ internal fun LocalSpeechButton(
 ) {
     val palette = beyGramPalette()
     val state = ui.state
-    val error = state is LocalSpeechState.Failed
+    val error = state as? LocalSpeechState.Failed
     val pending = state as? LocalSpeechState.Pending
     val label = when {
         state == null -> R.string.transcription_action
@@ -98,7 +98,7 @@ internal fun LocalSpeechButton(
     val status = when {
         pending?.downloadingModel == true -> stringResource(R.string.bg_speech_downloading_model)
         pending != null -> stringResource(R.string.transcription_pending)
-        error -> stringResource((state as LocalSpeechState.Failed).reason.messageResource)
+        error != null -> stringResource(error.reason.messageResource)
         else -> null
     }
     val description = stringResource(label)
@@ -106,15 +106,15 @@ internal fun LocalSpeechButton(
         contentDescription = description
         if (status != null) stateDescription = status
     }
-    val ink = if (onVideo) Color.White else if (error) palette.danger else palette.accentInk
-    val background = if (onVideo) Color.Black.copy(alpha = 0.68f) else palette.accentSoft
+    val ink = if (onVideo) Color.White else if (error != null) palette.danger else palette.accentInk
+    val background = if (onVideo) Color.Black.copy(alpha = 0.68f) else palette.accent.copy(alpha = 0.18f)
     IconButton(onClick = control.click, modifier = modifier.then(statusModifier)) {
         Box(Modifier.size(30.dp).background(background, CircleShape), contentAlignment = Alignment.Center) {
             if (pending != null) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), color = ink, strokeWidth = 2.dp)
             } else {
                 val icon = when {
-                    error -> Icons.Rounded.ErrorOutline
+                    error != null -> Icons.Rounded.ErrorOutline
                     control.expanded && state != null -> Icons.Rounded.ExpandLess
                     else -> Icons.Rounded.Subtitles
                 }
@@ -194,11 +194,8 @@ private val SpeechError.messageResource: Int
 
 @Composable
 private fun LocalSpeechText(transcript: SpeechTranscript, key: String, highlight: Boolean) {
-    val palette = beyGramPalette()
-    val textSize = LocalMessageTextSize.current
-    val lineHeight = (textSize.value * LocalMessageLineSpacing.current).sp
     if (!highlight) {
-        Text(transcript.text, color = palette.messageText, fontSize = textSize, lineHeight = lineHeight)
+        SpeechTranscriptText(transcript)
         return
     }
     val playback = PlaybackEngine.speechState.collectAsStateWithLifecycle()
@@ -206,10 +203,22 @@ private fun LocalSpeechText(transcript: SpeechTranscript, key: String, highlight
     val active = remember(key, timeline, playback) {
         derivedStateOf { timeline.activeWord(key, playback.value) }
     }
+    SpeechTranscriptText(transcript) { active.value }
+}
+
+@Composable
+internal fun SpeechTranscriptText(transcript: SpeechTranscript, highlightedWord: (() -> Int)? = null) {
+    val palette = beyGramPalette()
+    val textSize = LocalMessageTextSize.current
+    val lineHeight = (textSize.value * LocalMessageLineSpacing.current).sp
+    if (highlightedWord == null) {
+        Text(transcript.text, color = palette.messageText, fontSize = textSize, lineHeight = lineHeight)
+        return
+    }
     val ranges = remember(transcript) {
         var offset = 0
-        transcript.words.mapIndexed { index, word ->
-            if (index > 0 && !word.join) offset++
+        transcript.words.map { word ->
+            if (offset > 0 && !word.join) offset++
             val start = offset
             offset += word.text.length
             start until offset
@@ -220,9 +229,9 @@ private fun LocalSpeechText(transcript: SpeechTranscript, key: String, highlight
     Text(
         transcript.text,
         modifier = Modifier.drawBehind {
-            val range = ranges.getOrNull(active.value)
+            val range = ranges.getOrNull(highlightedWord())
             val textLayout = layout
-            if (range != null && textLayout != null) {
+            if (range != null && !range.isEmpty() && textLayout != null && range.last < textLayout.layoutInput.text.length) {
                 drawPath(textLayout.getPathForRange(range.first, range.last + 1), highlightColor)
             }
         },
