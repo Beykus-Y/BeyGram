@@ -15,17 +15,23 @@ import com.beykus.beygram.domain.music.MetadataLookupDecision
 import com.beykus.beygram.domain.music.TrackIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.job
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import java.util.concurrent.TimeUnit
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 
 data class LrcLibHttpResponse(val code: Int, val body: String, val retryAfterSeconds: Long? = null)
 
@@ -281,27 +287,36 @@ class LrcLibLyricsSource(
             return out.toString(Charsets.UTF_8.name())
         }
 
+        private val client = OkHttpClient.Builder()
+            .connectTimeout(CONNECT_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(READ_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
         val DEFAULT_HTTP_CLIENT = LrcLibHttpClient { url, userAgent ->
-            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                requestMethod = "GET"
-                instanceFollowRedirects = false
-                setRequestProperty("User-Agent", userAgent)
-                setRequestProperty("Accept", "application/json")
-            }
-            val cancelHook = coroutineContext.job.invokeOnCompletion { cause ->
-                if (cause != null) runCatching { connection.disconnect() }
-            }
-            try {
-                val code = connection.responseCode
-                val retryAfter = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val body = stream?.use { readBoundedUtf8(it, MAX_RESPONSE_BYTES) }.orEmpty()
-                LrcLibHttpResponse(code, body, retryAfterSeconds = retryAfter)
-            } finally {
-                cancelHook.dispose()
-                connection.disconnect()
+            suspendCancellableCoroutine { continuation ->
+                val request = Request.Builder().url(url).header("User-Agent", userAgent)
+                    .header("Accept", "application/json").build()
+                val call = client.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resumeWithException(e)
+                    }
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            val result = response.use {
+                                val retryAfter = it.header("Retry-After")?.trim()?.toLongOrNull()
+                                val body = it.body?.byteStream()?.use { stream -> readBoundedUtf8(stream) }.orEmpty()
+                                LrcLibHttpResponse(it.code, body, retryAfterSeconds = retryAfter)
+                            }
+                            if (continuation.isActive) continuation.resume(result)
+                        } catch (e: IOException) {
+                            if (continuation.isActive) continuation.resumeWithException(e)
+                        }
+                    }
+                })
             }
         }
     }
