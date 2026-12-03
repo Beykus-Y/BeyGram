@@ -130,6 +130,13 @@ constexpr float kMinConfidentBpm = 0.5f;
 // takes no lock: MixEngine::render() is designed to be pumped from one audio
 // thread while the control thread runs.
 struct MixHost {
+private:
+    // Declared before [session]: its destructor joins the preparation worker, which reads these maps under [priors].
+    // Destruction is reverse order, so the worker stops before the maps go away.
+    std::mutex priors;
+    std::unordered_map<std::string, TempoPrior> tempoPriors;
+
+public:
     std::mutex control;
     bgmedia::mix::MixEngine engine{kMixSampleRate};
     std::unique_ptr<bgmedia::mix::MixSession> session;
@@ -192,11 +199,6 @@ struct MixHost {
         if (it == tempoPriors.end()) return std::nullopt;
         return it->second;
     }
-
-private:
-    // Separate from `control`: preparation runs on the session worker thread while the control thread must stay free.
-    std::mutex priors;
-    std::unordered_map<std::string, TempoPrior> tempoPriors;
 };
 
 MixHost* hostFrom(jlong handle) {
