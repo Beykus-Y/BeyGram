@@ -233,7 +233,11 @@ internal fun SpeechSettingsContent(
 
 @Composable
 private fun SpeechSwitch(@StringRes label: Int, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(stringResource(label), Modifier.weight(1f), color = beyGramPalette().textPrimary)
         Switch(checked = checked, onCheckedChange = change, enabled = enabled)
     }
