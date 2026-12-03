@@ -10,7 +10,6 @@ import android.os.SystemClock
 import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.lifecycle.LifecycleOwner
-import android.content.Context
 import com.beykus.beygram.data.media.GpuVideoNoteFormat
 import java.io.File
 import java.nio.ByteBuffer
