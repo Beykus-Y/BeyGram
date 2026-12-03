@@ -727,6 +727,8 @@ internal class CameraCaptureController(
                     candidate to bound
                 } catch (_: IllegalArgumentException) {
                     null
+                } catch (_: IllegalStateException) {
+                    null
                 }
             } ?: error("No compatible camera session")
             val (candidate, bound) = pairing

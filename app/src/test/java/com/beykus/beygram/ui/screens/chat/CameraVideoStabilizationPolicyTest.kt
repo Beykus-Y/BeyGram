@@ -32,6 +32,22 @@ class CameraVideoStabilizationPolicyTest {
     }
 
     @Test
+    fun bindFailureOnSupportedStabilizationRetriesWithoutIt() {
+        val bound = mutableListOf<Boolean>()
+        val selected = selectCameraSession(
+            candidates = CameraVideoStabilizationPolicy.attempts().asSequence(),
+            supported = { CameraSessionSupport.Supported },
+            allowUnknown = { false }
+        ) { stabilized, _ ->
+            bound += stabilized
+            if (stabilized) null else stabilized
+        }
+
+        assertEquals(false, selected)
+        assertEquals(listOf(true, false), bound)
+    }
+
+    @Test
     fun unknownSessionSupportNeverEnablesStabilization() {
         assertFalse(CameraVideoStabilizationPolicy.allowsUnknown(isCompactProfile = true, stabilizationEnabled = true))
         assertTrue(CameraVideoStabilizationPolicy.allowsUnknown(isCompactProfile = true, stabilizationEnabled = false))
