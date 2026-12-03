@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="yandex_wave_settings_open">Настроить волну</string>
+    <string name="yandex_wave_describe">Описать</string>
+    <string name="yandex_wave_play_short">Слушать</string>
     <string name="yandex_wave_settings_title">Настройки волны</string>
     <string name="yandex_wave_settings_reset">Сбросить</string>
     <string name="yandex_wave_settings_listen">Слушать</string>
@@ -19,10 +21,29 @@
     <string name="yandex_wave_language_foreign">Иностранный</string>
     <string name="yandex_wave_summary_default">По вашему вкусу</string>
     <string name="yandex_text_wave_title">Волна по описанию</string>
-    <string name="yandex_text_wave_hint">Настроение, место или сюжет</string>
     <string name="yandex_text_wave_create">Создать волну</string>
     <string name="yandex_text_wave_starting">Создаём волну…</string>
     <string name="yandex_text_wave_play">Слушать</string>
     <string name="yandex_text_wave_retry">Повторить</string>
     <string name="yandex_text_wave_rejected">Сервис не принял описание. Попробуйте другие слова.</string>
+    <string name="yandex_lumen_entry_title">Волна по описанию</string>
+    <string name="yandex_lumen_entry_subtitle">Ночной город, дождь и джаз — просто словами</string>
+    <string name="yandex_lumen_entry_ready">Готова: %1$s</string>
+    <string name="yandex_text_wave_field_label">Ваше описание</string>
+    <string name="yandex_text_wave_placeholder">Ночной город, дождь и джаз</string>
+    <string name="yandex_text_wave_hint">Одно описание — одна волна</string>
+    <string name="yandex_text_wave_clear">Очистить</string>
+    <string name="yandex_text_wave_examples">Попробуйте</string>
+    <string name="yandex_text_wave_example_1">Ночной Токио</string>
+    <string name="yandex_text_wave_example_2">Дождь и джаз</string>
+    <string name="yandex_text_wave_example_3">Утренний кофе</string>
+    <string name="yandex_text_wave_example_4">Русский рок 90-х</string>
+    <string name="yandex_text_wave_badge">BG LUMEN</string>
+    <string name="yandex_text_wave_sheet_title">Опишите волну</string>
+    <string name="yandex_text_wave_sheet_subtitle">Расскажите, что хотите услышать. Сервис соберёт волну, а вы сразу её послушаете.</string>
+    <string name="yandex_text_wave_loading_title">Собираем волну…</string>
+    <string name="yandex_text_wave_loading_hint">Обычно это занимает несколько секунд</string>
+    <string name="yandex_text_wave_loading_subtitle">Подбираем треки под ваши слова</string>
+    <string name="yandex_text_wave_ready_badge">ВОЛНА ГОТОВА</string>
+    <string name="yandex_text_wave_edit">Другое описание</string>
 </resources>

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="yandex_wave_settings_open">Personnaliser la radio</string>
+    <string name="yandex_wave_describe">Décrire</string>
+    <string name="yandex_wave_play_short">Écouter</string>
     <string name="yandex_wave_settings_title">Réglages de la radio</string>
     <string name="yandex_wave_settings_reset">Réinitialiser</string>
     <string name="yandex_wave_settings_listen">Écouter</string>
@@ -19,10 +21,29 @@
     <string name="yandex_wave_language_foreign">Étranger</string>
     <string name="yandex_wave_summary_default">Selon vos goûts</string>
     <string name="yandex_text_wave_title">Vague à partir d&#8217;une description</string>
-    <string name="yandex_text_wave_hint">Ambiance, lieu ou histoire</string>
     <string name="yandex_text_wave_create">Créer une vague</string>
     <string name="yandex_text_wave_starting">Création de la vague…</string>
     <string name="yandex_text_wave_play">Écouter</string>
     <string name="yandex_text_wave_retry">Réessayer</string>
     <string name="yandex_text_wave_rejected">Le service n&#8217;a pas accepté la description. Essayez d&#8217;autres mots.</string>
+    <string name="yandex_lumen_entry_title">Vague à partir d&#8217;une description</string>
+    <string name="yandex_lumen_entry_subtitle">Ville la nuit, pluie et jazz — juste avec des mots</string>
+    <string name="yandex_lumen_entry_ready">Prête : %1$s</string>
+    <string name="yandex_text_wave_field_label">Votre description</string>
+    <string name="yandex_text_wave_placeholder">Ville la nuit, pluie et jazz</string>
+    <string name="yandex_text_wave_hint">Une description, une vague</string>
+    <string name="yandex_text_wave_clear">Effacer</string>
+    <string name="yandex_text_wave_examples">Essayez</string>
+    <string name="yandex_text_wave_example_1">Tokyo la nuit</string>
+    <string name="yandex_text_wave_example_2">Pluie et jazz</string>
+    <string name="yandex_text_wave_example_3">Café du matin</string>
+    <string name="yandex_text_wave_example_4">Rock des années 90</string>
+    <string name="yandex_text_wave_badge">BG LUMEN</string>
+    <string name="yandex_text_wave_sheet_title">Décrivez votre vague</string>
+    <string name="yandex_text_wave_sheet_subtitle">Dites ce que vous voulez entendre. Le service crée la vague, vous pouvez l&#8217;écouter aussitôt.</string>
+    <string name="yandex_text_wave_loading_title">Création de la vague…</string>
+    <string name="yandex_text_wave_loading_hint">Quelques secondes en général</string>
+    <string name="yandex_text_wave_loading_subtitle">Nous cherchons des titres pour vos mots</string>
+    <string name="yandex_text_wave_ready_badge">VAGUE PRÊTE</string>
+    <string name="yandex_text_wave_edit">Autre description</string>
 </resources>
