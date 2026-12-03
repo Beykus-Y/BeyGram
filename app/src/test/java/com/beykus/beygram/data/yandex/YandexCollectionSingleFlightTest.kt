@@ -48,10 +48,16 @@ class YandexCollectionSingleFlightTest {
             val transport = Transport(if (coalescingEnabled) 1 else size)
             val api = YandexApi(transport)
             val provider = YandexMusicProvider(Storage(), transport, api, YandexAuth(transport), isConfigured = { true })
+            val callersStarted = CountDownLatch(size)
             val calls = (0 until size).map {
-                async(Dispatchers.IO) { provider.collectionEntities("/landing/block/synthetic/entities", 0, 20) }
+                async(Dispatchers.IO) {
+                    callersStarted.countDown()
+                    provider.collectionEntities("/landing/block/synthetic/entities", 0, 20)
+                }
             }
+            assertTrue("not all callers started", callersStarted.await(5, TimeUnit.SECONDS))
             assertTrue("only ${transport.calls.get()} of $size callers reached fake transport", transport.allEntered.await(5, TimeUnit.SECONDS))
+            delay(100)
             transport.release.countDown()
             val results = calls.awaitAll()
             assertTrue(results.all { it is ProviderResult.Success })
@@ -67,8 +73,14 @@ class YandexCollectionSingleFlightTest {
         val expectedDuplicateCalls = if (coalescingEnabled) 1 else 5
         val errorTransport = Transport(expectedDuplicateCalls, responseCode = 500)
         val errorProvider = YandexMusicProvider(Storage(), errorTransport, YandexApi(errorTransport), YandexAuth(errorTransport), isConfigured = { true })
-        val failedCalls = (0 until 5).map { async(Dispatchers.IO) { errorProvider.collectionEntities("/landing/block/error/entities", 0, 20) } }
+        val errorCallersStarted = CountDownLatch(5)
+        val failedCalls = (0 until 5).map { async(Dispatchers.IO) {
+            errorCallersStarted.countDown()
+            errorProvider.collectionEntities("/landing/block/error/entities", 0, 20)
+        } }
+        assertTrue(errorCallersStarted.await(5, TimeUnit.SECONDS))
         assertTrue(errorTransport.allEntered.await(5, TimeUnit.SECONDS))
+        delay(100)
         errorTransport.release.countDown()
         val failures = failedCalls.awaitAll().count { it is ProviderResult.Failure }
         val errorCalls = errorTransport.calls.get()
@@ -81,8 +93,14 @@ class YandexCollectionSingleFlightTest {
 
         val rateTransport = Transport(expectedDuplicateCalls, responseCode = 429)
         val rateProvider = YandexMusicProvider(Storage(), rateTransport, YandexApi(rateTransport), YandexAuth(rateTransport), isConfigured = { true })
-        val rateCalls = (0 until 5).map { async(Dispatchers.IO) { rateProvider.collectionEntities("/landing/block/rate/entities", 0, 20) } }
+        val rateCallersStarted = CountDownLatch(5)
+        val rateCalls = (0 until 5).map { async(Dispatchers.IO) {
+            rateCallersStarted.countDown()
+            rateProvider.collectionEntities("/landing/block/rate/entities", 0, 20)
+        } }
+        assertTrue(rateCallersStarted.await(5, TimeUnit.SECONDS))
         assertTrue(rateTransport.allEntered.await(5, TimeUnit.SECONDS))
+        delay(100)
         rateTransport.release.countDown()
         val rateResults = rateCalls.awaitAll()
         val retryAfterResult = (rateResults.first() as ProviderResult.Failure).failure
@@ -97,8 +115,14 @@ class YandexCollectionSingleFlightTest {
 
         val cancelTransport = Transport(expectedDuplicateCalls)
         val cancelProvider = YandexMusicProvider(Storage(), cancelTransport, YandexApi(cancelTransport), YandexAuth(cancelTransport), isConfigured = { true })
-        val cancelCalls = (0 until 5).map { async(Dispatchers.IO) { cancelProvider.collectionEntities("/landing/block/cancel/entities", 0, 20) } }
+        val cancelCallersStarted = CountDownLatch(5)
+        val cancelCalls = (0 until 5).map { async(Dispatchers.IO) {
+            cancelCallersStarted.countDown()
+            cancelProvider.collectionEntities("/landing/block/cancel/entities", 0, 20)
+        } }
+        assertTrue(cancelCallersStarted.await(5, TimeUnit.SECONDS))
         assertTrue(cancelTransport.allEntered.await(5, TimeUnit.SECONDS))
+        delay(100)
         cancelCalls.first().cancel()
         delay(100)
         cancelTransport.release.countDown()
