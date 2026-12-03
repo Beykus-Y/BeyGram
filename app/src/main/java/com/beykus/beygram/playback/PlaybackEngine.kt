@@ -1762,7 +1762,9 @@ object PlaybackEngine {
         seekToPosition(position)
     }
 
-    /** Rebuilds the current source on the completed file, preserving queue/index and the requested position. */
+    /**
+     * Rebuilds the current source on the completed file, preserving queue/index and the requested position.
+     */
     private fun rebuildCurrentAt(item: PlaybackItem, positionMs: Long, resume: Boolean) {
         val path = item.growing?.completedPath() ?: return
         val completed = item.copy(path = path, growing = null)
@@ -1804,6 +1806,27 @@ object PlaybackEngine {
         }
         updateAudioSessionId()
         refreshPrefetchPolicyObserver()
+    }
+
+    /**
+     * Plays the current queue row from [path] (empty means the provider's own copy) at [positionMs], keeping its key,
+     * occurrence and place in the queue. A karaoke toggle uses it: the row gains the alternate file without a new
+     * track, so plays, feedback, lyrics and the resume position stay those of the same track. BG Mix hands the row to
+     * the regular player because its prepared audio no longer matches the file.
+     */
+    @OptIn(UnstableApi::class)
+    fun replaceCurrentSource(path: String, positionMs: Long, play: Boolean): Boolean {
+        val state = _state.value
+        val index = state.queueIndex
+        if (index !in state.queue.indices) return false
+        val item = state.queue[index]
+        if (state.item?.key != item.key) return false
+        val updated = item.copy(path = path, growing = null)
+        val queue = state.queue.toMutableList().also { it[index] = updated }
+        // A karaoke swap must not reshuffle the upcoming tracks.
+        val order = if (state.shuffleEnabled) playbackOrderIndices(state) else null
+        rebuildTimeline(queue, index, positionMs, play, order)
+        return true
     }
 
     @OptIn(UnstableApi::class)

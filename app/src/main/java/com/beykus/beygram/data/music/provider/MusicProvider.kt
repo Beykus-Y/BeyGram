@@ -142,6 +142,8 @@ data class ProviderTrack(
      * the requested file is checked when it is fetched. Empty when unknown.
      */
     val specialAudio: Set<ProviderSpecialAudio> = emptySet(),
+    /** Optional audio parameters reported by the provider; null when it reported none. */
+    val audioMetadata: ProviderAudioMetadata? = null,
 ) {
     /** Stable player key for this track: `ym:<trackId>`. */
     val key: String get() = YANDEX_TRACK_KEY_PREFIX + trackId

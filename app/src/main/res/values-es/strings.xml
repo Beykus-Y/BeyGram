@@ -849,6 +849,10 @@
     <string name="music_provider_preview_play">Escuchar un fragmento</string>
     <string name="music_provider_preview_stop">Detener el fragmento</string>
     <string name="music_provider_preview_failed">No se pudo iniciar el fragmento</string>
+    <string name="music_provider_karaoke_off">Sin voz</string>
+    <string name="music_provider_karaoke_on">Con voz</string>
+    <string name="music_provider_karaoke_loading">Cargando la instrumental…</string>
+    <string name="music_provider_karaoke_failed">La instrumental no está disponible</string>
     <string name="music_provider_wave_artist">Ola de este artista</string>
     <string name="music_provider_wave_artist_named">Ola: %1$s</string>
     <string name="music_provider_open_album">Ir al álbum</string>
