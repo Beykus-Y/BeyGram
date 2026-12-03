@@ -80,6 +80,61 @@ if ($InspectBinaries) {
         Add-Check 'OpenSSL version in native library' $text.Contains($opensslNeedle) `
             "expected '$opensslNeedle'"
 
+        # Parse ELF64 header and all PT_LOAD segments for 16 KiB page-size alignment.
+        $elfOk = $bytes.Length -ge 64 -and $bytes[0] -eq 0x7F -and $bytes[1] -eq 0x45 -and $bytes[2] -eq 0x4C -and $bytes[3] -eq 0x46 -and $bytes[4] -eq 2
+        $eType = if ($elfOk) { [BitConverter]::ToUInt16($bytes, 16) } else { 0 }
+        $eMachine = if ($elfOk) { [BitConverter]::ToUInt16($bytes, 18) } else { 0 }
+        $ePhoff = if ($elfOk) { [BitConverter]::ToUInt64($bytes, 32) } else { 0 }
+        $ePhentsize = if ($elfOk) { [BitConverter]::ToUInt16($bytes, 54) } else { 0 }
+        $ePhnum = if ($elfOk) { [BitConverter]::ToUInt16($bytes, 56) } else { 0 }
+        $loadCount = 0
+        $alignOk = $elfOk -and $eType -eq 3 -and $eMachine -eq 183
+        if ($alignOk) {
+            for ($i = 0; $i -lt $ePhnum; $i++) {
+                $off = [int]($ePhoff + [uint64]($i * $ePhentsize))
+                if ($off + 56 -gt $bytes.Length) { $alignOk = $false; break }
+                if ([BitConverter]::ToUInt32($bytes, $off) -eq 1) {
+                    $loadCount++
+                    $pOffset = [BitConverter]::ToUInt64($bytes, $off + 8)
+                    $pVaddr = [BitConverter]::ToUInt64($bytes, $off + 16)
+                    $pAlign = [BitConverter]::ToUInt64($bytes, $off + 48)
+                    if ($pAlign -lt 0x4000 -or ($pOffset % 0x4000) -ne ($pVaddr % 0x4000)) {
+                        $alignOk = $false
+                        break
+                    }
+                }
+            }
+        }
+        Add-Check 'ELF64 AArch64 16 KiB PT_LOAD alignment' ($alignOk -and $loadCount -gt 0) `
+            "expected ET_DYN/AArch64 with all PT_LOAD segments aligned to 0x4000 (found $loadCount)"
+
+        $jarFile = Join-Path $projectRoot 'app\libs\tdlib-java.jar'
+        $jarOk = Test-Path -LiteralPath $jarFile
+        $maxMajor = 0
+        if ($jarOk) {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($jarFile)
+            try {
+                foreach ($entry in $zip.Entries) {
+                    if (-not $entry.FullName.EndsWith('.class')) { continue }
+                    $s = $entry.Open()
+                    $hdr = New-Object byte[] 8
+                    $n = $s.Read($hdr, 0, 8)
+                    $s.Dispose()
+                    if ($n -lt 8 -or $hdr[0] -ne 0xCA -or $hdr[1] -ne 0xFE -or $hdr[2] -ne 0xBA -or $hdr[3] -ne 0xBE) {
+                        $jarOk = $false; break
+                    }
+                    $maj = ([int]$hdr[6] -shl 8) -bor [int]$hdr[7]
+                    if ($maj -gt $maxMajor) { $maxMajor = $maj }
+                    if ($maj -gt 61) { $jarOk = $false; break }
+                }
+            } finally {
+                $zip.Dispose()
+            }
+        }
+        Add-Check 'tdlib-java.jar bytecode <= JDK 17 (61)' ($jarOk -and $maxMajor -gt 0) `
+            "max class major version observed: $maxMajor"
+
         if ($Verbose_) {
             $offset = $text.IndexOf($spec.tdlib.commitHash)
             if ($offset -ge 0) {

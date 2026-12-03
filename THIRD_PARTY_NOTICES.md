@@ -8,7 +8,7 @@ The generated Java bindings and the native library must be updated together. The
 
 ## OpenSSL
 
-The native build scripts use [OpenSSL 3.3.0](https://github.com/openssl/openssl/tree/openssl-3.3.0), licensed under Apache License 2.0. See [LICENSES/OpenSSL-Apache-2.0.txt](LICENSES/OpenSSL-Apache-2.0.txt).
+The native TDLib build uses [OpenSSL 3.5.10](https://github.com/openssl/openssl/tree/openssl-3.5.10), licensed under Apache License 2.0. See [LICENSES/OpenSSL-Apache-2.0.txt](LICENSES/OpenSSL-Apache-2.0.txt).
 
 ## Source Sans 3
 

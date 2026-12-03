@@ -60,6 +60,16 @@ data class ChatMessage(
     val expiredMediaKind: MediaKind? = null,
     /** TDLib's Message.effectId: the effect chosen by the sender, or zero when the message has none. */
     val effectId: Long = 0L,
+    /** True while TDLib's ephemeralMessageContent overlay or standalone ephemeral receiverId applies. */
+    val isEphemeral: Boolean = false,
+    /** True while TDLib's ephemeralMessageContent overlay is active over regular content/markup. */
+    val hasEphemeralOverlay: Boolean = false,
+    /** True when the underlying TDLib Message has a non-null receiverId (standalone ephemeral). */
+    val isStandaloneEphemeral: Boolean = false,
+    /** True after ephemeral overlay clear until a synchronized GetMessage refresh replaces it. */
+    val isEphemeralClearing: Boolean = false,
+    /** Effective TDLib save policy (ephemeralMessageContent.canBeSaved when overlay active, else Message.canBeSaved). */
+    val canBeSaved: Boolean = true,
     /** What Chat Memory kept for this message: a deletion by the other side and earlier versions. Null when nothing was kept. */
     val memory: ChatMemoryMark? = null,
     /** Failure reason reported by TDLib or local send attempt when [sendState] is [MessageSendState.Failed]. */
