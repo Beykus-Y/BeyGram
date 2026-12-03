@@ -36,13 +36,13 @@ internal fun encodeChatListKey(key: Any?): String? = when (key) {
     else -> null
 }
 
+internal fun shouldShowChatListStories(visible: Boolean, activeFolderId: Int?, query: String): Boolean =
+    visible && activeFolderId == null && query.isBlank()
+
 /**
  * Строит ключи строк в том же порядке и с теми же условиями, что и items в LazyColumn экрана чатов.
  * Если порядок здесь расходится с экраном, якорь будет искаться не там, где лежит строка.
  */
-internal fun shouldShowChatListStories(visible: Boolean, activeFolderId: Int?, query: String): Boolean =
-    visible && activeFolderId == null && query.isBlank()
-
 internal fun chatListItemKeys(
     showStoryBar: Boolean,
     showArchiveRow: Boolean,
