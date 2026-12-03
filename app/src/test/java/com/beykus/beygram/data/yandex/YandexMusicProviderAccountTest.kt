@@ -35,6 +35,7 @@ class YandexMusicProviderAccountTest {
         val likedTokens = CopyOnWriteArrayList<String>()
         val lyricsTokens = CopyOnWriteArrayList<String>()
         val waveTokens = CopyOnWriteArrayList<String>()
+        val multivibeTokens = CopyOnWriteArrayList<String>()
         @Volatile var likedHandler: (String) -> ProviderResult<Unit> = { ProviderResult.Success(Unit) }
         @Volatile var lyricsHandler: (String, String) -> ProviderResult<ProviderLyrics> =
             { token, _ -> ProviderResult.Success(lyricsOf(token)) }
@@ -50,6 +51,11 @@ class YandexMusicProviderAccountTest {
         override fun waveNext(token: String, sessionId: String, queue: List<String>): ProviderResult<YandexWaveBatch> {
             waveTokens.add(token)
             return ProviderResult.Failure(MusicProviderFailure.Unknown)
+        }
+
+        override fun multivibeGet(token: String, roomId: String): ProviderResult<YandexMultivibeRoom> {
+            multivibeTokens.add(token)
+            return ProviderResult.Success(YandexMultivibeRoom(roomId, null, null, emptyList(), null, null))
         }
 
         override fun lyricsWithReport(token: String, trackId: String): Pair<ProviderResult<ProviderLyrics>, String> {
@@ -143,6 +149,19 @@ class YandexMusicProviderAccountTest {
         assertTrue("no refresh of either account", f.auth.refreshCalls.isEmpty())
         assertEquals("tokB", f.storage.session?.accessToken)
         assertEquals(accountOf("B"), f.provider.state.value)
+    }
+
+    @Test
+    fun staleMultivibeGenerationCannotUseTheNextSignedInAccount() = runBlocking {
+        val f = Fixture()
+        f.signIn("tokA", refresh = "refreshA")
+        val oldGeneration = f.provider.accountGeneration()!!
+        f.provider.signOut()
+        f.signIn("tokB", refresh = "refreshB")
+
+        val result = f.provider.multivibeGet(oldGeneration, "room")
+        assertEquals(MusicProviderFailure.NotSignedIn, (result as com.beykus.beygram.data.music.provider.ProviderResult.Failure).failure)
+        assertTrue(f.api.multivibeTokens.isEmpty())
     }
 
     @Test

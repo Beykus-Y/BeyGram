@@ -671,6 +671,14 @@ internal class YandexMusicProvider(
         }
     }
 
+    /** Multivibe room calls are bound to the account generation captured by their initiating UI operation. */
+    suspend fun multivibeCreate(generation: Long) = withSessionGen(generation) { s, _ -> api.multivibeCreate(s.accessToken) }
+    suspend fun multivibeGet(generation: Long, roomId: String) = withSessionGen(generation) { s, _ -> api.multivibeGet(s.accessToken, roomId) }
+    suspend fun multivibeList(generation: Long) = withSessionGen(generation) { s, _ -> api.multivibeList(s.accessToken) }
+    suspend fun multivibeEnter(generation: Long, roomId: String) = withSessionGen(generation) { s, _ -> api.multivibeEnter(s.accessToken, roomId) }
+    suspend fun multivibeExit(generation: Long, roomId: String) = withSessionGen(generation) { s, _ -> api.multivibeExit(s.accessToken, roomId) }
+    suspend fun multivibeRename(generation: Long, roomId: String, name: String) = withSessionGen(generation) { s, _ -> api.multivibeRename(s.accessToken, roomId, name) }
+
     // Session handling --------------------------------------------------------------------------------------------
 
     private suspend fun <T> withSession(block: (YandexSession) -> ProviderResult<T>): ProviderResult<T> =

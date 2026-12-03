@@ -23,6 +23,9 @@ sealed interface YandexMusicTarget {
      * each other.
      */
     data class Playlist(val uuid: String) : YandexMusicTarget
+
+    /** `https://music.yandex.ru/multivibe/<id>` or `yandexmusic://multivibe/<id>`. */
+    data class Multivibe(val roomId: String) : YandexMusicTarget
 }
 
 private val YANDEX_MUSIC_HOSTS = setOf(
@@ -51,8 +54,12 @@ fun yandexMusicTarget(raw: String): YandexMusicTarget? {
     if (scheme != "http" && scheme != "https") return null
     if (uri.userInfo != null) return null
     val host = uri.host?.lowercase()?.removePrefix("www.") ?: return null
-    if (host !in YANDEX_MUSIC_HOSTS) return null
     val parts = uri.path.orEmpty().split('/').filter { it.isNotEmpty() }
+    if ((scheme == "http" || scheme == "https") && host in YANDEX_MUSIC_HOSTS &&
+        parts.size == 2 && parts[0] == "multivibe" && SAFE_MULTIVIBE_ID.matches(parts[1])) {
+        return YandexMusicTarget.Multivibe(parts[1])
+    }
+    if (host !in YANDEX_MUSIC_HOSTS) return null
     return when {
         parts.size == 2 && parts[0] == "album" && parts[1].isNumericId() -> YandexMusicTarget.Album(parts[1])
         parts.size == 4 && parts[0] == "album" && parts[2] == "track" &&
@@ -63,6 +70,18 @@ fun yandexMusicTarget(raw: String): YandexMusicTarget? {
         else -> null
     }
 }
+
+/** Accepts only the exact app scheme and a bounded opaque room id; no redirect or authority tricks. */
+fun yandexMultivibeTarget(raw: String): YandexMusicTarget.Multivibe? {
+    val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return null
+    if (uri.scheme?.lowercase() != "yandexmusic" || uri.host?.lowercase() != "multivibe" ||
+        uri.userInfo != null || uri.port != -1 || uri.query != null || uri.fragment != null) return null
+    val parts = uri.path.orEmpty().split('/').filter { it.isNotEmpty() }
+    if (parts.size != 1 || !SAFE_MULTIVIBE_ID.matches(parts[0])) return null
+    return YandexMusicTarget.Multivibe(parts[0])
+}
+
+private val SAFE_MULTIVIBE_ID = Regex("[A-Za-z0-9_-]{1,128}")
 
 private fun String.isNumericId(): Boolean = NUMERIC_ID.matches(this)
 
