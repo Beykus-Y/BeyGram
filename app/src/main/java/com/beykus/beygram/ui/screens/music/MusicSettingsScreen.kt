@@ -814,7 +814,7 @@ private fun MusicStorageSettingsPage() {
 }
 
 @Composable
-private fun SettingsChip(text: String, selected: Boolean, onClick: () -> Unit) {
+internal fun SettingsChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val palette = beyGramPalette()
     val shape = styledShape(24.dp)
     Box(
