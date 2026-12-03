@@ -263,6 +263,7 @@ class TdLib1871IntegrationTest {
                         canBeSaved = msg.effectiveCanBeSaved()
                     )
                 },
+                snapshotOf = { null },
                 keepsChatMemory = { false },
                 recordChatMemoryChange = { _, _, _ -> },
                 maxRefreshRetries = 1,
@@ -361,6 +362,7 @@ class TdLib1871IntegrationTest {
                         canBeSaved = msg.effectiveCanBeSaved()
                     )
                 },
+                snapshotOf = { null },
                 keepsChatMemory = { false },
                 recordChatMemoryChange = { _, _, _ -> },
                 maxRefreshRetries = 2,

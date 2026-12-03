@@ -167,6 +167,7 @@ internal class TdEphemeralMessageCoordinator(
     private val updateStores: (chatId: Long, messageId: Long, transform: (ChatMessage) -> ChatMessage) -> Unit,
     private val fetchMessage: suspend (chatId: Long, messageId: Long) -> TdApi.Message,
     private val mapMessage: (TdApi.Message) -> ChatMessage,
+    private val snapshotOf: (TdApi.MessageContent) -> MemorySnapshot?,
     private val keepsChatMemory: (chatId: Long) -> Boolean,
     private val recordChatMemoryChange: (chatId: Long, messageId: Long, snapshot: MemorySnapshot) -> Unit,
     private val maxRefreshRetries: Int = 2,
@@ -218,10 +219,16 @@ internal class TdEphemeralMessageCoordinator(
                     } ?: return@launch
                     if (!authoritative.isEphemeralMessage() &&
                         authoritative.effectiveCanBeSaved() &&
-                        keepsChatMemory(chatId) &&
-                        gate.isCurrent(chatId, messageId, checkToken)
+                        keepsChatMemory(chatId)
                     ) {
-                        recordChatMemoryChange(chatId, messageId, snapshot)
+                        // Bind the Chat Memory snapshot to the authoritative content and enqueue atomically
+                        // under the gate lock so delete/overlay/reset cannot race with check-then-act.
+                        val verifiedSnapshot = snapshotOf(authoritative.effectiveContent()) ?: return@launch
+                        gate.applyRefreshIfCurrent(chatId, messageId, checkToken) {
+                            if (keepsChatMemory(chatId)) {
+                                recordChatMemoryChange(chatId, messageId, verifiedSnapshot)
+                            }
+                        }
                     }
                 }
             }

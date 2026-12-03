@@ -204,6 +204,7 @@ jobs:
     outputs:
       commit: ${{ steps.meta.outputs.commit }}
       storage_epoch: ${{ steps.meta.outputs.storage_epoch }}
+      unsigned_sha256: ${{ steps.unsigned.outputs.sha256 }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -219,7 +220,7 @@ jobs:
         run: |
           set -euo pipefail
           commit=$(git rev-parse HEAD)
-          epoch=$(python3 -c 'import json; print(json.load(open("docs/tdlib-artifacts.json", encoding="utf-8"))["storageEpoch"])')
+          epoch=$(python3 scripts/dev_ota_gate.py read-storage-epoch --manifest docs/tdlib-artifacts.json)
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "storage_epoch=$epoch" >> "$GITHUB_OUTPUT"
 
@@ -314,6 +315,13 @@ jobs:
           path: ${{ runner.temp }}/beygram-openssl
           key: ${{ steps.openssl-cache.outputs.cache-primary-key }}
 
+      - name: Record unsigned APK SHA-256
+        id: unsigned
+        run: |
+          set -euo pipefail
+          unsigned=$(ls app/build/outputs/apk/dev/release/*-unsigned.apk | head -n 1)
+          echo "sha256=$(sha256sum "$unsigned" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+
       - name: Upload unsigned DEV beta
         uses: actions/upload-artifact@v4
         with:
@@ -341,18 +349,34 @@ jobs:
           fetch-depth: 0
           submodules: false
 
+      - name: Check out candidate provenance data only
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          path: .candidate-src
+          token: ${{ secrets.GH_TOCKEN || secrets.GH_TOKEN || secrets.BG_MEDIA_TOKEN || github.token }}
+          persist-credentials: false
+          submodules: false
+
       - name: Download unsigned DEV beta
         uses: actions/download-artifact@v4
         with:
           name: dev-unsigned-${{ github.run_id }}
           path: ${{ runner.temp }}/dev-unsigned
 
-      - name: Check the versionCode of the unsigned build
+      - name: Verify unsigned digest and versionCode of the candidate build
+        env:
+          EXPECTED_UNSIGNED_SHA: ${{ needs.build.outputs.unsigned_sha256 }}
         run: |
           set -euo pipefail
           build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           unsigned=$(ls "$RUNNER_TEMP"/dev-unsigned/*-unsigned.apk | head -n 1)
-          IFS=. read -r a b c d <<< "$(sed -n 's/^versionName=//p' release-version.properties | head -n 1)"
+          actual_unsigned_sha=$(sha256sum "$unsigned" | awk '{print $1}')
+          if [ "$actual_unsigned_sha" != "$EXPECTED_UNSIGNED_SHA" ]; then
+            echo "::error::Unsigned APK SHA-256 '$actual_unsigned_sha' != build output '$EXPECTED_UNSIGNED_SHA'." >&2
+            exit 1
+          fi
+          IFS=. read -r a b c d <<< "$(sed -n 's/^versionName=//p' .candidate-src/release-version.properties | head -n 1)"
           expected=$(( a * 100000000 + b * 1000000 + c * 10000 + d + ${{ github.run_number }} ))
           actual=$("$build_tools/aapt" dump badging "$unsigned" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)
           if [ "$actual" != "$expected" ]; then
@@ -368,7 +392,6 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           CANDIDATE_COMMIT: ${{ needs.build.outputs.commit }}
-          CANDIDATE_EPOCH: ${{ needs.build.outputs.storage_epoch }}
         run: |
           set -euo pipefail
           if [ -z "$KEYSTORE_BASE64" ]; then
@@ -395,14 +418,15 @@ jobs:
             exit 1
           fi
           "$build_tools/aapt" dump badging "$out" | head -n 2 | sed 's/^/::notice::/'
-          python3 scripts/verify_tdlib_artifacts.py --apk "$out" --require-storage-epoch --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
+          python3 scripts/verify_tdlib_artifacts.py --manifest .candidate-src/docs/tdlib-artifacts.json --root .candidate-src --apk "$out" --require-storage-epoch --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
+          candidate_epoch=$(python3 scripts/dev_ota_gate.py read-storage-epoch --manifest .candidate-src/docs/tdlib-artifacts.json)
           mkdir -p "$RUNNER_TEMP/dev-beta"
           cp "$out" "$RUNNER_TEMP/dev-beta/BeyGram-dev-beta.apk"
           size=$(stat -c %s "$out")
           sha=$(sha256sum "$out" | awk '{print $1}')
           code=$("$build_tools/aapt" dump badging "$out" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)
           test -n "$code"
-          base_version=$(sed -n 's/^versionName=//p' release-version.properties | head -n 1)
+          base_version=$(sed -n 's/^versionName=//p' .candidate-src/release-version.properties | head -n 1)
           expected_name="$base_version-dev"
           name=$("$build_tools/aapt" dump badging "$out" | sed -n "/^package:/s/.*[[:space:]]versionName='\([^']*\)'.*/\1/p" | head -n 1)
           if [ -z "$base_version" ] || [ "$name" != "$expected_name" ]; then
@@ -410,8 +434,9 @@ jobs:
             exit 1
           fi
           printf '{"package":"com.beykus.beygram.dev","versionCode":%s,"sha256":"%s","size":%s,"commit":"%s","signerSha256":"%s","versionName":"%s","buildNumber":%s,"baseVersion":"%s","runId":%s,"storageEpoch":%s}\n' \
-            "$code" "$sha" "$size" "$CANDIDATE_COMMIT" "$DEV_SIGNER_SHA256" "$name" "${{ github.run_number }}" "$base_version" "${{ github.run_id }}" "$CANDIDATE_EPOCH" > "$RUNNER_TEMP/dev-beta/manifest.json"
+            "$code" "$sha" "$size" "$CANDIDATE_COMMIT" "$DEV_SIGNER_SHA256" "$name" "${{ github.run_number }}" "$base_version" "${{ github.run_id }}" "$candidate_epoch" > "$RUNNER_TEMP/dev-beta/manifest.json"
           echo "apk_sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "storage_epoch=$candidate_epoch" >> "$GITHUB_OUTPUT"
 
       - name: Upload signed DEV beta artifact
         uses: actions/upload-artifact@v4
@@ -425,8 +450,9 @@ jobs:
         if: github.event_name == 'push' || inputs.mode == 'publish'
         run: |
           python3 scripts/dev_ota_gate.py validate-epoch-gate \
-            --manifest-storage-epoch "${{ needs.build.outputs.storage_epoch }}" \
+            --manifest-storage-epoch "${{ steps.sign.outputs.storage_epoch }}" \
             --min-storage-epoch-env "${{ vars.TDLIB_MIN_STORAGE_EPOCH || '' }}" \
+            --released-storage-epoch-env "${{ vars.TDLIB_RELEASED_STORAGE_EPOCH || '' }}" \
             --apk-sha256 "${{ steps.sign.outputs.apk_sha256 }}" \
             --commit "${{ needs.build.outputs.commit }}" \
             --accepted-epoch-token "${{ vars.TDLIB_ACCEPTED_EPOCH_SHA256 || '' }}" \
@@ -553,7 +579,18 @@ jobs:
           "$build_tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signer.txt" 2>&1
           actual_signers=$(grep 'certificate SHA-256 digest' "$RUNNER_TEMP/signer.txt" | awk '{print $NF}' | sort -u | paste -sd, - || true)
 
-          python3 scripts/verify_tdlib_artifacts.py --apk "$apk" --require-storage-epoch --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
+          mkdir -p "$RUNNER_TEMP/candidate-src"
+          git archive "$EXPECTED_COMMIT" \
+            docs/tdlib-artifacts.json \
+            app/libs/tdlib-java.jar \
+            app/src/main/jniLibs/arm64-v8a/libtdjni.so \
+            release-version.properties | tar -x -C "$RUNNER_TEMP/candidate-src"
+          python3 scripts/verify_tdlib_artifacts.py \
+            --manifest "$RUNNER_TEMP/candidate-src/docs/tdlib-artifacts.json" \
+            --root "$RUNNER_TEMP/candidate-src" \
+            --apk "$apk" \
+            --require-storage-epoch \
+            --min-storage-epoch "${{ vars.TDLIB_MIN_STORAGE_EPOCH || 0 }}"
 
           latest_tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName \
             --jq '[.[] | select(.tagName | startswith("dev-")) | .tagName] | first // empty')
@@ -579,6 +616,7 @@ jobs:
             --latest-published-build-number "$latest_build" \
             --latest-published-version-code "$latest_code" \
             --min-storage-epoch-env "${{ vars.TDLIB_MIN_STORAGE_EPOCH || '' }}" \
+            --released-storage-epoch-env "${{ vars.TDLIB_RELEASED_STORAGE_EPOCH || '' }}" \
             --accepted-epoch-token "${{ vars.TDLIB_ACCEPTED_EPOCH_SHA256 || '' }}" \
             --pause-flag "${{ vars.TDLIB_DEV_OTA_PAUSE || '' }}")
 

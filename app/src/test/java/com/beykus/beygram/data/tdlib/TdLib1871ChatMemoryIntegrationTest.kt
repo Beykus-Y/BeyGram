@@ -91,6 +91,10 @@ class TdLib1871ChatMemoryIntegrationTest {
                         canBeSaved = msg.effectiveCanBeSaved()
                     )
                 },
+                snapshotOf = { content ->
+                    val text = (content as? TdApi.MessageText)?.text?.text
+                    text?.let { MemorySnapshot(it, hasAttachment = false) }
+                },
                 keepsChatMemory = { recorder.keeps(it) },
                 recordChatMemoryChange = { cId, mId, snap ->
                     recordedCalls++
@@ -150,26 +154,65 @@ class TdLib1871ChatMemoryIntegrationTest {
             recorder.trimAndWait()
             assertEquals(0, recorder.versions(chatId, messageId).size)
 
-            // 4. Authoritative fetch confirms normal savable message -> DOES record earlier version!
+            // 4. Authoritative fetch confirms normal savable message -> DOES record authoritative snapshot!
             nextFetch = { cId, mId ->
                 TdApi.Message().apply {
                     id = mId
                     this.chatId = cId
                     canBeSaved = true
-                    content = TdApi.MessageText(TdApi.FormattedText("normal edit", emptyArray()), null, null)
+                    content = TdApi.MessageText(TdApi.FormattedText("authoritative normal edit", emptyArray()), null, null)
                 }
             }
             coordinator.onMessageContent(
                 chatId = chatId,
                 messageId = messageId,
                 newContentTransform = { it },
-                snapshot = MemorySnapshot("normal edit", hasAttachment = false)
+                snapshot = MemorySnapshot("older snapshot", hasAttachment = false)
             )
             recorder.trimAndWait()
             assertEquals(1, recordedCalls)
             val versions = recorder.versions(chatId, messageId)
             assertEquals(1, versions.size)
             assertEquals("initial version", versions.single().text)
+
+            // 5. Controlled interleaving: off-screen fetch in flight -> delete/overlay/reset invalidates -> must NOT enqueue!
+            val inFlight1 = kotlinx.coroutines.CompletableDeferred<TdApi.Message>()
+            nextFetch = { _, _ -> inFlight1.await() }
+            coordinator.onMessageContent(
+                chatId = chatId,
+                messageId = messageId,
+                newContentTransform = { it },
+                snapshot = MemorySnapshot("raced edit", hasAttachment = false)
+            )
+            coordinator.onDeleteMessages(chatId, listOf(messageId))
+            inFlight1.complete(TdApi.Message().apply {
+                id = messageId
+                this.chatId = chatId
+                canBeSaved = true
+                content = TdApi.MessageText(TdApi.FormattedText("raced edit", emptyArray()), null, null)
+            })
+            kotlinx.coroutines.yield()
+            recorder.trimAndWait()
+            assertEquals(1, recordedCalls)
+
+            val inFlight2 = kotlinx.coroutines.CompletableDeferred<TdApi.Message>()
+            nextFetch = { _, _ -> inFlight2.await() }
+            coordinator.onMessageContent(
+                chatId = chatId,
+                messageId = messageId,
+                newContentTransform = { it },
+                snapshot = MemorySnapshot("raced overlay", hasAttachment = false)
+            )
+            coordinator.onEphemeralOverlay(chatId, messageId) { it.copy(isEphemeral = true, hasEphemeralOverlay = true, canBeSaved = false) }
+            inFlight2.complete(TdApi.Message().apply {
+                id = messageId
+                this.chatId = chatId
+                canBeSaved = true
+                content = TdApi.MessageText(TdApi.FormattedText("raced overlay", emptyArray()), null, null)
+            })
+            kotlinx.coroutines.yield()
+            recorder.trimAndWait()
+            assertEquals(1, recordedCalls)
         } finally {
             scope.cancel()
         }

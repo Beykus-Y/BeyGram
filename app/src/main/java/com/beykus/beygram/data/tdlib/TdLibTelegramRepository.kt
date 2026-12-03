@@ -434,6 +434,7 @@ class TdLibTelegramRepository private constructor(
             },
             fetchMessage = { chatId, messageId -> tdRequests(TdApi.GetMessage(chatId, messageId)) },
             mapMessage = { it.toChatMessage() },
+            snapshotOf = { content -> memorySnapshotOf(content, isService = serviceMessages.text(content) != null) },
             keepsChatMemory = { chatId -> chatMemory.keeps(chatId) },
             recordChatMemoryChange = { chatId, messageId, snapshot ->
                 chatMemory.recordChange(chatId, messageId, snapshot)
