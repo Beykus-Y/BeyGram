@@ -20,4 +20,6 @@
     <string name="bg_speech_hide">Свернуть</string>
     <string name="bg_speech_show">Развернуть</string>
     <string name="bg_speech_highlight">Подсветка слов при прослушивании</string>
+    <string name="bg_speech_first_download">Для первой расшифровки скачайте модель (%1$d МиБ).</string>
+    <string name="bg_speech_downloading_model">Загрузка модели…</string>
 </resources>

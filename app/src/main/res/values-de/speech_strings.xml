@@ -20,4 +20,6 @@
     <string name="bg_speech_hide">Einklappen</string>
     <string name="bg_speech_show">Ausklappen</string>
     <string name="bg_speech_highlight">Wörter bei der Wiedergabe hervorheben</string>
+    <string name="bg_speech_first_download">Lade das Modell (%1$d MiB) für deine erste Transkription.</string>
+    <string name="bg_speech_downloading_model">Modell wird geladen…</string>
 </resources>

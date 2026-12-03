@@ -20,4 +20,6 @@
     <string name="bg_speech_hide">Collapse</string>
     <string name="bg_speech_show">Expand</string>
     <string name="bg_speech_highlight">Highlight words during playback</string>
+    <string name="bg_speech_first_download">Download the model (%1$d MiB) to transcribe your first recording.</string>
+    <string name="bg_speech_downloading_model">Downloading model…</string>
 </resources>

@@ -452,16 +452,16 @@ fun ChatScreen(
         }
     }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val speech = remember(context) { SpeechService.get(context) }
     val localSpeechSettings by speech.settings.settings.collectAsStateWithLifecycle()
-    val messageSpeech = remember(accountId, chat.id, localSpeechSettings.enabled, localSpeechSettings.language) {
+    val messageSpeech = remember(accountId, chat.id, chat.hasProtectedContent, localSpeechSettings.enabled, localSpeechSettings.language) {
         LocalMessageSpeech(context, accountId, scope, speech)
     }
     val localTranscriptions by messageSpeech.states.collectAsStateWithLifecycle()
     DisposableEffect(messageSpeech) {
         onDispose { messageSpeech.close() }
     }
-    val context = LocalContext.current
     val search = rememberChatSearchController(
         chatId = chat.id,
         forumTopicId = forumTopicId,

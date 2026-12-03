@@ -20,4 +20,6 @@
     <string name="bg_speech_hide">Réduire</string>
     <string name="bg_speech_show">Développer</string>
     <string name="bg_speech_highlight">Surligner les mots pendant la lecture</string>
+    <string name="bg_speech_first_download">Téléchargez le modèle (%1$d Mio) pour votre première transcription.</string>
+    <string name="bg_speech_downloading_model">Téléchargement du modèle…</string>
 </resources>
