@@ -105,4 +105,48 @@ class YandexLyricsTransportCancellationTest {
         } finally { release.countDown() }
     }
 
+    @Test fun cancelledLyricsDoesNotEnterBusyYandexQueueAndOtherRequestContinues() = runBlocking {
+        val server = ServerSocket(0).apply { soTimeout = 5_000 }
+        val requests = AtomicInteger()
+        val queueHeld = CountDownLatch(1)
+        val releaseQueue = CountDownLatch(1)
+        val attempted = CountDownLatch(1)
+        val clock = java.util.concurrent.atomic.AtomicLong(1_000)
+        val serverThread = Thread {
+            try {
+                repeat(2) {
+                    server.accept().use { socket ->
+                        socket.soTimeout = 4_000
+                        val reader = socket.getInputStream().bufferedReader()
+                        while (true) if (reader.readLine().isNullOrEmpty()) break
+                        requests.incrementAndGet()
+                        socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    }
+                }
+            } catch (_: Exception) { }
+        }.apply { isDaemon = true; start() }
+        val http = YandexHttp(now = { clock.get() }, pause = { ms ->
+            queueHeld.countDown()
+            check(releaseQueue.await(4, TimeUnit.SECONDS))
+            clock.addAndGet(ms)
+        })
+        val url = "http://127.0.0.1:${server.localPort}/"
+        try {
+            withContext(Dispatchers.IO) { http.get(url) }
+            val other = async(Dispatchers.IO) { http.get(url) }
+            assertTrue(withContext(Dispatchers.IO) { queueHeld.await(3, TimeUnit.SECONDS) })
+            val waiting = launch(Dispatchers.IO) { cancellableYandexLyrics {
+                attempted.countDown()
+                withContext(Dispatchers.IO) { http.get(url) }
+            } }
+            assertTrue(withContext(Dispatchers.IO) { attempted.await(3, TimeUnit.SECONDS) })
+            waiting.cancel()
+            withTimeout(2_000) { waiting.join() }
+            assertEquals(1, requests.get())
+            releaseQueue.countDown()
+            assertEquals(200, withTimeout(3_000) { other.await() }.code)
+            assertEquals(2, requests.get())
+        } finally { releaseQueue.countDown(); server.close() }
+    }
+
 }
