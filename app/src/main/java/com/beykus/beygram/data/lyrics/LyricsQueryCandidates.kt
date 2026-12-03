@@ -4,6 +4,11 @@ import com.beykus.beygram.domain.music.TrackIdentity
 import java.io.File
 import java.util.Locale
 
+/** A source that can perform one bounded alternate metadata query. */
+interface AlternateLyricsSource {
+    suspend fun fetchAlternative(identity: TrackIdentity): com.beykus.beygram.domain.lyrics.LyricsFetchResult
+}
+
 /** Deterministic query variants; the caller must exhaust the original lookup first. */
 internal object LyricsQueryCandidates {
     private val extension = Regex("(?i)\\.(mp3|m4a|aac|ogg|opus|flac|wav|wma)$")

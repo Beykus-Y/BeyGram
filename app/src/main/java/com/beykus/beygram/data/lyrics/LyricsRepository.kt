@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /**
@@ -143,7 +144,10 @@ class LyricsRepository(
                 source.supports(identity)
         }
 
-        if (eligibleSources.isEmpty()) {
+        if (eligibleSources.isEmpty() && sources.none { source ->
+                source is AlternateLyricsSource && isSourceEnabled(source.id, settings) &&
+                    (!source.isExternalNetwork || (settings.externalLookupEnabled && identity.allowsExternalLyrics))
+            }) {
             send(LyricsLoadState.Unavailable(fallbackUnavailableReason(identity, settings, sawAuth = false, sawRetryable = false)))
             return@channelFlow
         }
@@ -206,6 +210,46 @@ class LyricsRepository(
             }.awaitAll()
         }
 
+        // Preserve the original concurrent search and upgrades. Only search variants after every
+        // original source returned a definitive miss; failures and cancellation are not misses.
+        if (best == null && !sawAuth && !sawRetryable && !sawNonRetryableFailure) {
+            val alternateSources = sources.filter { source ->
+                source is AlternateLyricsSource && isSourceEnabled(source.id, settings) &&
+                    (!source.isExternalNetwork || (settings.externalLookupEnabled && identity.allowsExternalLyrics))
+            }
+            var exhausted = true
+            var attempts = 0
+            val completed = withTimeoutOrNull(ALTERNATE_TIMEOUT_MS) {
+                search@ for (candidate in LyricsQueryCandidates.generate(identity)) {
+                    for (source in alternateSources) {
+                        if (!source.supports(candidate)) continue
+                        if (attempts >= ALTERNATE_REQUEST_LIMIT) {
+                            exhausted = false
+                            break@search
+                        }
+                        attempts++
+                        when (val outcome = (source as AlternateLyricsSource).fetchAlternative(candidate)) {
+                            is LyricsFetchResult.Found -> {
+                                best = RankedDoc(outcome.document, outcome.matchScore)
+                                break@search
+                            }
+                            LyricsFetchResult.NotFound -> Unit
+                            LyricsFetchResult.AuthRequired -> { sawAuth = true; break@search }
+                            is LyricsFetchResult.Unavailable -> {
+                                if (outcome.retryable) {
+                                    sawRetryable = true
+                                    retryBackoffMs = outcome.retryAfterMs ?: RETRYABLE_BACKOFF_DEFAULT_MS
+                                } else sawNonRetryableFailure = true
+                                break@search
+                            }
+                        }
+                    }
+                }
+                true
+            } ?: false
+            if (!completed || !exhausted) sawRetryable = true
+        }
+
         val finalBest = best
         if (finalBest != null) {
             val storedAt = now()
@@ -218,7 +262,7 @@ class LyricsRepository(
             }
             send(LyricsLoadState.Ready(finalBest.document, isUpgrading = false))
         } else {
-            val reason = fallbackUnavailableReason(identity, settings, sawAuth, sawRetryable)
+            val reason = fallbackUnavailableReason(identity, settings, sawAuth, sawRetryable || sawNonRetryableFailure)
             if (!sawAuth && !sawNonRetryableFailure) {
                 if (sawRetryable) {
                     val backoffTtl = retryBackoffMs.coerceIn(RETRYABLE_BACKOFF_MIN_MS, RETRYABLE_BACKOFF_MAX_MS)
@@ -405,6 +449,8 @@ class LyricsRepository(
     }
 
     companion object {
+        private const val ALTERNATE_REQUEST_LIMIT = 12
+        private const val ALTERNATE_TIMEOUT_MS = 12_000L
         private const val MEMORY_CACHE_LIMIT = 64
         private const val YANDEX_POSITIVE_TTL_MS = 10 * 60_000L
         private const val EXTERNAL_POSITIVE_TTL_MS = 7L * 24 * 60 * 60_000L

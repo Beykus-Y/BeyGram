@@ -500,4 +500,58 @@ class LyricsRepositoryTest {
         }
         assertEquals(1, lrcCalls.get())
     }
+    @Test
+    fun alternativesRunOnlyAfterMissStopAtHitAndCacheOriginalTrack() = runBlocking {
+        val track = publicTelegramTrack().copy(artist = "Title", title = "Artist")
+        var originalCalls = 0
+        var alternateCalls = 0
+        var originalFound = true
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                originalCalls++
+                return if (originalFound) LyricsFetchResult.Found(doc(id, LyricsSyncMode.Plain, "original", true))
+                    else LyricsFetchResult.NotFound
+            }
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult {
+                alternateCalls++
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.Plain, "alternative", true))
+            }
+        }
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val fast = LyricsRepository(listOf(source))
+        fast.observeLyrics(track, settings).toList()
+        assertEquals(1, originalCalls)
+        assertEquals(0, alternateCalls)
+        originalFound = false
+        val fallback = LyricsRepository(listOf(source))
+        val first = fallback.observeLyrics(track, settings).toList().last()
+        assertTrue(first is LyricsLoadState.Ready)
+        assertEquals(1, alternateCalls)
+        fallback.observeLyrics(track, settings).toList()
+        assertEquals(2, originalCalls)
+        assertEquals(1, alternateCalls)
+    }
+
+    @Test
+    fun alternateRequestBudgetAndRetryableFailureDoNotBecomeNoText() = runBlocking {
+        val track = publicTelegramTrack().copy(artist = "", title = "one two three four five six seven eight nine ten")
+        var calls = 0
+        val source = object : LyricsSource, AlternateLyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) = LyricsFetchResult.NotFound
+            override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult {
+                calls++
+                return LyricsFetchResult.NotFound
+            }
+        }
+        val result = LyricsRepository(listOf(source)).observeLyrics(track, LyricsSourceSettings(externalLookupEnabled = true)).toList().last()
+        assertEquals(12, calls)
+        assertEquals(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed), result)
+    }
+
 }

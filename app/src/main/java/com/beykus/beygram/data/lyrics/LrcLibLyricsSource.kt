@@ -42,7 +42,7 @@ class LrcLibLyricsSource(
     private val isExternalLookupEnabled: () -> Boolean,
     private val http: LrcLibHttpClient = DEFAULT_HTTP_CLIENT,
     private val userAgent: String = DEFAULT_USER_AGENT,
-) : LyricsSource {
+) : LyricsSource, AlternateLyricsSource {
 
     override val id: LyricsSourceId = LyricsSourceId.LrcLib
     override val isExternalNetwork: Boolean = true
@@ -114,6 +114,30 @@ class LrcLibLyricsSource(
             best?.let { return@withContext LyricsFetchResult.Found(it.first, it.second) }
         }
         LyricsFetchResult.NotFound
+    }
+
+    /** One real HTTP request per alternate candidate, using LRCLIB's documented search endpoint. */
+    override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult = withContext(Dispatchers.IO) {
+        if (!supports(identity)) return@withContext LyricsFetchResult.NotFound
+        val query = ExternalMetadataPolicy.sanitizedExternalQuery(identity)
+            ?: return@withContext LyricsFetchResult.NotFound
+        val response = try {
+            http.get(buildSearchUrl(query), userAgent)
+        } catch (_: IOException) {
+            return@withContext LyricsFetchResult.Unavailable(retryable = true)
+        }
+        if (response.code == 429 || response.code >= 500) {
+            return@withContext LyricsFetchResult.Unavailable(true, retryAfterMsFor(response))
+        }
+        if (response.code !in 200..299) return@withContext LyricsFetchResult.Unavailable(false)
+        val array = runCatching { JSONArray(response.body) }.getOrNull()
+            ?: return@withContext LyricsFetchResult.Unavailable(false)
+        var best: Pair<LyricsDocument, Float>? = null
+        for (i in 0 until array.length()) {
+            val candidate = array.optJSONObject(i)?.let { parseRecord(it, query) } ?: continue
+            if (best == null || candidate.second > best.second) best = candidate
+        }
+        best?.let { LyricsFetchResult.Found(it.first, it.second) } ?: LyricsFetchResult.NotFound
     }
 
     private fun parseRecord(obj: JSONObject, query: ExternalQueryMetadata): Pair<LyricsDocument, Float>? {
