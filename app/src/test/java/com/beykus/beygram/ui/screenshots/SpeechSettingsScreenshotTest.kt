@@ -282,7 +282,12 @@ class SpeechSettingsScreenshotTest {
                 accent = beyGramPalette().accent
                 Surface {
                     Box(Modifier.width(180.dp).padding(10.dp)) {
-                        SpeechTranscriptText(transcript, highlightedWord = { active.intValue }, dimUnspoken = true)
+                        SpeechTranscriptText(
+                            transcript,
+                            highlightedWord = { active.intValue },
+                            dimUnspoken = true,
+                            spokenWord = { active.intValue },
+                        )
                     }
                 }
             }
@@ -333,13 +338,19 @@ class SpeechSettingsScreenshotTest {
             durationMs = 6_000,
         )
         val active = mutableIntStateOf(timeline.activeWord(key, playback))
+        val spoken = timeline.spokenWord(key, playback)
         var accent = androidx.compose.ui.graphics.Color.Unspecified
         compose.setContent {
             BeyGramTheme(darkTheme = false, design = design(DesignStyle.LiquidGlass)) {
                 accent = beyGramPalette().accent
                 Surface {
                     Box(Modifier.width(180.dp).padding(10.dp)) {
-                        SpeechTranscriptText(transcript, highlightedWord = { active.intValue }, dimUnspoken = true)
+                        SpeechTranscriptText(
+                            transcript,
+                            highlightedWord = { active.intValue },
+                            dimUnspoken = true,
+                            spokenWord = { spoken },
+                        )
                     }
                 }
             }
@@ -348,9 +359,45 @@ class SpeechSettingsScreenshotTest {
         val layouts = mutableListOf<TextLayoutResult>()
         text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(-1, active.intValue)
-        assertTrue("Long silence should clear the stale word highlight", layouts.single()
-            .layoutInput.text.spanStyles.none { it.item.color == accent })
+        assertEquals(1, spoken)
+        val spans = layouts.single().layoutInput.text.spanStyles
+        assertTrue("Long silence should clear the stale word highlight", spans.none { it.item.color == accent })
+        assertEquals("Only the upcoming word should be dimmed", 1, spans.size)
+        assertTrue(abs(spans.single().item.color.alpha - 0.5f) <= SRGB_ALPHA_HALF_STEP)
         capture("speech_chat_highlight_long_silence_after")
+    }
+
+    @Test
+    fun transcriptWithoutValidTimingsIsNotDimmed() {
+        val transcript = SpeechTranscript("en", listOf(
+            SpeechWord("No", -1, -1, false),
+            SpeechWord("usable", 0, 0, false),
+            SpeechWord("timings.", 5, 3, false),
+        ))
+        val timeline = SpeechWordTimeline(transcript.words)
+        assertTrue("Transcript has no usable timing", !timeline.hasTimings)
+        compose.setContent {
+            BeyGramTheme(darkTheme = false, design = design(DesignStyle.LiquidGlass)) {
+                Surface {
+                    Box(Modifier.width(180.dp).padding(10.dp)) {
+                        SpeechTranscriptText(
+                            transcript,
+                            highlightedWord = { timeline.activeWord("voice", PlaybackState()) },
+                            dimUnspoken = true,
+                            spokenWord = { timeline.spokenWord("voice", PlaybackState()) },
+                        )
+                    }
+                }
+            }
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(transcript.text)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(
+            "No valid timings must not dim the whole transcript",
+            layouts.single().layoutInput.text.spanStyles.isEmpty(),
+        )
+        capture("speech_chat_highlight_without_timings")
     }
 
     @Test
@@ -366,7 +413,12 @@ class SpeechSettingsScreenshotTest {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface {
                         Box(Modifier.width(180.dp).padding(10.dp)) {
-                            SpeechTranscriptText(transcript, highlightedWord = { active.intValue }, dimUnspoken = true)
+                            SpeechTranscriptText(
+                                transcript,
+                                highlightedWord = { active.intValue },
+                                dimUnspoken = true,
+                                spokenWord = { active.intValue },
+                            )
                         }
                     }
                 }
