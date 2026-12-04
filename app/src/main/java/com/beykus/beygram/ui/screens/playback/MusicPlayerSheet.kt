@@ -16,7 +16,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1070,7 +1069,11 @@ private fun PlayerArtwork(
                 var totalDrag = 0f
                 var startFraction = 0f
                 var velocityTracker = VelocityTracker()
-                detectHorizontalDragGestures(
+                detectArtworkCarouselDrags(
+                    canStart = {
+                        val engine = PlaybackEngine.state.value
+                        canStartArtworkDrag(pendingCommit, engine.item?.occurrenceId, engine.queueIndex)
+                    },
                     onDragStart = {
                         activeGestureJob?.cancel()
                         if (pendingCommit != null) {
