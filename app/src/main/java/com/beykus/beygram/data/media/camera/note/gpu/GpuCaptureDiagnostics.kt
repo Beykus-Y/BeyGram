@@ -17,22 +17,30 @@ internal fun GpuCaptureTiming.toDiagnosticEntry(): String {
         "audio_end_offset_ms=${millis(audioEndOffsetNs)}"
 }
 
-/** Per-take report lifecycle. A report opens only after GPU start succeeds and closes once. */
+/** Per-take report lifecycle. State transitions and their report writes are serialized together. */
 internal class GpuCaptureDiagnosticLifecycle(private val enabled: Boolean) {
     private var started = false
     private var terminal = false
 
     @Synchronized
-    fun beginRecording(): Boolean {
+    fun beginRecording(openReport: () -> Unit): Boolean {
         if (!enabled || started || terminal) return false
         started = true
+        // Keep report creation within the same critical section as state transition so a
+        // concurrent terminal callback cannot append before the RECORDING row is persisted.
+        openReport()
         return true
     }
 
     @Synchronized
-    fun finish(cancelled: Boolean, failed: Boolean): String? {
-        if (!enabled || !started || terminal || (!cancelled && !failed)) return null
+    fun finish(cancelled: Boolean, failed: Boolean, closeReport: (String) -> Unit): String? {
+        if (!enabled || terminal || (!cancelled && !failed)) return null
         terminal = true
-        return if (cancelled) VideoNoteStatus.CANCELLED else VideoNoteStatus.RECORDING_FAILED
+        if (!started) return null
+        val status = if (cancelled) VideoNoteStatus.CANCELLED else VideoNoteStatus.RECORDING_FAILED
+        // Cancellation before begin is remembered above, preventing a late start from opening
+        // a report that could never be closed by the already-delivered lifecycle callback.
+        closeReport(status)
+        return status
     }
 }

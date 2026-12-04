@@ -27,33 +27,78 @@ class GpuCaptureDiagnosticsTest {
 
     @Test fun cancelledPreStartTakeNeverOpensARecordingReport() {
         val lifecycle = GpuCaptureDiagnosticLifecycle(enabled = true)
+        val reportEvents = mutableListOf<String>()
 
-        assertFalse(lifecycle.beginRecording())
-        assertNull(lifecycle.finish(cancelled = true, failed = false))
-        assertNull(lifecycle.finish(cancelled = false, failed = true))
+        assertNull(lifecycle.finish(cancelled = true, failed = false) { reportEvents += it })
+        assertFalse(lifecycle.beginRecording { reportEvents += "recording" })
+        assertNull(lifecycle.finish(cancelled = false, failed = true) { reportEvents += it })
+        assertTrue(reportEvents.isEmpty())
     }
 
     @Test fun optOutNeverOpensOrPersistsATerminalReport() {
         val lifecycle = GpuCaptureDiagnosticLifecycle(enabled = false)
 
-        assertFalse(lifecycle.beginRecording())
-        assertNull(lifecycle.finish(cancelled = false, failed = true))
+        val reportEvents = mutableListOf<String>()
+        assertFalse(lifecycle.beginRecording { reportEvents += "recording" })
+        assertNull(lifecycle.finish(cancelled = false, failed = true) { reportEvents += it })
+        assertTrue(reportEvents.isEmpty())
     }
 
     @Test fun startedReportEndsAsCancelledOrFailedExactlyOnce() {
         val cancelled = GpuCaptureDiagnosticLifecycle(enabled = true)
-        assertTrue(cancelled.beginRecording())
-        assertEquals(VideoNoteStatus.CANCELLED, cancelled.finish(cancelled = true, failed = false))
-        assertNull(cancelled.finish(cancelled = false, failed = true))
+        val cancelledEvents = mutableListOf<String>()
+        assertTrue(cancelled.beginRecording { cancelledEvents += "recording" })
+        assertEquals(VideoNoteStatus.CANCELLED,
+            cancelled.finish(cancelled = true, failed = false) { cancelledEvents += it })
+        assertNull(cancelled.finish(cancelled = false, failed = true) { cancelledEvents += it })
+        assertEquals(listOf("recording", VideoNoteStatus.CANCELLED), cancelledEvents)
 
         val failed = GpuCaptureDiagnosticLifecycle(enabled = true)
-        assertTrue(failed.beginRecording())
-        assertEquals(VideoNoteStatus.RECORDING_FAILED, failed.finish(cancelled = false, failed = true))
+        assertTrue(failed.beginRecording {})
+        assertEquals(VideoNoteStatus.RECORDING_FAILED,
+            failed.finish(cancelled = false, failed = true) {})
+    }
+
+    @Test fun concurrentCancellationAndLateStartCannotLeaveARecordingReportOpen() {
+        val lifecycle = GpuCaptureDiagnosticLifecycle(enabled = true)
+        val ready = CountDownLatch(2)
+        val start = CountDownLatch(1)
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var began = false
+        var terminal: String? = null
+        val beginThread = Thread {
+            ready.countDown()
+            start.await()
+            began = lifecycle.beginRecording { events += "recording" }
+        }
+        val cancelThread = Thread {
+            ready.countDown()
+            start.await()
+            terminal = lifecycle.finish(cancelled = true, failed = false) { events += it }
+        }
+
+        beginThread.start()
+        cancelThread.start()
+        ready.await()
+        start.countDown()
+        beginThread.join()
+        cancelThread.join()
+
+        if (began) {
+            assertEquals(listOf("recording", VideoNoteStatus.CANCELLED), events.toList())
+            assertEquals(VideoNoteStatus.CANCELLED, terminal)
+        } else {
+            assertTrue(events.isEmpty())
+            assertNull(terminal)
+            assertFalse(lifecycle.beginRecording { events += "late recording" })
+            assertTrue(events.isEmpty())
+        }
     }
 
     @Test fun concurrentLifecycleCancelAndDisposeFailureCloseReportOnlyOnce() {
         val lifecycle = GpuCaptureDiagnosticLifecycle(enabled = true)
-        assertTrue(lifecycle.beginRecording())
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        assertTrue(lifecycle.beginRecording { events += "recording" })
 
         val ready = CountDownLatch(2)
         val start = CountDownLatch(1)
@@ -61,12 +106,12 @@ class GpuCaptureDiagnosticsTest {
         val cancel = Thread {
             ready.countDown()
             start.await()
-            results[0] = lifecycle.finish(cancelled = true, failed = false)
+            results[0] = lifecycle.finish(cancelled = true, failed = false) { events += it }
         }
         val disposeFailure = Thread {
             ready.countDown()
             start.await()
-            results[1] = lifecycle.finish(cancelled = false, failed = true)
+            results[1] = lifecycle.finish(cancelled = false, failed = true) { events += it }
         }
 
         cancel.start()
@@ -82,5 +127,8 @@ class GpuCaptureDiagnosticsTest {
             terminalStatuses.single() == VideoNoteStatus.CANCELLED ||
                 terminalStatuses.single() == VideoNoteStatus.RECORDING_FAILED
         )
+        assertEquals(2, events.size)
+        assertEquals("recording", events.first())
+        assertEquals(terminalStatuses.single(), events.last())
     }
 }

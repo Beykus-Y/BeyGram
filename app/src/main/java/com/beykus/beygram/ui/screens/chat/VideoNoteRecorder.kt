@@ -594,13 +594,14 @@ internal class VideoNoteRecorder(
     }
 
     private fun finishGpuDiagnostic(current: VideoTake, cancelled: Boolean, failed: Boolean) {
-        val status = current.gpuDiagnosticLifecycle.finish(cancelled = cancelled, failed = failed) ?: return
-        val message = if (status == VideoNoteStatus.CANCELLED) {
-            "GPU take cancelled before a deliverable result"
-        } else {
-            "GPU take failed before a deliverable result"
+        current.gpuDiagnosticLifecycle.finish(cancelled = cancelled, failed = failed) { status ->
+            val message = if (status == VideoNoteStatus.CANCELLED) {
+                "GPU take cancelled before a deliverable result"
+            } else {
+                "GPU take failed before a deliverable result"
+            }
+            VideoNoteDiagnostics.append(current.sessionName, message, status)
         }
-        VideoNoteDiagnostics.append(current.sessionName, message, status)
     }
 
     private fun beginGpuTake(currentAttempt: Int, settings: VideoMessageSettings, destination: VideoNoteDestination) {
@@ -682,7 +683,7 @@ internal class VideoNoteRecorder(
                 // is visible and cancels GPU; it cannot silently switch to the CameraX recorder.
                 current.gpuStarted = true
                 preparedSelection.start()
-                if (current.gpuDiagnosticLifecycle.beginRecording()) {
+                current.gpuDiagnosticLifecycle.beginRecording {
                     VideoNoteDiagnostics.beginGpu(context, sessionName, settings)
                 }
                 started = true
