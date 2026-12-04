@@ -127,7 +127,16 @@ internal fun VideoNoteExportResult.finishAttempt(attemptId: Long): VideoNoteExpo
     if (this.attemptId == attemptId) copy(sending = false) else this
 
 /** Автоматический кружок до приёма TDLib: [processing] — идёт обработка, иначе кружок ждёт отправки. */
-internal data class PendingVideoNote(val chatId: Long, val sessionName: String, val processing: Boolean, val previewPath: String? = null, val topicId: Long = 0L, val accountId: String = com.beykus.beygram.data.tdlib.TdAccountStorageLayout.LEGACY_ACCOUNT_ID)
+internal data class PendingVideoNote(
+    val chatId: Long,
+    val sessionName: String,
+    val processing: Boolean,
+    val previewPath: String? = null,
+    val topicId: Long = 0L,
+    val accountId: String = com.beykus.beygram.data.tdlib.TdAccountStorageLayout.LEGACY_ACCOUNT_ID,
+    /** Borrowed recorder-owned path while this row is processing; the view must not retain or delete the file. */
+    val rawPreviewPath: String? = null,
+)
 
 /**
  * Кружки чата для ленты: сначала обрабатываемые, затем ждущие отправки. Кружок с предпросмотром здесь не показывается:
@@ -264,7 +273,12 @@ internal object VideoNoteExportCenter {
         val appContext = context.applicationContext
         VideoNoteDiagnostics.append(sessionName, VideoNoteDiagnostics.text(R.string.vn_entry_export_queued, VideoNoteDiagnostics.text(if (previewFirst) R.string.loss_yes else R.string.loss_no)), VideoNoteStatus.QUEUED)
         // Автоматический кружок виден в ленте сразу после отпускания, а не когда обработка закончится.
-        if (!previewFirst) _pendingNotes.update { it + PendingVideoNote(chatId, sessionName, processing = true, topicId = topicId, accountId = accountId) }
+        if (!previewFirst) _pendingNotes.update {
+            it + PendingVideoNote(
+                chatId, sessionName, processing = true, topicId = topicId, accountId = accountId,
+                rawPreviewPath = source.absolutePath,
+            )
+        }
         scope.launchExclusiveExport {
             // A recording whose delivery never happened must not stay on disk forever. Cheap enough to run per export:
             // the raw folders are in no_backup and no other janitor scans them.
