@@ -71,13 +71,23 @@ Inspected upstream `tdlib/td` diff `a17f87c4cff7..d18edaa2992e9caf2968d44b5fb8be
    - `TdDb.cpp` added `LogEvent::HandlerType::Communities` and `LogEvent::HandlerType::DeleteEphemeralMessageOnServer`.
 3. **Native `init_sqlite` failure behaviour (`TdDb.cpp:558-573`):**
    - **Important:** If `TdDb::init_sqlite` returns an error inside native TDLib, TDLib itself calls `SqliteDb::destroy(get_sqlite_path(parameters))` and retries opening a fresh SQLite database **before** Kotlin (`TdAccountClientLifecycle` / `Close`) can intercept it.
-   - Therefore, parser version guards alone do **not** prove zero data loss. Real-world preservation of sessions, secret chats, drafts, and local history **must** be proven by an offline/online 1.8.65 → 1.8.71 upgrade test on a non-empty multi-account debug copy before rollout.
+   - Therefore, parser version guards alone do **not** prove zero data loss. Real-world preservation of sessions, secret chats, drafts, and local history needs an offline/online 1.8.65 → 1.8.71 test on a non-empty multi-account copy. The published DEV OTA is not evidence that this device test passed.
 4. **Downgrade / Rollback (1.8.71 → 1.8.65) — IRREVERSIBLE & FORBIDDEN IN OTA:**
    - Once 1.8.71 writes `Version::SupportEphemeralMessages` (`61`) records or new binlog events, downgrading to 1.8.65 against the same database is unsafe and unsupported.
    - **Why `adb backup` does NOT work:** `app/src/main/res/xml/backup_rules.xml` and `app/src/main/res/xml/data_extraction_rules.xml` explicitly exclude `files/tdlib` and `files/tdlib-accounts`. `adb backup` does **not** back up TDLib sessions or databases.
    - **Debug-only pre-upgrade snapshot (for isolated test devices):** Stop the app (`adb shell am force-stop com.beykus.beygram.dev`), archive app-private storage via `adb exec-out run-as com.beykus.beygram.dev tar -cf - files/tdlib files/tdlib-accounts shared_prefs > tdlib-pre1871.tar` (keep strictly local, never commit or upload), and rehearse restore onto a separate test install before touching real accounts.
    - **Production policy:** Production has **no non-destructive rollback** to 1.8.65 (and a clean reinstall is NOT equivalent to preserving secret chats or local data). Any post-1.8.71 incident must be resolved via a **forward fix** on `storageEpoch >= 61`.
-   - **OTA forward-only gate:** Because `android-dev-channel.yml` auto-publishes every push to `DEV` with a monotonically increasing `versionCode`, a plain `git revert` would ship 1.8.65 with a higher `versionCode` as an OTA "upgrade" over `Version 61` databases. Set repository variable `TDLIB_MIN_STORAGE_EPOCH=61` once 1.8.71 is accepted so both `android-dev-channel.yml` and `android-release.yml` reject any build below `storageEpoch 61`.
+
+### 3.1 OTA forward-only gate
+
+The [DEV channel workflow](../.github/workflows/android-dev-channel.yml) and [epoch gate script](../scripts/dev_ota_gate.py) use a durable floor: the maximum of the baseline epoch (60), the highest remote `tdlib-dev-epoch-<N>` tag, and `storageEpoch` in the latest published DEV `manifest.json`. There is no repository variable to set.
+
+- **Same epoch:** a successful push to `DEV` can publish its signed OTA automatically.
+- **Higher epoch:** after build, tests and signing succeed, an automatic push completes without public OTA or an epoch-tag write. It keeps the signed `dev-signed-<run_id>` artifact, as does a closed `mode=candidate` run. After accepting the exact signed candidate, use explicit `mode=promote` with its run ID, tested commit and APK SHA-256. The workflow verifies the artifact and records the new epoch tag before it publishes, without rebuilding or re-signing.
+- **Manual `mode=publish`:** an unapproved epoch increase fails closed. This mode is not candidate acceptance or promotion.
+- **Lower epoch:** rejected even when the candidate's Android `versionCode` is higher. A code revert is not a data rollback.
+
+The [Stable workflow](../.github/workflows/android-release.yml) uses separate `tdlib-stable-epoch-<N>` tags and does not read the DEV manifest. It requires explicit matching `approve_storage_epoch` for a bump.
 
 ## 4. Clean Rebuild Procedure (WSL Ubuntu → Windows Worktree)
 
@@ -121,6 +131,6 @@ powershell -File scripts\verify-tdlib-artifacts.ps1 -InspectBinaries
 - [x] Pinned TDLib commit `d18edaa2992e9caf2968d44b5fb8bec52ebd1e66` (`1.8.71`), `MTPROTO_LAYER = 234`, `storageEpoch = 61`, NDK `r27d`, OpenSSL `3.5.10`.
 - [x] `libtdjni.so` (`arm64-v8a`) ELF64/AArch64/DYN, 16 KiB `PT_LOAD` alignment (`0x4000`), and JDK 17 `tdlib-java.jar` built from the same revision.
 - [x] `scripts/verify_tdlib_artifacts.py --min-storage-epoch 61` and `scripts/verify-tdlib-artifacts.ps1 -InspectBinaries` pass.
-- [x] Both `android-dev-channel.yml` and `android-release.yml` enforce TDLib artifact + APK verification + `TDLIB_MIN_STORAGE_EPOCH` gate.
-- [ ] **Merge-gate blocker:** Debug-only snapshot/restore rehearsal on a test installation, followed by closed **release-signed** OTA/DEV acceptance on a physical ARM64 device (note: `adb install -r app-dev-debug.apk` cannot validate a release-signed DEV beta due to signing key and `versionCode` differences), verifying multi-account sessions, secret chats, media/voice/video notes, gifts, group rights, and `TdLibHealth` (`GetOption("version")` / `GetOption("commit_hash")`).
-- [ ] Set repository variable `TDLIB_MIN_STORAGE_EPOCH=61` upon accepting 1.8.71 to enforce forward-only OTA releases.
+- [x] Signed APK and epoch gates are implemented in the DEV and Stable workflows (see §3.1). The [#1549 Android CI](https://github.com/Beykus-Y/BeyGram/actions/runs/47308704406) passed; that CI result is not a device migration test.
+- [x] Public DEV OTA with TDLib 1.8.71 / epoch 61: [closed candidate](https://github.com/Beykus-Y/BeyGram/actions/runs/47158882446) built, tested and signed; [promotion](https://github.com/Beykus-Y/BeyGram/actions/runs/47161568487) published [DEV 974](https://github.com/Beykus-Y/BeyGram/releases/tag/dev-974). Publication does not prove that the migration preserves data on M21.
+- [ ] **M21 migration acceptance ([#1522](https://github.com/Beykus-Y/BeyGram/issues/1522)):** rehearse debug-only snapshot/restore on an isolated test installation. Separately test an in-place upgrade of a non-empty release-signed DEV test installation from TDLib 1.8.65 to 1.8.71 on physical ARM64, with matching package and signer. Start offline, then reconnect and restart. Verify all accounts and sessions, secret chats, drafts, history, pending sends, media/voice/video notes, settings, and per-account TDLib health (`GetOption("version")` / `GetOption("commit_hash")`). A debug APK, clean installation, or same-epoch OTA is not a substitute. Keep the issue open until data preservation is documented.
