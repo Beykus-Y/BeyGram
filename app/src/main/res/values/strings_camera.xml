@@ -181,4 +181,7 @@
     <string name="camera_lens_number">Камера %1$d</string>
     <string name="camera_preview_timeout">Предпросмотр камеры недоступен</string>
     <string name="camera_preview_retry">Повторить запуск камеры</string>
+    <string name="camera_ultra_hdr_group">Камера</string>
+    <string name="camera_ultra_hdr_title">Ultra HDR фото</string>
+    <string name="camera_ultra_hdr_description">Эксперимент: сохранять Ultra HDR при поддержке камеры. Оптимизированные фото отправляются в SDR.</string>
 </resources>

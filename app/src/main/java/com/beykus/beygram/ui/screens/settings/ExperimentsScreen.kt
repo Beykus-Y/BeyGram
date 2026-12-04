@@ -26,6 +26,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -63,6 +65,8 @@ fun ExperimentsScreen(videoSettings: VideoMessageSettingsStore, onBack: () -> Un
     val design = LocalDesignSystem.current
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val cameraExperiments = remember(context) { context.getSharedPreferences("camera_experiments", android.content.Context.MODE_PRIVATE) }
+    var ultraHdr by remember { mutableStateOf(cameraExperiments.getBoolean("ultra_hdr", false)) }
     val bgBeatSettings = remember { BgBeatSettingsStore.getInstance(context) }
     val bgBeatEnabled by bgBeatSettings.enabled.collectAsStateWithLifecycle()
     val lyricsStyle = rememberLyricsStyleConfig()
@@ -93,6 +97,15 @@ fun ExperimentsScreen(videoSettings: VideoMessageSettingsStore, onBack: () -> Un
                 color = palette.textSecondary, fontSize = 14.sp,
                 modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp)
             )
+            SettingsGroup(stringResource(R.string.camera_ultra_hdr_group)) {
+                SettingsToggle(
+                    icon = Icons.Rounded.Videocam,
+                    title = stringResource(R.string.camera_ultra_hdr_title),
+                    subtitle = stringResource(R.string.camera_ultra_hdr_description),
+                    checked = ultraHdr,
+                    onCheckedChange = { ultraHdr = it; cameraExperiments.edit().putBoolean("ultra_hdr", it).apply() }
+                )
+            }
             SettingsGroup(stringResource(R.string.settings_experiments_group_video_notes)) {
                 SettingsToggle(
                     icon = Icons.Rounded.Videocam,

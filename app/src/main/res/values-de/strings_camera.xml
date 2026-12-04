@@ -181,4 +181,7 @@
     <string name="camera_lens_number">Kamera %1$d</string>
     <string name="camera_preview_timeout">Kameravorschau nicht verfügbar</string>
     <string name="camera_preview_retry">Kamera erneut starten</string>
+    <string name="camera_ultra_hdr_group">Kamera</string>
+    <string name="camera_ultra_hdr_title">Ultra-HDR-Fotos</string>
+    <string name="camera_ultra_hdr_description">Experiment: Ultra HDR bei Unterstützung aufnehmen. Optimierte Fotos werden in SDR gesendet.</string>
 </resources>

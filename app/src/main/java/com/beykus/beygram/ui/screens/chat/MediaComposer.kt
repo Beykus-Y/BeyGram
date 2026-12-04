@@ -512,7 +512,8 @@ internal class AttachmentState(
                         importer.prepareLocal(
                             File(session.sourcePath),
                             asDocument = true,
-                            displayName = "original.jpg"
+                            displayName = "original.jpg",
+                            stripCameraOriginalGpsExif = true
                         )
                     } catch (cancelled: CancellationException) {
                         throw cancelled
