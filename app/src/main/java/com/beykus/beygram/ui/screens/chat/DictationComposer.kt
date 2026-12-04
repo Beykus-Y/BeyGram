@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -91,126 +92,178 @@ internal fun DictationLiveSurface(
             scroll.scrollTo(maximum)
         }
     }
-    Column(modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = design.spacing.md, vertical = design.spacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(design.spacing.sm),
-        ) {
-            DictationLevelMeter(ui.level, ui.phase == DictationPhase.Listening)
-            Text(
-                duration((ui.elapsedMs / 1000).toInt()),
-                color = palette.textPrimary,
-                style = type.labelMedium,
-                maxLines = 1,
-            )
-            Text(
-                stringResource(dictationStatus(ui)),
-                color = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
-                style = type.labelMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).statusAnnouncement(),
-            )
-            if (ui.phase == DictationPhase.Finalizing) {
-                CircularProgressIndicator(
-                    Modifier.size(18.dp).testTag("dictation_finalizing"),
-                    color = palette.accent,
-                    strokeWidth = 2.dp,
-                )
-            }
-        }
-        Box(
-            Modifier.fillMaxWidth()
-                .heightIn(min = 56.dp, max = 144.dp)
-                .verticalScroll(scroll)
-                .padding(horizontal = design.spacing.md, vertical = design.spacing.xs),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (ui.hasLiveText) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // Landscape and a split window can leave the composer only the strip above an open IME. Measure that strip and
+        // drop the growing text preview before it pushes Pause/Cancel/Finish or the Failed recovery under the field clip.
+        val compact = maxHeight.value.isFinite() && maxHeight < DictationCompactSurfaceBelow
+        val minimal = maxHeight.value.isFinite() && maxHeight < DictationMinimalSurfaceBelow
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().padding(
+                    horizontal = design.spacing.md,
+                    vertical = if (compact) 0.dp else design.spacing.xs,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(design.spacing.sm),
+            ) {
+                DictationLevelMeter(ui.level, ui.phase == DictationPhase.Listening)
                 Text(
-                    annotated,
+                    duration((ui.elapsedMs / 1000).toInt()),
                     color = palette.textPrimary,
-                    style = type.bodyMedium,
-                    modifier = Modifier.fillMaxWidth().testTag("dictation_live_text"),
+                    style = type.labelMedium,
+                    maxLines = 1,
                 )
-            }
-            else if (ui.phase == DictationPhase.Listening || ui.phase == DictationPhase.Paused) {
                 Text(
-                    stringResource(R.string.bg_speech_listening_hint),
-                    color = palette.textSecondary,
-                    style = type.bodySmall,
-                    modifier = Modifier.testTag("dictation_listening_hint"),
+                    stringResource(dictationStatus(ui)),
+                    color = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
+                    style = type.labelMedium,
+                    maxLines = if (compact) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).statusAnnouncement(),
                 )
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = design.spacing.sm, vertical = design.spacing.xxs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(design.spacing.xs),
-        ) {
-            DictationControlSlot {
-                when {
-                    ui.canPause -> DictationIconButton(
-                        icon = Icons.Rounded.Pause,
-                        label = stringResource(R.string.bg_speech_pause),
-                        tag = "dictation_pause",
-                        onClick = onPause,
-                    )
-                    ui.canResume -> DictationIconButton(
-                        icon = Icons.Rounded.PlayArrow,
-                        label = stringResource(R.string.bg_speech_resume),
-                        tag = "dictation_resume",
-                        onClick = onResume,
+                if (ui.phase == DictationPhase.Finalizing) {
+                    CircularProgressIndicator(
+                        Modifier.size(18.dp).testTag("dictation_finalizing"),
+                        color = palette.accent,
+                        strokeWidth = 2.dp,
                     )
                 }
             }
-            DictationControlSlot {
-                if (ui.canSendVoice && ui.phase != DictationPhase.Failed) {
-                    DictationIconButton(
-                        icon = Icons.Rounded.Mic,
-                        label = stringResource(R.string.bg_speech_send_voice),
-                        tag = "dictation_send_voice",
-                        onClick = onSendVoice,
-                    )
+            if (!minimal) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .heightIn(
+                            min = if (compact) 24.dp else 56.dp,
+                            max = if (compact) 32.dp else 144.dp,
+                        )
+                        .verticalScroll(scroll)
+                        .padding(horizontal = design.spacing.md, vertical = design.spacing.xs),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (ui.hasLiveText) {
+                        Text(
+                            annotated,
+                            color = palette.textPrimary,
+                            style = type.bodyMedium,
+                            modifier = Modifier.fillMaxWidth().testTag("dictation_live_text"),
+                        )
+                    }
+                    else if (ui.phase == DictationPhase.Listening || ui.phase == DictationPhase.Paused) {
+                        Text(
+                            stringResource(R.string.bg_speech_listening_hint),
+                            color = palette.textSecondary,
+                            style = type.bodySmall,
+                            modifier = Modifier.testTag("dictation_listening_hint"),
+                        )
+                    }
                 }
-            }
-            DictationIconButton(
-                icon = Icons.Rounded.Close,
-                label = stringResource(R.string.bg_speech_cancel_dictation),
-                tag = "dictation_cancel",
-                tint = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
-                onClick = onCancel,
-            )
-        }
-        if (ui.phase == DictationPhase.Failed) {
-            if (ui.hasVoice) {
-                Text(
-                    stringResource(R.string.bg_speech_voice_kept),
-                    color = palette.textSecondary,
-                    style = type.bodySmall,
-                    modifier = Modifier.padding(horizontal = design.spacing.md, vertical = design.spacing.xxs),
-                )
             }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = design.spacing.sm, vertical = design.spacing.xxs),
+                Modifier.fillMaxWidth().padding(
+                    horizontal = design.spacing.sm,
+                    vertical = if (compact) 0.dp else design.spacing.xxs,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(design.spacing.xs),
             ) {
-                if (ui.canInsertPartial) {
-                    TextButton(onClick = onInsertPartial, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
-                        Text(stringResource(R.string.bg_speech_use_text), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (minimal && ui.phase == DictationPhase.Failed) {
+                    // At the tightest height the empty pause/voice slots are reused by the recovery actions, so a kept
+                    // recording still has Insert text / Send voice even when only one 48 dp row fits above the field.
+                    if (ui.canInsertPartial) {
+                        TextButton(onClick = onInsertPartial, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
+                            Text(stringResource(R.string.bg_speech_use_text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (ui.hasVoice) {
+                        TextButton(onClick = onSendVoice, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
+                            Text(stringResource(R.string.bg_speech_send_voice), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                } else {
+                    DictationControlSlot {
+                        when {
+                            ui.canPause -> DictationIconButton(
+                                icon = Icons.Rounded.Pause,
+                                label = stringResource(R.string.bg_speech_pause),
+                                tag = "dictation_pause",
+                                onClick = onPause,
+                            )
+                            ui.canResume -> DictationIconButton(
+                                icon = Icons.Rounded.PlayArrow,
+                                label = stringResource(R.string.bg_speech_resume),
+                                tag = "dictation_resume",
+                                onClick = onResume,
+                            )
+                        }
+                    }
+                    DictationControlSlot {
+                        if (ui.canSendVoice && ui.phase != DictationPhase.Failed) {
+                            DictationIconButton(
+                                icon = Icons.Rounded.Mic,
+                                label = stringResource(R.string.bg_speech_send_voice),
+                                tag = "dictation_send_voice",
+                                onClick = onSendVoice,
+                            )
+                        }
                     }
                 }
-                if (ui.hasVoice) {
-                    TextButton(onClick = onSendVoice, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
-                        Text(stringResource(R.string.bg_speech_send_voice), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                DictationIconButton(
+                    icon = Icons.Rounded.Close,
+                    label = stringResource(R.string.bg_speech_cancel_dictation),
+                    tag = "dictation_cancel",
+                    tint = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
+                    onClick = onCancel,
+                )
+            }
+            if (ui.phase == DictationPhase.Failed && !minimal) {
+                if (ui.hasVoice && !compact) {
+                    Text(
+                        stringResource(R.string.bg_speech_voice_kept),
+                        color = palette.textSecondary,
+                        style = type.bodySmall,
+                        modifier = Modifier.padding(horizontal = design.spacing.md, vertical = design.spacing.xxs),
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(
+                        horizontal = design.spacing.sm,
+                        vertical = if (compact) 0.dp else design.spacing.xxs,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(design.spacing.xs),
+                ) {
+                    if (ui.canInsertPartial) {
+                        TextButton(onClick = onInsertPartial, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
+                            Text(
+                                stringResource(R.string.bg_speech_use_text),
+                                maxLines = if (compact) 1 else 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (ui.hasVoice) {
+                        TextButton(onClick = onSendVoice, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
+                            Text(
+                                stringResource(R.string.bg_speech_send_voice),
+                                maxLines = if (compact) 1 else 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
+            HorizontalDivider(color = palette.divider)
         }
-        HorizontalDivider(color = palette.divider)
     }
 }
+
+/**
+ * The field's header gets the remaining composer height. Normal windows are far above these limits; only a short
+ * landscape/split window or the space above an open IME reaches them. Compact keeps a one-line preview and hides the
+ * redundant "voice kept" caption; minimal drops the preview and, in Failed, folds the recovery actions into the one
+ * action row so they stay visible above the field's clipped input row.
+ */
+private val DictationCompactSurfaceBelow = 300.dp
+private val DictationMinimalSurfaceBelow = 220.dp
 
 @Composable
 private fun DictationControlSlot(content: @Composable () -> Unit) {
