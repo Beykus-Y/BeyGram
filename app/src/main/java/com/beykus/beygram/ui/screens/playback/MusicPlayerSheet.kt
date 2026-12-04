@@ -890,7 +890,7 @@ private fun PlayerDetails(
     // The wave slot keeps its height while BG Beat moves between analysing, ready and a track change, so the column
     // does not jump. Disabled BG Beat and an item that cannot be analysed take no space.
     val bgBeatState by BgBeatManager.getInstance(LocalContext.current).uiState.collectAsStateWithLifecycle()
-    val reserveWaveSlot = bgBeatPlayerSlotReserved(bgBeatState, player.item.key)
+    val reserveWaveSlot = bgBeatPlayerSlotReserved(bgBeatState)
     Box(
         modifier = Modifier
             .fillMaxWidth()

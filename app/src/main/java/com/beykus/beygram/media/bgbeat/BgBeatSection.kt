@@ -65,18 +65,15 @@ private fun BgBeatIneligibleReason.labelRes(): Int = when (this) {
 internal val BG_BEAT_PLAYER_SLOT_HEIGHT = 68.dp
 
 /**
- * Whether the player keeps [BG_BEAT_PLAYER_SLOT_HEIGHT] for [itemKey] in state [state]. Analysing and ready results
- * keep it. An idle, ineligible or failed state keeps it only while it belongs to another track, because the slot
- * cannot yet be known to be empty for this one. Disabled BG Beat never keeps it.
+ * Keep space for a visible or analysing waveform across the track handoff. An empty old state must stay
+ * empty: temporarily reserving space for it would move the centered player column before the new result arrives.
+ * [BgBeatSection] still hides waveform content that does not belong to the displayed track.
  */
-internal fun bgBeatPlayerSlotReserved(state: BgBeatUiState, itemKey: String): Boolean {
-    val belongsToOtherItem = state.itemKey != null && state.itemKey != itemKey
-    return when (state) {
-        is BgBeatUiState.Disabled -> false
+internal fun bgBeatPlayerSlotReserved(state: BgBeatUiState): Boolean =
+    when (state) {
         is BgBeatUiState.Analyzing, is BgBeatUiState.Ready -> true
-        is BgBeatUiState.Idle, is BgBeatUiState.Ineligible, is BgBeatUiState.Error -> belongsToOtherItem
+        BgBeatUiState.Disabled, is BgBeatUiState.Idle, is BgBeatUiState.Ineligible, is BgBeatUiState.Error -> false
     }
-}
 
 /**
  * Experimental BG Beat music analysis card shown in the music player.

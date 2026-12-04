@@ -1,5 +1,6 @@
 package com.beykus.beygram.media.bgbeat
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,35 +25,48 @@ class BgBeatPlayerSlotTest {
 
     @Test
     fun disabledNeverReservesSlot() {
-        assertFalse(bgBeatPlayerSlotReserved(BgBeatUiState.Disabled, item))
+        assertFalse(bgBeatPlayerSlotReserved(BgBeatUiState.Disabled))
     }
 
     @Test
     fun analysingAndReadyForSameTrackKeepSlot() {
-        assertTrue(bgBeatPlayerSlotReserved(ready(item), item))
+        assertTrue(bgBeatPlayerSlotReserved(ready(item)))
         assertTrue(
             bgBeatPlayerSlotReserved(
-                BgBeatUiState.Analyzing(fraction = 0.4f, stage = "wave", itemKey = item, accountId = "account"),
-                item
+                BgBeatUiState.Analyzing(fraction = 0.4f, stage = "wave", itemKey = item, accountId = "account")
             )
         )
     }
 
     @Test
-    fun idleIneligibleAndErrorForSameTrackTakeNoSpace() {
-        assertFalse(bgBeatPlayerSlotReserved(BgBeatUiState.Idle(itemKey = item, accountId = "account"), item))
+    fun idleIneligibleAndErrorTakeNoSpace() {
+        assertFalse(bgBeatPlayerSlotReserved(BgBeatUiState.Idle(itemKey = item, accountId = "account")))
         assertFalse(
             bgBeatPlayerSlotReserved(
-                BgBeatUiState.Ineligible(BgBeatIneligibleReason.NotDownloaded, itemKey = item, accountId = "account"),
-                item
+                BgBeatUiState.Ineligible(BgBeatIneligibleReason.NotDownloaded, itemKey = item, accountId = "account")
             )
         )
-        assertFalse(bgBeatPlayerSlotReserved(BgBeatUiState.Error("x", itemKey = item, accountId = "account"), item))
+        assertFalse(bgBeatPlayerSlotReserved(BgBeatUiState.Error("x", itemKey = item, accountId = "account")))
     }
 
     @Test
-    fun stateOfAnotherTrackHoldsSlotDuringTrackChange() {
-        assertTrue(bgBeatPlayerSlotReserved(ready(other), item))
-        assertTrue(bgBeatPlayerSlotReserved(BgBeatUiState.Idle(itemKey = other, accountId = "account"), item))
+    fun twoTracksWithoutWaveformsDoNotExpandTheSlotDuringUiHandoff() {
+        val old = ineligible(item)
+        val new = ineligible(other)
+        // The player changes to B before the analysis collector sees B. The middle frame still has A's state.
+        assertEquals(listOf(false, false, false), listOf(old, old, new).map(::bgBeatPlayerSlotReserved))
     }
+
+    @Test
+    fun existingWaveformKeepsItsSlotUntilTheNextWaveformIsReady() {
+        val old = ready(item)
+        val analyzing = BgBeatUiState.Analyzing(fraction = 0.4f, stage = "wave", itemKey = other, accountId = "account")
+        assertEquals(listOf(true, true, true, true), listOf(old, old, analyzing, ready(other)).map(::bgBeatPlayerSlotReserved))
+    }
+
+    private fun ineligible(key: String) = BgBeatUiState.Ineligible(
+        BgBeatIneligibleReason.NotDownloaded,
+        itemKey = key,
+        accountId = "account"
+    )
 }
