@@ -14,26 +14,38 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
+import com.beykus.beygram.domain.model.MediaKind
+import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.design.styledShape
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +63,97 @@ import java.io.File
 @Config(sdk = [34], qualifiers = "ru-rRU-w360dp-h780dp-xhdpi", application = Application::class)
 class ArtworkCarouselCaptureTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun dragStartedDuringConfirmedHandoffCannotRewindTheArtworkOrSkipAgain() {
+        val incoming = PlaybackItem("B", MediaKind.Audio, "", "B", 180)
+        val commit = PendingSwipeCommit(1, -1, incoming, null)
+        val pending = mutableStateOf<PendingSwipeCommit?>(null)
+        val engineConfirmed = mutableStateOf(false)
+        val uiAcknowledged = mutableStateOf(false)
+        var started = 0
+        var progressed = 0
+        var ended = 0
+        var cancelled = 0
+        compose.setContent {
+            val uiOccurrence = if (uiAcknowledged.value) "B" else "A"
+            val uiIndex = if (uiAcknowledged.value) 1 else 0
+            val frame = resolveCarouselFrame(
+                pending.value, uiOccurrence, uiIndex,
+                gestureOffset = if (engineConfirmed.value && !uiAcknowledged.value) -1f else 0f,
+            )
+            val shown = if (frame.mode == CarouselFrameMode.CommitHold) {
+                pending.value?.incomingItem?.occurrenceId
+            } else {
+                uiOccurrence
+            }
+            Box(Modifier.size(240.dp).testTag("artwork").pointerInput(Unit) {
+                detectArtworkCarouselDrags(
+                    canStart = {
+                        val confirmed = engineConfirmed.value
+                        canStartArtworkDrag(pending.value, if (confirmed) "B" else "A", if (confirmed) 1 else 0)
+                    },
+                    onDragStart = {
+                        started++
+                        pending.value = null // This is the existing callback that could discard the first hold.
+                    },
+                    onHorizontalDrag = { _, _ -> progressed++ },
+                    onDragCancel = { cancelled++ },
+                    onDragEnd = {
+                        ended++
+                        if (ended == 1) {
+                            pending.value = commit
+                            engineConfirmed.value = true
+                        }
+                    },
+                )
+            }) {
+                Text("Artwork $shown")
+            }
+        }
+
+        val artwork = compose.onNodeWithTag("artwork")
+        artwork.performTouchInput { swipeLeft() }
+        compose.onNodeWithText("Artwork B").assertExists()
+        val progressAfterFirst = compose.runOnIdle { progressed }
+
+        artwork.performTouchInput {
+            down(Offset(width * 0.8f, center.y))
+            moveTo(Offset(width * 0.3f, center.y))
+        }
+        compose.onNodeWithText("Artwork B").assertExists()
+        compose.runOnIdle {
+            assertEquals(1, started)
+            assertEquals(commit, pending.value)
+            uiAcknowledged.value = true
+            pending.value = null
+        }
+        artwork.performTouchInput {
+            moveTo(Offset(width * 0.15f, center.y))
+            up()
+        }
+        compose.runOnIdle {
+            assertEquals(1, ended)
+            assertEquals(progressAfterFirst, progressed)
+            assertEquals(0, cancelled)
+        }
+
+        artwork.performTouchInput { swipeLeft() }
+        compose.runOnIdle {
+            assertEquals(2, started)
+            assertEquals(2, ended)
+            assertEquals(0, cancelled)
+            assertTrue(progressed > progressAfterFirst)
+        }
+    }
+
+    @Test
+    fun pendingCommitDoesNotBlockADragUntilItMatchesTheEngineOccurrenceAndIndex() {
+        val commit = PendingSwipeCommit(1, -1, PlaybackItem("B", MediaKind.Audio, "", "B", 180), null)
+        assertTrue(canStartArtworkDrag(commit, "A", 0))
+        assertTrue(canStartArtworkDrag(commit, "B", 0))
+        assertTrue(canStartArtworkDrag(commit, "C", 2))
+    }
 
     @Test
     fun captureCarouselStages() {
