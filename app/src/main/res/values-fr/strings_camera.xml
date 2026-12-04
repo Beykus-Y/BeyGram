@@ -19,6 +19,8 @@
     <string name="camera_lens_group_title">Objectif</string>
     <string name="camera_switch_description">Changer d’appareil photo</string>
     <string name="camera_switch_stop_recording">Arrêtez l’enregistrement pour changer d’appareil</string>
+    <string name="camera_switch_state_back">Caméra arrière</string>
+    <string name="camera_switch_state_front">Caméra avant</string>
     <string name="camera_preview_description">Viseur de l’appareil photo</string>
     <string name="camera_zoom_in">Zoom avant</string>
     <string name="camera_zoom_out">Zoom arrière</string>

@@ -83,6 +83,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -331,6 +332,7 @@ private fun CameraChrome(
                 CameraSwitchControl(
                     enabled = controller.cameraSwitchEnabled,
                     recording = controller.cameraSwitchBlockedByRecording,
+                    front = controller.frontCamera,
                     onSwitch = controller::switchCamera
                 )
             }
@@ -470,16 +472,21 @@ internal fun CameraChromeBottomLayout(
 internal fun CameraSwitchControl(
     enabled: Boolean,
     recording: Boolean,
+    front: Boolean,
     onSwitch: () -> Unit
 ) {
     val description = stringResource(
         if (recording) R.string.camera_switch_stop_recording else R.string.camera_switch_description
     )
+    val activeCamera = stringResource(
+        if (front) R.string.camera_switch_state_front else R.string.camera_switch_state_back
+    )
     CameraIconControl(
         Icons.Rounded.Cameraswitch,
         description,
         onSwitch,
-        enabled = enabled
+        enabled = enabled,
+        state = activeCamera
     )
 }
 
@@ -628,14 +635,18 @@ private fun CameraIconControl(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     onClick: () -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    state: String? = null
 ) {
     val shape = CircleShape
     Box(
         Modifier.size(48.dp).clip(shape)
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description },
+            .semantics {
+                contentDescription = description
+                if (state != null) stateDescription = state
+            },
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.45f))
