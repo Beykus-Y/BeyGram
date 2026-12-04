@@ -1,4 +1,6 @@
+import contextlib
 import hashlib
+import io
 import json
 import sys
 import tempfile
@@ -98,6 +100,28 @@ class DevOtaGateTests(unittest.TestCase):
                 allow_epoch_bump=False,
             )
 
+        # Soft-block mode on DEV push returns allowed=False without failing the closed artifact run,
+        # while still hard-failing on downgrade/revert!
+        soft = dev_ota_gate.evaluate_publish_gate(
+            candidate_epoch=61,
+            tag_floor=60,
+            latest_manifest_epoch=60,
+            allow_epoch_bump=False,
+            soft_block_epoch_bump=True,
+        )
+        self.assertFalse(soft["allowed"])
+        self.assertFalse(soft["recordEpochTag"])
+        self.assertEqual("epoch_bump_requires_promotion", soft["reason"])
+
+        with self.assertRaises(dev_ota_gate.GateError):
+            dev_ota_gate.evaluate_publish_gate(
+                candidate_epoch=60,
+                tag_floor=61,
+                latest_manifest_epoch=0,
+                allow_epoch_bump=False,
+                soft_block_epoch_bump=True,
+            )
+
         # Explicit promotion/approval allows epoch 61 and marks tag for recording before release creation
         promo = dev_ota_gate.evaluate_publish_gate(
             candidate_epoch=61,
@@ -125,6 +149,38 @@ class DevOtaGateTests(unittest.TestCase):
                 latest_manifest_epoch=61,
                 allow_epoch_bump=True,
             )
+
+    def test_epoch_bump_soft_block_is_for_push_only_manual_publish_fails_closed(self) -> None:
+        # A manual `publish` invocation omits the push-only soft-block flag and must fail closed.
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            manual_exit = dev_ota_gate.main([
+                "check-publish",
+                "--candidate-epoch", "61",
+                "--tag-floor", "60",
+                "--latest-manifest-epoch", "60",
+            ])
+        self.assertEqual(1, manual_exit)
+        self.assertIn("requires closed-candidate acceptance and explicit promotion/approval", stderr.getvalue())
+
+        # Automatic push keeps the signed candidate run successful without publishing its OTA.
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            push_exit = dev_ota_gate.main([
+                "check-publish",
+                "--candidate-epoch", "61",
+                "--tag-floor", "60",
+                "--latest-manifest-epoch", "60",
+                "--soft-block-epoch-bump",
+            ])
+        self.assertEqual(0, push_exit)
+        self.assertEqual({
+            "allowed": False,
+            "reason": "epoch_bump_requires_promotion",
+            "durableFloor": 60,
+            "nextFloor": 61,
+            "recordEpochTag": False,
+        }, json.loads(stdout.getvalue()))
 
     def test_cross_manifest_apk_provenance_supports_different_tdlib_hash_from_base_dev(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -4,6 +4,7 @@ import android.widget.Toast
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -77,6 +78,7 @@ import com.beykus.beygram.ui.screens.music.MusicLoadingRow
 import com.beykus.beygram.ui.screens.music.MusicPlaylistCoverFill
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
 import com.beykus.beygram.ui.screens.music.MusicScreenGutter
+import com.beykus.beygram.ui.screens.music.PreviewNowBar
 import com.beykus.beygram.ui.screens.music.ProviderTrackMenuItems
 import com.beykus.beygram.ui.screens.music.ProviderTrackRow
 import com.beykus.beygram.ui.screens.music.musicCollectionSummary
@@ -601,11 +603,12 @@ internal fun YandexCollectionScreen(
         }
     }
     CompositionLocalProvider(LocalGlassBackdrop provides glassBackdrop) {
-        Box(
+        Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = if (design.usesGlassPanels) 10.dp else 0.dp)
         ) {
+            PreviewNowBar()
             NowPlayingBar(bottomInset = true, floatingDock = design.usesGlassPanels)
         }
     }

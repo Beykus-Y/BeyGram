@@ -15,6 +15,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
@@ -43,11 +46,17 @@ import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageMedia
+import com.beykus.beygram.playback.PlaybackItem
+import com.beykus.beygram.playback.PlaybackState
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.chat.MessageBubble
 import com.beykus.beygram.ui.screens.chat.SpeechTranscriptText
+import com.beykus.beygram.ui.screens.chat.SpeechWordTimeline
+import com.beykus.beygram.ui.screens.chat.LocalSpeechPhase
 import com.beykus.beygram.ui.screens.chat.LocalSpeechState
 import com.beykus.beygram.ui.screens.chat.LocalSpeechUi
+import com.beykus.beygram.ui.screens.chat.DictationSetupDialog
+import com.beykus.beygram.ui.screens.chat.DictationSetupUi
 import com.beykus.beygram.ui.screens.playback.KineticSpeechActions
 import com.beykus.beygram.ui.screens.playback.KineticSpeechControls
 import com.beykus.beygram.ui.screens.playback.KineticSpeechUi
@@ -92,7 +101,7 @@ class SpeechSettingsScreenshotTest {
     fun firstTranscriptionOffersAOneTapDownload() {
         val state = mutableStateOf<LocalSpeechState?>(null)
         showSpeechBubble(state = { state.value }, dark = true, request = { retry ->
-            state.value = if (retry) LocalSpeechState.Pending(0.42f, downloadingModel = true)
+            state.value = if (retry) LocalSpeechState.Pending(0.42f, LocalSpeechPhase.DownloadingModel)
             else LocalSpeechState.NeedsModel(34)
         })
         capture("speech_chat_voice_unrequested")
@@ -102,6 +111,30 @@ class SpeechSettingsScreenshotTest {
         compose.onNodeWithText("Download model").performClick()
         compose.onNodeWithText("Downloading model…").assertExists()
         capture("speech_chat_model_progress")
+    }
+
+    @Test
+    fun inputDownloadIsNotAnnouncedAsTranscribingAndCanBeReopened() {
+        val state = mutableStateOf<LocalSpeechState?>(null)
+        showSpeechBubble(state = { state.value }, request = { retry ->
+            check(!retry)
+            state.value = LocalSpeechState.Pending(null, LocalSpeechPhase.DownloadingInput)
+        })
+
+        compose.onNodeWithContentDescription("Transcribe").performClick()
+        compose.onNodeWithText("Downloading audio…").assertExists()
+        compose.onNodeWithText("Transcribing…").assertDoesNotExist()
+        val downloading = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Downloading audio…")
+        compose.onNodeWithContentDescription("Hide transcription").assert(downloading).performClick()
+        compose.onNodeWithText("Downloading audio…").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show transcription").assert(downloading).performClick()
+        compose.onNodeWithText("Downloading audio…").assertExists()
+
+        compose.runOnIdle { state.value = LocalSpeechState.Pending(null, LocalSpeechPhase.Recognizing) }
+        compose.onNodeWithText("Downloading audio…").assertDoesNotExist()
+        compose.onNodeWithText("Transcribing…").assertExists()
+        compose.onNodeWithContentDescription("Hide transcription")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Transcribing…"))
     }
 
     @Test
@@ -136,6 +169,28 @@ class SpeechSettingsScreenshotTest {
     }
 
     @Test
+    fun collapsedVideoNoteStillAnnouncesTheRequiredSpeechModel() {
+        val state = mutableStateOf<LocalSpeechState?>(null)
+        var requests = 0
+        showSpeechBubble(state = { state.value }, kind = MediaKind.VideoNote, outgoing = true, request = { retry ->
+            check(!retry)
+            requests++
+            state.value = LocalSpeechState.NeedsModel(34)
+        })
+
+        compose.onNodeWithContentDescription("Transcribe").performClick()
+        val prompt = "Download the model (34 MiB) to continue."
+        val needsModel = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, prompt)
+        compose.onNodeWithText(prompt).assertExists()
+        compose.onNodeWithContentDescription("Hide transcription").assert(needsModel).performClick()
+
+        compose.onNodeWithText(prompt).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show transcription").assert(needsModel).performClick()
+        compose.onNodeWithText(prompt).assertExists()
+        compose.runOnIdle { assertEquals(1, requests) }
+    }
+
+    @Test
     fun videoNoteShowsACompactRetry() {
         val state = mutableStateOf<LocalSpeechState?>(LocalSpeechState.Failed(SpeechError.Download))
         showSpeechBubble(state = { state.value }, kind = MediaKind.VideoNote, outgoing = true,
@@ -144,6 +199,74 @@ class SpeechSettingsScreenshotTest {
         capture("speech_chat_video_note_error")
         compose.onNodeWithText("Retry").performClick()
         compose.onNodeWithContentDescription("Hide transcription").assertExists()
+    }
+
+    @Test
+    fun firstDictationDownloadEndsAtAnExplicitStartStep() {
+        var downloadRequested = false
+        var recordingStarted = false
+        val state = mutableStateOf(DictationSetupUi(
+            modelAvailable = true,
+            modelSizeMiB = 34L,
+            downloading = false,
+            progress = 0f,
+            failure = null,
+            readyToStart = false,
+        ))
+        compose.setContent {
+            BeyGramTheme(darkTheme = false, design = design(DesignStyle.LiquidGlass)) {
+                DictationSetupDialog(
+                    state.value,
+                    secure = false,
+                    onDownload = {
+                        downloadRequested = true
+                        state.value = state.value.copy(downloading = true, progress = 0.42f)
+                    },
+                    onStart = { recordingStarted = true },
+                    onCancel = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Download the model (34 MiB) to continue.").assertExists()
+        capture("speech_dictation_first_download")
+        compose.onNodeWithText("Download model").performClick()
+        assertTrue(downloadRequested)
+        compose.onNodeWithText("Downloading model…").assertExists()
+        capture("speech_dictation_model_progress")
+
+        compose.runOnIdle { state.value = state.value.copy(downloading = false, progress = 1f, readyToStart = true) }
+        compose.onNodeWithText("Model ready").assertExists()
+        compose.onNodeWithText("Start dictation when you’re ready.").assertExists()
+        assertTrue("Model completion must not start microphone capture", !recordingStarted)
+        capture("speech_dictation_ready")
+        compose.onNodeWithText("Start dictation").performClick()
+        assertTrue(recordingStarted)
+    }
+
+    @Test
+    @Config(qualifiers = "de-rDE-w320dp-h740dp-xhdpi")
+    fun dictationReadyStepFitsNarrowDarkSignatureStyle() {
+        compose.setContent {
+            BeyGramTheme(darkTheme = true, design = design(DesignStyle.Signature)) {
+                DictationSetupDialog(
+                    DictationSetupUi(
+                        modelAvailable = true,
+                        modelSizeMiB = 34L,
+                        downloading = false,
+                        progress = 1f,
+                        failure = null,
+                        readyToStart = true,
+                    ),
+                    secure = false,
+                    onDownload = {},
+                    onStart = {},
+                    onCancel = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Modell bereit").assertExists()
+        compose.onNodeWithText("Diktat starten").assertExists()
+        capture("speech_dictation_ready_de_narrow_dark")
     }
 
     @Test
@@ -190,6 +313,44 @@ class SpeechSettingsScreenshotTest {
             fadedAlphas.all { abs(it - 0.5f) <= SRGB_ALPHA_HALF_STEP },
         )
         capture("speech_chat_highlight")
+    }
+
+    @Test
+    fun longSilenceClearsThePreviousWordHighlight() {
+        val key = "voice-with-long-silence"
+        val transcript = SpeechTranscript("en", listOf(
+            SpeechWord("Wait", 0, 300, false),
+            SpeechWord("here.", 400, 700, false),
+            SpeechWord("Thanks", 4_000, 4_500, false),
+        ))
+        val timeline = SpeechWordTimeline(transcript.words)
+        val playback = PlaybackState(
+            item = PlaybackItem(key, MediaKind.Voice, "/offline.ogg", "", 6),
+            started = true,
+            playing = true,
+            intentPlaying = true,
+            positionMs = 2_000,
+            durationMs = 6_000,
+        )
+        val active = mutableIntStateOf(timeline.activeWord(key, playback))
+        var accent = androidx.compose.ui.graphics.Color.Unspecified
+        compose.setContent {
+            BeyGramTheme(darkTheme = false, design = design(DesignStyle.LiquidGlass)) {
+                accent = beyGramPalette().accent
+                Surface {
+                    Box(Modifier.width(180.dp).padding(10.dp)) {
+                        SpeechTranscriptText(transcript, highlightedWord = { active.intValue }, dimUnspoken = true)
+                    }
+                }
+            }
+        }
+        val text = compose.onNodeWithText(transcript.text)
+        val layouts = mutableListOf<TextLayoutResult>()
+        text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(-1, active.intValue)
+        assertTrue("Long silence should clear the stale word highlight", layouts.single()
+            .layoutInput.text.spanStyles.none { it.item.color == accent })
+        capture("speech_chat_highlight_long_silence_after")
     }
 
     @Test

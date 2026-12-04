@@ -40,7 +40,11 @@
     <string name="bg_speech_lyrics_show_analysis">Afficher le résultat BG Speech</string>
     <string name="bg_speech_lyrics_show_source">Afficher le résultat original</string>
     <string name="bg_speech_first_download">Téléchargez le modèle (%1$d Mio) pour continuer.</string>
+    <string name="bg_speech_ready_title">Modèle prêt</string>
+    <string name="bg_speech_ready_to_start">Lancez la dictée quand vous êtes prêt.</string>
+    <string name="bg_speech_start">Commencer la dictée</string>
     <string name="bg_speech_downloading_model">Téléchargement du modèle…</string>
+    <string name="bg_speech_downloading_input">Téléchargement de l’audio…</string>
     <string name="bg_speech_preferences">Paramètres de reconnaissance</string>
     <string name="bg_speech_language_downloads">Packs de langues</string>
     <string name="bg_speech_downloaded_size">Téléchargé · %1$d Mio</string>

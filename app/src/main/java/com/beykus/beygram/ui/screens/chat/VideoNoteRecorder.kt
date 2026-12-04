@@ -20,6 +20,8 @@ import android.util.Range
 import android.util.Rational
 import android.util.Log
 import android.view.Surface
+import android.view.TextureView
+import android.graphics.SurfaceTexture
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -89,6 +91,23 @@ import com.beykus.beygram.diagnostics.report.EventKind
 import com.beykus.beygram.diagnostics.report.Severity
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.data.media.VideoMessageSettings
+import com.beykus.beygram.data.media.VideoNoteBackendDispatcher
+import com.beykus.beygram.data.media.VideoNoteBackendSelection
+import com.beykus.beygram.data.media.VideoNoteCaptureRequest
+import com.beykus.beygram.data.media.VideoNoteCaptureResult
+import com.beykus.beygram.data.media.VideoNoteDestinationSnapshot
+import com.beykus.beygram.data.media.isValidFor
+import com.beykus.beygram.data.media.VideoNoteBackendFactory
+import com.beykus.beygram.data.media.VideoNoteBackendSession
+import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteBackendFactory
+import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteLifecycleRegistration
+import com.beykus.beygram.data.media.camera.note.gpu.canStartGpuVideoNote
+import com.beykus.beygram.data.media.camera.note.gpu.isCurrentGpuVideoNoteLifecycleCallback
+import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNotePreviewOutput
+import com.beykus.beygram.data.media.camera.note.gpu.GpuResourceReleaseTimeoutException
+import com.beykus.beygram.data.media.camera.note.gpu.GpuCaptureTimingSource
+import com.beykus.beygram.data.media.camera.note.gpu.GpuCaptureDiagnosticLifecycle
+import com.beykus.beygram.data.media.camera.note.gpu.toDiagnosticEntry
 import com.beykus.beygram.data.media.VideoNoteDiagnostics
 import com.beykus.beygram.data.media.VideoNoteCameraSurvey
 import com.beykus.beygram.data.media.VideoNoteSourceQuality
@@ -104,12 +123,23 @@ import com.beykus.beygram.data.media.VideoQualityPreset
 import com.beykus.beygram.data.media.videoMirrorToggleSupported
 import com.beykus.beygram.ui.components.beyGramPalette
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
 private const val NORMAL_MAX_DURATION_MS = 60_000L
 private const val LONG_MAX_DURATION_MS = 3_600_000L
@@ -120,6 +150,14 @@ private const val CANCEL_DRAG_DP = 96f
 private const val TAG = "BeyGramRecorder"
 // The FPS check settles a pending open (5 s) and then waits for the close callback (2 s).
 private const val FPS_CHECK_RELEASE_TIMEOUT_MS = 8_000L
+private const val GPU_MAX_DURATION_MS = 15_000L
+private const val GPU_PREVIEW_TIMEOUT_MS = 8_000L
+private const val GPU_PREVIEW_RELEASE_TIMEOUT_MS = 20_000L
+internal fun videoNoteRecordingDurationLimitMs(settings: VideoMessageSettings): Long = when {
+    settings.gpuVideoNotesEnabled -> GPU_MAX_DURATION_MS
+    settings.longRecordingEnabled -> LONG_MAX_DURATION_MS
+    else -> NORMAL_MAX_DURATION_MS
+}
 /** Кадр обрезается по кругу при обработке (маска в VideoNoteProcessor), поэтому запись кружков включена. */
 internal const val VIDEO_NOTE_RECORDING_ENABLED = true
 
@@ -136,13 +174,33 @@ internal data class VideoNoteDestination(
     val replyToMessageId: Long?
 )
 
+internal fun VideoNoteDestination.captureSnapshot() = VideoNoteDestinationSnapshot(
+    chatId = chatId,
+    topicId = topicId,
+    accountId = accountId,
+    replyToMessageId = replyToMessageId
+)
+
 /** Одна запись: пишется или уже останавливается и ждёт финализации CameraX. */
 private class VideoTake(val file: File, val settings: VideoMessageSettings, val sessionName: String, val destination: VideoNoteDestination) {
     var discard = false
     var recording: Recording? = null
+    var gpuSelection: VideoNoteBackendSelection? = null
+    var gpuRequested = false
+    var gpuStarted = false
+    val gpuDiagnosticLifecycle = GpuCaptureDiagnosticLifecycle(
+        enabled = settings.diagnosticsEnabled && settings.gpuVideoNotesEnabled
+    )
+    var gpuFinalizationStarted = false
+    var gpuResult: VideoNoteCaptureResult? = null
     var previewFirst = false
     var stopRequested = false
 }
+
+private data class GpuUiSurface(val surface: Surface, val width: Int, val height: Int, val generation: Long)
+
+private fun Throwable.hasGpuCleanupTimeout(): Boolean = generateSequence(this) { it.cause }
+    .any { it is GpuResourceReleaseTimeoutException }
 
 /** Запись кружка через CameraX: квадратный кадр по центру (ViewPort 1:1). Отпускание отправляет, сдвиг влево отменяет. */
 internal class VideoNoteRecorder(
@@ -153,7 +211,7 @@ internal class VideoNoteRecorder(
     /** Назначение читается в момент создания записи, поэтому позднее состояние композиции на него не влияет. */
     private val currentDestination: () -> VideoNoteDestination,
     /** Сырая запись готова к экспорту: обработку выполняет VideoNoteExportCenter, переживая выход из чата. */
-    private val onTakeReady: (raw: File, settings: VideoMessageSettings, sessionName: String, previewFirst: Boolean, destination: VideoNoteDestination) -> Unit,
+    private val onTakeReady: (raw: File, settings: VideoMessageSettings, sessionName: String, previewFirst: Boolean, destination: VideoNoteDestination, gpuDirectResult: VideoNoteCaptureResult?) -> Unit,
     private val onError: (String) -> Unit,
     /** Политика записи выставляется в [press] синхронно, до открытия камеры; снимается при любом выходе из активной записи. */
     private val onCoexistence: (CoexistenceAction?) -> Unit = {}
@@ -185,6 +243,11 @@ internal class VideoNoteRecorder(
     /** Кратность зума текущей камеры. Жест масштабирования меняет её до и во время записи; при смене камеры сбрасывается к 1x. */
     var zoomRatio by mutableFloatStateOf(1f)
         private set
+    /** True only while the opted-in GPU renderer owns the round preview surface. */
+    var gpuPreviewVisible by mutableStateOf(false)
+        private set
+    var gpuPreviewFinalizing by mutableStateOf(false)
+        private set
 
     private var provider: ProcessCameraProvider? = null
     private var videoCapture: VideoCapture<Recorder>? = null
@@ -207,6 +270,10 @@ internal class VideoNoteRecorder(
     /** Persistent-запись не отвязывается от VideoCapture при перепривязке камеры. Если устройство её не умеет, переключение скрывается. */
     private var persistentSupported = true
     private var take: VideoTake? = null
+    private var legacyFallbackTake: VideoTake? = null
+    private var gpuStartJob: Job? = null
+    private var gpuPreviewGeneration = 0L
+    private val gpuPreviewSurface = MutableStateFlow<GpuUiSurface?>(null)
     // Read-only ownership boundary for the caller. A released gesture can still own the recorder until Finalize.
     internal val cameraInUse: Boolean get() = active || take != null
     private var timer: Job? = null
@@ -398,8 +465,9 @@ internal class VideoNoteRecorder(
         // but CameraX binds only after the check has closed that lens.
         val stoppingCheck = VideoNoteFpsCheck.cancelForRecording()
         val settings = currentSettings()
+        val gpuDestinationSnapshot = if (settings.gpuVideoNotesEnabled) currentDestination() else null
         Log.i(TAG, "video_start_requested preset=${settings.preset} long=${settings.longRecordingEnabled}")
-        maxDurationMs = if (settings.longRecordingEnabled) LONG_MAX_DURATION_MS else NORMAL_MAX_DURATION_MS
+        maxDurationMs = videoNoteRecordingDurationLimitMs(settings)
         // Проверяем пиковый объём: RAW с камеры и перекодированные сегменты живут на диске одновременно.
         val requiredBytes = videoPeakStorageBytes(videoCameraBitrate(settings), maxDurationMs / 1000)
         if (StatFs(context.filesDir.absolutePath).availableBytes < requiredBytes) {
@@ -418,6 +486,17 @@ internal class VideoNoteRecorder(
         captureFourThreeFallback = false
         elapsedMs = 0L
         val current = ++attempt
+        if (settings.gpuVideoNotesEnabled) {
+            canSwitchCamera = false
+            gpuPreviewVisible = true
+            gpuPreviewFinalizing = false
+            val startGpu = { if (active && current == attempt) beginGpuTake(current, settings, checkNotNull(gpuDestinationSnapshot)) }
+            if (stoppingCheck != null) scope.launch {
+                withTimeoutOrNull(FPS_CHECK_RELEASE_TIMEOUT_MS) { stoppingCheck.join() }
+                startGpu()
+            } else startGpu()
+            return
+        }
         if (stoppingCheck != null) {
             scope.launch {
                 withTimeoutOrNull(FPS_CHECK_RELEASE_TIMEOUT_MS) { stoppingCheck.join() }
@@ -476,6 +555,213 @@ internal class VideoNoteRecorder(
         applyZoom(bound, zoomRatio * scale)
     }
 
+    internal fun onGpuPreviewSurfaceAvailable(surface: Surface, width: Int, height: Int): Long {
+        val previous = gpuPreviewSurface.value
+        val generation = ++gpuPreviewGeneration
+        gpuPreviewSurface.value = GpuUiSurface(surface, width, height, generation)
+        take?.let { current ->
+            if (current.gpuStarted && !current.gpuFinalizationStarted && previous != null && previous.generation != generation) {
+                current.discard = true
+                current.stopRequested = true
+                active = false
+                started = false
+                onCoexistence(null)
+                timer?.cancel()
+                timer = null
+                finishGpuTake(current, cancel = true)
+            }
+        }
+        return generation
+    }
+
+    /** Returns a worker-owned detach handle; callers keep SurfaceTexture alive until it completes. */
+    internal fun onGpuPreviewSurfaceDestroyed(generation: Long): Future<Boolean>? {
+        if (gpuPreviewSurface.value?.generation == generation) gpuPreviewSurface.value = null
+        val current = take ?: return null
+        val selection = current.gpuSelection ?: return null
+        val release = (selection.session as? GpuVideoNotePreviewOutput)?.releasePreviewSurface(generation)
+        if (release != null && current.gpuStarted && !current.gpuFinalizationStarted) {
+            current.discard = true
+            current.stopRequested = true
+            active = false
+            started = false
+            onCoexistence(null)
+            timer?.cancel()
+            timer = null
+            finishGpuTake(current, cancel = true)
+        }
+        return release
+    }
+
+    private fun finishGpuDiagnostic(current: VideoTake, cancelled: Boolean, failed: Boolean) {
+        current.gpuDiagnosticLifecycle.finish(cancelled = cancelled, failed = failed) { status ->
+            val message = if (status == VideoNoteStatus.CANCELLED) {
+                "GPU take cancelled before a deliverable result"
+            } else {
+                "GPU take failed before a deliverable result"
+            }
+            VideoNoteDiagnostics.append(current.sessionName, message, status)
+        }
+    }
+
+    private fun beginGpuTake(currentAttempt: Int, settings: VideoMessageSettings, destination: VideoNoteDestination) {
+        if (!active || currentAttempt != attempt) return
+        // A queued gesture can outlive the screen lifecycle (for example while waiting for a
+        // cancelled FPS probe). Treat it as a cancelled start before creating files or a session.
+        if (!canStartGpuVideoNote(lifecycleOwner.lifecycle.currentState)) {
+            active = false
+            started = false
+            gpuPreviewVisible = false
+            gpuPreviewFinalizing = false
+            timer?.cancel()
+            timer = null
+            onCoexistence(null)
+            return
+        }
+        val sessionName = UUID.randomUUID().toString()
+        val rawDirectory = File(context.noBackupFilesDir, "uploads").resolve(sessionName)
+        if (!rawDirectory.mkdirs()) {
+            fail(context.getString(R.string.recorder_start_failed))
+            return
+        }
+        val current = VideoTake(rawDirectory.resolve("video-note.mp4"), settings, sessionName, destination).apply {
+            gpuRequested = true
+        }
+        take = current
+        val lifecycleRegistration = GpuVideoNoteLifecycleRegistration(lifecycleOwner) {
+            finishGpuDiagnostic(current, cancelled = true, failed = false)
+            if (isCurrentGpuVideoNoteLifecycleCallback(currentAttempt, attempt, current, take)) {
+                gpuStartJob?.cancel()
+            }
+        }
+        val request = VideoNoteCaptureRequest(
+            output = current.file,
+            settings = settings,
+            destination = destination.captureSnapshot(),
+            sessionId = sessionName
+        )
+        val dispatcher = VideoNoteBackendDispatcher(
+            legacyFactory = VideoNoteBackendFactory { error("Legacy video-note capture remains owned by VideoNoteRecorder") },
+            gpuFactory = { GpuVideoNoteBackendFactory(context, lifecycleOwner, lifecycleRegistration) },
+            gpuAvailability = { GpuVideoNoteBackendFactory(context, lifecycleOwner).availability(it) }
+        )
+        gpuStartJob = scope.launch {
+            var selection: VideoNoteBackendSelection? = null
+            try {
+                val preparedSelection = withContext(Dispatchers.IO) {
+                    runInterruptible { dispatcher.prepareGpuOnly(request) }
+                }
+                selection = preparedSelection
+                current.gpuSelection = preparedSelection
+                if (!active || currentAttempt != attempt) throw CancellationException("GPU take was cancelled during preparation")
+
+                val previewOutput = preparedSelection.session as? GpuVideoNotePreviewOutput
+                    ?: error("GPU session has no masked preview output")
+                val deadline = SystemClock.elapsedRealtime() + GPU_PREVIEW_TIMEOUT_MS
+                var attached = false
+                while (!attached) {
+                    val remainingMs = deadline - SystemClock.elapsedRealtime()
+                    check(remainingMs > 0) { "Timed out waiting for the GPU preview Surface" }
+                    val preview = withTimeoutOrNull(remainingMs) { gpuPreviewSurface.filterNotNull().first() }
+                        ?: error("Timed out waiting for the GPU preview Surface")
+                    val attach = previewOutput.attachPreviewSurface(
+                        preview.surface, preview.width, preview.height, preview.generation
+                    ) ?: error("GPU preview Surface attach was rejected")
+                    val applied = try {
+                        withContext(Dispatchers.IO) {
+                            runInterruptible { attach.get(remainingMs, TimeUnit.MILLISECONDS) }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        attach.cancel(true)
+                        throw cancelled
+                    }
+                    if (!active || currentAttempt != attempt) throw CancellationException("GPU take was cancelled before start")
+                    attached = applied && gpuPreviewSurface.value?.generation == preview.generation
+                }
+
+                // Claim the fixed backend before codec/microphone startup. Any subsequent failure
+                // is visible and cancels GPU; it cannot silently switch to the CameraX recorder.
+                current.gpuStarted = true
+                preparedSelection.start()
+                current.gpuDiagnosticLifecycle.beginRecording {
+                    VideoNoteDiagnostics.beginGpu(context, sessionName, settings)
+                }
+                started = true
+                gpuStartJob = null
+                startClock()
+                recordStarted()
+            } catch (cancelled: CancellationException) {
+                finishGpuDiagnostic(current, cancelled = true, failed = false)
+                lifecycleRegistration.cancel()
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { selection?.cancelBeforeStart() }
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    if (take === current) take = null
+                    current.file.parentFile?.deleteRecursively()
+                    gpuStartJob = null
+                    gpuPreviewVisible = false
+                    gpuPreviewFinalizing = false
+                    active = false
+                    started = false
+                    timer?.cancel()
+                    timer = null
+                    onCoexistence(null)
+                }
+            } catch (failure: Exception) {
+                Log.w(TAG, "gpu_video_note_prestart_fallback", failure)
+                val cleanupUnconfirmed = failure.hasGpuCleanupTimeout()
+                if (active && currentAttempt == attempt && !lifecycleRegistration.hasLifecycleEnded && !current.gpuStarted && selection?.hasStarted != true && !cleanupUnconfirmed) {
+                    val releaseFailure = withContext(Dispatchers.IO) {
+                        runCatching { selection?.let { dispatcher.releaseGpuBeforeLegacyFallback(it) {} } }
+                            .exceptionOrNull()
+                    }
+                    withContext(Dispatchers.Main.immediate) {
+                        if (active && currentAttempt == attempt && !lifecycleRegistration.hasLifecycleEnded && releaseFailure == null) {
+                            current.gpuSelection = null
+                            current.gpuRequested = false
+                            take = null
+                            legacyFallbackTake = current
+                            gpuStartJob = null
+                            gpuPreviewVisible = false
+                            gpuPreviewFinalizing = false
+                            onError(context.getString(R.string.video_note_gpu_fallback, failure.message ?: failure.javaClass.simpleName))
+                            openCamera(currentAttempt, settings)
+                        } else {
+                            finishGpuDiagnostic(current, cancelled = false, failed = true)
+                            current.file.parentFile?.deleteRecursively()
+                            if (take === current) take = null
+                            active = false
+                            gpuPreviewVisible = false
+                            gpuStartJob = null
+                            onCoexistence(null)
+                            onError(context.getString(
+                                if (cleanupUnconfirmed || releaseFailure?.hasGpuCleanupTimeout() == true)
+                                    R.string.video_note_gpu_cleanup_failed else R.string.recorder_start_failed
+                            ))
+                        }
+                    }
+                } else {
+                    finishGpuDiagnostic(current, cancelled = false, failed = true)
+                    lifecycleRegistration.cancel()
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { selection?.cancelBeforeStart() } }
+                    withContext(Dispatchers.Main.immediate) {
+                        current.file.parentFile?.deleteRecursively()
+                        if (take === current) take = null
+                        gpuPreviewVisible = false
+                        gpuStartJob = null
+                        active = false
+                        started = false
+                        onCoexistence(null)
+                        onError(context.getString(
+                            if (cleanupUnconfirmed) R.string.video_note_gpu_cleanup_failed else R.string.recorder_start_failed
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
     /** Палец ушёл влево за порог: при отпускании запись будет отменена. */
     fun onDrag(cancelNow: Boolean) {
         canceling = cancelNow
@@ -493,9 +779,25 @@ internal class VideoNoteRecorder(
         timer?.cancel()
         timer = null
         val current = take
+        if (gpuStartJob != null && (current == null || current.gpuRequested && !current.gpuStarted)) {
+            current?.discard = true
+            gpuStartJob?.cancel()
+            if (!cancel) onError(context.getString(R.string.recorder_too_short))
+            return
+        }
+        if (current?.gpuStarted == true) {
+            current.discard = current.discard || cancel
+            current.stopRequested = true
+            current.previewFirst = false
+            finishGpuTake(current, cancel = current.discard)
+            return
+        }
         if (current == null) {
             // Камера ещё открывается: записи пока нет. Отпускание без отмены сообщает о короткой записи, а не теряет нажатие.
             unbindCamera()
+            legacyFallbackTake?.file?.parentFile?.deleteRecursively()
+            legacyFallbackTake = null
+            gpuPreviewVisible = false
             if (!cancel) onError(context.getString(R.string.recorder_too_short))
             return
         }
@@ -518,6 +820,45 @@ internal class VideoNoteRecorder(
     fun dispose() {
         lifecycleOwner.lifecycle.removeObserver(lightLifecycleObserver)
         clearLight()
+        val gpuTake = take?.takeIf { it.gpuRequested || it.gpuStarted }
+        if (gpuTake != null || gpuStartJob != null) {
+            active = false
+            started = false
+            onCoexistence(null)
+            timer?.cancel()
+            timer = null
+            gpuStartJob?.cancel()
+            val current = gpuTake
+            val selection = current?.gpuSelection
+            if (selection != null) {
+                gpuPreviewFinalizing = true
+                // Cleanup must outlive the Compose scope being disposed; otherwise cancellation
+                // could interrupt the only owner that can release the transferred camera lease.
+                scope.launch(NonCancellable + Dispatchers.IO) {
+                    val cleanup = runCatching { selection.cancelBeforeStart() }
+                    current?.let {
+                        finishGpuDiagnostic(it, cancelled = cleanup.isSuccess, failed = cleanup.isFailure)
+                    }
+                    withContext(Dispatchers.Main.immediate) {
+                        current.file.parentFile?.deleteRecursively()
+                        if (take === current) take = null
+                        gpuStartJob = null
+                        gpuPreviewFinalizing = false
+                        gpuPreviewVisible = false
+                        onCoexistence(null)
+                    }
+                }
+            } else if (gpuStartJob == null) {
+                current?.let { finishGpuDiagnostic(it, cancelled = true, failed = false) }
+                current?.file?.parentFile?.deleteRecursively()
+                if (take === current) take = null
+                gpuPreviewFinalizing = false
+                gpuPreviewVisible = false
+            }
+            return
+        }
+        legacyFallbackTake?.file?.parentFile?.deleteRecursively()
+        legacyFallbackTake = null
         if (active) stop(preview = true)
         locked = false
         timer?.cancel()
@@ -526,6 +867,8 @@ internal class VideoNoteRecorder(
         if (current == null) {
             unbindCamera()
         } else requestStop(current)
+        gpuPreviewFinalizing = false
+        gpuPreviewVisible = false
     }
 
     private fun recordStarted() = recordAppEvent(
@@ -550,9 +893,13 @@ internal class VideoNoteRecorder(
         locked = false
         canceling = false
         started = false
+        gpuPreviewFinalizing = false
+        gpuPreviewVisible = false
         timer?.cancel()
         timer = null
         if (take == null) unbindCamera()
+        legacyFallbackTake?.file?.parentFile?.deleteRecursively()
+        legacyFallbackTake = null
         onError(message)
     }
 
@@ -569,7 +916,87 @@ internal class VideoNoteRecorder(
         timer = null
         take?.let { current ->
             current.previewFirst = preview
-            requestStop(current)
+            if (current.gpuStarted) {
+                current.stopRequested = true
+                finishGpuTake(current, cancel = current.discard)
+            } else if (current.gpuRequested || gpuStartJob != null) {
+                current.discard = true
+                gpuStartJob?.cancel()
+            } else requestStop(current)
+        }
+    }
+
+    private fun finishGpuTake(current: VideoTake, cancel: Boolean) {
+        if (current.gpuFinalizationStarted) return
+        current.gpuFinalizationStarted = true
+        val selection = current.gpuSelection
+        if (selection == null) {
+            finishGpuDiagnostic(current, cancelled = cancel, failed = !cancel)
+            current.file.parentFile?.deleteRecursively()
+            if (take === current) take = null
+            gpuPreviewVisible = false
+            active = false
+            started = false
+            onCoexistence(null)
+            return
+        }
+        gpuPreviewFinalizing = true
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (cancel) {
+                        selection.cancelBeforeStart()
+                        null
+                    } else {
+                        val result = selection.session.stop()
+                        if (current.settings.diagnosticsEnabled) {
+                            (selection.session as? GpuCaptureTimingSource)?.captureTiming?.let { timing ->
+                                VideoNoteDiagnostics.append(current.sessionName, timing.toDiagnosticEntry())
+                            }
+                        }
+                        result
+                    }
+                }
+            }
+            withContext(Dispatchers.Main.immediate) {
+                timer?.cancel()
+                timer = null
+                if (take === current) take = null
+                current.gpuSelection = null
+                gpuStartJob = null
+                gpuPreviewFinalizing = false
+                gpuPreviewVisible = false
+                active = false
+                started = false
+                locked = false
+                canceling = false
+                onCoexistence(null)
+                outcome.fold(
+                    onSuccess = { result ->
+                        if (cancel || result == null) {
+                            finishGpuDiagnostic(current, cancelled = true, failed = false)
+                            current.file.parentFile?.deleteRecursively()
+                        } else {
+                            val valid = result.isValidFor(current.file, minimumDurationMs = MIN_DURATION_SECONDS * 1000L)
+                            if (!valid) {
+                                finishGpuDiagnostic(current, cancelled = false, failed = true)
+                                current.file.parentFile?.deleteRecursively()
+                                onError(context.getString(R.string.recorder_save_failed))
+                            } else {
+                                current.gpuResult = result
+                                onTakeReady(current.file, current.settings, current.sessionName,
+                                    current.previewFirst, current.destination, result)
+                            }
+                        }
+                    },
+                    onFailure = { failure ->
+                        finishGpuDiagnostic(current, cancelled = false, failed = true)
+                        current.file.parentFile?.deleteRecursively()
+                        recordRecordingFailure("gpu_capture", failure as? Exception ?: RuntimeException(failure))
+                        onError(context.getString(R.string.recorder_save_failed))
+                    }
+                )
+            }
         }
     }
 
@@ -772,13 +1199,16 @@ internal class VideoNoteRecorder(
         val capture = videoCapture ?: return
         // RAW без маски пишется в no_backup: он не должен попадать в резервные копии и на другое устройство.
         // Замаскированные сегменты обработчик кладёт в filesDir/uploads, как и вложения: кэш система может очистить до отправки.
-        val sessionName = UUID.randomUUID().toString()
-        val rawDirectory = File(context.noBackupFilesDir, "uploads").resolve(sessionName).apply { mkdirs() }
-        val current = VideoTake(rawDirectory.resolve("video-note.mp4"), settings, sessionName, currentDestination())
+        val current = legacyFallbackTake?.takeIf { it.settings == settings }?.also { legacyFallbackTake = null }
+            ?: run {
+                val sessionName = UUID.randomUUID().toString()
+                val rawDirectory = File(context.noBackupFilesDir, "uploads").resolve(sessionName).apply { mkdirs() }
+                VideoTake(rawDirectory.resolve("video-note.mp4"), settings, sessionName, currentDestination())
+            }
         take = current
         VideoNoteDiagnostics.begin(
             context = context,
-            sessionId = sessionName,
+            sessionId = current.sessionName,
             settings = settings,
             lens = context.getString(if (preferFrontCamera) R.string.camera_facing_front else R.string.camera_facing_back),
             decision = captureFpsDecision,
@@ -787,46 +1217,46 @@ internal class VideoNoteRecorder(
             captureBitrate = videoCameraBitrate(settings)
         )
         if (settings.diagnosticsEnabled) {
-            VideoNoteDiagnostics.append(sessionName, context.getString(R.string.vn_entry_light,
+            VideoNoteDiagnostics.append(current.sessionName, context.getString(R.string.vn_entry_light,
                 lightSourceLabel(), yesNoUnknown(context, lightEnabled)))
-            VideoNoteDiagnostics.append(sessionName, context.getString(R.string.vn_entry_fov_viewport))
-            VideoNoteDiagnostics.append(sessionName, context.getString(
+            VideoNoteDiagnostics.append(current.sessionName, context.getString(R.string.vn_entry_fov_viewport))
+            VideoNoteDiagnostics.append(current.sessionName, context.getString(
                 if (captureFourThreeFallback) R.string.vn_entry_fov_capture_aspect_fallback
                 else if (capturePrefersFourThree) R.string.vn_entry_fov_capture_aspect_four_three
                 else R.string.vn_entry_fov_capture_aspect_default
             ))
-            recordBoundGeometry(sessionName)
+            recordBoundGeometry(current.sessionName)
             val (sourceWidth, sourceHeight) = captureSourceSize ?: VideoNoteCameraSurvey.sourceSize(settings)
-            VideoNoteDiagnostics.append(sessionName, context.getString(R.string.vn_entry_source_plan,
+            VideoNoteDiagnostics.append(current.sessionName, context.getString(R.string.vn_entry_source_plan,
                 captureQuality?.name ?: "?", sourceWidth, sourceHeight))
-            VideoNoteDiagnostics.append(sessionName, context.getString(R.string.vn_entry_camera, captureCameraId ?: "?", sourceWidth, sourceHeight))
+            VideoNoteDiagnostics.append(current.sessionName, context.getString(R.string.vn_entry_camera, captureCameraId ?: "?", sourceWidth, sourceHeight))
             val manager = context.getSystemService(CameraManager::class.java)
             captureCameraId?.let { id ->
-                VideoNoteDiagnostics.append(sessionName, VideoNoteCameraSurvey.describeCamera(context, manager, id).take(2600))
+                VideoNoteDiagnostics.append(current.sessionName, VideoNoteCameraSurvey.describeCamera(context, manager, id).take(2600))
             }
-            VideoNoteCameraSurvey.thermalLine(context)?.let { VideoNoteDiagnostics.append(sessionName, it) }
+            VideoNoteCameraSurvey.thermalLine(context)?.let { VideoNoteDiagnostics.append(current.sessionName, it) }
         }
         try {
             current.recording = prepare(current, persistent = persistentSupported)
-            Log.i(TAG, "video_recording_started session=$sessionName persistent=$persistentSupported")
+            Log.i(TAG, "video_recording_started session=${current.sessionName} persistent=$persistentSupported")
         } catch (failure: Exception) {
             // Persistent-запись нужна только для смены камеры во время записи: без неё кружок пишется как раньше.
             if (!persistentSupported) {
-                Log.e(TAG, "video_recording_start_failed session=$sessionName")
+                Log.e(TAG, "video_recording_start_failed session=${current.sessionName}")
                 recordRecordingFailure("recording_start", failure)
                 take = null
                 current.file.parentFile?.deleteRecursively()
                 fail(context.getString(R.string.recorder_start_failed))
                 return
             }
-            Log.i(TAG, "video_persistent_unavailable session=$sessionName")
+            Log.i(TAG, "video_persistent_unavailable session=${current.sessionName}")
             persistentSupported = false
             canSwitchCamera = false
             try {
                 current.recording = prepare(current, persistent = false)
-                Log.i(TAG, "video_recording_started session=$sessionName persistent=false")
+                Log.i(TAG, "video_recording_started session=${current.sessionName} persistent=false")
             } catch (retryFailure: Exception) {
-                Log.e(TAG, "video_recording_start_failed session=$sessionName")
+                Log.e(TAG, "video_recording_start_failed session=${current.sessionName}")
                 recordRecordingFailure("recording_start", retryFailure)
                 take = null
                 current.file.parentFile?.deleteRecursively()
@@ -907,7 +1337,7 @@ internal class VideoNoteRecorder(
                 current.file.parentFile?.deleteRecursively()
                 onError(context.getString(R.string.recorder_save_failed))
             }
-            VideoTakeOutcome.Send -> onTakeReady(current.file, current.settings, current.sessionName, current.previewFirst, current.destination)
+            VideoTakeOutcome.Send -> onTakeReady(current.file, current.settings, current.sessionName, current.previewFirst, current.destination, null)
         }
     }
 }
@@ -981,8 +1411,10 @@ internal fun rememberVideoNoteRecorder(
             currentDestination = {
                 VideoNoteDestination(currentChatId, currentTopicId, currentAccountId, currentReplyToMessageId)
             },
-            onTakeReady = { raw, takeSettings, sessionName, previewFirst, destination ->
-                VideoNoteExportCenter.enqueue(context.applicationContext, destination.chatId, raw, takeSettings, sessionName, previewFirst, destination.topicId, destination.accountId, destination.replyToMessageId)
+            onTakeReady = { raw, takeSettings, sessionName, previewFirst, destination, gpuDirectResult ->
+                VideoNoteExportCenter.enqueue(context.applicationContext, destination.chatId, raw, takeSettings,
+                    sessionName, previewFirst, destination.topicId, destination.accountId, destination.replyToMessageId,
+                    gpuDirectResult = gpuDirectResult)
             },
             onError = { currentOnError(it) },
             onCoexistence = { action ->
@@ -1188,7 +1620,70 @@ internal fun configureCircularVideoNotePreview(previewView: PreviewView): Previe
 internal fun videoNoteOverlayBackdropColor(screenLight: Boolean): Color =
     if (screenLight) Color.White else Color.Transparent
 
-/** Экран записи поверх ленты: кадр в круге, кольцо прогресса к лимиту 60 секунд и подсказки. */
+/** GPU output is displayed from the encoder's masked GL renderer; it does not create a CameraX use case. */
+@Composable
+private fun GpuVideoNotePreview(recorder: VideoNoteRecorder, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    AndroidView(
+        factory = {
+            TextureView(context).apply {
+                isOpaque = false
+                outlineProvider = CircularVideoNoteOutlineProvider
+                clipToOutline = true
+                var generation = 0L
+                var outputSurface: Surface? = null
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
+                        val surface = Surface(surfaceTexture)
+                        outputSurface = surface
+                        generation = recorder.onGpuPreviewSurfaceAvailable(surface, width, height)
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
+                        outputSurface?.let { surface ->
+                            generation = recorder.onGpuPreviewSurfaceAvailable(surface, width, height)
+                        }
+                    }
+
+                    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+
+                    override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                        val oldGeneration = generation
+                        val release = recorder.onGpuPreviewSurfaceDestroyed(oldGeneration)
+                        val surface = outputSurface
+                        outputSurface = null
+                        if (release == null) {
+                            surface?.release()
+                            return true
+                        }
+                        Thread({
+                            var detached = false
+                            try {
+                                release.get(GPU_PREVIEW_RELEASE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                                detached = true
+                            } catch (failure: Exception) {
+                                Log.w(TAG, "gpu_preview_surface_release_failed", failure)
+                                // Keep both Android Surface objects alive until EGL confirms the
+                                // detach. This wait is off the UI thread and retains their owner.
+                                detached = runCatching { release.get(); true }.getOrDefault(false)
+                            }
+                            if (detached) {
+                                surface?.release()
+                                surfaceTexture.release()
+                            }
+                        }, "gpu-preview-surface-release").apply { isDaemon = true }.start()
+                        // The EGL worker owns the borrowed Surface until the future completes.
+                        return false
+                    }
+                }
+            }
+        },
+        update = { it.clipToOutline = true },
+        modifier = modifier
+    )
+}
+
+/** Экран записи поверх ленты: кадр в круге, кольцо прогресса и подсказки. */
 @Composable
 internal fun VideoNoteRecordingOverlay(recorder: VideoNoteRecorder, modifier: Modifier = Modifier) {
     val palette = beyGramPalette()
@@ -1219,15 +1714,19 @@ internal fun VideoNoteRecordingOverlay(recorder: VideoNoteRecorder, modifier: Mo
             }
             Box(Modifier.fillMaxSize().padding(4.dp).clip(CircleShape).background(VideoNoteBackground), contentAlignment = Alignment.TopCenter) {
                 // PreviewView переиспользуется между записями: снимаем его со старого контейнера, иначе addView упадёт.
-                AndroidView(
-                    factory = {
-                        configureCircularVideoNotePreview(recorder.previewView).also {
-                            (it.parent as? ViewGroup)?.removeView(it)
-                        }
-                    },
-                    update = { configureCircularVideoNotePreview(it) },
-                    modifier = Modifier.fillMaxSize().clip(CircleShape)
-                )
+                if (recorder.gpuPreviewVisible) {
+                    GpuVideoNotePreview(recorder, Modifier.fillMaxSize().clip(CircleShape))
+                } else {
+                    AndroidView(
+                        factory = {
+                            configureCircularVideoNotePreview(recorder.previewView).also {
+                                (it.parent as? ViewGroup)?.removeView(it)
+                            }
+                        },
+                        update = { configureCircularVideoNotePreview(it) },
+                        modifier = Modifier.fillMaxSize().clip(CircleShape)
+                    )
+                }
                 if (recorder.zoomRatio != 1f) {
                     Text(
                         stringResource(R.string.recorder_zoom_value, recorder.zoomRatio),
@@ -1257,7 +1756,14 @@ internal fun VideoNoteRecordingOverlay(recorder: VideoNoteRecorder, modifier: Mo
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(if (recorder.canceling) stringResource(R.string.recorder_release_to_cancel) else stringResource(R.string.recorder_release_to_send), color = if (screenLight) Color.Black else palette.textPrimary, fontSize = 14.sp)
+                Text(
+                    when {
+                        recorder.gpuPreviewFinalizing -> stringResource(R.string.recorder_gpu_saving)
+                        recorder.canceling -> stringResource(R.string.recorder_release_to_cancel)
+                        else -> stringResource(R.string.recorder_release_to_send)
+                    },
+                    color = if (screenLight) Color.Black else palette.textPrimary, fontSize = 14.sp
+                )
                 Text(stringResource(R.string.recorder_swipe_up_lock), color = if (screenLight) Color.DarkGray else palette.textSecondary, fontSize = 14.sp)
                 Text(stringResource(R.string.recorder_swipe_left_cancel), color = if (recorder.canceling) palette.danger else if (screenLight) Color.DarkGray else palette.textSecondary, fontSize = 14.sp)
             }

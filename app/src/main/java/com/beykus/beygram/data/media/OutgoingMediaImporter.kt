@@ -54,13 +54,22 @@ internal class OutgoingMediaImporter(context: Context, private val accountId: St
      * into the account's upload staging and then follows exactly the same photo/video pipeline as
      * a picked file. The caller owns [file] and may delete it afterwards.
      */
-    suspend fun prepareLocal(file: File, asDocument: Boolean = false, displayName: String? = null): OutgoingMedia = withContext(Dispatchers.IO) {
+    suspend fun prepareLocal(
+        file: File,
+        asDocument: Boolean = false,
+        displayName: String? = null,
+        stripCameraOriginalGpsExif: Boolean = false
+    ): OutgoingMedia = withContext(Dispatchers.IO) {
         val directory = newUploadDirectory()
         try {
             val name = (displayName ?: file.name).sanitizeFileName()
             val mime = mimeTypeFor(name)
             val source = directory.resolve("original").apply { check(mkdirs()) }.resolve(name)
             file.inputStream().use { from -> source.outputStream().use { to -> copyActive(from, to) } }
+            if (stripCameraOriginalGpsExif) {
+                require(asDocument && mime == "image/jpeg") { "GPS stripping is reserved for camera JPEG originals" }
+                stripCameraPhotoGpsExif(source)
+            }
             importIntoSameDirectory(source, directory, name, mime, asDocument, squarePhoto = false)
         } catch (error: Throwable) {
             directory.deleteRecursively()

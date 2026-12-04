@@ -69,16 +69,28 @@ internal fun ProviderTrackRow(
     trailing: @Composable () -> Unit = {},
     number: Int? = null
 ) {
+    val context = LocalContext.current
+    val current = rememberIsCurrentItem(track.key)
+    val preview by ProviderPreview.state.collectAsStateWithLifecycle()
+    val previewing = when (val state = preview) {
+        is ProviderPreviewState.Playing -> state.track.trackId == track.trackId
+        is ProviderPreviewState.Loading -> state.track.trackId == track.trackId
+        else -> false
+    }
+    val canPreview = number == null && track.isAvailable && !current &&
+        ProviderSpecialAudio.SMART_PREVIEW in track.specialAudio
     MusicTrackRowLayout(
         title = track.title,
         subtitle = if (track.isAvailable) track.performer else stringResource(R.string.music_unavailable),
         durationSeconds = (track.durationMs / 1_000L).toInt(),
         coverPath = if (number == null) rememberProviderCover(track.coverUrl) else null,
         unavailable = !track.isAvailable,
-        current = rememberIsCurrentItem(track.key),
+        current = current,
         onClick = onClick,
         trailing = trailing,
-        number = number
+        number = number,
+        previewing = previewing,
+        onPreview = if (canPreview) ({ ProviderPreview.toggle(context, track) }) else null,
     )
 }
 

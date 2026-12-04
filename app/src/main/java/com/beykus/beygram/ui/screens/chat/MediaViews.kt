@@ -200,6 +200,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
@@ -418,7 +420,11 @@ internal fun LocalMediaImage(
 }
 
 /** MediaMetadataRetriever is only used after still-image decoding fails, never for each visible photo. */
-private fun decodeVideoPosterFrame(path: String, maxDimension: Int): Bitmap? = runCatching {
+private fun decodeVideoPosterFrame(
+    path: String,
+    maxDimension: Int,
+    allowFullSizeFallback: Boolean = true,
+): Bitmap? = runCatching {
     val retriever = MediaMetadataRetriever()
     try {
         retriever.setDataSource(path)
@@ -427,11 +433,17 @@ private fun decodeVideoPosterFrame(path: String, maxDimension: Int): Bitmap? = r
         val (frameWidth, frameHeight) = fitVideoPosterSize(width, height, maxDimension)
         retriever.getScaledFrameAtTime(
             0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, frameWidth, frameHeight
-        ) ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        ) ?: if (allowFullSizeFallback) retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) else null
     } finally {
         retriever.release()
     }
 }.getOrNull()
+
+/** One uncached, size-bounded frame from an own finalized recording while its export is pending. */
+internal suspend fun decodePendingVideoNotePoster(path: String): ImageBitmap? =
+    withContext(MediaDecodeDispatcher) {
+        decodeVideoPosterFrame(path, maxDimension = 256, allowFullSizeFallback = false)?.asImageBitmap()
+    }
 
 /** Минипревью TDLib: крошечный JPEG, растянутый на весь кадр, поэтому выглядит размытым. Декодирование идёт вне UI-потока, результат кэшируется. */
 @Composable
@@ -1038,8 +1050,12 @@ internal data class MediaViewerItem(
     val media: MessageMedia,
     val viewOnce: Boolean = false,
     val chatId: Long? = null,
-    val caption: String = ""
+    val caption: String = "",
+    /** Enabled only for ordinary incoming photos in a non-expiring, unprotected chat. */
+    val livePhotoAllowed: Boolean = false
 )
+
+private val noLivePhotoFileState = MutableStateFlow(MediaFileState(0)).asStateFlow()
 
 /** Фото и видео листаются вместе, и счётчик «N из M» считает их тоже вместе. */
 internal val viewerSwipeKinds = setOf(MediaKind.Photo, MediaKind.Video)
@@ -1490,6 +1506,14 @@ private fun MediaViewerPage(
     val spoilerHidden = media.hasSpoiler && !media.isSecret && !revealed
     // Соседняя секретная страница при свайпе не грузится и ничего не показывает, даже если файл уже на диске.
     val concealed = MediaViewerPolicy.concealed(media, active) || (item.viewOnce && !active) || spoilerHidden
+    val livePhotoId = media.livePhotoVideoFileId.takeIf {
+        MediaViewerPolicy.canOfferLivePhoto(item, active, forceSecure, spoilerHidden)
+    }
+    val livePhotoFlow = remember(livePhotoId, accountId) { livePhotoId?.let(observeFile) ?: noLivePhotoFileState }
+    val livePhotoState by livePhotoFlow.collectAsStateWithLifecycle()
+    var livePhotoPlaying by remember(livePhotoId, accountId) { mutableStateOf(false) }
+    LaunchedEffect(active) { if (!active) livePhotoPlaying = false }
+    val livePhotoPath = livePhotoState.localPath
     val currentOnViewed by rememberUpdatedState(onViewed)
     // A spoiler page counts as opened only once the user reveals it, even when its file is already on disk.
     LaunchedEffect(media.fileId, file.localPath, active, spoilerHidden) {
@@ -1643,6 +1667,10 @@ private fun MediaViewerPage(
             // A viewer page must stay opaque until explicitly revealed; nothing of the real media is drawn here.
             spoilerHidden -> Unit
             concealed -> Unit
+            livePhotoPlaying && livePhotoPath != null -> LocalVideo(
+                livePhotoPath, loop = true, active = active,
+                onStarted = { currentOnViewed(item.messageId) }
+            )
             tgs -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val preview: @Composable () -> Unit = {
                     if (previewId != null) {
@@ -1726,6 +1754,36 @@ private fun MediaViewerPage(
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(formatMediaSize(file.size), color = Color.LightGray)
                 if (exportable) TextButton(onClick = { onOpenFile(path) }) { Text(stringResource(R.string.media_open_file)) }
+            }
+        }
+        if (livePhotoId != null && active) {
+            val livePhotoLabel = when {
+                livePhotoState.isDownloading -> R.string.media_live_photo_loading
+                livePhotoState.error != null -> R.string.media_live_photo_retry
+                livePhotoPlaying && livePhotoPath != null -> R.string.media_live_photo_pause
+                else -> R.string.media_live_photo_play
+            }
+            FilledTonalButton(
+                onClick = {
+                    if (livePhotoPath != null) livePhotoPlaying = !livePhotoPlaying
+                    else {
+                        livePhotoPlaying = true
+                        downloadFile(livePhotoId)
+                    }
+                },
+                enabled = !livePhotoState.isDownloading || livePhotoPath != null,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp)
+            ) {
+                if (livePhotoState.isDownloading) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        imageVector = if (livePhotoPlaying && livePhotoPath != null) Icons.Rounded.Pause else if (livePhotoState.error != null) Icons.Rounded.Replay else Icons.Rounded.PlayArrow,
+                        contentDescription = null
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(livePhotoLabel))
             }
         }
         // The mask sits on top of the page and fades out on reveal, so the revealed content shows through without a black gap.

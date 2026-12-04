@@ -195,8 +195,11 @@ internal class YandexWaveSession(
      * The session and batch of a track id the wave gave, for like events. Scans at most [YandexWave.MAX_ORIGINS]
      * entries; the newest match wins, since a track can come back in a later batch.
      */
-    fun originOfTrackId(trackId: String): WaveTrackOrigin? = synchronized(given) {
-        byKey.values.lastOrNull { it.queueId == trackId || it.queueId.startsWith("$trackId:") }
+    fun originOfTrackId(trackId: String): WaveTrackOrigin? {
+        val albumQueueIdPrefix = "$trackId:"
+        return synchronized(given) {
+            byKey.values.lastOrNull { it.queueId == trackId || it.queueId.startsWith(albumQueueIdPrefix) }
+        }
     }
 
     /**
@@ -256,7 +259,16 @@ internal class YandexWaveSession(
 
     /** Most recent [YandexWave.QUEUE_HINT] track IDs, so the service avoids repeats without unbounded request payloads. */
     private fun queueHint(): List<String> = synchronized(given) {
-        if (given.size <= YandexWave.QUEUE_HINT) given.toList() else given.toList().takeLast(YandexWave.QUEUE_HINT)
+        val size = given.size
+        if (size <= YandexWave.QUEUE_HINT) {
+            given.toList()
+        } else {
+            val iterator = given.iterator()
+            repeat(size - YandexWave.QUEUE_HINT) { iterator.next() }
+            ArrayList<String>(YandexWave.QUEUE_HINT).apply {
+                repeat(YandexWave.QUEUE_HINT) { add(iterator.next()) }
+            }
+        }
     }
 
     /** The tracks given so far, as `id:albumId`, oldest first, for saving the wave. */

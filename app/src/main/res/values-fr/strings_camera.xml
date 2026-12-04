@@ -13,7 +13,12 @@
     <string name="camera_record_stop_description">Arrêter l’enregistrement</string>
     <string name="camera_recording_description">Enregistrement d’une vidéo</string>
     <string name="camera_recording_time">%1$s / %2$s</string>
+    <string name="camera_settings_title">Réglages de l’appareil photo</string>
+    <string name="camera_settings_open">Ouvrir les réglages de l’appareil photo</string>
+    <string name="camera_settings_close">Fermer les réglages de l’appareil photo</string>
+    <string name="camera_lens_group_title">Objectif</string>
     <string name="camera_switch_description">Changer d’appareil photo</string>
+    <string name="camera_switch_stop_recording">Arrêtez l’enregistrement pour changer d’appareil</string>
     <string name="camera_preview_description">Viseur de l’appareil photo</string>
     <string name="camera_zoom_in">Zoom avant</string>
     <string name="camera_zoom_out">Zoom arrière</string>
@@ -176,4 +181,7 @@
     <string name="camera_lens_number">Caméra %1$d</string>
     <string name="camera_preview_timeout">L’aperçu de la caméra est indisponible</string>
     <string name="camera_preview_retry">Relancer la caméra</string>
+    <string name="camera_ultra_hdr_group">Appareil photo</string>
+    <string name="camera_ultra_hdr_title">Photos Ultra HDR</string>
+    <string name="camera_ultra_hdr_description">Expérience : capturer en Ultra HDR si disponible. Les photos optimisées sont envoyées en SDR.</string>
 </resources>

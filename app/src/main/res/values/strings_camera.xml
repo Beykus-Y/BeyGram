@@ -13,7 +13,12 @@
     <string name="camera_record_stop_description">Остановить запись</string>
     <string name="camera_recording_description">Идёт запись видео</string>
     <string name="camera_recording_time">%1$s / %2$s</string>
+    <string name="camera_settings_title">Настройки камеры</string>
+    <string name="camera_settings_open">Открыть настройки камеры</string>
+    <string name="camera_settings_close">Закрыть настройки камеры</string>
+    <string name="camera_lens_group_title">Объектив</string>
     <string name="camera_switch_description">Переключить камеру</string>
+    <string name="camera_switch_stop_recording">Остановите запись, чтобы переключить камеру</string>
     <string name="camera_preview_description">Видоискатель камеры</string>
     <string name="camera_zoom_in">Приблизить</string>
     <string name="camera_zoom_out">Отдалить</string>
@@ -176,4 +181,7 @@
     <string name="camera_lens_number">Камера %1$d</string>
     <string name="camera_preview_timeout">Предпросмотр камеры недоступен</string>
     <string name="camera_preview_retry">Повторить запуск камеры</string>
+    <string name="camera_ultra_hdr_group">Камера</string>
+    <string name="camera_ultra_hdr_title">Ultra HDR фото</string>
+    <string name="camera_ultra_hdr_description">Эксперимент: сохранять Ultra HDR при поддержке камеры. Оптимизированные фото отправляются в SDR.</string>
 </resources>

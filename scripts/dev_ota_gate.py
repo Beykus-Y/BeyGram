@@ -82,6 +82,7 @@ def evaluate_publish_gate(
     tag_floor: int,
     latest_manifest_epoch: int = 0,
     allow_epoch_bump: bool = False,
+    soft_block_epoch_bump: bool = False,
     baseline_epoch: int = DEFAULT_BASELINE_EPOCH,
 ) -> dict[str, Any]:
     """
@@ -90,6 +91,8 @@ def evaluate_publish_gate(
     - Incompatible downgrades/reverts (candidate_epoch < durable_floor) are always blocked.
     - StorageEpoch bumps (candidate_epoch > durable_floor) are blocked on automatic push and
       allowed only via explicit promotion/approval (recording the new durable tag first).
+      When soft_block_epoch_bump=True, returns allowed=False so closed artifact runs succeed
+      and can be promoted directly without rebuilding.
     """
     epoch = _parse_positive_int(candidate_epoch, "candidate_epoch")
     if tag_floor < 0 or latest_manifest_epoch < 0 or baseline_epoch <= 0:
@@ -101,6 +104,14 @@ def evaluate_publish_gate(
             f"Candidate storageEpoch {epoch} is below durable floor {durable_floor}; refusing incompatible downgrade/revert."
         )
     if epoch > durable_floor and not allow_epoch_bump:
+        if soft_block_epoch_bump:
+            return {
+                "allowed": False,
+                "reason": "epoch_bump_requires_promotion",
+                "durableFloor": durable_floor,
+                "nextFloor": epoch,
+                "recordEpochTag": False,
+            }
         raise GateError(
             f"storageEpoch bump ({durable_floor} -> {epoch}) requires closed-candidate acceptance and explicit promotion/approval."
         )
@@ -240,6 +251,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--tag-floor", type=int, required=True)
     p_check.add_argument("--latest-manifest-epoch", type=int, default=0)
     p_check.add_argument("--allow-epoch-bump", action="store_true")
+    p_check.add_argument("--soft-block-epoch-bump", action="store_true")
 
     p_promo = sub.add_parser("verify-promotion")
     p_promo.add_argument("--manifest", type=Path, required=True)
@@ -274,6 +286,7 @@ def main(argv: list[str] | None = None) -> int:
                 tag_floor=args.tag_floor,
                 latest_manifest_epoch=args.latest_manifest_epoch,
                 allow_epoch_bump=args.allow_epoch_bump,
+                soft_block_epoch_bump=args.soft_block_epoch_bump,
             )
             print(json.dumps(result))
             return 0

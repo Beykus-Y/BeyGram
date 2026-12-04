@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateDpAsState
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -32,9 +33,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -106,14 +110,34 @@ private fun ProgressRing(fraction: () -> Float, scrubbing: () -> Boolean = { fal
 
 /** Автоматический кружок до приёма TDLib: кадр-заглушка с индикатором обработки или отправки. Его заменяет сообщение в ленте. */
 @Composable
-internal fun PendingVideoNoteBubble(pending: PendingVideoNote) {
+internal fun PendingVideoNoteBubble(
+    pending: PendingVideoNote,
+    decodeRawPoster: suspend (String) -> ImageBitmap? = ::decodePendingVideoNotePoster,
+) {
     val palette = beyGramPalette()
     // Время фиксируется при появлении кружка и не меняется, пока он переходит от обработки к отправке.
     val time = remember(pending.sessionName) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date()) }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.errorAnnouncement()) {
             Box(Modifier.size(IDLE_SIZE).clip(CircleShape).background(VideoNoteBackground), contentAlignment = Alignment.Center) {
-                pending.previewPath?.let { LocalMediaImage(it, Modifier.fillMaxSize()) }
+                val previewPath = pending.previewPath
+                if (previewPath != null) {
+                    LocalMediaImage(previewPath, Modifier.fillMaxSize())
+                } else if (pending.processing) {
+                    pending.rawPreviewPath?.let { path ->
+                        key(pending.accountId, pending.chatId, pending.topicId, pending.sessionName, path) {
+                            val poster by produceState<ImageBitmap?>(null) { value = decodeRawPoster(path) }
+                            poster?.let { frame ->
+                                Image(
+                                    bitmap = frame,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().testTag("pending-video-note-poster"),
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(modifier = Modifier.size(40.dp), color = Color.White, strokeWidth = 3.dp)

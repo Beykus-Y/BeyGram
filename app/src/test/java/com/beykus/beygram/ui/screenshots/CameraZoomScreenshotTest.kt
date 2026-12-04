@@ -8,14 +8,21 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.ui.screens.chat.CameraZoomChips
+import com.beykus.beygram.ui.screens.chat.CameraZoomControls
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,5 +53,33 @@ class CameraZoomScreenshotTest {
             System.getProperty("roborazzi.test.compare") == "true" ->
                 compose.onRoot().captureRoboImage("build/outputs/roborazzi/camera_zoom_choices.png")
         }
+    }
+
+    @Test
+    fun matchingPresetIsTheOnlyReadoutButIntermediateZoomIsStillShown() {
+        val ratio = mutableFloatStateOf(1f)
+        var zoomBy = 1f
+        compose.setContent {
+            Box(Modifier.size(360.dp, 80.dp).background(Color.Black), contentAlignment = Alignment.Center) {
+                CameraZoomControls(
+                    ratios = listOf(1f, 2f, 3f),
+                    current = ratio.floatValue,
+                    onZoomBy = { zoomBy *= it },
+                    onSelect = { ratio.floatValue = it },
+                )
+            }
+        }
+        compose.onAllNodesWithText("1.0×").assertCountEquals(1)
+        val one = compose.onNodeWithContentDescription("1.0×")
+        one.assertIsSelected()
+        one.performTouchInput { swipeUp() }
+        compose.runOnIdle {
+            assertTrue("The preset row still accepts upward zoom drags", zoomBy > 1f)
+            ratio.floatValue = 1.4f
+        }
+        compose.onNodeWithText("1.4×").assertExists()
+        compose.onNodeWithContentDescription("2.0×").performClick().assertIsSelected()
+        compose.onNodeWithText("1.4×").assertDoesNotExist()
+        compose.onAllNodesWithText("2.0×").assertCountEquals(1)
     }
 }

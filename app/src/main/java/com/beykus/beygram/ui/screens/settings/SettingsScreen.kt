@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
@@ -61,6 +62,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import android.content.Context
 import android.text.format.DateUtils
 import com.beykus.beygram.BuildConfig
+import com.beykus.beygram.data.settings.ChatListStorySettingsStore
 import com.beykus.beygram.data.update.UpdateCheckOutcome
 import com.beykus.beygram.data.update.UpdateCheckStore
 import com.beykus.beygram.data.update.UpdateChannel
@@ -103,6 +105,9 @@ fun SettingsScreen(onNavigationSettings: () -> Unit, onAppearance: () -> Unit, o
     onSecondaryAccounts: () -> Unit, onPrivacy: () -> Unit, onAccountSecurity: () -> Unit, onAutoDownload: () -> Unit, onAppLock: () -> Unit = {}, onEqualizer: () -> Unit = {}, onMusicLibrary: () -> Unit = {}, onExperiments: () -> Unit = {}, onTriggerWords: () -> Unit = {}, onSpeech: (() -> Unit)? = null) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
+    val context = LocalContext.current
+    val storySettings = remember(context) { ChatListStorySettingsStore.getInstance(context) }
+    val storiesVisible by storySettings.visible.collectAsStateWithLifecycle()
     MainTabLayout(
         modifier = Modifier.fillMaxSize().glassScreenBackground(design, palette.screen).mainTabInsets(),
         header = {
@@ -121,6 +126,14 @@ fun SettingsScreen(onNavigationSettings: () -> Unit, onAppearance: () -> Unit, o
             SettingsLink(Icons.Rounded.Dashboard, stringResource(R.string.nav_title), onNavigationSettings)
             SettingsRowDivider()
             SettingsLink(Icons.Rounded.Palette, stringResource(R.string.theme_title), onAppearance)
+            SettingsRowDivider()
+            SettingsToggle(
+                icon = Icons.Rounded.AutoStories,
+                title = stringResource(R.string.settings_chat_list_stories),
+                subtitle = stringResource(R.string.settings_chat_list_stories_detail),
+                checked = storiesVisible,
+                onCheckedChange = storySettings::setVisible,
+            )
             SettingsRowDivider()
             SettingsLink(Icons.Rounded.Videocam, stringResource(R.string.settings_video_recording_title), onVideoRecording)
             SettingsRowDivider()

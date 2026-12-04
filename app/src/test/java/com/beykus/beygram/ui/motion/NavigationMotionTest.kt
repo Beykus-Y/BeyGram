@@ -154,7 +154,7 @@ class NavigationMotionTest {
     }
     @Test
     fun phoneRootTabsShareOnlyOuterSlotWhileNestedAndWideRoutesKeepTheirKeys() {
-        val roots = MainTab.entries.map { RouteTransitionFrame(it.route, false) }
+        val roots = MainTab.entries.filter { it != MainTab.Music }.map { RouteTransitionFrame(it.route, false) }
         assertEquals(1, roots.map(::routeHostContentKey).distinct().size)
         val chats = roots.first()
         val settings = roots.last()

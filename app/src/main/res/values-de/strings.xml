@@ -802,6 +802,10 @@
     <string name="chat_settings_scope_note">Ändert das Hintergrundbild nur für diesen Chat</string>
     <string name="media_spoiler_title">Spoiler</string>
     <string name="media_spoiler_reveal">Zum Anzeigen tippen</string>
+    <string name="media_live_photo_play">Live Photo abspielen</string>
+    <string name="media_live_photo_pause">Live Photo pausieren</string>
+    <string name="media_live_photo_retry">Live Photo erneut laden</string>
+    <string name="media_live_photo_loading">Live Photo wird geladen…</string>
     <string name="composer_move_attachment_left">Nach links verschieben</string>
     <string name="composer_move_attachment_right">Nach rechts verschieben</string>
     <string name="composer_attachment_actions">Anhangaktionen</string>
@@ -849,6 +853,9 @@
     <string name="music_provider_preview_play">Ausschnitt anhören</string>
     <string name="music_provider_preview_stop">Ausschnitt stoppen</string>
     <string name="music_provider_preview_failed">Der Ausschnitt konnte nicht starten</string>
+    <string name="music_provider_preview_badge">Ausschnitt</string>
+    <string name="music_provider_preview_loading">Ausschnitt wird geladen…</string>
+    <string name="music_provider_preview_full_action">Ganzen Titel abspielen</string>
     <string name="music_provider_karaoke_off">Ohne Gesang</string>
     <string name="music_provider_karaoke_on">Mit Gesang</string>
     <string name="music_provider_karaoke_loading">Instrumental wird geladen…</string>
@@ -1185,4 +1192,13 @@
     <string name="chat_reaction_participants">Wer reagiert hat</string>
     <string name="chat_reaction_participants_unavailable">Die Teilnehmerliste ist nicht verfügbar</string>
     <string name="chat_reaction_search">Reaktionen suchen</string>
+    <string name="settings_experiments_group_video_notes">Videonachrichten</string>
+    <string name="settings_experiments_gpu_video_notes_title">GPU-Maske für Videonachrichten</string>
+    <string name="settings_experiments_gpu_video_notes_desc">Experimenteller Kurzmodus: 480×480, 30 FPS, AVC/AAC. Standardmäßig aus.</string>
+    <string name="settings_experiments_gpu_video_notes_status">Die Kompatibilität von Kamera und Codecs wird beim Start der Aufnahme geprüft. Schlägt die Vorabprüfung fehl, wird der Grund angezeigt und der normale Recorder startet nach Freigabe der GPU-Ressourcen. Nach Aufnahmebeginn wechselt das Backend nicht mehr; geht die Vorschau verloren, wird die GPU-Aufnahme abgebrochen. Bis zu 15 Sekunden; kein Kamerwechsel und keine langen Segmente.</string>
+    <string name="video_note_gpu_fallback">GPU-Videonachricht nicht verfügbar (%1$s). Der normale Recorder wird gestartet.</string>
+    <string name="video_note_gpu_cleanup_failed">Die Freigabe der GPU-Kameraressourcen konnte nicht bestätigt werden. Die normale Kamera wurde nicht gestartet.</string>
+    <string name="recorder_gpu_saving">GPU-Videonachricht wird abgeschlossen…</string>
+    <string name="settings_chat_list_stories">Storys in der Chatliste</string>
+    <string name="settings_chat_list_stories_detail">Story-Leiste über den Chats anzeigen</string>
 </resources>

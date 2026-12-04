@@ -13,7 +13,12 @@
     <string name="camera_record_stop_description">Stop recording</string>
     <string name="camera_recording_description">Recording video</string>
     <string name="camera_recording_time">%1$s / %2$s</string>
+    <string name="camera_settings_title">Camera settings</string>
+    <string name="camera_settings_open">Open camera settings</string>
+    <string name="camera_settings_close">Close camera settings</string>
+    <string name="camera_lens_group_title">Lens</string>
     <string name="camera_switch_description">Switch camera</string>
+    <string name="camera_switch_stop_recording">Stop recording to switch cameras</string>
     <string name="camera_preview_description">Camera viewfinder</string>
     <string name="camera_zoom_in">Zoom in</string>
     <string name="camera_zoom_out">Zoom out</string>
@@ -176,4 +181,7 @@
     <string name="camera_lens_number">Camera %1$d</string>
     <string name="camera_preview_timeout">Camera preview is unavailable</string>
     <string name="camera_preview_retry">Retry camera</string>
+    <string name="camera_ultra_hdr_group">Camera</string>
+    <string name="camera_ultra_hdr_title">Ultra HDR photos</string>
+    <string name="camera_ultra_hdr_description">Experiment: capture Ultra HDR when the camera supports it. Optimized photos are sent in SDR.</string>
 </resources>

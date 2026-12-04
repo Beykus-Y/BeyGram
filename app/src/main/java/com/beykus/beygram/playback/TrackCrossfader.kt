@@ -101,6 +101,11 @@ internal class TrackCrossfader(
         }
     }
 
+    /** A recording with Pause must stop an audible tail before entering the camera or microphone. */
+    fun cancelActiveOverlap(primary: ExoPlayer?) {
+        if (isOverlapping()) cancel(primary)
+    }
+
     /** Stops the watch and any overlap in progress now, and gives the primary its full volume back. */
     fun cancel(primary: ExoPlayer?) {
         val watch = current ?: return

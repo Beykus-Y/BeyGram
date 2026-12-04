@@ -861,6 +861,10 @@
     <string name="media_export_denied">Это вложение нельзя сохранить или переслать</string>
     <string name="media_image_description">Изображение</string>
     <string name="media_image_read_failed">Не удалось прочитать изображение</string>
+    <string name="media_live_photo_play">Воспроизвести Live Photo</string>
+    <string name="media_live_photo_pause">Пауза Live Photo</string>
+    <string name="media_live_photo_retry">Повторить загрузку Live Photo</string>
+    <string name="media_live_photo_loading">Загрузка Live Photo…</string>
     <string name="media_kind_animation">GIF</string>
     <string name="media_kind_audio">Аудио</string>
     <string name="media_kind_file">Файл</string>
@@ -2601,6 +2605,9 @@
     <string name="music_provider_preview_play">Прослушать фрагмент</string>
     <string name="music_provider_preview_stop">Остановить фрагмент</string>
     <string name="music_provider_preview_failed">Не удалось включить фрагмент</string>
+    <string name="music_provider_preview_badge">Фрагмент</string>
+    <string name="music_provider_preview_loading">Загружаем фрагмент…</string>
+    <string name="music_provider_preview_full_action">Включить целиком</string>
     <string name="music_provider_karaoke_off">Без вокала</string>
     <string name="music_provider_karaoke_on">С вокалом</string>
     <string name="music_provider_karaoke_loading">Загружаем минусовку…</string>
@@ -2719,6 +2726,13 @@
     <string name="player_speed_bgmix_hint">Скорость недоступна в режиме плавных переходов</string>
     <string name="settings_experiments_title">Эксперименты</string>
     <string name="settings_experiments_intro">Функции, которые ещё дорабатываются. Их можно включать и выключать в любой момент.</string>
+    <string name="settings_experiments_group_video_notes">Видеосообщения</string>
+    <string name="settings_experiments_gpu_video_notes_title">GPU-маска для кружков</string>
+    <string name="settings_experiments_gpu_video_notes_desc">Экспериментальный короткий режим 480×480, 30 FPS, AVC/AAC. Выключен по умолчанию.</string>
+    <string name="settings_experiments_gpu_video_notes_status">Совместимость камеры и кодеков проверяется при начале записи. При отказе до старта появится причина, после освобождения GPU ресурсов начнётся обычная запись. После старта запись не меняет backend; смена или потеря предпросмотра отменяет GPU-запись. До 15 секунд, без переключения камеры и длинных сегментов.</string>
+    <string name="video_note_gpu_fallback">GPU-кружок недоступен (%1$s). Запускается обычная запись.</string>
+    <string name="video_note_gpu_cleanup_failed">Не удалось подтвердить освобождение ресурсов GPU-камеры. Обычная камера не запущена.</string>
+    <string name="recorder_gpu_saving">Завершаем GPU-кружок…</string>
     <string name="settings_experiments_group_music">Музыка</string>
     <string name="settings_experiments_group_transitions">Паузы и переходы</string>
     <string name="settings_experiments_transitions_note">Пропуск тишины и плавные переходы относятся к обычному плееру и не зависят от BG Mix. Пока музыка играет через BG Mix, у него свои плавные переходы, и эти две настройки на неё не действуют.</string>
@@ -2950,4 +2964,6 @@
     <string name="profile_hours_closed">Закрыто</string>
     <string name="profile_hours_all_day">Круглосуточно</string>
     <string name="yandex_landing_tab_fallback">Вкладка %1$d</string>
+    <string name="settings_chat_list_stories">Истории в списке чатов</string>
+    <string name="settings_chat_list_stories_detail">Показывать блок историй над чатами</string>
 </resources>

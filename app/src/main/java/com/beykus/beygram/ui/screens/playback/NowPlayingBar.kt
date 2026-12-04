@@ -139,7 +139,7 @@ internal class NowPlayingColors(
     val secondary: Color,
     val accent: Color,
     val accentSoft: Color,
-    val accentInk: Color
+    val onAccent: Color
 )
 
 internal val ViewerNowPlayingColors = NowPlayingColors(
@@ -147,7 +147,7 @@ internal val ViewerNowPlayingColors = NowPlayingColors(
     secondary = Color(0xFFA39C95),
     accent = Color(0xFFCFC4FF),
     accentSoft = Color(0x33FFFFFF),
-    accentInk = Color(0xFF1E1B2E)
+    onAccent = Color(0xFF1E1B2E)
 )
 
 /**
@@ -327,7 +327,7 @@ internal fun NowPlayingBarHost(
                             floatingDock = floatingDock,
                             compact = compact,
                             onOpenMusic = PlayerExpansion::open,
-                            onToggleMusic = PlaybackEngine::togglePlayPause,
+                            onToggleMusic = PlaybackEngine::togglePlayPauseFromUi,
                             onToggleSpeech = { key -> PlaybackEngine.toggleSpeech(key) },
                             onOpenSpeech = PlaybackEngine::requestShowInChat,
                             onCloseSpeech = PlaybackEngine::stopSpeech,
@@ -784,7 +784,7 @@ private fun MiniPlayerBarContent(
                 anchor.playIconPx = playIconPx
             }
             IconButton(
-                onClick = { PlaybackEngine.togglePlayPause() },
+                onClick = { PlaybackEngine.togglePlayPauseFromUi() },
                 modifier = buttonModifier.semantics { contentDescription = playLabel }
             ) {
                 Box(
@@ -863,7 +863,7 @@ private fun RailMiniPlayerCover(ui: MiniPlayerUi, onOpen: (Long?) -> Unit) {
                     onClickLabel = label,
                     onLongClickLabel = openLabel,
                     onLongClick = { onOpen(anchor.id) },
-                    onClick = { PlaybackEngine.togglePlayPause() }
+                    onClick = { PlaybackEngine.togglePlayPauseFromUi() }
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -1073,9 +1073,9 @@ private fun VoiceNowPlayingSheet(onDismiss: () -> Unit) {
         NowPlayingControls(
             state = state,
             item = item,
-            colors = NowPlayingColors(palette.textPrimary, palette.textSecondary, palette.accent, palette.accentSoft, palette.accentInk),
+            colors = NowPlayingColors(palette.textPrimary, palette.textSecondary, palette.accent, palette.accentSoft, palette.onAccent),
             enabled = true,
-            onPlayPause = { PlaybackEngine.togglePlayPause() },
+            onPlayPause = { PlaybackEngine.togglePlayPauseFromUi() },
             modifier = Modifier.nestedScroll(SheetOverscrollGuard)
         )
         Row(Modifier.fillMaxWidth().padding(bottom = 24.dp), horizontalArrangement = Arrangement.Center) {
@@ -1150,7 +1150,7 @@ internal fun NowPlayingControls(
             Icon(
                 if (state.playing || state.intentPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = stringResource(if (state.playing || state.intentPlaying) R.string.common_pause else R.string.common_play),
-                tint = colors.accentInk,
+                tint = colors.onAccent,
                 modifier = Modifier.size(36.dp)
             )
         }
@@ -1183,7 +1183,7 @@ private fun totalSeconds(state: PlaybackState): Int =
 private fun SpeedChip(speed: Float, selected: Boolean, enabled: Boolean, colors: NowPlayingColors, onSelect: () -> Unit) {
     Text(
         stringResource(R.string.player_speed_option, speedLabel(speed)),
-        color = if (selected) colors.accentInk else colors.primary,
+        color = if (selected) colors.onAccent else colors.primary,
         fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.clip(styledShape(16.dp))

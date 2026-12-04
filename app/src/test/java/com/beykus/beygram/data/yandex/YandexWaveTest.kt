@@ -152,6 +152,31 @@ class YandexWaveTest {
     }
 
     @Test
+    fun moreSendsOnlyTheNewestQueueIdsInOldestToNewestOrder() = runTest {
+        suspend fun requestedQueue(givenIds: List<String>): List<String> {
+            var sentQueue: List<String>? = null
+            val session = YandexWaveSession(
+                seeds = emptyList(),
+                start = { _, _ -> batch() },
+                next = { _, queue ->
+                    if (sentQueue == null) sentQueue = queue
+                    batch()
+                },
+                initialGiven = givenIds,
+            )
+            session.first()
+            session.more()
+            return sentQueue ?: error("next request was not made")
+        }
+
+        assertEquals(emptyList<String>(), requestedQueue(emptyList()))
+        assertEquals(listOf("id-0", "id-1"), requestedQueue(listOf("id-0", "id-1")))
+        assertEquals((0 until 50).map { "id-$it" }, requestedQueue((0 until 50).map { "id-$it" }))
+        assertEquals((1..50).map { "id-$it" }, requestedQueue((0..50).map { "id-$it" }))
+        assertEquals((951 until 1001).map { "id-$it" }, requestedQueue((1..YandexWave.MAX_GIVEN).map { "id-$it" }))
+    }
+
+    @Test
     fun exhaustedSessionResetsAndRecoversWithFreshStartOnNextMore() = runTest {
         var starts = 0
         var nextCalls = 0
@@ -337,6 +362,31 @@ class YandexWaveTest {
         assertEquals("5", session.originOfTrackId("5")?.queueId)
         assertEquals("6:9", session.originOfTrackId("6")?.queueId)
         assertNull(session.originOfTrackId("7"))
+    }
+
+    @Test
+    fun originOfTrackIdKeepsNewestAlbumMatchWithoutCrossingTrackIdPrefix() = runTest {
+        val origins = linkedMapOf<String, WaveTrackOrigin>()
+        repeat(YandexWave.MAX_ORIGINS) { index ->
+            val queueId = when (index) {
+                20 -> "42:old-album"
+                21 -> "420:other-track"
+                YandexWave.MAX_ORIGINS - 1 -> "42:new-album"
+                else -> "track-$index:album-$index"
+            }
+            origins["player-key-$index"] = WaveTrackOrigin(queueId, "session-$index", "batch-$index")
+        }
+        val session = YandexWaveSession(
+            seeds = emptyList(),
+            start = { _, _ -> batch() },
+            next = { _, _ -> batch() },
+            initialOrigins = origins,
+        )
+
+        assertEquals(YandexWave.MAX_ORIGINS, session.origins().size)
+        assertEquals("42:new-album", session.originOfTrackId("42")?.queueId)
+        assertEquals("batch-${YandexWave.MAX_ORIGINS - 1}", session.originOfTrackId("42")?.batchId)
+        assertEquals("420:other-track", session.originOfTrackId("420")?.queueId)
     }
 
     @Test

@@ -413,7 +413,7 @@ private fun SoundSectionTitle(text: String) {
 }
 
 @Composable
-private fun SoundChip(text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+internal fun SoundChip(text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val palette = beyGramPalette()
     val shape = styledShape(24.dp)
     Box(
@@ -428,7 +428,7 @@ private fun SoundChip(text: String, selected: Boolean, enabled: Boolean, onClick
     ) {
         Text(
             text,
-            color = if (selected) palette.accentInk else palette.textPrimary,
+            color = if (selected) palette.onAccent else palette.textPrimary,
             fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1

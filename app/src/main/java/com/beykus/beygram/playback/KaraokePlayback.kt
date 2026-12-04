@@ -1,6 +1,7 @@
 package com.beykus.beygram.playback
 
 import android.content.Context
+import android.media.audiofx.LoudnessEnhancer
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
 import com.beykus.beygram.data.music.provider.MusicProviderState
 import com.beykus.beygram.data.music.provider.MusicProviders
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
  * What the karaoke switch of the current track can say. [available] is the service flag of the current track;
@@ -58,6 +60,9 @@ internal object KaraokePlayback {
     private var job: Job? = null
     private var generation: Long? = null
     private var watched: YandexMusicProvider? = null
+    /** Gain applied to the current instrumental so it sits at the level of the original; null whenever none is attached. */
+    private var enhancer: LoudnessEnhancer? = null
+    private var enhancerKey: String? = null
 
     init {
         scope.launch {
@@ -94,6 +99,7 @@ internal object KaraokePlayback {
                     job?.cancel()
                     job = null
                     generation = null
+                    releaseLoudness()
                     enabled.clear()
                     _state.value = KaraokeUiState()
                 }
@@ -114,6 +120,8 @@ internal object KaraokePlayback {
         val track = key?.let(ProviderTracks::byKey)
         val available = track != null && ProviderSpecialAudio.KARAOKE in track.specialAudio
         val enabledHere = key != null && enabled.containsKey(key)
+        // A gain belongs to the karaoke file of one row; a different row or the original must not inherit it.
+        if (enhancerKey != null && (enhancerKey != key || !enabledHere)) releaseLoudness()
         if (current.trackKey == key) {
             // A request or a failure of this track owns the state until it finishes or the track changes.
             if (current.loading) return
@@ -162,20 +170,43 @@ internal object KaraokePlayback {
             }
             // The controller owns the copy from here, not the provider download bookkeeping.
             YandexAudioDownloader.reserved.remove(file.absolutePath)
-            // The queue may have moved on while the file downloaded: its copy belongs to no row then.
-            if (PlaybackEngine.state.value.item?.key != key) {
-                file.delete()
-                if (_state.value.trackKey == key) _state.value = KaraokeUiState()
-                return@launch
-            }
-            val now = PlaybackEngine.state.value
-            if (PlaybackEngine.replaceCurrentSource(file.absolutePath, now.positionMs, now.intentPlaying || now.playing)) {
-                enabled[key] = file
-                prune(context)
-                _state.value = KaraokeUiState(trackKey = key, available = true, enabled = true)
-            } else {
-                file.delete()
-                fail(key, MusicProviderFailure.ServiceChanged, onFailure)
+            var adopted = false
+            try {
+                val originalItem = PlaybackEngine.state.value.item ?: return@launch
+                if (originalItem.key != key) return@launch
+                // The service's mix is usually quieter. Measure the same prefix; failure leaves the gain at 0 dB.
+                val gainMb = withContext(Dispatchers.IO) {
+                    val originalPath = LazyTrackRegistry.sourceFor(key)?.resolvedPath(key)
+                        ?: originalItem.path.takeIf { it.isNotBlank() }
+                    val original = originalPath?.let { KaraokeLoudness.rmsDb(it) }
+                    val karaoke = KaraokeLoudness.rmsDb(file.absolutePath)
+                    if (original != null && karaoke != null) {
+                        ((original - karaoke) * 100.0).coerceIn(0.0, 400.0).roundToInt()
+                    } else {
+                        0
+                    }
+                }
+                // Measurement suspends. Take a new snapshot immediately before the swap; do not rely on the state
+                // collector having cancelled us if a different track is already current.
+                when (applyKaraokeSource(
+                    expectedKey = key,
+                    sourcePath = file.absolutePath,
+                    playback = PlaybackEngine.state.value,
+                    replace = PlaybackEngine::replaceCurrentSource,
+                )) {
+                    KaraokeSourceSwap.Stale -> Unit
+                    KaraokeSourceSwap.Refused -> fail(key, MusicProviderFailure.ServiceChanged, onFailure)
+                    KaraokeSourceSwap.Applied -> {
+                        adopted = true
+                        enabled[key] = file
+                        prune(context)
+                        _state.value = KaraokeUiState(trackKey = key, available = true, enabled = true)
+                        applyLoudness(gainMb, key)
+                    }
+                }
+            } finally {
+                // A download can finish before a subsequent track change cancels measurement.
+                if (!adopted) file.delete()
             }
         }
     }
@@ -185,6 +216,7 @@ internal object KaraokePlayback {
         if (now.item?.key == key) {
             PlaybackEngine.replaceCurrentSource("", now.positionMs, now.intentPlaying || now.playing)
         }
+        releaseLoudness()
         val file = enabled.remove(key)
         if (file != null) {
             // The player may still hold the old source for a moment; remove the copy after it lets go.
@@ -198,6 +230,7 @@ internal object KaraokePlayback {
 
     private fun fail(key: String, failure: MusicProviderFailure, onFailure: (MusicProviderFailure) -> Unit) {
         generation = null
+        releaseLoudness()
         if (PlaybackEngine.state.value.item?.key != key) return
         _state.value = KaraokeUiState(trackKey = key, available = true, failure = failure)
         onFailure(failure)
@@ -209,6 +242,45 @@ internal object KaraokePlayback {
         dir.mkdirs()
         val job = currentCoroutineContext()[Job]
         return YandexAudioDownloader.download(YandexAudioLink(url, codec), dir, cancelJob = job)
+    }
+
+    /**
+     * Attaches a [LoudnessEnhancer] to the music session for the measured difference. The audio session can appear a
+     * moment after the rebuilt timeline; a few short retries cover that. Any failure leaves the sound untouched.
+     */
+    private fun applyLoudness(gainMb: Int, key: String, retries: Int = 3) {
+        if (gainMb <= 0) return
+        if (enabled[key] == null) return
+        val session = PlaybackEngine.currentAudioSessionId()
+        if (session == null || session <= 0) {
+            if (retries > 0) {
+                scope.launch {
+                    delay(250)
+                    if (enabled[key] != null) applyLoudness(gainMb, key, retries - 1)
+                }
+            }
+            return
+        }
+        releaseLoudness()
+        runCatching {
+            val effect = LoudnessEnhancer(session)
+            effect.setTargetGain(gainMb)
+            effect.enabled = true
+            enhancer = effect
+            enhancerKey = key
+        }.onFailure {
+            releaseLoudness()
+        }
+    }
+
+    private fun releaseLoudness() {
+        val effect = enhancer
+        enhancer = null
+        enhancerKey = null
+        if (effect != null) runCatching {
+            effect.enabled = false
+            effect.release()
+        }
     }
 
     /** Keeps the files of the toggled rows and the newest few of the rest; the directory never grows without bound. */

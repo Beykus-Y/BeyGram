@@ -1389,6 +1389,10 @@ private fun TrackMetadata(player: MusicPlayerUi, mediaMotion: MotionSpec) {
             }
         }
     }
+    KaraokeVocalSwitch(
+        trackKey = player.item.key,
+        modifier = Modifier.padding(top = 10.dp),
+    )
     PlayerStatusLine(player)
 }
 
@@ -1422,7 +1426,7 @@ private fun PlayerStatusLine(player: MusicPlayerUi) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(stringResource(R.string.player_failed), color = palette.danger, fontSize = 13.sp)
-            TextButton(onClick = { PlaybackEngine.togglePlayPause() }) {
+            TextButton(onClick = { PlaybackEngine.togglePlayPauseFromUi() }) {
                 Text(stringResource(R.string.player_retry))
             }
         }
@@ -1874,7 +1878,7 @@ private fun PlayPauseButton(player: MusicPlayerUi, mediaMotion: MotionSpec) {
             .graphicsLayer { alpha = if (PlayerExpansion.fullSharedHidden(FlightRole.Play)) 0f else 1f }
             .clip(CircleShape)
             .background(palette.accent)
-            .clickable(role = Role.Button) { PlaybackEngine.togglePlayPause() }
+            .clickable(role = Role.Button) { PlaybackEngine.togglePlayPauseFromUi() }
             .semantics {
                 contentDescription = label
                 stateDescription = stateText
@@ -2330,7 +2334,7 @@ private fun QueuePanel(
                     QueueCurrentCard(
                         row = visibleCurrent,
                         showSourcePosition = current.shuffleEnabled && visibleCurrent.index >= 0,
-                        onPlayPause = { PlaybackEngine.togglePlayPause() },
+                        onPlayPause = { PlaybackEngine.togglePlayPauseFromUi() },
                         onShowInChat = visibleCurrent.item.origin?.let { origin ->
                             {
                                 PlaybackEngine.requestShowInChat(origin)
@@ -2499,10 +2503,10 @@ private fun QueuePanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Rounded.PlayArrow, null, tint = palette.accentInk, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.PlayArrow, null, tint = palette.onAccent, modifier = Modifier.size(16.dp))
                 Text(
                     stringResource(R.string.queue_jump_to_current),
-                    color = palette.accentInk,
+                    color = palette.onAccent,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )

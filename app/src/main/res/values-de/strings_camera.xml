@@ -13,7 +13,12 @@
     <string name="camera_record_stop_description">Aufnahme stoppen</string>
     <string name="camera_recording_description">Videoaufnahme läuft</string>
     <string name="camera_recording_time">%1$s / %2$s</string>
+    <string name="camera_settings_title">Kameraeinstellungen</string>
+    <string name="camera_settings_open">Kameraeinstellungen öffnen</string>
+    <string name="camera_settings_close">Kameraeinstellungen schließen</string>
+    <string name="camera_lens_group_title">Objektiv</string>
     <string name="camera_switch_description">Kamera wechseln</string>
+    <string name="camera_switch_stop_recording">Aufnahme beenden, um die Kamera zu wechseln</string>
     <string name="camera_preview_description">Kamera-Sucher</string>
     <string name="camera_zoom_in">Vergrößern</string>
     <string name="camera_zoom_out">Verkleinern</string>
@@ -176,4 +181,7 @@
     <string name="camera_lens_number">Kamera %1$d</string>
     <string name="camera_preview_timeout">Kameravorschau nicht verfügbar</string>
     <string name="camera_preview_retry">Kamera erneut starten</string>
+    <string name="camera_ultra_hdr_group">Kamera</string>
+    <string name="camera_ultra_hdr_title">Ultra-HDR-Fotos</string>
+    <string name="camera_ultra_hdr_description">Experiment: Ultra HDR bei Unterstützung aufnehmen. Optimierte Fotos werden in SDR gesendet.</string>
 </resources>

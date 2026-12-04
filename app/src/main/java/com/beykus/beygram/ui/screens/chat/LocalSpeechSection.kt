@@ -99,8 +99,8 @@ internal fun LocalSpeechButton(
         else -> R.string.video_note_show_transcription
     }
     val status = when {
-        pending?.downloadingModel == true -> stringResource(R.string.bg_speech_downloading_model)
-        pending != null -> stringResource(R.string.transcription_pending)
+        state is LocalSpeechState.NeedsModel -> stringResource(R.string.bg_speech_first_download, state.sizeMiB)
+        pending != null -> stringResource(pending.phase.labelResource)
         error != null -> stringResource(error.reason.messageResource)
         else -> null
     }
@@ -150,8 +150,7 @@ internal fun LocalSpeechSection(
                     TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.bg_speech_download)) }
                 }
                 is LocalSpeechState.Pending -> {
-                    val label = if (state.downloadingModel) R.string.bg_speech_downloading_model else R.string.transcription_pending
-                    Text(stringResource(label), color = palette.textSecondary, fontSize = 13.sp)
+                    Text(stringResource(state.phase.labelResource), color = palette.textSecondary, fontSize = 13.sp)
                     val fraction = state.fraction
                     if (fraction == null) LinearProgressIndicator(Modifier.width(205.dp))
                     else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.width(205.dp))
@@ -182,6 +181,13 @@ internal fun LocalSpeechSection(
         }
     }
 }
+
+private val LocalSpeechPhase.labelResource: Int
+    get() = when (this) {
+        LocalSpeechPhase.DownloadingModel -> R.string.bg_speech_downloading_model
+        LocalSpeechPhase.DownloadingInput -> R.string.bg_speech_downloading_input
+        LocalSpeechPhase.Recognizing -> R.string.transcription_pending
+    }
 
 private val SpeechError.messageResource: Int
     get() = when (this) {
