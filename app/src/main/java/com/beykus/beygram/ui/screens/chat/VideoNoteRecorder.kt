@@ -105,6 +105,9 @@ import com.beykus.beygram.data.media.camera.note.gpu.canStartGpuVideoNote
 import com.beykus.beygram.data.media.camera.note.gpu.isCurrentGpuVideoNoteLifecycleCallback
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNotePreviewOutput
 import com.beykus.beygram.data.media.camera.note.gpu.GpuResourceReleaseTimeoutException
+import com.beykus.beygram.data.media.camera.note.gpu.GpuCaptureTimingSource
+import com.beykus.beygram.data.media.camera.note.gpu.GpuCaptureDiagnosticLifecycle
+import com.beykus.beygram.data.media.camera.note.gpu.toDiagnosticEntry
 import com.beykus.beygram.data.media.VideoNoteDiagnostics
 import com.beykus.beygram.data.media.VideoNoteCameraSurvey
 import com.beykus.beygram.data.media.VideoNoteSourceQuality
@@ -185,6 +188,9 @@ private class VideoTake(val file: File, val settings: VideoMessageSettings, val 
     var gpuSelection: VideoNoteBackendSelection? = null
     var gpuRequested = false
     var gpuStarted = false
+    val gpuDiagnosticLifecycle = GpuCaptureDiagnosticLifecycle(
+        enabled = settings.diagnosticsEnabled && settings.gpuVideoNotesEnabled
+    )
     var gpuFinalizationStarted = false
     var gpuResult: VideoNoteCaptureResult? = null
     var previewFirst = false
@@ -587,6 +593,17 @@ internal class VideoNoteRecorder(
         return release
     }
 
+    private fun finishGpuDiagnostic(current: VideoTake, cancelled: Boolean, failed: Boolean) {
+        current.gpuDiagnosticLifecycle.finish(cancelled = cancelled, failed = failed) { status ->
+            val message = if (status == VideoNoteStatus.CANCELLED) {
+                "GPU take cancelled before a deliverable result"
+            } else {
+                "GPU take failed before a deliverable result"
+            }
+            VideoNoteDiagnostics.append(current.sessionName, message, status)
+        }
+    }
+
     private fun beginGpuTake(currentAttempt: Int, settings: VideoMessageSettings, destination: VideoNoteDestination) {
         if (!active || currentAttempt != attempt) return
         // A queued gesture can outlive the screen lifecycle (for example while waiting for a
@@ -612,6 +629,7 @@ internal class VideoNoteRecorder(
         }
         take = current
         val lifecycleRegistration = GpuVideoNoteLifecycleRegistration(lifecycleOwner) {
+            finishGpuDiagnostic(current, cancelled = true, failed = false)
             if (isCurrentGpuVideoNoteLifecycleCallback(currentAttempt, attempt, current, take)) {
                 gpuStartJob?.cancel()
             }
@@ -665,11 +683,15 @@ internal class VideoNoteRecorder(
                 // is visible and cancels GPU; it cannot silently switch to the CameraX recorder.
                 current.gpuStarted = true
                 preparedSelection.start()
+                current.gpuDiagnosticLifecycle.beginRecording {
+                    VideoNoteDiagnostics.beginGpu(context, sessionName, settings)
+                }
                 started = true
                 gpuStartJob = null
                 startClock()
                 recordStarted()
             } catch (cancelled: CancellationException) {
+                finishGpuDiagnostic(current, cancelled = true, failed = false)
                 lifecycleRegistration.cancel()
                 withContext(NonCancellable + Dispatchers.IO) {
                     runCatching { selection?.cancelBeforeStart() }
@@ -706,6 +728,7 @@ internal class VideoNoteRecorder(
                             onError(context.getString(R.string.video_note_gpu_fallback, failure.message ?: failure.javaClass.simpleName))
                             openCamera(currentAttempt, settings)
                         } else {
+                            finishGpuDiagnostic(current, cancelled = false, failed = true)
                             current.file.parentFile?.deleteRecursively()
                             if (take === current) take = null
                             active = false
@@ -719,6 +742,7 @@ internal class VideoNoteRecorder(
                         }
                     }
                 } else {
+                    finishGpuDiagnostic(current, cancelled = false, failed = true)
                     lifecycleRegistration.cancel()
                     withContext(NonCancellable + Dispatchers.IO) { runCatching { selection?.cancelBeforeStart() } }
                     withContext(Dispatchers.Main.immediate) {
@@ -811,7 +835,10 @@ internal class VideoNoteRecorder(
                 // Cleanup must outlive the Compose scope being disposed; otherwise cancellation
                 // could interrupt the only owner that can release the transferred camera lease.
                 scope.launch(NonCancellable + Dispatchers.IO) {
-                    runCatching { selection.cancelBeforeStart() }
+                    val cleanup = runCatching { selection.cancelBeforeStart() }
+                    current?.let {
+                        finishGpuDiagnostic(it, cancelled = cleanup.isSuccess, failed = cleanup.isFailure)
+                    }
                     withContext(Dispatchers.Main.immediate) {
                         current.file.parentFile?.deleteRecursively()
                         if (take === current) take = null
@@ -822,6 +849,7 @@ internal class VideoNoteRecorder(
                     }
                 }
             } else if (gpuStartJob == null) {
+                current?.let { finishGpuDiagnostic(it, cancelled = true, failed = false) }
                 current?.file?.parentFile?.deleteRecursively()
                 if (take === current) take = null
                 gpuPreviewFinalizing = false
@@ -903,6 +931,7 @@ internal class VideoNoteRecorder(
         current.gpuFinalizationStarted = true
         val selection = current.gpuSelection
         if (selection == null) {
+            finishGpuDiagnostic(current, cancelled = cancel, failed = !cancel)
             current.file.parentFile?.deleteRecursively()
             if (take === current) take = null
             gpuPreviewVisible = false
@@ -918,7 +947,15 @@ internal class VideoNoteRecorder(
                     if (cancel) {
                         selection.cancelBeforeStart()
                         null
-                    } else selection.session.stop()
+                    } else {
+                        val result = selection.session.stop()
+                        if (current.settings.diagnosticsEnabled) {
+                            (selection.session as? GpuCaptureTimingSource)?.captureTiming?.let { timing ->
+                                VideoNoteDiagnostics.append(current.sessionName, timing.toDiagnosticEntry())
+                            }
+                        }
+                        result
+                    }
                 }
             }
             withContext(Dispatchers.Main.immediate) {
@@ -937,10 +974,12 @@ internal class VideoNoteRecorder(
                 outcome.fold(
                     onSuccess = { result ->
                         if (cancel || result == null) {
+                            finishGpuDiagnostic(current, cancelled = true, failed = false)
                             current.file.parentFile?.deleteRecursively()
                         } else {
                             val valid = result.isValidFor(current.file, minimumDurationMs = MIN_DURATION_SECONDS * 1000L)
                             if (!valid) {
+                                finishGpuDiagnostic(current, cancelled = false, failed = true)
                                 current.file.parentFile?.deleteRecursively()
                                 onError(context.getString(R.string.recorder_save_failed))
                             } else {
@@ -951,6 +990,7 @@ internal class VideoNoteRecorder(
                         }
                     },
                     onFailure = { failure ->
+                        finishGpuDiagnostic(current, cancelled = false, failed = true)
                         current.file.parentFile?.deleteRecursively()
                         recordRecordingFailure("gpu_capture", failure as? Exception ?: RuntimeException(failure))
                         onError(context.getString(R.string.recorder_save_failed))
