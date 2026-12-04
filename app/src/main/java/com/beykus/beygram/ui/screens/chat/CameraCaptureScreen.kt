@@ -104,7 +104,6 @@ import com.beykus.beygram.security.AppLockManager
 import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
-import kotlin.math.abs
 import kotlin.math.exp
 import java.io.File
 
@@ -393,27 +392,15 @@ private fun CameraChrome(
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            if (controller.ready && controller.zoomShortcuts.isNotEmpty()) {
-                val motion = rememberMotionSpec(MotionToken.MicroFeedback)
-                CameraZoomChips(controller.zoomShortcuts, controller.zoomRatio) { ratio ->
-                    controller.animateZoomTo(ratio, motion.animationSpec())
-                }
-                Spacer(Modifier.height(6.dp))
-            }
-            CameraShutter(controller)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                stringResource(R.string.recorder_zoom_value, controller.zoomRatio),
-                color = Color.White, fontSize = 12.sp,
-                modifier = Modifier.background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                    .pointerInput(controller) {
-                        val dragDistance = 180.dp.toPx()
-                        detectVerticalDragGestures { change, amount ->
-                            change.consume()
-                            controller.zoomBy(exp(-amount / dragDistance))
-                        }
-                    }.padding(horizontal = 8.dp, vertical = 6.dp)
+            val zoomMotion = rememberMotionSpec(MotionToken.MicroFeedback)
+            CameraZoomControls(
+                ratios = if (controller.ready) controller.zoomShortcuts else emptyList(),
+                current = controller.zoomRatio,
+                onZoomBy = controller::zoomBy,
+                onSelect = { ratio -> controller.animateZoomTo(ratio, zoomMotion.animationSpec()) },
             )
+            Spacer(Modifier.height(6.dp))
+            CameraShutter(controller)
             Spacer(Modifier.height(8.dp))
             error?.let { message ->
                 Row(
@@ -671,12 +658,47 @@ internal fun CameraVideoProfileChips(
     }
 }
 
+/** The current zoom owns one readout; a matching selected preset already displays it. */
+@Composable
+internal fun CameraZoomControls(
+    ratios: List<Float>,
+    current: Float,
+    onZoomBy: (Float) -> Unit,
+    onSelect: (Float) -> Unit,
+) {
+    val currentLabel = stringResource(R.string.recorder_zoom_value, current)
+    val ratioLabels = ratios.map { stringResource(R.string.recorder_zoom_value, it) }
+    val zoomBy by rememberUpdatedState(onZoomBy)
+    Row(
+        Modifier.pointerInput(Unit) {
+            val dragDistance = 180.dp.toPx()
+            detectVerticalDragGestures { change, amount ->
+                change.consume()
+                zoomBy(exp(-amount / dragDistance))
+            }
+        },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (currentLabel !in ratioLabels) {
+            Text(
+                currentLabel,
+                color = Color.White, fontSize = 12.sp,
+                modifier = Modifier.background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
+        if (ratios.isNotEmpty()) CameraZoomChips(ratios, current, onSelect)
+    }
+}
+
 @Composable
 internal fun CameraZoomChips(ratios: List<Float>, current: Float, onSelect: (Float) -> Unit) {
+    val currentLabel = stringResource(R.string.recorder_zoom_value, current)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ratios.forEach { ratio ->
             val display = stringResource(R.string.recorder_zoom_value, ratio)
-            CameraValueChip(display, abs(current - ratio) < 0.025f, display) { onSelect(ratio) }
+            CameraValueChip(display, currentLabel == display, display) { onSelect(ratio) }
         }
     }
 }
