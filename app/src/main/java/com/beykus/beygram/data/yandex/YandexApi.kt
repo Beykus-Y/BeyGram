@@ -400,6 +400,61 @@ internal open class YandexApi(
     fun waveSettings(token: String): ProviderResult<YandexWaveCatalog> =
         call(token, "/rotor/wave/settings") { root -> parseWaveCatalog(root) }
 
+    /** Create a multivibe room (official Android contract: POST /wave/rooms with no arguments). */
+    open fun multivibeCreate(token: String): ProviderResult<YandexMultivibeRoom> =
+        multivibeRoomRequest(token, "POST", "/wave/rooms")
+
+    open fun multivibeGet(token: String, roomId: String): ProviderResult<YandexMultivibeRoom> =
+        multivibeRoomRequest(token, "GET", "/wave/rooms/${encode(roomId)}")
+
+    open fun multivibeList(token: String): ProviderResult<List<YandexMultivibeRoom>> {
+        return try {
+            val response = http.get(YandexConfig.API_BASE + "/wave/rooms", token)
+            if (response.code !in 200..299) return ProviderResult.Failure(YandexAuth.failureForCode(response.code))
+            val array = JSONArray(response.body)
+            ProviderResult.Success((0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(::parseYandexMultivibeRoom) })
+        } catch (_: IOException) {
+            ProviderResult.Failure(MusicProviderFailure.Network)
+        } catch (_: JSONException) {
+            ProviderResult.Failure(MusicProviderFailure.ServiceChanged)
+        }
+    }
+
+    open fun multivibeEnter(token: String, roomId: String): ProviderResult<YandexMultivibeRoom> =
+        multivibeRoomRequest(token, "PUT", "/wave/rooms/${encode(roomId)}/enter")
+
+    open fun multivibeExit(token: String, roomId: String): ProviderResult<Unit> = try {
+        val response = http.putEmpty(YandexConfig.API_BASE + "/wave/rooms/${encode(roomId)}/exit", token)
+        if (response.code in 200..299) ProviderResult.Success(Unit)
+        else ProviderResult.Failure(YandexAuth.failureForCode(response.code))
+    } catch (_: IOException) {
+        ProviderResult.Failure(MusicProviderFailure.Network)
+    }
+
+    open fun multivibeRename(token: String, roomId: String, name: String): ProviderResult<YandexMultivibeRoom> =
+        multivibeRoomRequest(token, "PUT", "/wave/rooms/${encode(roomId)}", JSONObject().put("name", name))
+
+    private fun multivibeRoomRequest(
+        token: String, method: String, path: String, body: JSONObject? = null,
+    ): ProviderResult<YandexMultivibeRoom> {
+        return try {
+            val url = YandexConfig.API_BASE + path
+            val response = when (method) {
+                "POST" -> http.postEmpty(url, token)
+                "PUT" -> if (body == null) http.putEmpty(url, token) else http.putJson(url, body.toString(), token)
+                else -> http.get(url, token)
+            }
+            if (response.code !in 200..299) return ProviderResult.Failure(YandexAuth.failureForCode(response.code))
+            val root = JSONObject(response.body)
+            parseYandexMultivibeRoom(root)?.let { ProviderResult.Success(it) }
+                ?: ProviderResult.Failure(MusicProviderFailure.ServiceChanged)
+        } catch (_: IOException) {
+            ProviderResult.Failure(MusicProviderFailure.Network)
+        } catch (_: JSONException) {
+            ProviderResult.Failure(MusicProviderFailure.ServiceChanged)
+        }
+    }
+
     /**
      * Starts a radio session («Моя волна» for [YandexWave.MY_WAVE_SEED]). [queue] lists tracks already heard, as
      * `id:albumId`, so a replacement session does not repeat them. [includeWaveModel] asks for the wave object

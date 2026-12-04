@@ -80,7 +80,9 @@ import com.beykus.beygram.data.update.updateBannerState
 import com.beykus.beygram.data.unavailable.UnavailableTelegramRepository
 import com.beykus.beygram.deeplink.MessageEntityLink
 import com.beykus.beygram.deeplink.YandexMusicTarget
+import com.beykus.beygram.deeplink.YandexMultivibeOpenAction
 import com.beykus.beygram.deeplink.yandexHasSubscription
+import com.beykus.beygram.deeplink.yandexMultivibeOpenAction
 import com.beykus.beygram.data.music.provider.MusicProviders
 import com.beykus.beygram.data.music.provider.ProviderArtwork
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
@@ -1342,6 +1344,9 @@ internal fun BeyGramAppContent(
                                 val host = ProviderMusicHosts.yandex()
                                 if (playlist != null && host != null) openMusicCollection(host.playlistRef(playlist))
                                 else openWithSystemHandler(context, target.url)
+                            }
+                            is YandexMusicTarget.Multivibe -> when (val action = yandexMultivibeOpenAction(target.url)) {
+                                is YandexMultivibeOpenAction.OpenExternal -> openWithSystemHandler(context, action.url)
                             }
                         }
                         // External URLs, email and phone are owned by the formatter's system-handler path.

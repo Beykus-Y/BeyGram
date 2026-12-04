@@ -62,6 +62,20 @@ class YandexMusicLinkTest {
         assertNull(yandexMusicTarget("https://music.yandex.ru/"))
     }
 
+    @Test fun `multivibe web and app links accept only bounded opaque room identifiers`() {
+        assertEquals(YandexMusicTarget.Multivibe("room_12-x"), yandexMusicTarget("https://music.yandex.ru/multivibe/room_12-x"))
+        assertEquals(YandexMusicTarget.Multivibe("room_12-x"), yandexMultivibeTarget("yandexmusic://multivibe/room_12-x"))
+        assertNull(yandexMultivibeTarget("yandexmusic://other/room_12-x"))
+        assertNull(yandexMultivibeTarget("yandexmusic://multivibe/room/extra"))
+        assertNull(yandexMultivibeTarget("yandexmusic://multivibe/%2Fadmin"))
+        assertNull(yandexMusicTarget("https://evil.example/multivibe/room_12-x"))
+    }
+
+    @Test fun `multivibe link action only falls back to the original external URL`() {
+        val webUrl = "https://music.yandex.ru/multivibe/room_12-x"
+        assertEquals(YandexMultivibeOpenAction.OpenExternal(webUrl), yandexMultivibeOpenAction(webUrl))
+    }
+
     @Test fun `ids must be numbers and the path must have exactly the known shape`() {
         assertNull(yandexMusicTarget("https://music.yandex.ru/album/abc"))
         assertNull(yandexMusicTarget("https://music.yandex.ru/album/1/track/x"))

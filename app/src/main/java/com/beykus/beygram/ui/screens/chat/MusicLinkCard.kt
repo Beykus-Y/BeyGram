@@ -36,10 +36,12 @@ import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.deeplink.MessageEntityLink
+import com.beykus.beygram.deeplink.YandexMultivibeOpenAction
 import com.beykus.beygram.deeplink.YandexMusicTarget
 import com.beykus.beygram.deeplink.messageEntityLinks
 import com.beykus.beygram.deeplink.yandexHasSubscription
 import com.beykus.beygram.deeplink.yandexMusicEntityLink
+import com.beykus.beygram.deeplink.yandexMultivibeOpenAction
 import com.beykus.beygram.domain.model.AutoDownloadRequest
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.MediaFileState
@@ -154,6 +156,9 @@ private fun MusicLinkBody(
             is YandexMusicTarget.Playlist -> when (val result = provider.playlistByUuid(target.uuid)) {
                 is ProviderResult.Success -> MusicLinkData.Playlist(result.value)
                 is ProviderResult.Failure -> MusicLinkData.Failed
+            }
+            is YandexMusicTarget.Multivibe -> when (yandexMultivibeOpenAction(link.url)) {
+                is YandexMultivibeOpenAction.OpenExternal -> MusicLinkData.Failed
             }
         }
         if (loaded != MusicLinkData.Failed) MusicLinkCache.put(link.url, loaded)

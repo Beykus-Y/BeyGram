@@ -43,6 +43,14 @@ internal open class YandexHttp(
         return send("POST", url, token, Body(payload.toByteArray(Charsets.UTF_8), "application/x-www-form-urlencoded"), paced = true)
     }
 
+    /** POST without a body or query parameters. */
+    open fun postEmpty(url: String, token: String? = null): YandexResponse =
+        send("POST", url, token, null, paced = true)
+
+    /** PUT without a body. */
+    open fun putEmpty(url: String, token: String? = null): YandexResponse =
+        send("PUT", url, token, null, paced = true)
+
     /** POST with a JSON body, as the radio (rotor) endpoints expect. */
     fun postJson(
         url: String,
@@ -55,6 +63,14 @@ internal open class YandexHttp(
             "POST", url, token,
             Body(json.toByteArray(Charsets.UTF_8), "application/json; charset=utf-8"),
             paced = true, headers = headers, clientHeader = clientHeader,
+        )
+
+    /** PUT with a JSON body for statically confirmed Yandex room operations. */
+    open fun putJson(url: String, json: String, token: String? = null): YandexResponse =
+        send(
+            "PUT", url, token,
+            Body(json.toByteArray(Charsets.UTF_8), "application/json; charset=utf-8"),
+            paced = true,
         )
 
     private class Body(val bytes: ByteArray, val contentType: String)

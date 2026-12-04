@@ -23,7 +23,18 @@ sealed interface YandexMusicTarget {
      * each other.
      */
     data class Playlist(val uuid: String) : YandexMusicTarget
+
+    /** `https://music.yandex.ru/multivibe/<id>` or `yandexmusic://multivibe/<id>`. */
+    data class Multivibe(val roomId: String) : YandexMusicTarget
 }
+
+/** Current Multivibe link behavior is deliberately limited to the supplied web URL; room actions are not implemented. */
+internal sealed interface YandexMultivibeOpenAction {
+    data class OpenExternal(val url: String) : YandexMultivibeOpenAction
+}
+
+internal fun yandexMultivibeOpenAction(url: String): YandexMultivibeOpenAction =
+    YandexMultivibeOpenAction.OpenExternal(url)
 
 private val YANDEX_MUSIC_HOSTS = setOf(
     "music.yandex.ru",
@@ -51,8 +62,12 @@ fun yandexMusicTarget(raw: String): YandexMusicTarget? {
     if (scheme != "http" && scheme != "https") return null
     if (uri.userInfo != null) return null
     val host = uri.host?.lowercase()?.removePrefix("www.") ?: return null
-    if (host !in YANDEX_MUSIC_HOSTS) return null
     val parts = uri.path.orEmpty().split('/').filter { it.isNotEmpty() }
+    val multivibeWebId = MULTIVIBE_WEB_PATH.matchEntire(uri.rawPath.orEmpty())?.groupValues?.get(1)
+    if ((scheme == "http" || scheme == "https") && host in YANDEX_MUSIC_HOSTS && multivibeWebId != null) {
+        return YandexMusicTarget.Multivibe(multivibeWebId)
+    }
+    if (host !in YANDEX_MUSIC_HOSTS) return null
     return when {
         parts.size == 2 && parts[0] == "album" && parts[1].isNumericId() -> YandexMusicTarget.Album(parts[1])
         parts.size == 4 && parts[0] == "album" && parts[2] == "track" &&
@@ -63,6 +78,19 @@ fun yandexMusicTarget(raw: String): YandexMusicTarget? {
         else -> null
     }
 }
+
+/** Accepts only the exact app scheme and a bounded opaque room id; no redirect or authority tricks. */
+fun yandexMultivibeTarget(raw: String): YandexMusicTarget.Multivibe? {
+    val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return null
+    if (uri.scheme?.lowercase() != "yandexmusic" || uri.host?.lowercase() != "multivibe" ||
+        uri.userInfo != null || uri.port != -1 || uri.query != null || uri.fragment != null) return null
+    val roomId = MULTIVIBE_APP_PATH.matchEntire(uri.rawPath.orEmpty())?.groupValues?.get(1) ?: return null
+    return YandexMusicTarget.Multivibe(roomId)
+}
+
+private val SAFE_MULTIVIBE_ID = Regex("[A-Za-z0-9_-]{1,128}")
+private val MULTIVIBE_WEB_PATH = Regex("/multivibe/(${SAFE_MULTIVIBE_ID.pattern})/?")
+private val MULTIVIBE_APP_PATH = Regex("/(${SAFE_MULTIVIBE_ID.pattern})")
 
 private fun String.isNumericId(): Boolean = NUMERIC_ID.matches(this)
 
