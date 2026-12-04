@@ -174,7 +174,9 @@ class PlaybackEngineFocusTest {
         val app = shadowOf(context)
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
         engine.togglePlayPauseFromUi()
+        assertTrue(player.playWhenReady)
         assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+        assertNull(app.nextStartedService)
         engine.pause()
         assertNull(app.nextStoppedService)
         val pausedKey = engine.state.value.item?.key
@@ -212,6 +214,9 @@ class PlaybackEngineFocusTest {
             )
             engine.setForeground(true)
             engine.restoreQueue(context, listOf(item), 0, source, 0, false, PlaybackRepeatMode.Off)
+            // The test reset clears the focus context, but halt intentionally retains the process-wide player.
+            // A reused player does not run createPlayer/ensureCoexistence again. Bind this test's AudioManager.
+            field("coexistenceContext").set(engine, context.applicationContext)
             assertEquals(item.key, engine.state.value.item?.key)
             block(context, field("exo").get(engine) as ExoPlayer)
         } finally {
