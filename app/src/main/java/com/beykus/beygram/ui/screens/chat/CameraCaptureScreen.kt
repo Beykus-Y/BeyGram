@@ -21,6 +21,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -335,10 +336,38 @@ private fun CameraChrome(
             }
         }
         Spacer(Modifier.weight(1f))
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                .onGloballyPositioned { onBottomControlsTopChanged(it.positionInRoot().y) },
-            horizontalAlignment = Alignment.CenterHorizontally
+        CameraChromeBottomLayout(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            onContentTopChanged = onBottomControlsTopChanged,
+            panel = if (!controller.recording && !controller.startingRecording) {
+                {
+                    AnimatedVisibility(visible = settingsExpanded) {
+                        Column {
+                            CameraQuickSettingsPanel(
+                                mode = controller.mode,
+                                photoModes = controller.photoModes,
+                                photoMode = controller.photoMode,
+                                timerSeconds = controller.timerSeconds,
+                                photoFlashModes = controller.photoFlashModes,
+                                photoFlash = controller.photoFlash,
+                                compactVideo = controller.compactVideo,
+                                boundVideoProfile = controller.boundVideoProfile,
+                                videoLimitSeconds = controller.videoLimitSeconds,
+                                estimatedVideoSeconds = controller.videoBudget?.estimatedSeconds,
+                                lenses = controller.lenses,
+                                selectedLens = controller.selectedLens,
+                                onSelectPhotoMode = controller::selectPhotoMode,
+                                onNextTimer = controller::nextTimer,
+                                onCyclePhotoFlash = controller::cyclePhotoFlash,
+                                onSelectCompactVideo = controller::selectCompactVideo,
+                                onSetVideoLimit = controller::setVideoLimit,
+                                onSelectLens = controller::selectLens
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                }
+            } else null
         ) {
             if (controller.mode == CameraCaptureMode.Video && !audioGranted) {
                 Text(
@@ -366,31 +395,6 @@ private fun CameraChrome(
                     CameraSwitchRecordingHint(recording = controller.recording)
                 }
                 Spacer(Modifier.height(10.dp))
-            }
-            if (!controller.recording && !controller.startingRecording) {
-                AnimatedVisibility(visible = settingsExpanded) {
-                    CameraQuickSettingsPanel(
-                        mode = controller.mode,
-                        photoModes = controller.photoModes,
-                        photoMode = controller.photoMode,
-                        timerSeconds = controller.timerSeconds,
-                        photoFlashModes = controller.photoFlashModes,
-                        photoFlash = controller.photoFlash,
-                        compactVideo = controller.compactVideo,
-                        boundVideoProfile = controller.boundVideoProfile,
-                        videoLimitSeconds = controller.videoLimitSeconds,
-                        estimatedVideoSeconds = controller.videoBudget?.estimatedSeconds,
-                        lenses = controller.lenses,
-                        selectedLens = controller.selectedLens,
-                        onSelectPhotoMode = controller::selectPhotoMode,
-                        onNextTimer = controller::nextTimer,
-                        onCyclePhotoFlash = controller::cyclePhotoFlash,
-                        onSelectCompactVideo = controller::selectCompactVideo,
-                        onSetVideoLimit = controller::setVideoLimit,
-                        onSelectLens = controller::selectLens
-                    )
-                }
-                if (settingsExpanded) Spacer(Modifier.height(8.dp))
             }
             if (controller.mode == CameraCaptureMode.Photo && controller.photoBusy) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -430,6 +434,35 @@ private fun CameraChrome(
                 }
             }
         }
+    }
+}
+
+/**
+ * Keeps the shutter and mode actions anchored to the bottom while the expandable panel takes only
+ * the remaining height. On short or large-font viewports the panel scrolls instead of pushing the
+ * shutter past the safe area.
+ */
+@Composable
+internal fun CameraChromeBottomLayout(
+    modifier: Modifier = Modifier,
+    onContentTopChanged: (Float) -> Unit = {},
+    panel: (@Composable () -> Unit)?,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.Bottom,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (panel != null) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.BottomCenter) { panel() }
+        }
+        Column(
+            Modifier.fillMaxWidth()
+                .onGloballyPositioned { onContentTopChanged(it.positionInRoot().y) },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = content
+        )
     }
 }
 
