@@ -174,7 +174,8 @@ object VideoNoteDiagnostics {
         decision: VideoNoteFpsDecision?,
         previewRange: IntRange?,
         supportedRanges: String,
-        captureBitrate: Int
+        captureBitrate: Int,
+        targetFpsOverride: Int? = null
     ) {
         if (!settings.diagnosticsEnabled) return
         initialize(context)
@@ -196,7 +197,7 @@ object VideoNoteDiagnostics {
             id = sessionId,
             startedAt = now,
             status = VideoNoteStatus.RECORDING,
-            targetFps = settings.requestedFrameRateRange().last,
+            targetFps = targetFpsOverride ?: settings.requestedFrameRateRange().last,
             entries = start,
             attemptedMaxFps = decision?.selected?.last,
             fallbackReason = decision?.let { fpsCauseText(context, it.cause) },
@@ -216,7 +217,8 @@ object VideoNoteDiagnostics {
             decision = null,
             previewRange = null,
             supportedRanges = "not sampled on GPU path",
-            captureBitrate = GpuVideoNoteFormat.VIDEO_BITRATE
+            captureBitrate = GpuVideoNoteFormat.VIDEO_BITRATE,
+            targetFpsOverride = GpuVideoNoteFormat.FPS
         )
         append(sessionId, "gpu_profile=AVC_${GpuVideoNoteFormat.SIDE}x${GpuVideoNoteFormat.SIDE}@${GpuVideoNoteFormat.FPS}_AAC_${GpuVideoNoteFormat.AUDIO_SAMPLE_RATE}Hz_mono")
     }
