@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 
 /** Result of one sign-in poll. The UI repeats polls at the interval until [Signed] or [Failed]. */
 internal sealed interface YandexSignInPoll {
@@ -102,7 +103,11 @@ internal class YandexMusicProvider(
         }
         synchronized(wheelLock) { wheelCache.clear() }
         trackDetailsCache.clear()
-        synchronized(lyricsLock) { lyricsCache.clear() }
+        synchronized(lyricsLock) {
+            lyricsCache.clear()
+            lyricsInFlight.clear()
+            lyricsEpoch += 1
+        }
     }
 
     // Sign-in -----------------------------------------------------------------------------------------------------
@@ -584,12 +589,45 @@ internal class YandexMusicProvider(
             size > LYRICS_CACHE_LIMIT
     }
 
+    /**
+     * One shared lyrics request per account generation and track. The second caller of the same track joins the
+     * running request instead of starting another one. [lyricsLock] guards the cache, this map and the counters;
+     * it is never held across a suspension, so a monitor never waits for the network or another coroutine.
+     * An entry is removed when its request ends, when its last subscriber cancels, or when its generation is
+     * invalidated. The [epoch] is part of the entry identity: a completion from an older epoch is never cached.
+     */
+    private class LyricsInFlight(
+        val requestKey: LyricsRequestKey,
+        val cacheKey: String,
+        val generation: Long,
+        val cancellation: YandexLyricsCancellation,
+        val epoch: Long,
+    ) {
+        lateinit var deferred: Deferred<ProviderResult<ProviderLyrics>>
+        var subscribers = 0
+    }
+
+    private data class LyricsRequestKey(val generation: Long, val trackId: String)
+
+    private val lyricsInFlight = mutableMapOf<LyricsRequestKey, LyricsInFlight>()
+    private var lyricsEpoch = 0L
+    private val lyricsRequestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /** Number of cached lyrics results. For tests. */
     internal fun lyricsCacheSize(): Int = synchronized(lyricsLock) { lyricsCache.size }
 
+    /** Number of shared lyrics requests still tracked. For tests. */
+    internal fun lyricsInFlightCount(): Int = synchronized(lyricsLock) { lyricsInFlight.size }
+
     override fun invalidateLyrics(trackId: String) {
-        val key = "$generation:$trackId"
-        synchronized(lyricsLock) { lyricsCache.remove(key) }
+        val gen = generation
+        synchronized(lyricsLock) {
+            lyricsCache.remove("$gen:$trackId")
+            // Leave subscribers already waiting on the old request alone, but make its late result unable to
+            // enter the cache or serve a new caller for the same track.
+            lyricsInFlight.remove(LyricsRequestKey(gen, trackId))
+            lyricsEpoch += 1
+        }
     }
 
     private fun lyricsTtl(result: ProviderResult<ProviderLyrics>): Long =
@@ -612,36 +650,113 @@ internal class YandexMusicProvider(
 
     private suspend fun lookupLyrics(trackId: String): ProviderResult<ProviderLyrics> {
         val gen = generation
-        val key = "$gen:$trackId"
-        val at = now()
-        synchronized(lyricsLock) {
-            val entry = lyricsCache[key]
+        val cacheKey = "$gen:$trackId"
+        val requestKey = LyricsRequestKey(gen, trackId)
+        val request = synchronized(lyricsLock) {
+            val at = now()
+            val entry = lyricsCache[cacheKey]
             if (entry != null) {
                 if (at - entry.first < lyricsTtl(entry.second)) return entry.second
-                lyricsCache.remove(key)
+                lyricsCache.remove(cacheKey)
+            }
+            val active = lyricsInFlight[requestKey]
+            if (active != null) {
+                active.subscribers += 1
+                active
+            } else {
+                val created = LyricsInFlight(
+                    requestKey = requestKey,
+                    cacheKey = cacheKey,
+                    generation = gen,
+                    cancellation = YandexLyricsCancellation(),
+                    epoch = ++lyricsEpoch,
+                )
+                created.deferred = lyricsRequestScope.async(start = CoroutineStart.LAZY) {
+                    runLyricsRequest(created, trackId)
+                }
+                created.subscribers = 1
+                lyricsInFlight[requestKey] = created
+                created
             }
         }
-        val outcome = withSession { s -> ProviderResult.Success(api.lyricsWithReport(s.accessToken, trackId)) }
-        val result = when (outcome) {
-            is ProviderResult.Success -> {
-                val (result, report) = outcome.value
-                if (result is ProviderResult.Failure) lyricsDiagnostics = "lyricsFailure=${result.failure}; $report"
+        try {
+            coroutineContext.ensureActive()
+            request.deferred.start()
+            return request.deferred.await()
+        } finally {
+            releaseLyricsRequest(request)
+        }
+    }
+
+    /**
+     * Runs the shared request under its own cancellation token. A peer cancel only leaves the request subscribed;
+     * the last subscriber cancels [LyricsInFlight.cancellation] and the job, which is what aborts an active
+     * transport or its rate-limit fallback. The result is cached only while this exact epoch is still current.
+     */
+    private suspend fun runLyricsRequest(
+        request: LyricsInFlight,
+        trackId: String,
+    ): ProviderResult<ProviderLyrics> {
+        try {
+            return cancellableYandexLyrics(request.cancellation) {
+                val outcome = withSessionGen(request.generation) { s, _ ->
+                    ProviderResult.Success(api.lyricsWithReport(s.accessToken, trackId))
+                }
+                val result = when (outcome) {
+                    is ProviderResult.Success -> {
+                        val (result, report) = outcome.value
+                        if (result is ProviderResult.Failure) lyricsDiagnostics = "lyricsFailure=${result.failure}; $report"
+                        result
+                    }
+                    is ProviderResult.Failure -> ProviderResult.Failure(outcome.failure)
+                }
+                if (isCacheable(result)) {
+                    // Same lock order as account-generation changes: refreshLock, then lyricsLock.
+                    refreshLock.withLyricsCancellation {
+                        synchronized(lyricsLock) {
+                            val current = lyricsInFlight[request.requestKey]
+                            if (generation == request.generation &&
+                                current != null &&
+                                current === request &&
+                                current.epoch == request.epoch
+                            ) {
+                                val stored = now()
+                                val expired = lyricsCache.entries.filter { stored - it.value.first >= lyricsTtl(it.value.second) }
+                                expired.forEach { lyricsCache.remove(it.key) }
+                                lyricsCache[request.cacheKey] = stored to result
+                            }
+                        }
+                    }
+                }
                 result
             }
-            is ProviderResult.Failure -> ProviderResult.Failure(outcome.failure)
-        }
-        if (isCacheable(result)) {
+        } finally {
             synchronized(lyricsLock) {
-                // A result that arrives after the account changed belongs to nobody now.
-                if (generation == gen) {
-                    val stored = now()
-                    val expired = lyricsCache.entries.filter { stored - it.value.first >= lyricsTtl(it.value.second) }
-                    expired.forEach { lyricsCache.remove(it.key) }
-                    lyricsCache[key] = stored to result
+                if (lyricsInFlight[request.requestKey] === request) lyricsInFlight.remove(request.requestKey)
+            }
+        }
+    }
+
+    /** Drops one subscriber; the last one cancels the request and frees its map entry. Never under a lock. */
+    private fun releaseLyricsRequest(request: LyricsInFlight) {
+        val cancel = synchronized(lyricsLock) {
+            if (request.subscribers <= 0) {
+                false
+            } else {
+                request.subscribers -= 1
+                if (request.subscribers > 0) {
+                    false
+                } else {
+                    val active = !request.deferred.isCompleted
+                    if (lyricsInFlight[request.requestKey] === request) lyricsInFlight.remove(request.requestKey)
+                    active
                 }
             }
         }
-        return result
+        if (cancel) {
+            request.cancellation.cancel()
+            request.deferred.cancel()
+        }
     }
 
     override suspend fun audio(trackId: String): ProviderResult<ProviderAudio> = withSession { s ->

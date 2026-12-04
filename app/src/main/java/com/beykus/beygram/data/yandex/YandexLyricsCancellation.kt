@@ -41,9 +41,19 @@ internal class YandexLyricsCancellation {
 internal val lyricsCancellation = ThreadLocal<YandexLyricsCancellation?>()
 
 /** Keep the cancellation state when the session switches to Dispatchers.IO. */
+internal suspend fun <T> cancellableYandexLyrics(block: suspend () -> T): T =
+    cancellableYandexLyrics(YandexLyricsCancellation(), block)
+
+/**
+ * As above, but uses a token owned by the caller. A shared lyrics request uses this overload so a transport
+ * registers against the request's token: cancelling one subscriber does not cancel the request, while cancelling
+ * the last subscriber cancels the token and the job, exactly as one ordinary lookup would.
+ */
 @OptIn(InternalCoroutinesApi::class)
-internal suspend fun <T> cancellableYandexLyrics(block: suspend () -> T): T {
-    val token = YandexLyricsCancellation()
+internal suspend fun <T> cancellableYandexLyrics(
+    token: YandexLyricsCancellation,
+    block: suspend () -> T,
+): T {
     val hook = coroutineContext.job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { cause ->
         if (cause != null) token.cancel()
     }
