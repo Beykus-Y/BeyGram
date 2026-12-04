@@ -30,7 +30,7 @@ class TrackArtworkCacheKeyTest {
 
     @Test fun providerCoverWarmLruTouchDoesNotChangeDecodeIdentity() {
         val bytes = "same cover bytes".toByteArray()
-        val file = temporaryFolder.root.resolve(ProviderCovers.contentFileName("a".repeat(40), bytes))
+        val file = providerCacheDirectory().resolve(ProviderCovers.contentFileName("a".repeat(40), bytes))
         file.writeBytes(bytes)
         val before = artworkCacheKey(file, null)
 
@@ -43,11 +43,15 @@ class TrackArtworkCacheKeyTest {
         val urlKey = "a".repeat(40)
         val oldBytes = "old cover bytes".toByteArray()
         val newBytes = "new cover bytes".toByteArray()
-        val oldFile = temporaryFolder.root.resolve(ProviderCovers.contentFileName(urlKey, oldBytes))
-        val newFile = temporaryFolder.root.resolve(ProviderCovers.contentFileName(urlKey, newBytes))
+        val directory = providerCacheDirectory()
+        val oldFile = directory.resolve(ProviderCovers.contentFileName(urlKey, oldBytes))
+        val newFile = directory.resolve(ProviderCovers.contentFileName(urlKey, newBytes))
         oldFile.writeBytes(oldBytes)
         newFile.writeBytes(newBytes)
 
         assertNotEquals(artworkCacheKey(oldFile, null), artworkCacheKey(newFile, null))
     }
+
+    private fun providerCacheDirectory(): File =
+        File(temporaryFolder.root, "provider-covers").apply { mkdirs() }
 }
