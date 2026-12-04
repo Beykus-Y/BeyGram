@@ -8,7 +8,8 @@
     <string name="bg_speech_sizes">%1$d MiB download · %2$d MiB on device</string>
     <string name="bg_speech_remove">Remove model</string>
     <string name="bg_speech_download">Download model</string>
-    <string name="bg_speech_network">Connect to an allowed network and retry the download.</string>
+    <string name="bg_speech_network">No internet connection. Check your connection and retry the download.</string>
+    <string name="bg_speech_metered_network">Downloads are limited to unmetered networks. Connect to an unmetered network, such as Wi-Fi.</string>
     <string name="bg_speech_storage">Not enough space or the model could not be saved.</string>
     <string name="bg_speech_corrupt">The package is damaged or incompatible with the engine.</string>
     <string name="bg_speech_download_error">Could not download the model.</string>

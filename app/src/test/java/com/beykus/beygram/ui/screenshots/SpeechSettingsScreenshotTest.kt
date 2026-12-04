@@ -108,7 +108,7 @@ class SpeechSettingsScreenshotTest {
             retried = model
             view.value = view.value.copy(pending = model.id, progress = 0f, failure = null, failedModel = null)
         }
-        val message = "Connect to an allowed network and retry the download."
+        val message = "No internet connection. Check your connection and retry the download."
         compose.onNodeWithText(message)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         capture("speech_settings_download_error")
@@ -117,6 +117,20 @@ class SpeechSettingsScreenshotTest {
         compose.onNodeWithText(message).assertDoesNotExist()
         compose.onNodeWithText("Downloading · 0%").assertExists()
         compose.onNodeWithText("Cancel").assertExists()
+    }
+
+    @Test
+    fun meteredFailureExplainsTheUnmeteredDownloadLimit() {
+        renderSettings(DesignStyle.LiquidGlass, dark = false, downloading = false,
+            failure = SpeechError.MeteredNetwork, failedModel = "en-ru-uk")
+        val metered = "Downloads are limited to unmetered networks. " +
+            "Connect to an unmetered network, such as Wi-Fi."
+        compose.onNodeWithText(metered)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithText("No internet connection. Check your connection and retry the download.")
+            .assertDoesNotExist()
+        compose.onNodeWithText("Retry").assertIsEnabled()
+        capture("speech_settings_metered_error")
     }
 
     @Test
@@ -139,10 +153,23 @@ class SpeechSettingsScreenshotTest {
     fun downloadErrorNoticeFitsNarrowDarkScreen() {
         renderSettings(DesignStyle.Signature, dark = true, downloading = false,
             failure = SpeechError.Network, failedModel = "fr-de")
-        compose.onNodeWithText("Mit einem zulässigen Netz verbinden und erneut versuchen.")
+        compose.onNodeWithText("Keine Internetverbindung. Verbindung prüfen und erneut versuchen.")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         compose.onNodeWithText("Wiederholen").assertIsEnabled()
         capture("speech_settings_error_narrow_dark")
+    }
+
+    @Test
+    @Config(qualifiers = "de-rDE-w320dp-h740dp-xhdpi")
+    fun meteredErrorNoticeFitsNarrowDarkScreen() {
+        renderSettings(DesignStyle.Signature, dark = true, downloading = false,
+            failure = SpeechError.MeteredNetwork, failedModel = "fr-de")
+        compose.onNodeWithText(
+            "Downloads sind nur in nicht getakteten Netzen erlaubt. " +
+                "Mit einem nicht getakteten Netz verbinden, zum Beispiel WLAN.",
+        ).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithText("Wiederholen").assertIsEnabled()
+        capture("speech_settings_metered_error_narrow_dark")
     }
 
     @Test

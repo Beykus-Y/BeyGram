@@ -8,7 +8,8 @@
     <string name="bg_speech_sizes">%1$d MiB Download · %2$d MiB auf dem Gerät</string>
     <string name="bg_speech_remove">Modell entfernen</string>
     <string name="bg_speech_download">Modell laden</string>
-    <string name="bg_speech_network">Mit einem zulässigen Netz verbinden und erneut versuchen.</string>
+    <string name="bg_speech_network">Keine Internetverbindung. Verbindung prüfen und erneut versuchen.</string>
+    <string name="bg_speech_metered_network">Downloads sind nur in nicht getakteten Netzen erlaubt. Mit einem nicht getakteten Netz verbinden, zum Beispiel WLAN.</string>
     <string name="bg_speech_storage">Zu wenig Speicherplatz oder das Modell konnte nicht gespeichert werden.</string>
     <string name="bg_speech_corrupt">Das Paket ist beschädigt oder inkompatibel.</string>
     <string name="bg_speech_download_error">Das Modell konnte nicht geladen werden.</string>
