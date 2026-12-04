@@ -105,6 +105,8 @@ import com.beykus.beygram.data.media.camera.note.gpu.canStartGpuVideoNote
 import com.beykus.beygram.data.media.camera.note.gpu.isCurrentGpuVideoNoteLifecycleCallback
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNotePreviewOutput
 import com.beykus.beygram.data.media.camera.note.gpu.GpuResourceReleaseTimeoutException
+import com.beykus.beygram.data.media.camera.note.gpu.GpuCaptureTimingSource
+import com.beykus.beygram.data.media.camera.note.gpu.toDiagnosticEntry
 import com.beykus.beygram.data.media.VideoNoteDiagnostics
 import com.beykus.beygram.data.media.VideoNoteCameraSurvey
 import com.beykus.beygram.data.media.VideoNoteSourceQuality
@@ -616,6 +618,7 @@ internal class VideoNoteRecorder(
                 gpuStartJob?.cancel()
             }
         }
+        VideoNoteDiagnostics.beginGpu(context, sessionName, settings)
         val request = VideoNoteCaptureRequest(
             output = current.file,
             settings = settings,
@@ -918,7 +921,15 @@ internal class VideoNoteRecorder(
                     if (cancel) {
                         selection.cancelBeforeStart()
                         null
-                    } else selection.session.stop()
+                    } else {
+                        val result = selection.session.stop()
+                        if (current.settings.diagnosticsEnabled) {
+                            (selection.session as? GpuCaptureTimingSource)?.captureTiming?.let { timing ->
+                                VideoNoteDiagnostics.append(current.sessionName, timing.toDiagnosticEntry())
+                            }
+                        }
+                        result
+                    }
                 }
             }
             withContext(Dispatchers.Main.immediate) {

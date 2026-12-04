@@ -119,7 +119,7 @@ private class GpuVideoNoteCaptureSession(
     private val output: File,
     private val facing: Int,
     private val maxDurationMs: Long
-) : VideoNoteBackendSession, GpuVideoNotePreviewOutput {
+) : VideoNoteBackendSession, GpuVideoNotePreviewOutput, GpuCaptureTimingSource {
     override val kind = VideoNoteBackendKind.GpuSinglePass
     private val stopRequested = AtomicBoolean()
     private val cancelled = AtomicBoolean()
@@ -133,6 +133,8 @@ private class GpuVideoNoteCaptureSession(
     private val captureTaskStarted = AtomicBoolean()
     private val preparationTaskStarted = AtomicBoolean()
     private val resourcesReleased = CountDownLatch(1)
+    @Volatile private var completedCaptureTiming: GpuCaptureTiming? = null
+    override val captureTiming: GpuCaptureTiming? get() = completedCaptureTiming
 
     fun prepareCamera() {
         val ready = worker.submit {
@@ -200,7 +202,7 @@ private class GpuVideoNoteCaptureSession(
             capture = worker.submit<VideoNoteCaptureResult> {
                 captureTaskStarted.set(true)
                 try {
-                    GpuVideoNoteWriter.recordPrepared(output, camera, maxDurationMs,
+                    completedCaptureTiming = GpuVideoNoteWriter.recordPrepared(output, camera, maxDurationMs,
                         cancelled = { cancelled.get() }, stopRequested = { stopRequested.get() })
                     camera.close()
                     runBlocking { VideoNoteProcessor(context).inspectGpuOutput(output) }

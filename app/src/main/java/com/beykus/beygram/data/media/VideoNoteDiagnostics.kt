@@ -6,6 +6,7 @@ import android.util.AtomicFile
 import android.util.Log
 import com.beykus.beygram.R
 import com.beykus.beygram.data.settings.AppLocale
+import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteFormat
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -202,6 +203,22 @@ object VideoNoteDiagnostics {
             fpsCause = decision?.cause?.name
         )
         persist(listOf(report) + mutableReports.value.filterNot { it.id == sessionId })
+    }
+
+    /** Starts the same opt-in local report for the experimental direct GPU path. */
+    internal fun beginGpu(context: Context, sessionId: String, settings: VideoMessageSettings) {
+        if (!settings.diagnosticsEnabled) return
+        begin(
+            context = context,
+            sessionId = sessionId,
+            settings = settings,
+            lens = "GPU direct",
+            decision = null,
+            previewRange = null,
+            supportedRanges = "not sampled on GPU path",
+            captureBitrate = GpuVideoNoteFormat.VIDEO_BITRATE
+        )
+        append(sessionId, "gpu_profile=AVC_${GpuVideoNoteFormat.SIDE}x${GpuVideoNoteFormat.SIDE}@${GpuVideoNoteFormat.FPS}_AAC_${GpuVideoNoteFormat.AUDIO_SAMPLE_RATE}Hz_mono")
     }
 
     @Synchronized
