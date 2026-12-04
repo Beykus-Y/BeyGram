@@ -55,8 +55,17 @@ internal fun rememberChatSpeech(accountId: String, chatId: Long, protectedChat: 
     return ChatSpeech(service, settings, messages, transcriptions)
 }
 
+internal enum class LocalSpeechPhase {
+    DownloadingModel,
+    DownloadingInput,
+    Recognizing,
+}
+
 internal sealed interface LocalSpeechState {
-    data class Pending(val fraction: Float?, val downloadingModel: Boolean = false) : LocalSpeechState
+    data class Pending(
+        val fraction: Float?,
+        val phase: LocalSpeechPhase = LocalSpeechPhase.Recognizing,
+    ) : LocalSpeechState
     data class NeedsModel(val sizeMiB: Long) : LocalSpeechState
     data class Ready(val transcript: SpeechTranscript) : LocalSpeechState
     data class Failed(val reason: SpeechError) : LocalSpeechState
@@ -110,17 +119,18 @@ internal class LocalMessageSpeech(
                         val percent = (fraction * 100).toInt()
                         if (percent != lastPercent) {
                             lastPercent = percent
-                            update(message.id, LocalSpeechState.Pending(fraction, downloadingModel = true))
+                            update(message.id, LocalSpeechState.Pending(fraction, LocalSpeechPhase.DownloadingModel))
                         }
                     }
-                    update(message.id, LocalSpeechState.Pending(null))
                 }
                 val file = observeFile(media.fileId)
                 val path = file.value.localPath ?: run {
+                    update(message.id, LocalSpeechState.Pending(null, LocalSpeechPhase.DownloadingInput))
                     if (!file.value.isDownloading) downloadFile(media.fileId)
                     withTimeoutOrNull(120_000L) { file.first { it.localPath != null || it.error != null }.localPath }
                         ?: throw SpeechException(SpeechError.InvalidAudio)
                 }
+                update(message.id, LocalSpeechState.Pending(null))
                 var lastProgress = -1
                 val result = service.recognize(language, progress = { fraction ->
                     val step = (fraction * 20).toInt()

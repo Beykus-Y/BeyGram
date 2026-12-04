@@ -44,6 +44,7 @@
     <string name="bg_speech_ready_to_start">Empieza a dictar cuando estés listo.</string>
     <string name="bg_speech_start">Empezar dictado</string>
     <string name="bg_speech_downloading_model">Descargando modelo…</string>
+    <string name="bg_speech_downloading_input">Descargando audio…</string>
     <string name="bg_speech_preferences">Ajustes de reconocimiento</string>
     <string name="bg_speech_language_downloads">Paquetes de idiomas</string>
     <string name="bg_speech_downloaded_size">Descargado · %1$d MiB</string>

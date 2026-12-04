@@ -44,6 +44,7 @@
     <string name="bg_speech_ready_to_start">Starte das Diktat, wenn du bereit bist.</string>
     <string name="bg_speech_start">Diktat starten</string>
     <string name="bg_speech_downloading_model">Modell wird geladen…</string>
+    <string name="bg_speech_downloading_input">Audio wird heruntergeladen…</string>
     <string name="bg_speech_preferences">Erkennungseinstellungen</string>
     <string name="bg_speech_language_downloads">Sprachpakete</string>
     <string name="bg_speech_downloaded_size">Heruntergeladen · %1$d MiB</string>
