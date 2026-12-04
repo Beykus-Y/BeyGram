@@ -698,7 +698,7 @@ internal class CameraCaptureController(
                             requestedPhotoInfo != null && (photoCameraKey(requestedPhotoInfo) to it) !in rejectedPhotoModes
                     }
                     if (requested != null) yield(createCandidate(front, rotation, null, selector, lens, requested))
-                    yield(createCandidate(front, rotation, null, selector, lens))
+                    yieldAll(createPhotoCandidates(cameraProvider, front, rotation, selector, lens))
                 }
                 CameraCaptureMode.Video -> {
                     val profiles = if (compactVideo) sequenceOf(VideoProfile.Compact) else {
@@ -763,7 +763,7 @@ internal class CameraCaptureController(
                             isCompactProfile = candidate.profile == VideoProfile.Compact,
                             stabilizationEnabled = candidate.stabilizationEnabled
                         )) ||
-                        (candidate.profile == null && candidate.photoMode in
+                        (candidate.profile == null && candidate.photoOutputFormat != CameraPhotoOutputFormat.UltraHdrJpegR && candidate.photoMode in
                             listOf(CameraPhotoMode.Standard, CameraPhotoMode.Detail))
                 },
             ) { candidate, support ->
@@ -774,14 +774,9 @@ internal class CameraCaptureController(
                         onRecoverableFailure = ::logVideoSessionFailure
                     )?.let { candidate to it }
                 } else {
-                    try {
-                        val bound = bindCandidate(cameraProvider, candidate, support)
-                        candidate to bound
-                    } catch (_: IllegalArgumentException) {
-                        null
-                    } catch (_: IllegalStateException) {
-                        null
-                    }
+                    tryBindCameraPhotoCandidate {
+                        bindCandidate(cameraProvider, candidate, support)
+                    }?.let { bound -> candidate to bound }
                 }
             } ?: run {
                 if (mode == CameraCaptureMode.Video) Log.e("BGCamera", "video_session_selection_failed")
@@ -871,10 +866,12 @@ internal class CameraCaptureController(
         val lens: Lens?,
         val photoMode: CameraPhotoMode,
         val extensions: ExtensionsManager?,
-        val stabilizationEnabled: Boolean
+        val stabilizationEnabled: Boolean,
+        val photoOutputFormat: CameraPhotoOutputFormat = CameraPhotoOutputFormat.SdrJpeg,
+        private val photoSessionConfig: SessionConfig? = null
     ) {
         val output = photo ?: checkNotNull(video)
-        val config = photoMode.extension?.let { extension ->
+        val config = photoSessionConfig ?: photoMode.extension?.let { extension ->
             ExtensionSessionConfig(extension, checkNotNull(extensions), preview, output)
         } ?: SessionConfig.Builder(preview, output)
             .apply {
@@ -902,6 +899,62 @@ internal class CameraCaptureController(
 
     private fun cameraSelector(front: Boolean) =
         if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+
+    private fun createPhotoCandidates(
+        provider: ProcessCameraProvider,
+        front: Boolean,
+        rotation: Int,
+        selector: CameraSelector,
+        lens: Lens?
+    ): Sequence<Candidate> {
+        val view = newPreviewView()
+        val preview = Preview.Builder()
+            .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
+            .setTargetRotation(rotation)
+            .build().also { it.setSurfaceProvider(view.surfaceProvider) }
+        val cameraInfo = runCatching { provider.getCameraInfo(selector) }.getOrNull()
+        val outputs = if (cameraInfo != null) {
+            cameraPhotoOutputCandidates(
+                experimentEnabled = context.getSharedPreferences("camera_experiments", Context.MODE_PRIVATE).getBoolean("ultra_hdr", false),
+                cameraInfo = cameraInfo,
+                preview = preview,
+                extensionsEnabled = false
+            ) { format ->
+                ImageCapture.Builder()
+                    .setCaptureMode(CameraPhotoMode.Standard.captureMode)
+                    .setFlashMode(ImageCapture.FLASH_MODE_OFF)
+                    .setTargetRotation(rotation)
+                    .setOutputFormat(format)
+                    .build()
+            }
+        } else emptyList()
+        val candidates = outputs.ifEmpty {
+            listOfNotNull(runCatching {
+                CameraPhotoOutputCandidate(
+                    CameraPhotoOutputFormat.SdrJpeg,
+                    ImageCapture.Builder().setCaptureMode(CameraPhotoMode.Standard.captureMode)
+                        .setFlashMode(ImageCapture.FLASH_MODE_OFF).setTargetRotation(rotation).build()
+                )
+            }.getOrNull())
+        }
+        return candidates.asSequence().map { output ->
+            Candidate(
+                front = front,
+                selector = selector,
+                view = view,
+                preview = preview,
+                photo = output.imageCapture,
+                video = null,
+                profile = null,
+                lens = lens,
+                photoMode = CameraPhotoMode.Standard,
+                extensions = null,
+                stabilizationEnabled = false,
+                photoOutputFormat = output.format,
+                photoSessionConfig = output.sessionConfig
+            )
+        }
+    }
 
     private fun createCandidate(
         front: Boolean,
