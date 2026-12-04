@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,8 +46,11 @@ import com.beykus.beygram.data.speech.SpeechLanguage
 import com.beykus.beygram.data.speech.SpeechModel
 import com.beykus.beygram.data.speech.SpeechService
 import com.beykus.beygram.data.speech.SpeechSettings
+import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.components.BeyGramDialog
+import com.beykus.beygram.ui.components.GlassNotice
 import com.beykus.beygram.ui.components.GlassScreenScaffold
+import com.beykus.beygram.ui.components.NoticeTone
 import com.beykus.beygram.ui.components.Switch
 import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
@@ -69,6 +73,7 @@ internal fun SpeechSettingsScreen(onBack: () -> Unit) {
     var pending by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableFloatStateOf(0f) }
     var error by remember { mutableStateOf<SpeechError?>(null) }
+    var failed by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(service) {
@@ -80,6 +85,7 @@ internal fun SpeechSettingsScreen(onBack: () -> Unit) {
         if (job?.isActive == true) return
         val remove = model.id in installed
         error = null
+        failed = null
         pending = model.id
         progress = 0f
         job = scope.launch {
@@ -91,8 +97,10 @@ internal fun SpeechSettingsScreen(onBack: () -> Unit) {
                 throw cancelled
             } catch (failure: SpeechException) {
                 error = failure.reason
+                failed = model.id
             } catch (_: Exception) {
                 error = SpeechError.Storage
+                failed = model.id
             } finally {
                 pending = null
             }
@@ -100,7 +108,7 @@ internal fun SpeechSettingsScreen(onBack: () -> Unit) {
     }
 
     SpeechSettingsContent(
-        settings, service.models.models, supported, installed, pending, progress, error, onBack,
+        settings, service.models.models, supported, installed, pending, progress, error, failed, onBack,
         onEnabled = { value -> service.settings.update { it.copy(enabled = value) } },
         onNetwork = { value -> service.settings.update { it.copy(unmeteredOnly = value) } },
         onHighlight = { value -> service.settings.update { it.copy(highlight = value) } },
@@ -120,6 +128,7 @@ internal fun SpeechSettingsContent(
     pending: String?,
     progress: Float,
     error: SpeechError?,
+    failed: String?,
     onBack: () -> Unit,
     onEnabled: (Boolean) -> Unit,
     onNetwork: (Boolean) -> Unit,
@@ -192,9 +201,24 @@ internal fun SpeechSettingsContent(
             }
             SettingsGroup(stringResource(R.string.bg_speech_language_downloads)) {
                 SpeechSwitch(R.string.bg_speech_unmetered, settings.unmeteredOnly, pending == null, onNetwork)
-                error?.let {
-                    Text(stringResource(it.messageResource), Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                        color = palette.danger)
+                error?.let { reason ->
+                    // The failure appears on its own after the row has reverted to its idle label: announce it
+                    // politely and keep the recovery inside the notice, as the chat error surfaces do. The wash
+                    // rides the group card it sits on instead of opening a second pane of glass.
+                    GlassNotice(
+                        tone = NoticeTone.Danger,
+                        onGlassPlane = true,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    ) {
+                        Text(stringResource(reason.messageResource), fontSize = 13.sp,
+                            modifier = Modifier.weight(1f).errorAnnouncement())
+                        models.firstOrNull { it.id == failed }?.let { model ->
+                            TextButton(onClick = { onModel(model) }, enabled = pending == null) {
+                                Text(stringResource(R.string.common_retry), color = palette.accent,
+                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
                 models.forEach { model ->
                     SettingsRowDivider(startInset = 20.dp)

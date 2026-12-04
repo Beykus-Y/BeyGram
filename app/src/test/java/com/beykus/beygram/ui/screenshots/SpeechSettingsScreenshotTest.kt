@@ -17,12 +17,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
@@ -31,6 +33,7 @@ import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.appearance.NavigationPlacement
 import com.beykus.beygram.data.speech.SpeechError
 import com.beykus.beygram.data.speech.SpeechLanguage
+import com.beykus.beygram.data.speech.SpeechModel
 import com.beykus.beygram.data.speech.SpeechSettings
 import com.beykus.beygram.data.speech.SpeechTranscript
 import com.beykus.beygram.data.speech.SpeechWord
@@ -95,6 +98,51 @@ class SpeechSettingsScreenshotTest {
         compose.onNodeWithText("Erkennungssprache").assertExists()
         compose.onNodeWithText("Sprachpakete").assertExists()
         capture("speech_settings_dark_de")
+    }
+
+    @Test
+    fun downloadFailureIsAnnouncedAndRetriedInPlace() {
+        val view = mutableStateOf(SettingsState(failure = SpeechError.Network, failedModel = "en-ru-uk"))
+        var retried: SpeechModel? = null
+        renderSettingsState({ view.value }) { model ->
+            retried = model
+            view.value = view.value.copy(pending = model.id, progress = 0f, failure = null, failedModel = null)
+        }
+        val message = "Connect to an allowed network and retry the download."
+        compose.onNodeWithText(message)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        capture("speech_settings_download_error")
+        compose.onNodeWithText("Retry").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals("en-ru-uk", retried?.id) }
+        compose.onNodeWithText(message).assertDoesNotExist()
+        compose.onNodeWithText("Downloading · 0%").assertExists()
+        compose.onNodeWithText("Cancel").assertExists()
+    }
+
+    @Test
+    fun removalFailureRetryRepeatsTheSameModel() {
+        val view = mutableStateOf(SettingsState(
+            installed = setOf("en-ru-uk"), failure = SpeechError.Storage, failedModel = "en-ru-uk"))
+        var removals = 0
+        renderSettingsState({ view.value }, style = DesignStyle.Material3) { model ->
+            if (model.id == "en-ru-uk") removals++
+        }
+        compose.onNodeWithText("Not enough space or the model could not be saved.")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithText("Remove model").assertExists()
+        compose.onNodeWithText("Retry").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1, removals) }
+    }
+
+    @Test
+    @Config(qualifiers = "de-rDE-w320dp-h740dp-xhdpi")
+    fun downloadErrorNoticeFitsNarrowDarkScreen() {
+        renderSettings(DesignStyle.Signature, dark = true, downloading = false,
+            failure = SpeechError.Network, failedModel = "fr-de")
+        compose.onNodeWithText("Mit einem zulässigen Netz verbinden und erneut versuchen.")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithText("Wiederholen").assertIsEnabled()
+        capture("speech_settings_error_narrow_dark")
     }
 
     @Test
@@ -509,7 +557,13 @@ class SpeechSettingsScreenshotTest {
         }
     }
 
-    private fun renderSettings(style: DesignStyle, dark: Boolean, downloading: Boolean) {
+    private fun renderSettings(
+        style: DesignStyle,
+        dark: Boolean,
+        downloading: Boolean,
+        failure: SpeechError? = null,
+        failedModel: String? = null,
+    ) {
         compose.setContent {
             BeyGramTheme(darkTheme = dark, design = design(style)) {
                 SpeechSettingsContent(
@@ -519,7 +573,8 @@ class SpeechSettingsScreenshotTest {
                     installed = if (downloading) emptySet() else setOf("en-ru-uk"),
                     pending = if (downloading) "en-ru-uk" else null,
                     progress = 0.42f,
-                    error = null,
+                    error = failure,
+                    failed = failedModel,
                     onBack = {},
                     onEnabled = {},
                     onNetwork = {},
@@ -531,7 +586,46 @@ class SpeechSettingsScreenshotTest {
         }
     }
 
+    /** Renders the settings from a mutable [SettingsState], so a test can drive one state into the next. */
+    private fun renderSettingsState(
+        state: () -> SettingsState,
+        style: DesignStyle = DesignStyle.LiquidGlass,
+        dark: Boolean = false,
+        onModel: (SpeechModel) -> Unit,
+    ) {
+        compose.setContent {
+            BeyGramTheme(darkTheme = dark, design = design(style)) {
+                val view = state()
+                SpeechSettingsContent(
+                    settings = SpeechSettings(true, true, SpeechLanguage("en-ru-uk", "en")),
+                    models = TinyAsrModelSource.models,
+                    supported = true,
+                    installed = view.installed,
+                    pending = view.pending,
+                    progress = view.progress,
+                    error = view.failure,
+                    failed = view.failedModel,
+                    onBack = {},
+                    onEnabled = {},
+                    onNetwork = {},
+                    onLanguage = {},
+                    onModel = onModel,
+                    onCancel = {},
+                )
+            }
+        }
+    }
+
     private fun design(style: DesignStyle) = designFor(style, GlassQuality.Balanced, NavigationPlacement.Pinned)
+
+    /** The slice of [SpeechSettingsContent] state a download-failure test drives through. */
+    private data class SettingsState(
+        val installed: Set<String> = emptySet(),
+        val pending: String? = null,
+        val progress: Float = 0f,
+        val failure: SpeechError? = null,
+        val failedModel: String? = null,
+    )
 
     private fun capture(name: String) {
         if (java.lang.Boolean.getBoolean("roborazzi.test.record") ||
