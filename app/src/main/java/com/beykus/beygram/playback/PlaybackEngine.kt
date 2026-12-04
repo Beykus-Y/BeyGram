@@ -145,6 +145,10 @@ internal fun growingAudioSource(
 /** A seek requested on an unseekable growing Ogg/Opus source; applied after completion. */
 private data class DeferredGrowingSeek(val key: String, val positionMs: Long, val resume: Boolean)
 
+private interface ForegroundMusicPlay {
+    fun playWithFocusBeforeService()
+}
+
 /**
  * Passes ExoPlayer events to a session listener, except while BG Mix owns playback. The BG Mix values
  * reach the session through the callbacks the engine calls directly.
@@ -838,8 +842,12 @@ object PlaybackEngine {
         ).also { it.start(scope) }
         TrackTransitionSettings.load(context)
         _audioSessionId.value = null
-        return object : ForwardingPlayer(created) {
-            override fun play() {
+        return object : ForwardingPlayer(created), ForegroundMusicPlay {
+            override fun play() = playWithService(startAfterFocus = false)
+
+            override fun playWithFocusBeforeService() = playWithService(startAfterFocus = true)
+
+            private fun playWithService(startAfterFocus: Boolean) {
                 if (bgMixActive()) {
                     bgMixPlay()
                     return
@@ -857,8 +865,12 @@ object PlaybackEngine {
                 }
                 // Повтор доигравшего файла снимает отметку конца сразу, чтобы возврат музыки не сработал до первого события плеера.
                 _state.update { it.copy(ended = false, failed = false, intentPlaying = true) }
-                if (_state.value.item?.systemPrivate != true) startPlaybackService()
-                if (requestPrimaryFocus()) super.play()
+                val needsService = _state.value.item?.systemPrivate != true
+                if (!startAfterFocus && needsService) startPlaybackService()
+                if (requestPrimaryFocus()) {
+                    if (startAfterFocus && needsService) startPlaybackService()
+                    super.play()
+                }
                 prefetchNext()
             }
 
@@ -1949,7 +1961,11 @@ object PlaybackEngine {
     }
 
     /** Пауза или продолжение. Конец файла и ошибку обрабатывает обёртка плеера, поэтому системные кнопки ведут себя так же. */
-    fun togglePlayPause() {
+    fun togglePlayPause() = togglePlayPause(fromForegroundUi = false)
+
+    internal fun togglePlayPauseFromUi() = togglePlayPause(fromForegroundUi = true)
+
+    private fun togglePlayPause(fromForegroundUi: Boolean) {
         restoredRadioStart?.let { start ->
             restoredRadioStart = null
             start()
@@ -1973,8 +1989,7 @@ object PlaybackEngine {
                 return
             }
             _state.update { it.copy(failed = false, intentPlaying = true) }
-            if (_state.value.item?.systemPrivate != true) startPlaybackService()
-            target.play()
+            playAfterManualToggle(target, fromForegroundUi)
             prefetchNext()
             return
         }
@@ -1984,10 +1999,23 @@ object PlaybackEngine {
             return
         }
         _state.update { it.copy(failed = false, ended = false, intentPlaying = true) }
-        if (_state.value.item?.systemPrivate != true) startPlaybackService()
-        target.play()
+        playAfterManualToggle(target, fromForegroundUi)
         prefetchNext()
         loadNextQueuePage()
+    }
+
+    private fun playAfterManualToggle(target: Player, fromForegroundUi: Boolean) {
+        val item = _state.value.item
+        // A resumed in-app control can request focus first. Leave MediaSession and background starts unchanged:
+        // Android may require an already running foreground service when this app is not on top.
+        if (fromForegroundUi && foreground && item?.isMusic == true && !item.systemPrivate &&
+            target is ForegroundMusicPlay
+        ) {
+            target.playWithFocusBeforeService()
+        } else {
+            if (item?.systemPrivate != true) startPlaybackService()
+            target.play()
+        }
     }
 
     /** Пауза без сброса файла: так голосовое или кружок могут остановить музыку, не теряя её места. Состояние меняем сразу: если файл ещё буферизуется, плеер не пришлёт событие о паузе. */
