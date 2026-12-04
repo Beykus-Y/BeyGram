@@ -2964,4 +2964,6 @@
     <string name="profile_hours_closed">Закрыто</string>
     <string name="profile_hours_all_day">Круглосуточно</string>
     <string name="yandex_landing_tab_fallback">Вкладка %1$d</string>
+    <string name="settings_chat_list_stories">Истории в списке чатов</string>
+    <string name="settings_chat_list_stories_detail">Показывать блок историй над чатами</string>
 </resources>
