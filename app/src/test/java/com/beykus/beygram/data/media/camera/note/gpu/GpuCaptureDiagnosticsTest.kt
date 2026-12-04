@@ -1,6 +1,7 @@
 package com.beykus.beygram.data.media.camera.note.gpu
 
 import com.beykus.beygram.data.media.VideoNoteStatus
+import java.util.concurrent.CountDownLatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -48,5 +49,38 @@ class GpuCaptureDiagnosticsTest {
         val failed = GpuCaptureDiagnosticLifecycle(enabled = true)
         assertTrue(failed.beginRecording())
         assertEquals(VideoNoteStatus.RECORDING_FAILED, failed.finish(cancelled = false, failed = true))
+    }
+
+    @Test fun concurrentLifecycleCancelAndDisposeFailureCloseReportOnlyOnce() {
+        val lifecycle = GpuCaptureDiagnosticLifecycle(enabled = true)
+        assertTrue(lifecycle.beginRecording())
+
+        val ready = CountDownLatch(2)
+        val start = CountDownLatch(1)
+        val results = arrayOfNulls<String>(2)
+        val cancel = Thread {
+            ready.countDown()
+            start.await()
+            results[0] = lifecycle.finish(cancelled = true, failed = false)
+        }
+        val disposeFailure = Thread {
+            ready.countDown()
+            start.await()
+            results[1] = lifecycle.finish(cancelled = false, failed = true)
+        }
+
+        cancel.start()
+        disposeFailure.start()
+        ready.await()
+        start.countDown()
+        cancel.join()
+        disposeFailure.join()
+
+        val terminalStatuses = results.filterNotNull()
+        assertEquals(1, terminalStatuses.size)
+        assertTrue(
+            terminalStatuses.single() == VideoNoteStatus.CANCELLED ||
+                terminalStatuses.single() == VideoNoteStatus.RECORDING_FAILED
+        )
     }
 }

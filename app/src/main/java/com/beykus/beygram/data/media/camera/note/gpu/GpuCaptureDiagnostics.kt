@@ -22,12 +22,14 @@ internal class GpuCaptureDiagnosticLifecycle(private val enabled: Boolean) {
     private var started = false
     private var terminal = false
 
+    @Synchronized
     fun beginRecording(): Boolean {
         if (!enabled || started || terminal) return false
         started = true
         return true
     }
 
+    @Synchronized
     fun finish(cancelled: Boolean, failed: Boolean): String? {
         if (!enabled || !started || terminal || (!cancelled && !failed)) return null
         terminal = true
