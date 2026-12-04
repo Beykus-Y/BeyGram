@@ -861,6 +861,10 @@
     <string name="media_export_denied">Это вложение нельзя сохранить или переслать</string>
     <string name="media_image_description">Изображение</string>
     <string name="media_image_read_failed">Не удалось прочитать изображение</string>
+    <string name="media_live_photo_play">Воспроизвести Live Photo</string>
+    <string name="media_live_photo_pause">Пауза Live Photo</string>
+    <string name="media_live_photo_retry">Повторить загрузку Live Photo</string>
+    <string name="media_live_photo_loading">Загрузка Live Photo…</string>
     <string name="media_kind_animation">GIF</string>
     <string name="media_kind_audio">Аудио</string>
     <string name="media_kind_file">Файл</string>
@@ -2960,4 +2964,6 @@
     <string name="profile_hours_closed">Закрыто</string>
     <string name="profile_hours_all_day">Круглосуточно</string>
     <string name="yandex_landing_tab_fallback">Вкладка %1$d</string>
+    <string name="settings_chat_list_stories">Истории в списке чатов</string>
+    <string name="settings_chat_list_stories_detail">Показывать блок историй над чатами</string>
 </resources>

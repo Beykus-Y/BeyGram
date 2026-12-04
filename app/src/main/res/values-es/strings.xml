@@ -802,6 +802,10 @@
     <string name="chat_settings_scope_note">Cambia el fondo solo de este chat</string>
     <string name="media_spoiler_title">Spoiler</string>
     <string name="media_spoiler_reveal">Toca para revelar</string>
+    <string name="media_live_photo_play">Reproducir Live Photo</string>
+    <string name="media_live_photo_pause">Pausar Live Photo</string>
+    <string name="media_live_photo_retry">Reintentar Live Photo</string>
+    <string name="media_live_photo_loading">Cargando Live Photo…</string>
     <string name="composer_move_attachment_left">Mover a la izquierda</string>
     <string name="composer_move_attachment_right">Mover a la derecha</string>
     <string name="composer_attachment_actions">Acciones del adjunto</string>
@@ -1195,4 +1199,6 @@
     <string name="video_note_gpu_fallback">El mensaje de vídeo GPU no está disponible (%1$s). Se inicia el grabador habitual.</string>
     <string name="video_note_gpu_cleanup_failed">No se pudo confirmar que se liberaran los recursos de la cámara GPU. No se inició la cámara habitual.</string>
     <string name="recorder_gpu_saving">Finalizando el mensaje de vídeo GPU…</string>
+    <string name="settings_chat_list_stories">Historias en la lista de chats</string>
+    <string name="settings_chat_list_stories_detail">Mostrar historias encima de los chats</string>
 </resources>
