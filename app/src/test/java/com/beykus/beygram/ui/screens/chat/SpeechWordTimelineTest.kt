@@ -38,9 +38,11 @@ class SpeechWordTimelineTest {
     }
 
     @Test
-    fun holdsTheLatestStartedWordAcrossGapsAndClearsOnMessageChangeOrReplayStart() {
+    fun bridgesShortGapsThenClearsStaleWordAndClearsOnMessageChangeOrReplayStart() {
         assertEquals(0, timeline.activeWord(item.key, playback.copy(positionMs = 550)))
-        assertEquals(1, timeline.activeWord(item.key, playback.copy(positionMs = 1_500)))
+        assertEquals(1, timeline.activeWord(item.key, playback.copy(positionMs = 1_200)))
+        assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 1_231)))
+        assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 1_500)))
         assertEquals(1, timeline.activeWord(item.key, playback.copy(positionMs = 1_000)))
         assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 600, ended = true)))
         assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 600, item = item.copy(key = "different"))))
