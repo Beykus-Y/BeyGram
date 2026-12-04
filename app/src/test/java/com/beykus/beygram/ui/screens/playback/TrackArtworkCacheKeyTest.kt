@@ -5,6 +5,7 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -34,7 +35,9 @@ class TrackArtworkCacheKeyTest {
         file.writeBytes(bytes)
         val before = artworkCacheKey(file, null)
 
-        file.setLastModified(file.lastModified() + 60_000L)
+        val originalMtime = file.lastModified()
+        assertTrue(file.setLastModified(originalMtime + 60_000L))
+        assertNotEquals(originalMtime, file.lastModified())
 
         assertEquals(before, artworkCacheKey(file, null))
     }
@@ -43,6 +46,7 @@ class TrackArtworkCacheKeyTest {
         val urlKey = "a".repeat(40)
         val oldBytes = "old cover bytes".toByteArray()
         val newBytes = "new cover bytes".toByteArray()
+        assertEquals(oldBytes.size, newBytes.size)
         val directory = providerCacheDirectory()
         val oldFile = directory.resolve(ProviderCovers.contentFileName(urlKey, oldBytes))
         val newFile = directory.resolve(ProviderCovers.contentFileName(urlKey, newBytes))

@@ -16,9 +16,9 @@ class ProviderCoversTest {
         val old = cacheFile(directory, "1".repeat(40), "old")
         val middle = cacheFile(directory, "2".repeat(40), "middle")
         val newest = cacheFile(directory, "3".repeat(40), "newest")
-        old.setLastModified(1_000L)
-        middle.setLastModified(2_000L)
-        newest.setLastModified(3_000L)
+        assertTrue(old.setLastModified(1_000L))
+        assertTrue(middle.setLastModified(2_000L))
+        assertTrue(newest.setLastModified(3_000L))
 
         ProviderCovers.trim(directory, maxBytes = 12L)
 
