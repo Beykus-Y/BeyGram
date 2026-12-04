@@ -6,7 +6,6 @@ import android.util.AtomicFile
 import android.util.Log
 import com.beykus.beygram.R
 import com.beykus.beygram.data.settings.AppLocale
-import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteFormat
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
