@@ -51,8 +51,9 @@ fun NavigationSettingsScreen(visibility: TabVisibility, onVisibilityChange: (Tab
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
     BackHandler(onBack = onBack)
-    val optional = listOf(MainTab.Calls, MainTab.Contacts, MainTab.Settings)
-    val hiddenCount = optional.count { !visibility.isVisible(it) }
+    val optional = listOf(MainTab.Calls, MainTab.Contacts, MainTab.Settings, MainTab.Music)
+    val legacyOptional = optional.filter { it != MainTab.Music }
+    val hiddenCount = legacyOptional.count { !visibility.isVisible(it) }
     GlassScreenScaffold(
         modifier = Modifier.fillMaxSize().glassScreenBackground(design, palette.screen).windowInsetsPadding(WindowInsets.safeDrawing),
         toolbar = {
@@ -88,7 +89,7 @@ fun NavigationSettingsScreen(visibility: TabVisibility, onVisibilityChange: (Tab
                 }
             }
             if (hiddenCount > 0) Text(
-                if (hiddenCount == optional.size) stringResource(R.string.nav_hint_all_hidden)
+                if (hiddenCount == legacyOptional.size) stringResource(R.string.nav_hint_all_hidden)
                 else stringResource(R.string.nav_hint_some_hidden),
                 color = palette.textSecondary, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
