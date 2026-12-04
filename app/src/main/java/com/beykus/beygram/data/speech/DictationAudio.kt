@@ -52,7 +52,10 @@ internal suspend fun captureDictation(
                     delay(30)
                     continue
                 }
-                if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) recorder.startRecording()
+                if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    if (!mayStartMicrophone()) throw DictationCaptureRejected()
+                    recorder.startRecording()
+                }
                 val count = recorder.read(samples, 0, minOf(samples.size, maxCaptureFrames - recorded), AudioRecord.READ_BLOCKING)
                 if (count < 0) throw SpeechException(SpeechError.InvalidAudio)
                 if (count == 0) {
