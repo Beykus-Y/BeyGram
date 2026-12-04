@@ -170,34 +170,43 @@ internal object KaraokePlayback {
             }
             // The controller owns the copy from here, not the provider download bookkeeping.
             YandexAudioDownloader.reserved.remove(file.absolutePath)
-            // The queue may have moved on while the file downloaded: its copy belongs to no row then.
-            if (PlaybackEngine.state.value.item?.key != key) {
-                file.delete()
-                if (_state.value.trackKey == key) _state.value = KaraokeUiState()
-                return@launch
-            }
-            // The service's mix is usually a little quieter than the original. Measure the same prefix of both files
-            // and lift only the instrumental; a failed measurement leaves the gain at 0 dB instead of guessing.
-            val gainMb = withContext(Dispatchers.IO) {
-                val originalPath = LazyTrackRegistry.sourceFor(key)?.resolvedPath(key)
-                    ?: PlaybackEngine.state.value.item?.path?.takeIf { it.isNotBlank() }
-                val original = originalPath?.let { KaraokeLoudness.rmsDb(it) }
-                val karaoke = KaraokeLoudness.rmsDb(file.absolutePath)
-                if (original != null && karaoke != null) {
-                    ((original - karaoke) * 100.0).coerceIn(0.0, 400.0).roundToInt()
-                } else {
-                    0
+            var adopted = false
+            try {
+                val originalItem = PlaybackEngine.state.value.item ?: return@launch
+                if (originalItem.key != key) return@launch
+                // The service's mix is usually quieter. Measure the same prefix; failure leaves the gain at 0 dB.
+                val gainMb = withContext(Dispatchers.IO) {
+                    val originalPath = LazyTrackRegistry.sourceFor(key)?.resolvedPath(key)
+                        ?: originalItem.path.takeIf { it.isNotBlank() }
+                    val original = originalPath?.let { KaraokeLoudness.rmsDb(it) }
+                    val karaoke = KaraokeLoudness.rmsDb(file.absolutePath)
+                    if (original != null && karaoke != null) {
+                        ((original - karaoke) * 100.0).coerceIn(0.0, 400.0).roundToInt()
+                    } else {
+                        0
+                    }
                 }
-            }
-            val now = PlaybackEngine.state.value
-            if (PlaybackEngine.replaceCurrentSource(file.absolutePath, now.positionMs, now.intentPlaying || now.playing)) {
-                enabled[key] = file
-                prune(context)
-                _state.value = KaraokeUiState(trackKey = key, available = true, enabled = true)
-                applyLoudness(gainMb, key)
-            } else {
-                file.delete()
-                fail(key, MusicProviderFailure.ServiceChanged, onFailure)
+                // Measurement suspends. Take a new snapshot immediately before the swap; do not rely on the state
+                // collector having cancelled us if a different track is already current.
+                when (applyKaraokeSource(
+                    expectedKey = key,
+                    sourcePath = file.absolutePath,
+                    playback = PlaybackEngine.state.value,
+                    replace = PlaybackEngine::replaceCurrentSource,
+                )) {
+                    KaraokeSourceSwap.Stale -> Unit
+                    KaraokeSourceSwap.Refused -> fail(key, MusicProviderFailure.ServiceChanged, onFailure)
+                    KaraokeSourceSwap.Applied -> {
+                        adopted = true
+                        enabled[key] = file
+                        prune(context)
+                        _state.value = KaraokeUiState(trackKey = key, available = true, enabled = true)
+                        applyLoudness(gainMb, key)
+                    }
+                }
+            } finally {
+                // A download can finish before a subsequent track change cancels measurement.
+                if (!adopted) file.delete()
             }
         }
     }
