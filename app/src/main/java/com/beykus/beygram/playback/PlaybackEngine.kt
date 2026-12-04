@@ -590,6 +590,11 @@ object PlaybackEngine {
             if (speechState.value.intentPlaying) speechState.value.item?.key?.let(speech::toggle)
         }
         refreshCoexistence()
+        if (action != null && AudioCoexistenceSettings.state.value.policy(action).music == MusicInterference.Pause) {
+            // The recorder starts as soon as this callback returns. The outgoing player is independent of the
+            // primary's pause, so do not wait for the next crossfade tick to drop its audible tail.
+            crossfader.cancelActiveOverlap(exo)
+        }
     }
 
     private fun musicGain(envelope: Float): Float = musicOutputGain(
