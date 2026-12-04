@@ -195,8 +195,11 @@ internal class YandexWaveSession(
      * The session and batch of a track id the wave gave, for like events. Scans at most [YandexWave.MAX_ORIGINS]
      * entries; the newest match wins, since a track can come back in a later batch.
      */
-    fun originOfTrackId(trackId: String): WaveTrackOrigin? = synchronized(given) {
-        byKey.values.lastOrNull { it.queueId == trackId || it.queueId.startsWith("$trackId:") }
+    fun originOfTrackId(trackId: String): WaveTrackOrigin? {
+        val albumQueueIdPrefix = "$trackId:"
+        return synchronized(given) {
+            byKey.values.lastOrNull { it.queueId == trackId || it.queueId.startsWith(albumQueueIdPrefix) }
+        }
     }
 
     /**
