@@ -177,6 +177,7 @@
     <string name="camera_focus_metered">Belichtung gemessen</string>
     <string name="camera_focus_failed">Fokus nicht verfügbar</string>
     <string name="camera_exposure">Belichtung</string>
+    <string name="camera_exposure_value">Belichtung %1$d</string>
     <string name="camera_exposure_reset">Belichtung zurücksetzen</string>
     <string name="camera_lens_number">Kamera %1$d</string>
     <string name="camera_preview_timeout">Kameravorschau nicht verfügbar</string>

@@ -72,6 +72,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -125,6 +127,7 @@ internal fun CameraCaptureScreen(
     val inheritedBackdrop = LocalGlassBackdrop.current
     var error by remember { mutableStateOf<String?>(null) }
     var settingsExpanded by remember { mutableStateOf(false) }
+    var bottomChromeTopPx by remember { mutableStateOf<Float?>(null) }
     var cameraGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
@@ -238,12 +241,22 @@ internal fun CameraCaptureScreen(
                 )
 
                 controller.focusIndicator?.let { indicator ->
-                    CameraFocusControls(indicator, controller.exposure, controller::adjustExposure)
+                    CameraFocusControls(
+                        indicator,
+                        cameraExposureForUi(
+                            controller.exposure,
+                            settingsExpanded,
+                            controller.recording || controller.startingRecording
+                        ),
+                        controller::adjustExposure,
+                        bottomChromeTopPx
+                    )
                 }
             }
             CameraChrome(
                 controller = controller,
                 settingsExpanded = settingsExpanded,
+                onBottomControlsTopChanged = { bottomChromeTopPx = it },
                 onSettingsExpandedChange = { settingsExpanded = it },
                 audioGranted = audioGranted,
                 error = error,
@@ -285,6 +298,7 @@ internal fun CameraPreviewCurtain(ready: Boolean, failed: Boolean, onRetry: () -
 private fun CameraChrome(
     controller: CameraCaptureController,
     settingsExpanded: Boolean,
+    onBottomControlsTopChanged: (Float) -> Unit,
     onSettingsExpandedChange: (Boolean) -> Unit,
     audioGranted: Boolean,
     error: String?,
@@ -321,7 +335,11 @@ private fun CameraChrome(
             }
         }
         Spacer(Modifier.weight(1f))
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                .onGloballyPositioned { onBottomControlsTopChanged(it.positionInRoot().y) },
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             if (controller.mode == CameraCaptureMode.Video && !audioGranted) {
                 Text(
                     stringResource(R.string.camera_permission_audio_missing),
