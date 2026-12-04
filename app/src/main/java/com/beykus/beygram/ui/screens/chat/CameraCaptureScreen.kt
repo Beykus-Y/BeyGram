@@ -238,7 +238,13 @@ internal fun CameraCaptureScreen(
                 )
 
                 controller.focusIndicator?.let { indicator ->
-                    CameraFocusControls(indicator, controller.exposure, controller::adjustExposure)
+                    CameraFocusControls(
+                        indicator,
+                        controller.exposure.takeIf {
+                            !settingsExpanded && !controller.recording && !controller.startingRecording
+                        },
+                        controller::adjustExposure
+                    )
                 }
             }
             CameraChrome(
