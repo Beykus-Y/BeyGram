@@ -14,7 +14,12 @@ import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.music.provider.ProviderSpecialAudio
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderTrailer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,7 +96,10 @@ internal class YandexMusicProvider(
         canvasDiagnostics = null
         waveCatalogCache.clear()
         historyCache.clear()
-        synchronized(collectionLock) { collectionBlockCache.clear() }
+        synchronized(collectionLock) {
+            collectionBlockCache.clear()
+            collectionRequests.clear()
+        }
         synchronized(wheelLock) { wheelCache.clear() }
         trackDetailsCache.clear()
         synchronized(lyricsLock) { lyricsCache.clear() }
@@ -336,25 +344,47 @@ internal class YandexMusicProvider(
         withSession { s -> api.landingSkeleton(s.accessToken, landingId, limit) }
 
     private val collectionLock = Any()
-    private val collectionBlockCache = object : LinkedHashMap<String, YandexCollectionBlock>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, YandexCollectionBlock>?): Boolean =
+    private data class CollectionPageKey(val uid: String, val sourceUri: String, val page: Int, val pageSize: Int)
+    private data class CollectionRequestKey(val page: CollectionPageKey, val generation: Long)
+
+    private val collectionBlockCache = object : LinkedHashMap<CollectionPageKey, YandexCollectionBlock>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CollectionPageKey, YandexCollectionBlock>?): Boolean =
             size > 32
     }
 
+    private val collectionRequestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val collectionRequests = mutableMapOf<CollectionRequestKey, Deferred<ProviderResult<YandexCollectionBlock>>>()
+
     /** One page of a collection block by its source uri (DEV), cached per account and cleared on generation bump. */
     suspend fun collectionEntities(sourceUri: String, page: Int, pageSize: Int): ProviderResult<YandexCollectionBlock> =
-        withSessionGen { s, _ ->
-            val cacheKey = "${s.uid}|$sourceUri|$page|$pageSize"
+        withSessionGen { s, gen ->
+            val cacheKey = CollectionPageKey(s.uid, sourceUri, page, pageSize)
             synchronized(collectionLock) { collectionBlockCache[cacheKey] }?.let {
                 return@withSessionGen ProviderResult.Success(it)
             }
-            when (val res = api.collectionEntities(s.accessToken, s.uid, sourceUri, page, pageSize)) {
-                is ProviderResult.Failure -> res
-                is ProviderResult.Success -> {
-                    synchronized(collectionLock) { collectionBlockCache[cacheKey] = res.value }
-                    res
+            val requestKey = CollectionRequestKey(cacheKey, gen)
+            val request = synchronized(collectionLock) {
+                collectionBlockCache[cacheKey]?.let { return@withSessionGen ProviderResult.Success(it) }
+                collectionRequests[requestKey] ?: collectionRequestScope.async(start = CoroutineStart.LAZY) {
+                    val result = api.collectionEntities(s.accessToken, s.uid, sourceUri, page, pageSize)
+                    if (result is ProviderResult.Success) {
+                        // Use the same lock order as account-generation changes so stale work cannot repopulate cache.
+                        refreshLock.withLyricsCancellation {
+                            if (generation == gen) synchronized(collectionLock) { collectionBlockCache[cacheKey] = result.value }
+                        }
+                    }
+                    result
+                }.also { created ->
+                    collectionRequests[requestKey] = created
+                    created.invokeOnCompletion {
+                        synchronized(collectionLock) {
+                            if (collectionRequests[requestKey] === created) collectionRequests.remove(requestKey)
+                        }
+                    }
                 }
             }
+            request.start()
+            request.await()
         }
 
     private val wheelLock = Any()
@@ -682,7 +712,7 @@ internal class YandexMusicProvider(
      * generation the request belongs to. If the account changes at any point, the result is NotSignedIn: the
      * request never switches to another account and never publishes what an old account got.
      */
-    private suspend fun <T> withSessionGen(block: (YandexSession, Long) -> ProviderResult<T>): ProviderResult<T> =
+    private suspend fun <T> withSessionGen(block: suspend (YandexSession, Long) -> ProviderResult<T>): ProviderResult<T> =
         withSessionGen(null, block)
 
     /**
@@ -692,7 +722,7 @@ internal class YandexMusicProvider(
      */
     private suspend fun <T> withSessionGen(
         expectedGeneration: Long?,
-        block: (YandexSession, Long) -> ProviderResult<T>,
+        block: suspend (YandexSession, Long) -> ProviderResult<T>,
     ): ProviderResult<T> =
         withContext(Dispatchers.IO) {
             if (!isConfigured()) return@withContext ProviderResult.Failure(MusicProviderFailure.Unavailable)

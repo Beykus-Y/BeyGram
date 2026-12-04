@@ -305,6 +305,11 @@ internal fun LyricsPanel(
             },
             backFocus = backFocus
         )
+        KaraokeVocalSwitch(
+            trackKey = player.item.key,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            compact = true,
+        )
         speechLyrics?.let { KineticSpeechControls(it) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (legacyState != null) {

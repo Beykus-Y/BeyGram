@@ -3352,7 +3352,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
 
     /** Local files of a message content, thumbnails included. */
     private fun TdApi.MessageContent.localFiles(): List<TdApi.File?> = when (this) {
-        is TdApi.MessagePhoto -> photo.sizes.map { it.photo }
+        is TdApi.MessagePhoto -> photo.sizes.map { it.photo } + listOfNotNull(video?.video, video?.thumbnail?.file)
         is TdApi.MessageVideo -> listOf(video.video, video.thumbnail?.file)
         is TdApi.MessageAnimation -> listOf(animation.animation, animation.thumbnail?.file)
         is TdApi.MessageAudio -> listOf(audio.audio, audio.albumCoverThumbnail?.file)

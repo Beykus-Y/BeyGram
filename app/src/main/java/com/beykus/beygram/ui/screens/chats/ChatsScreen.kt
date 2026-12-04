@@ -89,6 +89,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.beykus.beygram.data.settings.ChatListStorySettingsStore
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -610,7 +612,8 @@ fun ChatsScreen(
     }
 
     // Серверная папка: якорь первой строки, автоподгрузка страниц и ключи строк (ChatsListPaging.kt, ChatsScreenState.kt).
-    val showStoryBar = activeFolderId == null && query.isBlank()
+    val storiesVisible by remember(context) { ChatListStorySettingsStore.getInstance(context) }.visible.collectAsStateWithLifecycle()
+    val showStoryBar = shouldShowChatListStories(storiesVisible, activeFolderId, query)
     val showArchiveRow = archiveAvailable && !archiveHidden
     val showLocalSearchHeader = query.isNotBlank()
     val showFolderFooter = activeFolderId != null
@@ -926,7 +929,7 @@ fun ChatsScreen(
                     )
                 }
             }
-            if (activeFolderId == null && query.isBlank()) {
+            if (showStoryBar) {
                 item(key = "story_bar") {
                     StoryBarSection(
                         stories = stories,
