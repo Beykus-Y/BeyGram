@@ -256,13 +256,26 @@ private fun LocalSpeechText(
             }
         }
     }
+    val spoken = remember(key, timeline, playback, displayPosition) {
+        derivedStateOf {
+            timeline.spokenWord(key, playback.value.copy(positionMs = displayPosition.longValue))
+        }
+    }
     val active = remember(key, timeline, playback, displayPosition) {
         derivedStateOf {
             timeline.activeWord(key, playback.value.copy(positionMs = displayPosition.longValue))
         }
     }
-    if (isPlaying) SpeechTranscriptText(transcript, highlightedWord = { active.value }, dimUnspoken = true)
-    else SpeechTranscriptText(transcript)
+    if (isPlaying) {
+        SpeechTranscriptText(
+            transcript,
+            highlightedWord = { active.value },
+            dimUnspoken = true,
+            spokenWord = { spoken.value },
+        )
+    } else {
+        SpeechTranscriptText(transcript)
+    }
 }
 
 @Composable
@@ -270,6 +283,7 @@ internal fun SpeechTranscriptText(
     transcript: SpeechTranscript,
     highlightedWord: (() -> Int)? = null,
     dimUnspoken: Boolean = false,
+    spokenWord: (() -> Int)? = null,
 ) {
     val palette = beyGramPalette()
     val textSize = LocalMessageTextSize.current
@@ -284,21 +298,23 @@ internal fun SpeechTranscriptText(
             if (offset > 0 && !word.join) offset++
             val start = offset
             offset += word.text.length
-            start until offset
+            WordRange(start until offset, word.hasTiming)
         }
     }
     val activeWord = highlightedWord()
-    val annotatedText = remember(transcript, ranges, activeWord, dimUnspoken, palette) {
+    // Dim only ahead of an explicit spoken boundary with usable timings; -1 alone must not dim the whole text.
+    val spoken = if (dimUnspoken && ranges.any { it.timed }) spokenWord?.invoke() else null
+    val annotatedText = remember(transcript, ranges, activeWord, spoken, palette) {
         buildAnnotatedString {
             append(transcript.text)
-            ranges.forEachIndexed { index, range ->
+            ranges.forEachIndexed { index, word ->
                 val color = when {
                     index == activeWord -> palette.accent
-                    dimUnspoken && index > activeWord -> palette.messageText.copy(alpha = 0.5f)
+                    spoken != null && word.timed && index > spoken -> palette.messageText.copy(alpha = 0.5f)
                     else -> null
                 } ?: return@forEachIndexed
-                if (!range.isEmpty() && range.first >= 0 && range.last < transcript.text.length) {
-                    addStyle(SpanStyle(color = color), range.first, range.last + 1)
+                if (!word.range.isEmpty() && word.range.first >= 0 && word.range.last < transcript.text.length) {
+                    addStyle(SpanStyle(color = color), word.range.first, word.range.last + 1)
                 }
             }
         }
@@ -310,3 +326,5 @@ internal fun SpeechTranscriptText(
         lineHeight = lineHeight,
     )
 }
+
+private class WordRange(val range: IntRange, val timed: Boolean)
