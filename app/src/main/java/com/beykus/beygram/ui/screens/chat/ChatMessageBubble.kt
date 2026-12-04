@@ -324,7 +324,10 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                                     } else null
                                     val textModifier = if (lastLineMeta && message.reply != null) Modifier.fillMaxWidth() else Modifier
                                     if (contextTextSelection != null && showText) {
-                                        SelectableMessageBody(contextTextSelection, textModifier, trailingMetadata)
+                                        SelectableMessageBody(
+                                            contextTextSelection, textModifier, trailingMetadata,
+                                            observeCustomEmoji, observeFile, onDownloadFile
+                                        )
                                     } else if (trailingMetadata != null && message.entities.isEmpty()) {
                                         PlainMessageWithMeta(message.text, textModifier, trailingMetadata)
                                     } else if (showText) {

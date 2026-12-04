@@ -452,7 +452,7 @@ internal fun openInBrowser(context: Context, target: String) {
  * missing TGS/WebP file, WebM sticker or disabled animation still shows the ordinary emoji instead of a gap.
  */
 @Composable
-private fun InlineCustomEmojiGlyph(
+internal fun InlineCustomEmojiGlyph(
     customEmojiId: Long,
     alternateText: String,
     size: TextUnit,
