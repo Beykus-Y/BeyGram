@@ -44,6 +44,7 @@
     <string name="bg_speech_ready_to_start">Нажмите, когда будете готовы начать диктовку.</string>
     <string name="bg_speech_start">Начать диктовку</string>
     <string name="bg_speech_downloading_model">Загрузка модели…</string>
+    <string name="bg_speech_downloading_input">Загрузка аудио…</string>
     <string name="bg_speech_preferences">Настройки распознавания</string>
     <string name="bg_speech_language_downloads">Языковые пакеты</string>
     <string name="bg_speech_downloaded_size">Скачано · %1$d МиБ</string>

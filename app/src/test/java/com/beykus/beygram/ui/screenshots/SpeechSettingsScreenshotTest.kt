@@ -15,6 +15,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
@@ -49,6 +52,7 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.chat.MessageBubble
 import com.beykus.beygram.ui.screens.chat.SpeechTranscriptText
 import com.beykus.beygram.ui.screens.chat.SpeechWordTimeline
+import com.beykus.beygram.ui.screens.chat.LocalSpeechPhase
 import com.beykus.beygram.ui.screens.chat.LocalSpeechState
 import com.beykus.beygram.ui.screens.chat.LocalSpeechUi
 import com.beykus.beygram.ui.screens.chat.DictationSetupDialog
@@ -97,7 +101,7 @@ class SpeechSettingsScreenshotTest {
     fun firstTranscriptionOffersAOneTapDownload() {
         val state = mutableStateOf<LocalSpeechState?>(null)
         showSpeechBubble(state = { state.value }, dark = true, request = { retry ->
-            state.value = if (retry) LocalSpeechState.Pending(0.42f, downloadingModel = true)
+            state.value = if (retry) LocalSpeechState.Pending(0.42f, LocalSpeechPhase.DownloadingModel)
             else LocalSpeechState.NeedsModel(34)
         })
         capture("speech_chat_voice_unrequested")
@@ -107,6 +111,30 @@ class SpeechSettingsScreenshotTest {
         compose.onNodeWithText("Download model").performClick()
         compose.onNodeWithText("Downloading model…").assertExists()
         capture("speech_chat_model_progress")
+    }
+
+    @Test
+    fun inputDownloadIsNotAnnouncedAsTranscribingAndCanBeReopened() {
+        val state = mutableStateOf<LocalSpeechState?>(null)
+        showSpeechBubble(state = { state.value }, request = { retry ->
+            check(!retry)
+            state.value = LocalSpeechState.Pending(null, LocalSpeechPhase.DownloadingInput)
+        })
+
+        compose.onNodeWithContentDescription("Transcribe").performClick()
+        compose.onNodeWithText("Downloading audio…").assertExists()
+        compose.onNodeWithText("Transcribing…").assertDoesNotExist()
+        val downloading = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Downloading audio…")
+        compose.onNodeWithContentDescription("Hide transcription").assert(downloading).performClick()
+        compose.onNodeWithText("Downloading audio…").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show transcription").assert(downloading).performClick()
+        compose.onNodeWithText("Downloading audio…").assertExists()
+
+        compose.runOnIdle { state.value = LocalSpeechState.Pending(null, LocalSpeechPhase.Recognizing) }
+        compose.onNodeWithText("Downloading audio…").assertDoesNotExist()
+        compose.onNodeWithText("Transcribing…").assertExists()
+        compose.onNodeWithContentDescription("Hide transcription")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Transcribing…"))
     }
 
     @Test
