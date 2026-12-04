@@ -169,6 +169,28 @@ class SpeechSettingsScreenshotTest {
     }
 
     @Test
+    fun collapsedVideoNoteStillAnnouncesTheRequiredSpeechModel() {
+        val state = mutableStateOf<LocalSpeechState?>(null)
+        var requests = 0
+        showSpeechBubble(state = { state.value }, kind = MediaKind.VideoNote, outgoing = true, request = { retry ->
+            check(!retry)
+            requests++
+            state.value = LocalSpeechState.NeedsModel(34)
+        })
+
+        compose.onNodeWithContentDescription("Transcribe").performClick()
+        val prompt = "Download the model (34 MiB) to continue."
+        val needsModel = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, prompt)
+        compose.onNodeWithText(prompt).assertExists()
+        compose.onNodeWithContentDescription("Hide transcription").assert(needsModel).performClick()
+
+        compose.onNodeWithText(prompt).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show transcription").assert(needsModel).performClick()
+        compose.onNodeWithText(prompt).assertExists()
+        compose.runOnIdle { assertEquals(1, requests) }
+    }
+
+    @Test
     fun videoNoteShowsACompactRetry() {
         val state = mutableStateOf<LocalSpeechState?>(LocalSpeechState.Failed(SpeechError.Download))
         showSpeechBubble(state = { state.value }, kind = MediaKind.VideoNote, outgoing = true,

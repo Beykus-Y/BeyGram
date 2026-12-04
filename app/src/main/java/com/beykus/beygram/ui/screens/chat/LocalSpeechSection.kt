@@ -99,6 +99,7 @@ internal fun LocalSpeechButton(
         else -> R.string.video_note_show_transcription
     }
     val status = when {
+        state is LocalSpeechState.NeedsModel -> stringResource(R.string.bg_speech_first_download, state.sizeMiB)
         pending != null -> stringResource(pending.phase.labelResource)
         error != null -> stringResource(error.reason.messageResource)
         else -> null
