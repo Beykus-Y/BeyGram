@@ -327,7 +327,7 @@ internal fun NowPlayingBarHost(
                             floatingDock = floatingDock,
                             compact = compact,
                             onOpenMusic = PlayerExpansion::open,
-                            onToggleMusic = PlaybackEngine::togglePlayPause,
+                            onToggleMusic = PlaybackEngine::togglePlayPauseFromUi,
                             onToggleSpeech = { key -> PlaybackEngine.toggleSpeech(key) },
                             onOpenSpeech = PlaybackEngine::requestShowInChat,
                             onCloseSpeech = PlaybackEngine::stopSpeech,
@@ -784,7 +784,7 @@ private fun MiniPlayerBarContent(
                 anchor.playIconPx = playIconPx
             }
             IconButton(
-                onClick = { PlaybackEngine.togglePlayPause() },
+                onClick = { PlaybackEngine.togglePlayPauseFromUi() },
                 modifier = buttonModifier.semantics { contentDescription = playLabel }
             ) {
                 Box(
@@ -863,7 +863,7 @@ private fun RailMiniPlayerCover(ui: MiniPlayerUi, onOpen: (Long?) -> Unit) {
                     onClickLabel = label,
                     onLongClickLabel = openLabel,
                     onLongClick = { onOpen(anchor.id) },
-                    onClick = { PlaybackEngine.togglePlayPause() }
+                    onClick = { PlaybackEngine.togglePlayPauseFromUi() }
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -1075,7 +1075,7 @@ private fun VoiceNowPlayingSheet(onDismiss: () -> Unit) {
             item = item,
             colors = NowPlayingColors(palette.textPrimary, palette.textSecondary, palette.accent, palette.accentSoft, palette.onAccent),
             enabled = true,
-            onPlayPause = { PlaybackEngine.togglePlayPause() },
+            onPlayPause = { PlaybackEngine.togglePlayPauseFromUi() },
             modifier = Modifier.nestedScroll(SheetOverscrollGuard)
         )
         Row(Modifier.fillMaxWidth().padding(bottom = 24.dp), horizontalArrangement = Arrangement.Center) {
