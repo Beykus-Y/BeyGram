@@ -22,6 +22,11 @@ private const val maxCaptureFrames = captureRate * 120
 
 internal class DictationCaptureRejected : Exception("Dictation capture owner is no longer eligible")
 
+internal inline fun <T> withDictationCaptureAllowed(mayStart: () -> Boolean, action: () -> T): T {
+    if (!mayStart()) throw DictationCaptureRejected()
+    return action()
+}
+
 /** A single microphone feeds both the private voice-note data and the speech stream. */
 @SuppressLint("MissingPermission")
 internal suspend fun captureDictation(
@@ -35,8 +40,9 @@ internal suspend fun captureDictation(
     val encoding = AudioFormat.ENCODING_PCM_16BIT
     val minimum = AudioRecord.getMinBufferSize(captureRate, channels, encoding)
     if (minimum <= 0) throw SpeechException(SpeechError.InvalidAudio)
-    if (!mayStartMicrophone()) throw DictationCaptureRejected()
-    val recorder = AudioRecord(MediaRecorder.AudioSource.MIC, captureRate, channels, encoding, maxOf(minimum, 4 * framesPerBlock))
+    val recorder = withDictationCaptureAllowed(mayStartMicrophone) {
+        AudioRecord(MediaRecorder.AudioSource.MIC, captureRate, channels, encoding, maxOf(minimum, 4 * framesPerBlock))
+    }
     try {
         if (recorder.state != AudioRecord.STATE_INITIALIZED) throw SpeechException(SpeechError.InvalidAudio)
         val samples = ShortArray(framesPerBlock)
@@ -53,8 +59,7 @@ internal suspend fun captureDictation(
                     continue
                 }
                 if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                    if (!mayStartMicrophone()) throw DictationCaptureRejected()
-                    recorder.startRecording()
+                    withDictationCaptureAllowed(mayStartMicrophone) { recorder.startRecording() }
                 }
                 val count = recorder.read(samples, 0, minOf(samples.size, maxCaptureFrames - recorded), AudioRecord.READ_BLOCKING)
                 if (count < 0) throw SpeechException(SpeechError.InvalidAudio)
