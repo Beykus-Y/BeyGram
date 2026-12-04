@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.text.TextRange
 import com.beykus.beygram.R
 import com.beykus.beygram.data.speech.SpeechError
+import com.beykus.beygram.data.speech.DictationCaptureRejected
 import com.beykus.beygram.data.speech.SpeechException
 import com.beykus.beygram.data.speech.SpeechLanguage
 import com.beykus.beygram.data.speech.SpeechPartial
@@ -77,6 +78,7 @@ internal class DictationSession(
     private val scope: CoroutineScope,
     private val service: SpeechService,
     private val language: SpeechLanguage,
+    private val canCapture: () -> Boolean,
     private val onRecording: (Boolean) -> Unit,
     private val onText: (String) -> Unit,
     private val onVoice: (OutgoingMedia) -> Unit,
@@ -88,6 +90,7 @@ internal class DictationSession(
     val setup: State<DictationSetupUi?> = mutableSetup
 
     private var sessionJob: Job? = null
+    private var preparationJob: Job? = null
     private var downloadJob: Job? = null
     private var temporary: File? = null
     private var rawAudio: File? = null
@@ -105,20 +108,21 @@ internal class DictationSession(
     private val model get() = service.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
 
     fun start() {
-        if (mutableUi.value.phase != DictationPhase.Idle) return
+        if (mutableUi.value.phase != DictationPhase.Idle || !canCapture()) return
         val token = ++runId
         mutableUi.value = DictationUiState(phase = DictationPhase.Preparing)
-        scope.launch {
+        preparationJob = scope.launch {
             val supported = runCatching { service.isSupported() }.getOrDefault(false)
             val selected = model
             val installed = selected != null && runCatching { selected.id in service.models.installed() }.getOrDefault(false)
-            if (runId != token) return@launch
+            if (runId != token || !canCapture()) return@launch
             when {
                 !supported -> presentSetup(DictationSetupUi(false, null, false, 0f, R.string.bg_speech_unsupported, false))
                 selected == null -> presentSetup(DictationSetupUi(false, null, false, 0f, R.string.bg_speech_model_missing, false))
                 !installed -> presentSetup(DictationSetupUi(true, selected.downloadMiB, false, 0f, null, false))
                 else -> beginCapture()
             }
+            if (runId == token) preparationJob = null
         }
     }
 
@@ -145,7 +149,7 @@ internal class DictationSession(
     }
 
     fun confirmStart() {
-        if (mutableSetup.value == null) return
+        if (mutableSetup.value == null || !canCapture()) return
         mutableSetup.value = null
         beginCapture()
     }
@@ -164,8 +168,25 @@ internal class DictationSession(
         onRecording(false)
     }
 
+    /** Lifecycle stop is not a user pause: it invalidates all pending work and never resumes by itself. */
+    fun stopForLifecycle() {
+        when (dictationLifecycleStopAction(mutableUi.value.phase)) {
+            DictationLifecycleStopAction.CancelPending -> {
+                runId++
+                preparationJob?.cancel()
+                preparationJob = null
+                sessionJob?.cancel()
+                sessionJob = null
+                mutableUi.value = DictationUiState()
+                onRecording(false)
+            }
+            DictationLifecycleStopAction.PauseActive -> pause()
+            DictationLifecycleStopAction.None -> Unit
+        }
+    }
+
     fun resume() {
-        if (mutableUi.value.phase != DictationPhase.Paused) return
+        if (mutableUi.value.phase != DictationPhase.Paused || !canCapture()) return
         paused.set(false)
         mutableUi.value = mutableUi.value.copy(phase = DictationPhase.Listening)
         onRecording(true)
@@ -227,6 +248,8 @@ internal class DictationSession(
         voiceRequested.set(false)
         sessionJob?.cancel()
         sessionJob = null
+        preparationJob?.cancel()
+        preparationJob = null
         downloadJob?.cancel()
         downloadJob = null
     }
@@ -238,6 +261,10 @@ internal class DictationSession(
 
     private fun beginCapture() {
         if (sessionJob?.isActive == true) return
+        if (!canCapture()) {
+            mutableUi.value = DictationUiState()
+            return
+        }
         val token = ++runId
         mutableUi.value = DictationUiState(phase = DictationPhase.Preparing)
         sessionJob = scope.launch { captureLoop(token) }
@@ -249,8 +276,9 @@ internal class DictationSession(
             val directory = withContext(Dispatchers.IO) {
                 Files.createTempDirectory(appContext.cacheDir.toPath(), "dictation-").toFile()
             }
-            if (runId != token) {
+            if (runId != token || !canCapture()) {
                 runCatching { directory.deleteRecursively() }
+                if (runId == token) mutableUi.value = DictationUiState()
                 return
             }
             temporary = directory
@@ -260,6 +288,10 @@ internal class DictationSession(
             voiceRequested.set(false)
             overflow.set(false)
             lastElapsedMs = 0L
+            if (runId != token || !canCapture()) {
+                cleanup()
+                return
+            }
             mutableUi.value = DictationUiState(phase = DictationPhase.Listening)
             onRecording(true)
             coroutineScope {
@@ -275,7 +307,7 @@ internal class DictationSession(
                     }
                 }
                 val frames = withContext(Dispatchers.IO) {
-                    captureDictation(raw, { paused.get() }, { finishRequested.get() }) { block, milliseconds ->
+                    captureDictation(raw, { paused.get() }, { finishRequested.get() }, mayStartMicrophone = canCapture) { block, milliseconds ->
                         lastElapsedMs = milliseconds
                         if (!overflow.get() && channel.trySend(block).isFailure) {
                             overflow.set(true)
@@ -331,6 +363,12 @@ internal class DictationSession(
                         keepVoice = true,
                     )
                 }
+            }
+        } catch (_: DictationCaptureRejected) {
+            if (runId == token) {
+                sessionJob = null
+                mutableUi.value = DictationUiState()
+                cleanup()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

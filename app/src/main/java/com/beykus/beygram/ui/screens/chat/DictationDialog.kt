@@ -9,6 +9,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -32,6 +33,8 @@ import com.beykus.beygram.playback.CoexistenceAction
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.security.AppLockManager
 import com.beykus.beygram.ui.components.BeyGramDialog
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @Composable
 internal fun rememberRecordingPlaybackPolicy(ownerKey: Long): (CoexistenceAction?) -> Unit {
@@ -134,12 +137,30 @@ internal fun rememberChatDictation(
     val owner = remember { Any() }
     val currentOnText by rememberUpdatedState(onText)
     val currentOnVoice by rememberUpdatedState(onVoice)
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentMicrophoneBusy by rememberUpdatedState(microphoneBusy)
+    val currentOwner by rememberUpdatedState(Triple(accountId, chatId, topicId))
+    val sessionOwner = remember { Triple(accountId, chatId, topicId) }
+    val foreground = remember(lifecycle) { AtomicBoolean(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    val captureConditions = remember { AtomicReference(DictationCaptureConditions(
+        foreground = foreground.get(), enabled = enabled, ownerMatches = true, competingMicrophone = microphoneBusy,
+    )) }
+    SideEffect {
+        captureConditions.set(DictationCaptureConditions(
+            foreground = foreground.get(),
+            enabled = currentEnabled,
+            ownerMatches = currentOwner == sessionOwner,
+            competingMicrophone = currentMicrophoneBusy,
+        ))
+    }
+    val canCapture = { mayBeginDictationCapture(captureConditions.get()) }
     val session = remember(service, language) {
         DictationSession(
             context = context,
             scope = scope,
             service = service,
             language = language,
+            canCapture = canCapture,
             onRecording = { active ->
                 PlaybackEngine.updateRecording(context, owner, CoexistenceAction.RecordVoice.takeIf { active })
             },
@@ -148,17 +169,29 @@ internal fun rememberChatDictation(
         )
     }
     var permissionPending by remember { mutableStateOf(false) }
+    val permissionRequest = remember { PendingDictationPermissionStart() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionPending = false
-        if (!granted) onPermissionDenied()
-        else if (enabled && !microphoneBusy) session.start()
+        val stillCurrent = permissionRequest.consumeResult()
+        if (stillCurrent && !granted) onPermissionDenied()
+        else if (stillCurrent && granted && canCapture()) session.start()
     }
     LaunchedEffect(enabled) {
         if (!enabled) session.cancel()
     }
     DisposableEffect(lifecycle, session) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) session.pause()
+            if (event == Lifecycle.Event.ON_START) {
+                foreground.set(true)
+                captureConditions.set(captureConditions.get().copy(foreground = true))
+            }
+            if (event == Lifecycle.Event.ON_STOP) {
+                foreground.set(false)
+                captureConditions.set(captureConditions.get().copy(foreground = false))
+                permissionPending = false
+                permissionRequest.cancel()
+                session.stopForLifecycle()
+            }
         }
         lifecycle.addObserver(observer)
         onDispose {
@@ -179,12 +212,13 @@ internal fun rememberChatDictation(
     }
     val start: (() -> Unit)? = if (enabled) {
         {
-            if (!session.ui.value.isActive && !microphoneBusy && !permissionPending) {
+            if (!session.ui.value.isActive && canCapture() && !permissionPending) {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     session.start()
                 } else {
                     AppLockManager.get(context).expectExternalActivity()
                     permissionPending = true
+                    permissionRequest.begin()
                     permission.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }
