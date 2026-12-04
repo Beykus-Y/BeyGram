@@ -54,6 +54,7 @@ import com.beykus.beygram.ui.accessibility.statusAnnouncement
 import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
+import com.beykus.beygram.ui.design.squareSendButton
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import kotlinx.coroutines.flow.collect

@@ -217,8 +217,6 @@ internal class DictationSession(
         runId++
         voiceJob?.cancel()
         voiceJob = null
-        mutableSetup.value = null
-        mutableUi.value = DictationUiState()
         onRecording(false)
         cleanup()
     }
