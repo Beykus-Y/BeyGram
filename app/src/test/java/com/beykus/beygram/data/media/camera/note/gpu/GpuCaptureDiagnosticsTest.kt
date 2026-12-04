@@ -1,6 +1,10 @@
 package com.beykus.beygram.data.media.camera.note.gpu
 
+import com.beykus.beygram.data.media.VideoNoteStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GpuCaptureDiagnosticsTest {
@@ -18,5 +22,31 @@ class GpuCaptureDiagnosticsTest {
                 "audio_start_offset_ms=-2.500 audio_clock_drift_ms=0.780 audio_end_offset_ms=11.250",
             timing.toDiagnosticEntry()
         )
+    }
+
+    @Test fun cancelledPreStartTakeNeverOpensARecordingReport() {
+        val lifecycle = GpuCaptureDiagnosticLifecycle(enabled = true)
+
+        assertFalse(lifecycle.beginRecording())
+        assertNull(lifecycle.finish(cancelled = true, failed = false))
+        assertNull(lifecycle.finish(cancelled = false, failed = true))
+    }
+
+    @Test fun optOutNeverOpensOrPersistsATerminalReport() {
+        val lifecycle = GpuCaptureDiagnosticLifecycle(enabled = false)
+
+        assertFalse(lifecycle.beginRecording())
+        assertNull(lifecycle.finish(cancelled = false, failed = true))
+    }
+
+    @Test fun startedReportEndsAsCancelledOrFailedExactlyOnce() {
+        val cancelled = GpuCaptureDiagnosticLifecycle(enabled = true)
+        assertTrue(cancelled.beginRecording())
+        assertEquals(VideoNoteStatus.CANCELLED, cancelled.finish(cancelled = true, failed = false))
+        assertNull(cancelled.finish(cancelled = false, failed = true))
+
+        val failed = GpuCaptureDiagnosticLifecycle(enabled = true)
+        assertTrue(failed.beginRecording())
+        assertEquals(VideoNoteStatus.RECORDING_FAILED, failed.finish(cancelled = false, failed = true))
     }
 }
