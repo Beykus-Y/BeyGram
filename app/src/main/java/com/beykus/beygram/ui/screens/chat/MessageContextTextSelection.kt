@@ -111,7 +111,10 @@ internal fun contextSelectionDisplay(
     accent: Color,
     secondary: Color
 ): ContextSelectionDisplay {
-    val runs = emojiRuns.sortedBy { it.offset }.map {
+    val validEntities = validTextEntities(source, entities)
+    // The passive selection copy has no spoiler reveal action/state. Never request media behind its hidden spans.
+    val hidden = validEntities.filter { it.kind == TextStyleKind.Spoiler }
+    val runs = emojiRuns.filterNot { it.isConcealedBy(hidden) }.sortedBy { it.offset }.map {
         ContextSelectionEmojiRun(it.customEmojiId, it.offset, it.end)
     }
     fun sourceToDisplay(offset: Int): Int {
@@ -145,7 +148,7 @@ internal fun contextSelectionDisplay(
             cursor = run.end
         }
         append(source.substring(cursor))
-        validTextEntities(source, entities).forEach { entity ->
+        validEntities.forEach { entity ->
             val start = sourceToDisplay(entity.offset)
             val end = sourceToDisplay(entity.offset + entity.length)
             if (start < end) addStyle(entitySpan(entity.kind, accent, secondary), start, end)
@@ -153,6 +156,12 @@ internal fun contextSelectionDisplay(
         runs.forEach { run ->
             val start = sourceToDisplay(run.start)
             addStyle(SpanStyle(color = Color.Transparent, textDecoration = TextDecoration.None), start, start + 2)
+        }
+        // Conceal the original text at the same offsets without substituting a differently sized glyph.
+        hidden.forEach { entity ->
+            val start = sourceToDisplay(entity.offset)
+            val end = sourceToDisplay(entity.offset + entity.length)
+            if (start < end) addStyle(HiddenSpoilerTextSpan, start, end)
         }
     }
     return ContextSelectionDisplay(transformed, mapping, runs, ::sourceToDisplay)

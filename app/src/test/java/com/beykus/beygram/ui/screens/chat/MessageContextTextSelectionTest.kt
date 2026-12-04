@@ -5,6 +5,7 @@ import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.TextStyleKind
 import com.beykus.beygram.domain.model.inlineCustomEmojiRuns
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MessageContextTextSelectionTest {
@@ -35,5 +36,33 @@ class MessageContextTextSelectionTest {
         )
         val suffix = source.indexOf('!')
         assertEquals(suffix, display.offsetMapping.transformedToOriginal(display.originalToDisplay(suffix)))
+    }
+
+    @Test
+    fun hiddenCustomEmojiHasNoOverlayOrLookupSlotButVisibleNeighbourDoes() {
+        val hiddenEmoji = "👨‍👩‍👧‍👦"
+        val visibleEmoji = "👍"
+        val source = "A$hiddenEmoji$visibleEmoji!"
+        val from = source.indexOf(hiddenEmoji)
+        val boundary = source.indexOf(visibleEmoji)
+        val emojis = listOf(
+            MessageTextEntity(from, hiddenEmoji.length, TextStyleKind.CustomEmoji, "42"),
+            MessageTextEntity(boundary, visibleEmoji.length, TextStyleKind.CustomEmoji, "84"),
+        )
+        val spoiler = MessageTextEntity(from, hiddenEmoji.length, TextStyleKind.Spoiler, "")
+        val runs = inlineCustomEmojiRuns(source, emojis, enabled = true)
+
+        val closed = contextSelectionDisplay(source, emojis + spoiler, runs, Color.Blue, Color.Gray)
+        // The overlay iterates only display.runs; a filtered id cannot be drawn or request its file.
+        assertEquals(listOf(84L), closed.runs.map { it.customEmojiId })
+        assertEquals("A$hiddenEmoji🙂!", closed.text.text)
+        assertTrue(closed.text.spanStyles.any {
+            it.start == from && it.end == boundary && it.item == HiddenSpoilerTextSpan
+        })
+        assertEquals(boundary, closed.offsetMapping.transformedToOriginal(closed.originalToDisplay(boundary)))
+
+        val allowed = contextSelectionDisplay(source, emojis, runs, Color.Blue, Color.Gray)
+        assertEquals(listOf(42L, 84L), allowed.runs.map { it.customEmojiId })
+        assertEquals("A🙂🙂!", allowed.text.text)
     }
 }
