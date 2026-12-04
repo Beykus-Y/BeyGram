@@ -21,6 +21,13 @@
     <string name="bg_speech_show">Expand</string>
     <string name="bg_speech_highlight">Highlight words during playback</string>
     <string name="bg_speech_dictation">Dictation</string>
+    <string name="bg_speech_listening">Listening…</string>
+    <string name="bg_speech_paused">Paused</string>
+    <string name="bg_speech_preparing">Preparing…</string>
+    <string name="bg_speech_finalizing">Finalizing…</string>
+    <string name="bg_speech_listening_hint">Speak — your words will appear here.</string>
+    <string name="bg_speech_voice_kept">The voice recording is kept.</string>
+    <string name="bg_speech_cancel_dictation">Cancel dictation</string>
     <string name="bg_speech_pause">Pause</string>
     <string name="bg_speech_resume">Resume</string>
     <string name="bg_speech_finish">Finish recording</string>

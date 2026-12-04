@@ -810,25 +810,6 @@ fun ChatScreen(
         if (granted) Toast.makeText(context, context.getString(R.string.voice_recorder_permission_granted_retry), Toast.LENGTH_SHORT).show()
         else error = context.getString(R.string.voice_recorder_permission_denied)
     }
-    val dictation = rememberChatDictation(
-        service = speech.service,
-        language = speech.settings.language,
-        accountId = accountId,
-        chatId = chat.id,
-        topicId = forumTopicId,
-        enabled = speech.settings.enabled && speech.settings.dictation && canPostHere && !secretChatClosed,
-        microphoneBusy = audioNote.active || videoNote.active || attachments.cameraOpen,
-        secure = chat.isSecret || chat.hasProtectedContent,
-        onPermissionDenied = { error = context.getString(R.string.voice_recorder_permission_denied) },
-        onText = { recognized ->
-            updateDraft { draft ->
-                val separator = if (draft.text.isEmpty() || draft.text.last().isWhitespace()) "" else " "
-                draft.copy(text = draft.text + separator + recognized)
-            }
-            replyFocusRequest++
-        },
-        onVoice = { capturedRecording(it, previewFirst = false) },
-    )
     val recordingAction = when {
         videoNote.active && videoNote.started -> CoexistenceAction.RecordVideoNote
         audioNote.active -> CoexistenceAction.RecordVoice
@@ -836,7 +817,7 @@ fun ChatScreen(
     }
     ApplyRecordingPlaybackPolicy(recordingPolicy, recordingAction)
     fun startRecording() {
-        if (videoNote.active || audioNote.active || dictation.isOpen) return
+        if (videoNote.active || audioNote.active) return
         if (recordingMode == ComposerRecordingMode.Voice) {
             if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 audioNote.press()
@@ -1123,6 +1104,27 @@ fun ChatScreen(
             else conversation.startChatActivity(chat.id, ChatActivity.Typing)
         }
     }
+    // Inline dictation is declared after editComposerText so the finished text is inserted at the real cursor with
+    // the same entity adjustment as any other outside edit. It never runs while an edit or attachment is active.
+    val dictation = rememberChatDictation(
+        service = speech.service,
+        language = speech.settings.language,
+        accountId = accountId,
+        chatId = chat.id,
+        topicId = forumTopicId,
+        enabled = speech.settings.enabled && speech.settings.dictation && canPostHere && !secretChatClosed &&
+            editMessage == null && !attachments.active && !hidingComposerForLaunch,
+        microphoneBusy = audioNote.active || videoNote.active || attachments.cameraOpen,
+        secure = chat.isSecret || chat.hasProtectedContent,
+        onPermissionDenied = { error = context.getString(R.string.voice_recorder_permission_denied) },
+        onText = { recognized ->
+            if (recognized.isNotBlank()) {
+                editComposerText { text, selection -> insertDictationText(text, selection, recognized) }
+                replyFocusRequest++
+            }
+        },
+        onVoice = { capturedRecording(it, previewFirst = false) },
+    )
     ChatMessageActionEffects(messageActions, conversation, chat.id, actionMessage?.id, reactionOwner?.id) {
         it.userMessage(context, R.string.err_chat_actions_load_failed)
     }
@@ -1984,7 +1986,7 @@ fun ChatScreen(
             closeEdit = { closeEdit() },
             onSubmitEdit = { submitEdit() },
             startRecording = { startRecording() },
-            startDictation = dictation.start,
+            dictation = dictation,
             requestBotWebApp = { url, botUserId, messageId, source, buttonText -> requestBotWebApp(url, botUserId, messageId, source, buttonText) },
             editComposerText = { edit -> editComposerText(edit) },
             closeActions = { closeActions() },

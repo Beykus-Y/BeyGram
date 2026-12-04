@@ -21,6 +21,13 @@
     <string name="bg_speech_show">Développer</string>
     <string name="bg_speech_highlight">Surligner les mots pendant la lecture</string>
     <string name="bg_speech_dictation">Dictée</string>
+    <string name="bg_speech_listening">Écoute…</string>
+    <string name="bg_speech_paused">En pause</string>
+    <string name="bg_speech_preparing">Préparation…</string>
+    <string name="bg_speech_finalizing">Finalisation…</string>
+    <string name="bg_speech_listening_hint">Parlez — le texte apparaîtra ici.</string>
+    <string name="bg_speech_voice_kept">Le message vocal est conservé.</string>
+    <string name="bg_speech_cancel_dictation">Annuler la dictée</string>
     <string name="bg_speech_pause">Pause</string>
     <string name="bg_speech_resume">Reprendre</string>
     <string name="bg_speech_finish">Terminer l’enregistrement</string>
