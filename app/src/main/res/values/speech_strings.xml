@@ -8,7 +8,8 @@
     <string name="bg_speech_sizes">Загрузка %1$d МиБ · на устройстве %2$d МиБ</string>
     <string name="bg_speech_remove">Удалить модель</string>
     <string name="bg_speech_download">Загрузить модель</string>
-    <string name="bg_speech_network">Подключитесь к разрешённой сети и повторите загрузку.</string>
+    <string name="bg_speech_network">Нет подключения к интернету. Проверьте соединение и повторите загрузку.</string>
+    <string name="bg_speech_metered_network">Загрузка разрешена только в сетях без тарификации. Подключитесь к сети без тарификации, например к Wi-Fi.</string>
     <string name="bg_speech_storage">Недостаточно места или не удалось сохранить модель.</string>
     <string name="bg_speech_corrupt">Пакет повреждён или несовместим с движком.</string>
     <string name="bg_speech_download_error">Не удалось загрузить модель.</string>

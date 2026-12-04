@@ -53,6 +53,7 @@ import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
+import com.beykus.beygram.ui.speech.downloadFailureText
 import com.beykus.beygram.ui.theme.LocalMessageLineSpacing
 import com.beykus.beygram.ui.theme.LocalMessageTextSize
 
@@ -193,12 +194,8 @@ private val SpeechError.messageResource: Int
     get() = when (this) {
         SpeechError.Unsupported -> R.string.bg_speech_unsupported
         SpeechError.ModelMissing, SpeechError.LanguageUnavailable -> R.string.bg_speech_model_missing
-        SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
-        SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
-        SpeechError.Storage -> R.string.bg_speech_storage
-        SpeechError.Download -> R.string.bg_speech_download_error
         SpeechError.AudioTooLong -> R.string.bg_speech_audio_long
-        else -> R.string.bg_speech_recognition_error
+        else -> downloadFailureText ?: R.string.bg_speech_recognition_error
     }
 
 @Composable

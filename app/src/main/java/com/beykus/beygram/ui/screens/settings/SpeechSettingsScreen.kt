@@ -57,6 +57,7 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.glassScreenBackground
 import com.beykus.beygram.ui.screens.profile.ProfileToolbar
+import com.beykus.beygram.ui.speech.downloadFailureText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -268,10 +269,7 @@ private fun SpeechSwitch(@StringRes label: Int, checked: Boolean, enabled: Boole
 }
 
 private val SpeechError.messageResource: Int
-    get() = when (this) {
+    get() = downloadFailureText ?: when (this) {
         SpeechError.Unsupported -> R.string.bg_speech_unsupported
-        SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
-        SpeechError.Storage -> R.string.bg_speech_storage
-        SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
         else -> R.string.bg_speech_download_error
     }

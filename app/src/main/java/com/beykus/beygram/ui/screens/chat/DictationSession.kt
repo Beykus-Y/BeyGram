@@ -18,6 +18,7 @@ import com.beykus.beygram.data.speech.encodeDictationVoice
 import com.beykus.beygram.data.speech.readDictationPcm
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.OutgoingMedia
+import com.beykus.beygram.ui.speech.downloadFailureText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -460,12 +461,8 @@ internal class DictationSession(
         runCatching { directory.deleteRecursively() }
     }
 
-    private fun downloadFailure(reason: SpeechError): Int = when (reason) {
-        SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
-        SpeechError.Storage -> R.string.bg_speech_storage
-        SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
-        else -> R.string.bg_speech_download_error
-    }
+    private fun downloadFailure(reason: SpeechError): Int =
+        reason.downloadFailureText ?: R.string.bg_speech_download_error
 }
 
 /** Peak level of one PCM block, scaled for a compact composer meter. */
