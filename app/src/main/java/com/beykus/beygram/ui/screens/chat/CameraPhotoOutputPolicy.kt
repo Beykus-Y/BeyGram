@@ -19,11 +19,12 @@ internal enum class CameraPhotoSessionSupport {
  * Unknown capability/session state and extension sessions never opt in to JPEG_R.
  */
 internal fun cameraPhotoOutputAttempts(
+    experimentEnabled: Boolean,
     cameraAdvertisesJpegR: Boolean,
     jpegRSessionSupport: CameraPhotoSessionSupport,
     extensionsEnabled: Boolean
 ): List<CameraPhotoOutputFormat> = if (
-    cameraAdvertisesJpegR &&
+    experimentEnabled && cameraAdvertisesJpegR &&
     jpegRSessionSupport == CameraPhotoSessionSupport.Supported &&
     !extensionsEnabled
 ) {

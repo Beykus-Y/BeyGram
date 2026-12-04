@@ -915,6 +915,7 @@ internal class CameraCaptureController(
         val cameraInfo = runCatching { provider.getCameraInfo(selector) }.getOrNull()
         val outputs = if (cameraInfo != null) {
             cameraPhotoOutputCandidates(
+                experimentEnabled = context.getSharedPreferences("camera_experiments", Context.MODE_PRIVATE).getBoolean("ultra_hdr", false),
                 cameraInfo = cameraInfo,
                 preview = preview,
                 extensionsEnabled = false

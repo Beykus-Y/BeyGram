@@ -10,10 +10,16 @@ import java.util.concurrent.CancellationException
 
 class CameraPhotoOutputPolicyTest {
     @Test
+    fun disabledExperimentAlwaysUsesSdr() {
+        assertEquals(listOf(CameraPhotoOutputFormat.SdrJpeg), cameraPhotoOutputAttempts(false, true, CameraPhotoSessionSupport.Supported, false))
+    }
+
+    @Test
     fun jpegRIsTriedOnlyWhenCameraAndExactPhotoSessionConfirmSupport() {
         assertEquals(
             listOf(CameraPhotoOutputFormat.UltraHdrJpegR, CameraPhotoOutputFormat.SdrJpeg),
             cameraPhotoOutputAttempts(
+                experimentEnabled = true,
                 cameraAdvertisesJpegR = true,
                 jpegRSessionSupport = CameraPhotoSessionSupport.Supported,
                 extensionsEnabled = false
@@ -31,7 +37,7 @@ class CameraPhotoOutputPolicyTest {
         ).forEach { (advertised, support, extensions) ->
             assertEquals(
                 listOf(CameraPhotoOutputFormat.SdrJpeg),
-                cameraPhotoOutputAttempts(advertised, support, extensions)
+                cameraPhotoOutputAttempts(true, advertised, support, extensions)
             )
         }
     }
@@ -41,6 +47,7 @@ class CameraPhotoOutputPolicyTest {
         val attempted = mutableListOf<CameraPhotoOutputFormat>()
         val result = selectCameraSession(
             candidates = cameraPhotoOutputAttempts(
+                experimentEnabled = true,
                 cameraAdvertisesJpegR = true,
                 jpegRSessionSupport = CameraPhotoSessionSupport.Supported,
                 extensionsEnabled = false
@@ -72,7 +79,8 @@ class CameraPhotoOutputPolicyTest {
         try {
             selectCameraSession(
                 candidates = cameraPhotoOutputAttempts(
-                    cameraAdvertisesJpegR = true,
+                    experimentEnabled = true,
+                cameraAdvertisesJpegR = true,
                     jpegRSessionSupport = CameraPhotoSessionSupport.Supported,
                     extensionsEnabled = false
                 ).asSequence(),

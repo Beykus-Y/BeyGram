@@ -21,6 +21,7 @@ internal data class CameraPhotoOutputCandidate(
  * can change when an extension is enabled. The caller owns selection and lifecycle binding.
  */
 internal fun cameraPhotoOutputCandidates(
+    experimentEnabled: Boolean,
     cameraInfo: CameraInfo,
     preview: Preview,
     extensionsEnabled: Boolean,
@@ -30,7 +31,7 @@ internal fun cameraPhotoOutputCandidates(
         ImageCapture.getImageCaptureCapabilities(cameraInfo).supportedOutputFormats
     }.getOrNull().orEmpty()
     val advertised = ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in supportedFormats
-    val hdrCandidate = if (advertised && !extensionsEnabled) {
+    val hdrCandidate = if (experimentEnabled && advertised && !extensionsEnabled) {
         runCatching {
             val capture = createImageCapture(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
             CameraPhotoOutputCandidate(
@@ -50,7 +51,7 @@ internal fun cameraPhotoOutputCandidates(
             }
         }.getOrDefault(CameraPhotoSessionSupport.Unknown)
     }
-    val order = cameraPhotoOutputAttempts(advertised, sessionSupport, extensionsEnabled)
+    val order = cameraPhotoOutputAttempts(experimentEnabled, advertised, sessionSupport, extensionsEnabled)
     val sdrCapture = runCatching { createImageCapture(ImageCapture.OUTPUT_FORMAT_JPEG) }.getOrNull()
         ?: return emptyList()
 
