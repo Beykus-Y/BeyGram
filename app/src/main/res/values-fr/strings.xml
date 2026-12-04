@@ -1225,4 +1225,6 @@
     <string name="video_note_gpu_fallback">Message vidéo GPU indisponible (%1$s). Démarrage de l’enregistreur habituel.</string>
     <string name="video_note_gpu_cleanup_failed">Impossible de confirmer la libération des ressources de la caméra GPU. La caméra habituelle n’a pas été démarrée.</string>
     <string name="recorder_gpu_saving">Finalisation du message vidéo GPU…</string>
+    <string name="settings_chat_list_stories">Stories dans la liste des discussions</string>
+    <string name="settings_chat_list_stories_detail">Afficher les stories au-dessus des discussions</string>
 </resources>

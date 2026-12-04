@@ -1199,4 +1199,6 @@
     <string name="video_note_gpu_fallback">El mensaje de vídeo GPU no está disponible (%1$s). Se inicia el grabador habitual.</string>
     <string name="video_note_gpu_cleanup_failed">No se pudo confirmar que se liberaran los recursos de la cámara GPU. No se inició la cámara habitual.</string>
     <string name="recorder_gpu_saving">Finalizando el mensaje de vídeo GPU…</string>
+    <string name="settings_chat_list_stories">Historias en la lista de chats</string>
+    <string name="settings_chat_list_stories_detail">Mostrar historias encima de los chats</string>
 </resources>
