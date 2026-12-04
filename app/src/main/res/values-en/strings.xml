@@ -802,6 +802,10 @@
     <string name="chat_settings_scope_note">Changes wallpaper for this chat only</string>
     <string name="media_spoiler_title">Spoiler</string>
     <string name="media_spoiler_reveal">Tap to reveal</string>
+    <string name="media_live_photo_play">Play Live Photo</string>
+    <string name="media_live_photo_pause">Pause Live Photo</string>
+    <string name="media_live_photo_retry">Retry Live Photo</string>
+    <string name="media_live_photo_loading">Loading Live Photo…</string>
     <string name="composer_move_attachment_left">Move left</string>
     <string name="composer_move_attachment_right">Move right</string>
     <string name="composer_attachment_actions">Attachment actions</string>
