@@ -73,6 +73,7 @@ import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.styledShape
+import com.beykus.beygram.ui.design.usesGlassPanels
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import kotlinx.coroutines.flow.collect
@@ -480,11 +481,36 @@ internal fun DictationVoiceRecordingDock(
                     onClick = onUseText,
                     enabled = ui.canFinish || ui.canInsertPartial,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_use_text"),
+                    // Keep the text choice discoverable while leaving the composer's send control as the visual
+                    // primary action. The 48 dp target remains unchanged for touch and accessibility.
+                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                        contentColor = palette.textSecondary,
+                    ),
                 ) {
                     Text(stringResource(R.string.bg_speech_to_draft), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
+    }
+}
+
+/** Draw the normal composer send face with a small audio cue; semantics remain “send voice message”. */
+@Composable
+internal fun DictationVoiceSendControlFace(canSend: Boolean) {
+    val design = LocalDesignSystem.current
+    val palette = beyGramPalette()
+    val indicatorTint = if (design.usesGlassPanels || !design.composerTonal) palette.onAccent else palette.accentInk
+    Box(Modifier.size(ComposerButtonSize), contentAlignment = Alignment.Center) {
+        SendControlFace(busy = false, canSend = canSend, editing = false)
+        Icon(
+            Icons.Rounded.GraphicEq,
+            contentDescription = null,
+            tint = indicatorTint,
+            modifier = Modifier.align(Alignment.BottomStart)
+                .padding(start = 7.dp, bottom = 7.dp)
+                .size(12.dp)
+                .testTag("dictation_audio_send_indicator"),
+        )
     }
 }
 
