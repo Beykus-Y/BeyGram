@@ -2,6 +2,9 @@
 
 import android.os.Trace
 import android.util.Log
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,9 +27,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -85,6 +91,8 @@ internal fun BgKineticStage(
     modifier: Modifier = Modifier,
     motion: KineticMotionOptions = KineticMotionOptions(),
     beatSignal: KineticBeatSignal? = null,
+    ambientAccent: Color? = null,
+    ambientTrackKey: String? = null,
 ) {
     val phrases = remember(document) { KineticPhraseTimeline(document) }
     val earlyEntryEnabled = kineticMotionActive(motion) && !motion.powerSaver
@@ -116,8 +124,35 @@ internal fun BgKineticStage(
     val style = remember(font) { TextStyle(fontSize = font, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
     val gap = with(density) { 12.dp.toPx() }
     val strokeWidthPx = with(density) { (font.toPx() * 0.04f).coerceIn(1.5f, 4f) }
+    val backdropAmbient = kineticSceneAmbient(trackKey, ambientTrackKey, ambientAccent)
+    val backdropWash = remember(trackKey, palette.surface, backdropAmbient, palette.textPrimary, palette.accent) {
+        kineticBackdropColor(palette.surface, backdropAmbient, palette.textPrimary, palette.accent)
+    }
+    val backdropAnimated = kineticBackdropAnimated(motion)
+    val backdropAlpha = remember(trackKey) {
+        Animatable(
+            when {
+                backdropWash == null -> 0f
+                backdropAnimated -> 0f
+                else -> 1f
+            }
+        )
+    }
+    LaunchedEffect(trackKey, backdropWash, backdropAnimated) {
+        backdropAlpha.animateTo(
+            targetValue = if (backdropWash == null) 0f else 1f,
+            animationSpec = if (backdropAnimated) tween(KINETIC_BACKDROP_FADE_MS) else snap(),
+        )
+    }
+    val backdropBrush = remember(trackKey, palette.surface, backdropWash) {
+        kineticBackdropBrush(palette.surface, backdropWash)
+    }
     BoxWithConstraints(
-        modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 28.dp).clipToBounds(),
+        // Draw the wash behind the padded text layer: it fills the whole scene without moving any content.
+        modifier.fillMaxSize()
+            .drawBehind { drawKineticSceneBackdrop(backdropBrush, backdropAlpha.value) }
+            .padding(horizontal = 24.dp, vertical = 28.dp)
+            .clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
         val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - with(density) { 28.dp.roundToPx() }).coerceAtLeast(0))
@@ -614,6 +649,28 @@ internal fun BgKineticStage(
 
 
 
+
+private const val KINETIC_BACKDROP_FADE_MS = 420
+
+/**
+ * A static cover wash for the whole scene: it reaches the scene edges and fades into the surface. It contains no drift,
+ * parallax or beat motion, so Calm and reduced motion show exactly the same gradient, and reducing motion only skips the
+ * colour fade. It is resolved per track, so a new record starts from the theme surface and never borrows the previous
+ * track's palette.
+ */
+internal fun kineticBackdropBrush(surface: Color, wash: Color?): Brush? = wash?.let {
+    Brush.verticalGradient(
+        0.0f to it,
+        0.72f to surface,
+        1.0f to surface,
+    )
+}
+
+internal fun DrawScope.drawKineticSceneBackdrop(brush: Brush?, alpha: Float) {
+    if (alpha > 0.001f && brush != null) {
+        drawRect(brush = brush, alpha = alpha)
+    }
+}
 
 @Composable
 private fun KineticWorldBackground(
