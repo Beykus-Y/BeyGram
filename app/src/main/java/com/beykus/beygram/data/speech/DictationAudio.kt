@@ -14,11 +14,30 @@ import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlin.coroutines.coroutineContext
 
-private const val captureRate = 48_000
+internal const val VOICE_NOTE_PCM_RATE = 48_000
+internal const val VOICE_NOTE_PCM_CHANNELS = 1
+internal const val VOICE_NOTE_MIME_TYPE = "audio/ogg"
+private const val captureRate = VOICE_NOTE_PCM_RATE
 private const val framesPerBlock = 4_800
 private const val maxCaptureFrames = captureRate * 120
+
+/**
+ * Bounded, non-blocking observer for PCM owned by the voice-note capture. If TinyASR falls behind, the caller can
+ * close this tap and recognize from the already-written PCM file; microphone I/O never waits for inference.
+ */
+internal class BoundedSpeechPcmTap(capacity: Int = 50) {
+    private val channel = Channel<SpeechPcm>(capacity)
+    val flow: Flow<SpeechPcm> = channel.receiveAsFlow()
+
+    fun offer(block: SpeechPcm): Boolean = channel.trySend(block).isSuccess
+
+    fun close() = channel.close()
+}
 
 internal class DictationCaptureRejected : Exception("Dictation capture owner is no longer eligible")
 
@@ -128,7 +147,7 @@ private class DictationResampler {
 }
 
 internal suspend fun encodeDictationVoice(raw: File, target: File) {
-    val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, captureRate, 1).apply {
+    val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, captureRate, VOICE_NOTE_PCM_CHANNELS).apply {
         setInteger(MediaFormat.KEY_BIT_RATE, 48_000)
     }
     val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)

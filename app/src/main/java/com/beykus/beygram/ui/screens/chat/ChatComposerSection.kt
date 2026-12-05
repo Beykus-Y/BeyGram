@@ -295,8 +295,17 @@ internal fun ChatComposerSection(
     val videoNote = state.videoNote
     val recordingSettings = state.recordingSettings
     val recordingMode = state.recordingMode
-    val dictationState = dictation.ui
-    val dictationActive by remember(dictationState) { derivedStateOf { dictationState.value.isActive } }
+    val dictationUi = dictation.ui.value
+    val dictationActive = dictationUi.isActive
+    val dictationLockedState = remember(chat.id, forumTopicId) { mutableStateOf(false) }
+    val dictationLocked by dictationLockedState
+    val dictationCancelingState = remember(chat.id, forumTopicId) { mutableStateOf(false) }
+    LaunchedEffect(dictationUi.phase) {
+        if (dictationUi.phase == DictationPhase.Idle) {
+            dictationLockedState.value = false
+            dictationCancelingState.value = false
+        }
+    }
 
     // Keep presence above the entire composer, including any staged attachment tray.
     // Never place it between attachment previews and the caption/keyboard.
@@ -316,26 +325,7 @@ internal fun ChatComposerSection(
         ChatReplyHeaderStrip(senderLabel, previewText, chatGlass, sending, clearReply)
     })
     val editing = editMessage != null
-    val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({
-        if (dictation.start != null) {
-            ComposerDictationTransition(
-                ui = dictationState.value,
-                onPause = dictation.pause,
-                onResume = dictation.resume,
-                onCancel = dictation.cancel,
-                onSendVoice = dictation.sendVoice,
-            )
-        } else if (dictationActive) {
-            DictationLiveSurface(
-                ui = dictationState.value,
-                onPause = dictation.pause,
-                onResume = dictation.resume,
-                onCancel = dictation.cancel,
-                onSendVoice = dictation.sendVoice,
-            )
-        }
-        replyHeader?.invoke()
-    })
+    val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({ replyHeader?.invoke() })
     val fieldText = if (editing) editText else draft
     val fieldEntities = if (editing) editEntities else draftEntities
     // While the send request is in flight, Composer Launch owns the visual copy. The draft stays in state and is
@@ -352,10 +342,18 @@ internal fun ChatComposerSection(
     }
     val sendLabel = if (editing) stringResource(R.string.common_save) else stringResource(R.string.common_send)
     val sendState = if (busy) stringResource(R.string.chat_sending_description) else null
-    val recordingActive = videoNote.active || audioNote.active
-    val recordingLocked = if (recordingMode == ComposerRecordingMode.Voice) audioNote.locked else videoNote.locked
-    val recordingCanceling = if (recordingMode == ComposerRecordingMode.Voice) audioNote.canceling else videoNote.canceling
-    val showRecord = !dictationActive && (recordingActive || (!editing && !attachments.active && fieldText.isBlank()))
+    val recordingActive = videoNote.active || audioNote.active || dictationActive
+    val recordingLocked = when {
+        dictationActive -> dictationLocked
+        recordingMode == ComposerRecordingMode.Voice -> audioNote.locked
+        else -> videoNote.locked
+    }
+    val recordingCanceling = when {
+        dictationActive -> dictationCancelingState.value
+        recordingMode == ComposerRecordingMode.Voice -> audioNote.canceling
+        else -> videoNote.canceling
+    }
+    val showRecord = recordingActive || (!editing && !attachments.active && fieldText.isBlank())
     // Exactly one bottom inset owner, including modes without a composer (search, selection, deletion).
     val showBottomComposer = !deleting && !searching && !selectionMode
     // Chats the user cannot write to get no composer, only a plain notice, as in Telegram.
@@ -374,7 +372,7 @@ internal fun ChatComposerSection(
         else Modifier.background(palette.surface)
     ).chatBottomInsets(WindowInsets.safeDrawing)) {
     // A bot with no outgoing message in its whole history gets an explicit /start action, independent of inline mode or Mini Apps.
-    if (info?.kind == ProfileKind.Bot && !editing && !recordingActive && !dictationActive && !attachments.active &&
+    if (info?.kind == ProfileKind.Bot && !editing && !recordingActive && !attachments.active &&
         !history.isLoading && !history.hasOlderMessages && history.messages.none { it.isOutgoing }
     ) BotStartBar(
         conversation = conversation,
@@ -382,7 +380,7 @@ internal fun ChatComposerSection(
         forumTopicId = sendForumTopicId,
         onError = { setError(it.userMessage(context, R.string.chat_bot_start_failed)) }
     )
-    if (!recordingActive && !dictationActive && !editing && !attachments.active) BotInlineResultsPanel(
+    if (!recordingActive && !editing && !attachments.active) BotInlineResultsPanel(
         chatId = chat.id,
         text = draft,
         active = !sending && !hidingComposerForLaunch,
@@ -409,7 +407,7 @@ internal fun ChatComposerSection(
             updateDraft { restored }
         }
     )
-    if (!busy && !hidingComposerForLaunch && !recordingActive && !dictationActive && !attachments.active &&
+    if (!busy && !hidingComposerForLaunch && !recordingActive && !attachments.active &&
         !stickerPanelOpen && !chat.isSecret && !chat.hasProtectedContent
     ) {
         key(accountId, conversation, chat.id, forumTopicId, editMessage?.id) {
@@ -428,9 +426,9 @@ internal fun ChatComposerSection(
             }
         }
     }
-    val embeddedAttachments = !editing && !dictationActive && attachments.active && !attachments.menuOpen && !stickerPanelOpen
+    val embeddedAttachments = !editing && attachments.active && !attachments.menuOpen && !stickerPanelOpen
     AttachmentComposerContainer(embeddedAttachments) {
-    if (!editing && !dictationActive && !stickerPanelOpen) {
+    if (!editing && !stickerPanelOpen) {
         AttachmentPanel(
             state = attachments,
             observeFile = observeFile,
@@ -440,7 +438,7 @@ internal fun ChatComposerSection(
         )
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = if (embeddedAttachments) 2.dp else 10.dp, vertical = if (compactChrome || embeddedAttachments) 4.dp else 8.dp), verticalAlignment = Alignment.Bottom) {
-        if (!recordingActive && !dictationActive) {
+        if (!recordingActive) {
             if (!editing) {
                 botCommandMenu?.takeIf { it.commands.isNotEmpty() }?.let {
                     BotCommandButton(enabled = !sending && !inlineSending && !attachments.active) { setBotCommandMenuOpen(true) }
@@ -451,6 +449,20 @@ internal fun ChatComposerSection(
         }
         if (audioNote.active) AudioNoteRecordingDock(audioNote, Modifier.weight(1f), onCancel = audioNote::discardLocked)
         else if (videoNote.active) VideoNoteRecordingDock(videoNote, Modifier.weight(1f), onCancel = videoNote::discardLocked)
+        else if (dictationActive) {
+            Column(Modifier.weight(1f)) {
+                replyHeader?.invoke()
+                DictationVoiceRecordingDock(
+                    ui = dictationUi,
+                    locked = dictationLocked,
+                    modifier = Modifier.fillMaxWidth(),
+                    onPause = dictation.pause,
+                    onResume = dictation.resume,
+                    onCancel = dictation.cancel,
+                    onUseText = dictation.finish,
+                )
+            }
+        }
         else Column(Modifier.weight(1f)) {
             FormattingTextField(displayedFieldText, displayedFieldEntities,
             onChange = { if (!hidingComposerForLaunch) { if (stickerPanelOpen) setStickerPanelOpen(false); if (editing) setEditText(it) else typedDraft(it) } },
@@ -462,42 +474,33 @@ internal fun ChatComposerSection(
             // One entry to Emoji / Stickers / GIF, inside the input and before Record/Send.
             header = fieldHeader,
             embedded = embeddedAttachments,
-            trailingAction = if (!editing && !dictationActive && !attachments.active) {
+            trailingAction = if (!editing && !attachments.active) {
                 {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        dictation.start?.let { startDictation ->
-                            DictationEntryAction(
-                                enabled = !busy && !attachments.active,
-                                onClick = startDictation,
-                            )
-                        }
-                        StickerPanelEntryButton(
-                            open = stickerPanelOpen,
-                            enabled = !busy && !attachments.active,
-                            onClick = {
-                                if (stickerPanelOpen) {
-                                    setStickerPanelOpen(false)
-                                    onReplyFocusRequest()
-                                } else if (!busy && !attachments.active) {
-                                    attachments.menuOpen = false
-                                    val keyboardHeight = imeInsets.getBottom(imeDensity)
-                                    if (keyboardHeight > 0) {
-                                        val replacementHeight = chatKeyboardReplacementHeight(keyboardHeight, bottomSystemInsets.getBottom(imeDensity))
-                                        setStickerPanelKeyboardHeight(with(imeDensity) { replacementHeight.toDp().value })
-                                    }
-                                    setStickerPanelOpen(true)
+                    StickerPanelEntryButton(
+                        open = stickerPanelOpen,
+                        enabled = !busy && !attachments.active,
+                        onClick = {
+                            if (stickerPanelOpen) {
+                                setStickerPanelOpen(false)
+                                onReplyFocusRequest()
+                            } else if (!busy && !attachments.active) {
+                                attachments.menuOpen = false
+                                val keyboardHeight = imeInsets.getBottom(imeDensity)
+                                if (keyboardHeight > 0) {
+                                    val replacementHeight = chatKeyboardReplacementHeight(keyboardHeight, bottomSystemInsets.getBottom(imeDensity))
+                                    setStickerPanelKeyboardHeight(with(imeDensity) { replacementHeight.toDp().value })
                                 }
+                                setStickerPanelOpen(true)
                             }
-                        )
-                    }
+                        }
+                    )
                 }
             } else null)
         }
         Spacer(Modifier.width(8.dp))
         // Keep the same pointer-input node mounted while recording. Removing the button here
         // cancels its gesture coroutine immediately after onStart changes active to true.
-        if (dictationActive) DictationFinishControl({ dictationState.value }) { dictation.finish() }
-        else if (recordingActive && recordingLocked) Box(
+        if (recordingActive && recordingLocked && !dictationActive) Box(
             Modifier.size(ComposerButtonSize)
                 .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button) {
                     if (recordingMode == ComposerRecordingMode.Voice) audioNote.finishLocked() else videoNote.sendLocked()
@@ -508,21 +511,77 @@ internal fun ChatComposerSection(
             SendControlFace(busy = busy, canSend = true, editing = false)
         }
         else if (showRecord) RecordingControlButton(
-            mode = recordingMode, active = recordingActive, canceling = recordingCanceling, enabled = !sending && !busy,
-            onTap = { if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice) },
-            onStart = { if (!recordingActive) startRecording() },
+            mode = recordingMode,
+            active = recordingActive,
+            canceling = recordingCanceling,
+            // Keep the pointerInput node alive from onStart (Preparing) through the current hold/release gesture;
+            // the active arrow's own semantics/face use canSendVoice separately.
+            enabled = !sending && !busy && (!dictationActive || !dictationUi.sendingVoice),
+            activeDescription = if (dictationActive) stringResource(R.string.bg_speech_send_voice) else null,
+            activeIcon = if (dictationActive) Icons.AutoMirrored.Rounded.Send else null,
+            activeEnabled = if (dictationActive) dictationUi.canSendVoice else null,
+            onActiveClick = if (dictationActive) dictation.sendVoice else null,
+            activeActionLabel = if (dictationActive) stringResource(R.string.bg_speech_send_voice) else null,
+            onActiveAction = if (dictationActive) dictation.sendVoice else null,
+            onTap = {
+                if (dictation.ui.value.isActive) dictation.sendVoice()
+                else if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice)
+            },
+            onStart = {
+                if (!recordingActive) {
+                    if (voiceNoteCaptureRoute(
+                            mode = recordingMode,
+                            dictationEnabled = dictation.startVoiceNote != null,
+                            microphonePermissionGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                context, android.Manifest.permission.RECORD_AUDIO
+                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+                        ) == VoiceNoteCaptureRoute.SharedPcmDictation
+                    ) {
+                        dictationLockedState.value = false
+                        checkNotNull(dictation.startVoiceNote).invoke()
+                    } else startRecording()
+                }
+            },
             // Accessibility activation starts hands-free and locks synchronously.
             // If permission is missing or the camera refuses to start, lock() is a no-op.
             // The user can grant access and activate the control again.
             onAccessibleStart = {
                 if (!recordingActive) {
-                    startRecording()
-                    if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock()
+                    if (voiceNoteCaptureRoute(
+                            mode = recordingMode,
+                            dictationEnabled = dictation.startVoiceNote != null,
+                            microphonePermissionGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                context, android.Manifest.permission.RECORD_AUDIO
+                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+                        ) == VoiceNoteCaptureRoute.SharedPcmDictation
+                    ) {
+                        dictationLockedState.value = true
+                        checkNotNull(dictation.startVoiceNote).invoke()
+                    } else {
+                        startRecording()
+                        if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock()
+                    }
                 }
             },
-            onCanceling = { if (recordingMode == ComposerRecordingMode.Voice) audioNote.onDrag(it) else videoNote.onDrag(it) },
-            onLock = { if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock() },
-            onRelease = { if (recordingMode == ComposerRecordingMode.Voice) audioNote.release(it) else videoNote.release(it) }
+            onCanceling = {
+                if (dictation.ui.value.isActive) dictationCancelingState.value = it
+                else if (recordingMode == ComposerRecordingMode.Voice) audioNote.onDrag(it) else videoNote.onDrag(it)
+            },
+            onLock = {
+                if (dictation.ui.value.isActive) dictationLockedState.value = true
+                else if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock()
+            },
+            onRelease = { cancel ->
+                if (dictation.ui.value.isActive) {
+                    dictationCancelingState.value = false
+                    if (cancel) dictation.cancel()
+                    else if (!dictationLockedState.value) {
+                        // Releasing without the lock gesture pauses and presents explicit text/voice choices.
+                        dictationLockedState.value = true
+                        dictation.pause()
+                    }
+                } else if (recordingMode == ComposerRecordingMode.Voice) audioNote.release(cancel) else videoNote.release(cancel)
+            }
         )
         else Box(Modifier.size(ComposerButtonSize)
             // A tap must not move focus off the text field, or the keyboard closes.
@@ -549,7 +608,7 @@ internal fun ChatComposerSection(
         }
     }
     // The counter is outside the control row: showing it must not shift the buttons below the field.
-    if (!recordingActive && !dictationActive && !editing && attachments.active && attachments.extra == null) {
+    if (!recordingActive && !editing && attachments.active && attachments.extra == null) {
         val count = attachmentCaptionLength(draft)
         if (showCaptionCounter(count, limits.caption)) {
             Text(
@@ -560,15 +619,15 @@ internal fun ChatComposerSection(
             )
         }
     }
-    if (!recordingActive && !dictationActive && overLimit) Text(
+    if (!recordingActive && overLimit) Text(
         stringResource(R.string.chat_truncated_notice, fieldLimit),
         color = palette.warningText, fontSize = 12.sp,
         modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
     )
     }
-    if (!recordingActive && !dictationActive && !editing && !attachments.active && !stickerPanelOpen) BotReplyKeyboard(chat.id, botKeyboard, conversation, sendGuard, requestBotWebApp)
+    if (!recordingActive && !editing && !attachments.active && !stickerPanelOpen) BotReplyKeyboard(chat.id, botKeyboard, conversation, sendGuard, requestBotWebApp)
         ChatComposerStickerPanel(
-            open = !recordingActive && !dictationActive && !editing && !attachments.active && stickerPanelOpen,
+            open = !recordingActive && !editing && !attachments.active && stickerPanelOpen,
             accountId = accountId,
             panelTopicId = forumTopicId,
             keyboardHeightHint = stickerPanelKeyboardHeight.dp,

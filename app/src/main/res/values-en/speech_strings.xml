@@ -22,6 +22,7 @@
     <string name="bg_speech_show">Expand</string>
     <string name="bg_speech_highlight">Highlight words during playback</string>
     <string name="bg_speech_dictation">Dictation</string>
+    <string name="bg_speech_dictation_behavior">Holding the voice control starts dictation; release pauses it. Sending voice or adding text to draft takes a separate action.</string>
     <string name="bg_speech_entry_title">Speak a message</string>
     <string name="bg_speech_entry_hint">Text stays in your draft</string>
     <string name="bg_speech_finish_and_use_text">Finish and keep text in draft</string>
@@ -36,6 +37,7 @@
     <string name="bg_speech_resume">Resume</string>
     <string name="bg_speech_finish">Finish recording</string>
     <string name="bg_speech_use_text">Insert text</string>
+    <string name="bg_speech_to_draft">To draft</string>
     <string name="bg_speech_send_voice">Send voice message</string>
     <string name="bg_speech_voice_encode_error">Could not create the voice message. You can still insert the recognized text.</string>
     <string name="bg_speech_lyrics_generate">Generate lyrics</string>

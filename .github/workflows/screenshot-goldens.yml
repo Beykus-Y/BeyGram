@@ -129,6 +129,7 @@ jobs:
           path: |
             ${{ contains(fromJSON('["capture-stealth","capture-profile"]'), github.event.label.name) && 'app/build/visual-captures/*.png' || 'app/src/test/screenshots/*.png' }}
             ${{ github.event.label.name == 'capture-screenshots' && 'app/build/outputs/roborazzi/speech_*.png' || '' }}
+            ${{ github.event.label.name == 'capture-screenshots' && 'app/build/outputs/roborazzi/review/composer-dictation-*.png' || '' }}
           if-no-files-found: error
 
       - name: Check recorded PNGs

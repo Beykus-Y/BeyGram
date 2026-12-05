@@ -1,0 +1,192 @@
+package com.beykus.beygram.ui.screens.chat
+
+import android.app.Application
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.beykus.beygram.data.speech.SpeechLanguage
+import com.beykus.beygram.data.speech.SpeechPcm
+import com.beykus.beygram.data.speech.SpeechService
+import com.beykus.beygram.data.speech.VOICE_NOTE_MIME_TYPE
+import com.beykus.beygram.domain.model.MediaKind
+import com.beykus.beygram.domain.model.OutgoingMedia
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class DictationSharedPcmSessionTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val language = SpeechLanguage(modelId = "missing-test-model", code = "en")
+
+    @Test
+    fun cancelStopsTheOnlyCaptureAndLeavesTheExistingDraftUntouched() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        var draft = "existing draft"
+        var textCommits = 0
+        var captureCount = 0
+        val session = session(scope, capture = { raw, _, finished, _, onPcm ->
+            captureCount++
+            raw.writeBytes(byteArrayOf(1, 2))
+            onPcm(SpeechPcm(floatArrayOf(0.1f)), 100)
+            while (!finished()) delay(5)
+            4_800
+        }, onText = { textCommits++; draft = it })
+
+        session.startVoiceNote()
+        awaitPhase(session, DictationPhase.Listening)
+        withTimeout(2_000) { while (captureCount == 0) delay(5) }
+        session.cancel()
+        delay(20)
+
+        assertEquals("existing draft", draft)
+        assertEquals(0, textCommits)
+        assertEquals(1, captureCount)
+        assertEquals(DictationPhase.Idle, session.ui.value.phase)
+        job.cancel()
+    }
+
+    @Test
+    fun releasingTheHoldDuringPreparationStartsCapturePausedUntilExplicitResume() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        var captureCount = 0
+        var startedWhilePaused = false
+        var resumed = false
+        val session = session(scope, capture = { raw, paused, finished, _, _ ->
+            captureCount++
+            startedWhilePaused = paused()
+            while (paused() && !finished()) delay(5)
+            resumed = !paused()
+            raw.writeBytes(byteArrayOf(1, 2))
+            while (!finished()) delay(5)
+            4_800
+        })
+
+        session.startVoiceNote()
+        assertEquals(DictationPhase.Preparing, session.ui.value.phase)
+        session.pause()
+        awaitPhase(session, DictationPhase.Paused)
+        withTimeout(2_000) { while (captureCount == 0) delay(5) }
+        assertTrue("release during preparation is remembered before mic read", startedWhilePaused)
+        assertEquals(false, resumed)
+        session.resume()
+        withTimeout(2_000) { while (!resumed) delay(5) }
+        assertEquals(1, captureCount)
+        session.cancel()
+        job.cancel()
+    }
+
+    @Test
+    fun unavailableTinyAsrStillEncodesTheSamePcmCaptureAsAStandardVoiceNote() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        var draft = "keep me"
+        var textCommits = 0
+        var captureCount = 0
+        var outgoing: OutgoingMedia? = null
+        val session = session(
+            scope = scope,
+            capture = { raw, _, finished, _, onPcm ->
+                captureCount++
+                raw.writeBytes(byteArrayOf(1, 2, 3, 4))
+                onPcm(SpeechPcm(floatArrayOf(0.1f, 0.2f)), 100)
+                while (!finished()) delay(5)
+                4_800
+            },
+            encode = { _, target ->
+                checkNotNull(target.parentFile).mkdirs()
+                target.writeBytes(byteArrayOf(79, 103, 103, 83))
+            },
+            onText = { textCommits++; draft = it },
+            onVoice = { outgoing = it },
+        )
+
+        session.startVoiceNote()
+        awaitPhase(session, DictationPhase.Listening)
+        withTimeout(2_000) { while (captureCount == 0) delay(5) }
+        session.finish()
+        awaitPhase(session, DictationPhase.Failed)
+        assertTrue(session.ui.value.hasVoice)
+        assertTrue(session.ui.value.canSendVoice)
+        session.sendVoice()
+        withTimeout(2_000) { while (outgoing == null) delay(5) }
+
+        assertEquals(1, captureCount)
+        assertEquals("keep me", draft)
+        assertEquals(0, textCommits)
+        assertNotNull(outgoing)
+        assertEquals(VOICE_NOTE_MIME_TYPE, outgoing?.mimeType)
+        assertEquals(MediaKind.Voice, outgoing?.kind)
+        assertTrue(File(checkNotNull(outgoing).path).isFile)
+        session.dispose()
+        job.cancel()
+    }
+
+    @Test
+    fun pcmInitializationFailureFallsBackBeforeAnyAudioWasCaptured() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        var captureCount = 0
+        var fallbackCount = 0
+        val session = DictationSession(
+            context = context,
+            scope = scope,
+            service = SpeechService.get(context),
+            language = language,
+            canCapture = { true },
+            onRecording = {},
+            onText = {},
+            onVoice = {},
+            onCaptureUnavailable = { fallbackCount++ },
+            captureAudio = { _, _, _, _, _ ->
+                captureCount++
+                error("simulated AudioRecord initialization failure")
+            },
+        )
+
+        session.startVoiceNote()
+        withTimeout(2_000) { while (fallbackCount == 0) delay(5) }
+
+        assertEquals(1, captureCount)
+        assertEquals(1, fallbackCount)
+        assertEquals(DictationPhase.Idle, session.ui.value.phase)
+        session.dispose()
+        job.cancel()
+    }
+
+    private fun session(
+        scope: CoroutineScope,
+        capture: suspend (File, () -> Boolean, () -> Boolean, () -> Boolean, (SpeechPcm, Long) -> Unit) -> Int,
+        encode: suspend (File, File) -> Unit = { _, target -> target.writeBytes(byteArrayOf(1)) },
+        onText: (String) -> Unit = {},
+        onVoice: (OutgoingMedia) -> Unit = {},
+    ) = DictationSession(
+        context = context,
+        scope = scope,
+        service = SpeechService.get(context),
+        language = language,
+        canCapture = { true },
+        onRecording = {},
+        onText = onText,
+        onVoice = onVoice,
+        captureAudio = capture,
+        encodeAudio = encode,
+    )
+
+    private suspend fun awaitPhase(session: DictationSession, phase: DictationPhase) {
+        withTimeout(2_000) { while (session.ui.value.phase != phase) delay(5) }
+    }
+}

@@ -756,12 +756,6 @@ fun ChatScreen(
     }
     val audioNote = rememberAudioNoteRecorder(::capturedRecording, onError = { error = it }, onCoexistence = recordingPolicy)
     // The other members see a recording while it runs; the recorder's own state ends it.
-    DisposableEffect(chat.id, audioNote.active) {
-        val chatId = chat.id
-        val recording = audioNote.active
-        if (recording) conversation.startChatActivity(chatId, ChatActivity.RecordingVoice)
-        onDispose { if (recording) conversation.endChatActivity(chatId, ChatActivity.RecordingVoice) }
-    }
     DisposableEffect(chat.id, videoNote.active) {
         val chatId = chat.id
         val recording = videoNote.active
@@ -1104,19 +1098,26 @@ fun ChatScreen(
             else conversation.startChatActivity(chat.id, ChatActivity.Typing)
         }
     }
-    // Inline dictation is declared after editComposerText so the finished text is inserted at the real cursor with
-    // the same entity adjustment as any other outside edit. It never runs while an edit or attachment is active.
+    var pcmCaptureUnavailable by remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
+    LaunchedEffect(speech.settings.dictation) { pcmCaptureUnavailable = false }
+    // When the user has explicitly enabled dictation, the existing voice-record gesture uses DictationSession's
+    // single AudioRecord capture. Its bounded PCM tap feeds TinyASR while the same PCM can be encoded as OGG/Opus.
+    // AudioNoteRecorder (MediaRecorder) remains the normal route when dictation is disabled and is never run beside it.
     val dictation = rememberChatDictation(
         service = speech.service,
         language = speech.settings.language,
         accountId = accountId,
         chatId = chat.id,
         topicId = forumTopicId,
-        enabled = speech.settings.enabled && speech.settings.dictation && canPostHere && !secretChatClosed &&
+        enabled = speech.settings.enabled && speech.settings.dictation && !pcmCaptureUnavailable && canPostHere && !secretChatClosed &&
             editMessage == null && !attachments.active && !hidingComposerForLaunch,
         microphoneBusy = audioNote.active || videoNote.active || attachments.cameraOpen,
         secure = chat.isSecret || chat.hasProtectedContent,
         onPermissionDenied = { error = context.getString(R.string.voice_recorder_permission_denied) },
+        onCaptureUnavailable = {
+            pcmCaptureUnavailable = true
+            error = context.getString(R.string.voice_recorder_start_failed)
+        },
         onText = { recognized ->
             if (recognized.isNotBlank()) {
                 editComposerText { text, selection -> insertDictationText(text, selection, recognized) }
@@ -1125,6 +1126,15 @@ fun ChatScreen(
         },
         onVoice = { capturedRecording(it, previewFirst = false) },
     )
+    LaunchedEffect(dictation.ui.value.isActive) {
+        if (dictation.ui.value.isActive) stickerPanelOpen = false
+    }
+    DisposableEffect(chat.id, audioNote.active, dictation.ui.value.isActive) {
+        val chatId = chat.id
+        val recording = audioNote.active || dictation.ui.value.isActive
+        if (recording) conversation.startChatActivity(chatId, ChatActivity.RecordingVoice)
+        onDispose { if (recording) conversation.endChatActivity(chatId, ChatActivity.RecordingVoice) }
+    }
     ChatMessageActionEffects(messageActions, conversation, chat.id, actionMessage?.id, reactionOwner?.id) {
         it.userMessage(context, R.string.err_chat_actions_load_failed)
     }
