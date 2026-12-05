@@ -83,7 +83,7 @@ class VideoNoteContextEdgeTest {
         var sourceSize = IntSize.Zero
 
         compose.setContent {
-            val design = designFor(DesignStyle.Rounded, GlassQuality.Balanced, NavigationPlacement.Pinned)
+            val design = designFor(DesignStyle.Default, GlassQuality.Balanced, NavigationPlacement.Pinned)
             BeyGramTheme(design = design) {
                 Box(Modifier.fillMaxSize().padding(top = 200.dp)) {
                     ClippedTimelineRow(clipAbove = 100.dp) {
