@@ -67,6 +67,38 @@ internal data class PopoverPlacement(
     val maxHeightPx: Int? = null
 )
 
+/** The context scene occupies the chat pane above the composer; window/IME insets are applied by the caller. */
+internal fun computeMessageContextViewport(windowBounds: Rect, paneBounds: Rect?, composerBounds: Rect?): Rect {
+    val pane = paneBounds?.let { windowBounds.intersect(it) } ?: windowBounds
+    val composer = composerBounds?.intersect(pane) ?: return pane
+    if (composer.isEmpty) return pane
+    return Rect(pane.left, pane.top, pane.right, composer.top.coerceIn(pane.top, pane.bottom))
+}
+
+/** Draw the dim layer only above the composer so its controls are never split by the scrim edge. */
+internal fun computeMessageContextScrimBounds(rootBounds: Rect, composerBounds: Rect?): Rect {
+    val composer = composerBounds?.intersect(rootBounds) ?: return rootBounds
+    if (composer.isEmpty) return rootBounds
+    return Rect(rootBounds.left, rootBounds.top, rootBounds.right, composer.top.coerceIn(rootBounds.top, rootBounds.bottom))
+}
+
+/** Keep the lifted bubble inside the visible message viewport throughout its open/close handoff. */
+internal fun computeMessageContextTransitionBounds(
+    origin: Rect,
+    target: Rect,
+    viewport: Rect,
+    progress: Float
+): Rect {
+    val maxLeft = (viewport.right - target.width).coerceAtLeast(viewport.left)
+    val maxTop = (viewport.bottom - target.height).coerceAtLeast(viewport.top)
+    val fromLeft = origin.left.coerceIn(viewport.left, maxLeft)
+    val fromTop = origin.top.coerceIn(viewport.top, maxTop)
+    val fraction = progress.coerceIn(0f, 1f)
+    val left = fromLeft + (target.left - fromLeft) * fraction
+    val top = fromTop + (target.top - fromTop) * fraction
+    return Rect(left, top, left + target.width, top + target.height)
+}
+
 /**
  * Maximum card height that fits inside [viewportBounds] with [marginPx] top and bottom clearance.
  */

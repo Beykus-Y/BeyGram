@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.chat
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageContactInfo
@@ -13,6 +14,7 @@ import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.TextStyleKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -88,6 +90,111 @@ class MessageContextScenePlacementTest {
             assertTrue(reactions.bottom <= result.messageBounds.top - 8)
         }
         assertTrue(reactions.left >= viewport.left && reactions.right <= viewport.right)
+    }
+
+    @Test fun composerIsExcludedFromTheSceneAndClosingMessageHandoff() {
+        val window = Rect(0f, 0f, 400f, 800f)
+        val composer = Rect(0f, 680f, 400f, 800f)
+        val anchor = Rect(100f, 620f, 300f, 670f)
+
+        // Reproduce the reported D2 geometry: using the whole window places the reaction capsule over the composer.
+        val oldScene = requireNotNull(computeMessageContextScene(anchor, window, 280, 140, 248, 8, false, 200, 56))
+        assertTrue(requireNotNull(oldScene.reactionBounds).bottom > composer.top)
+
+        val viewport = computeMessageContextViewport(window, paneBounds = window, composerBounds = composer)
+        assertEquals(Rect(0f, 0f, 400f, 680f), viewport)
+        val scene = requireNotNull(computeMessageContextScene(anchor, viewport, 280, 140, 248, 8, false, 200, 56))
+        val reactions = requireNotNull(scene.reactionBounds)
+        assertTrue(reactions.bottom <= composer.top)
+
+        // A partially covered source row must not carry the lifted bubble through the composer while closing.
+        val partlyCoveredAnchor = Rect(100f, 650f, 300f, 720f)
+        listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { progress ->
+            val frame = computeMessageContextTransitionBounds(partlyCoveredAnchor, scene.messageBounds, viewport, progress)
+            assertTrue("frame starts inside viewport at progress=$progress", frame.top >= viewport.top)
+            assertTrue("frame ends above composer at progress=$progress", frame.bottom <= composer.top)
+        }
+    }
+
+    @Test fun contextScrimStopsBeforeTheComposerInsteadOfCuttingThroughItsControls() {
+        val root = Rect(0f, 0f, 400f, 800f)
+        val composer = Rect(0f, 680f, 400f, 800f)
+        val scrim = computeMessageContextScrimBounds(root, composer)
+
+        assertEquals(Rect(0f, 0f, 400f, 680f), scrim)
+        assertTrue(scrim.intersect(composer).isEmpty)
+    }
+
+    @Test fun popupAndActivityWindowBoundsAreComparedInScreenCoordinates() {
+        val popupWindowOrigin = Offset(10f, 24f)
+        val activityWindowOrigin = Offset(32f, 48f)
+        val popupRootOnScreen = Rect(0f, 0f, 400f, 800f).translate(popupWindowOrigin)
+        val paneOnScreen = Rect(0f, 0f, 400f, 800f).translate(activityWindowOrigin)
+        val composerOnScreen = Rect(0f, 620f, 400f, 800f).translate(activityWindowOrigin)
+
+        val viewport = computeMessageContextViewport(popupRootOnScreen, paneOnScreen, composerOnScreen)
+        assertEquals(Rect(32f, 48f, 410f, 668f), viewport)
+        assertEquals(Rect(10f, 24f, 410f, 668f), computeMessageContextScrimBounds(popupRootOnScreen, composerOnScreen))
+
+        // Accidentally passing the activity-local rect directly would cut the popup at y=620 instead of y=668.
+        val mixedCoordinates = computeMessageContextViewport(popupRootOnScreen, paneOnScreen, Rect(0f, 620f, 400f, 800f))
+        assertEquals(620f, mixedCoordinates.bottom, 0f)
+        assertNotEquals(viewport, mixedCoordinates)
+    }
+
+    @Test fun hiddenComposerLeavesTheExistingPaneViewportAndVisibleRowsUntouched() {
+        val window = Rect(0f, 0f, 400f, 800f)
+        val chatPane = Rect(0f, 48f, 400f, 752f)
+        val viewportWithoutComposer = computeMessageContextViewport(window, chatPane, composerBounds = null)
+
+        // In read-only/selection states no composer bound is reported. The context scene must not
+        // invent a bottom inset or pull the other list rows into a smaller viewport.
+        assertEquals(chatPane, viewportWithoutComposer)
+        assertEquals(chatPane, computeMessageContextViewport(window, chatPane, Rect(0f, 752f, 400f, 800f)))
+
+        val visibleRow = Rect(24f, 690f, 376f, 744f)
+        assertTrue(visibleRow.bottom <= viewportWithoutComposer.bottom)
+        assertEquals(visibleRow, visibleRow.intersect(viewportWithoutComposer))
+    }
+
+    @Test fun imeResizedViewportStillPlacesSceneAndScrimAboveMeasuredComposer() {
+        val window = Rect(0f, 0f, 400f, 800f)
+        // Typical adjust-resize frame with IME visible; the measured composer sits above the IME.
+        val imeResizedPane = Rect(0f, 24f, 400f, 500f)
+        val composer = Rect(0f, 420f, 400f, 500f)
+        val viewport = computeMessageContextViewport(window, imeResizedPane, composer)
+        assertEquals(Rect(0f, 24f, 400f, 420f), viewport)
+
+        val anchor = Rect(80f, 350f, 280f, 400f)
+        val scene = requireNotNull(computeMessageContextScene(anchor, viewport, 180, 96, 248, 8, false, 200, 48))
+        assertTrue(requireNotNull(scene.reactionBounds).bottom <= composer.top)
+        assertTrue(scene.menu.y + requireNotNull(scene.menu.maxHeightPx) <= composer.top)
+        val scrim = computeMessageContextScrimBounds(imeResizedPane, composer)
+        assertEquals(Rect(0f, 24f, 400f, 420f), scrim)
+        assertTrue(scrim.intersect(composer).isEmpty)
+    }
+
+    @Test fun changingComposerHeightRecomputesSceneAndTransitionBoundsWithoutStaleOverlap() {
+        val window = Rect(0f, 0f, 400f, 800f)
+        val anchor = Rect(90f, 640f, 290f, 670f)
+        val unaffectedTimelineRow = Rect(12f, 540f, 388f, 600f)
+        val composerTopsDuringResize = listOf(660f, 675f, 700f, 724f)
+
+        composerTopsDuringResize.forEach { composerTop ->
+            val composer = Rect(0f, composerTop, 400f, 800f)
+            val viewport = computeMessageContextViewport(window, window, composer)
+            val scene = requireNotNull(
+                computeMessageContextScene(anchor, viewport, 160, 80, 220, 8, false, 180, 44)
+            )
+            assertTrue("reaction clears composer at top=$composerTop", requireNotNull(scene.reactionBounds).bottom <= composerTop)
+            assertTrue("menu clears composer at top=$composerTop", scene.menu.y + requireNotNull(scene.menu.maxHeightPx) <= composerTop)
+            assertEquals("timeline row is not repositioned at top=$composerTop", unaffectedTimelineRow, unaffectedTimelineRow.intersect(window))
+
+            listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { progress ->
+                val frame = computeMessageContextTransitionBounds(anchor, scene.messageBounds, viewport, progress)
+                assertTrue("handoff clears current composer at top=$composerTop progress=$progress", frame.bottom <= composerTop)
+            }
+        }
     }
 
     private fun scene(message: Rect) =
