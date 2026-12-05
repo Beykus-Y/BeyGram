@@ -473,7 +473,7 @@ internal fun LyricsPanel(
                 styleSheetRequest = null
             },
             onDismiss = {
-                if (styleSheetRequest?.track == currentSheetTrackScope) styleSheetRequest = null
+                if (styleSheetRequest == activeStyleSheet) styleSheetRequest = null
             }
         )
     }
