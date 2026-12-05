@@ -213,7 +213,7 @@ jobs:
         # and a failed main build cannot be published. A rerun happens only when every failure is a Robolectric
         # download failure (scripts/gradle-test-retry.sh).
         env:
-          # Only the test steps resolve Robolectric through the mirror; the APK steps keep Maven Central only.
+          # Use the mirror for network-heavy verification; the app APK build remains on Maven Central only.
           BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
         run: scripts/gradle-test-retry.sh app/build/test-results/testDevDebugUnitTest :app:testDevDebugUnitTest
 
@@ -280,6 +280,8 @@ jobs:
         # configuration cache is off: the module's synthetic-merge task is not cacheable in this AGP version.
         env:
           BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
+          # Resolve AndroidX Benchmark's Wire dependency through the mirror on shared GitHub runners.
+          BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
         run: ./gradlew --no-daemon --no-configuration-cache :macrobenchmark:assembleDevBenchmark
 
       - name: Save OpenSSL for Android (BG Wave)
