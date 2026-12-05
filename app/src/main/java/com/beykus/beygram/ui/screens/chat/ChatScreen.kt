@@ -945,8 +945,10 @@ fun ChatScreen(
     // Screen rectangle of a media bubble or album. A detached layout cannot be measured, so it reads as missing.
     fun mediaOrigin(id: Long): Rect? = mediaCoordinates[id]?.mediaScreenBounds()
     // Screen rectangle of a single bubble. Popup and chat content live in separate windows, so keep the
-    // anchor in the same screen coordinate space as the popup root and composer bounds.
-    fun bubbleRect(id: Long): Rect? = bubbleCoordinates[id]?.takeIf { it.isAttached }?.mediaScreenBounds() ?: mediaOrigin(id)
+    // anchor in the same screen coordinate space as the popup root and composer bounds. Use the full
+    // measurement rather than the part left visible by the timeline clip: the scene sizes its lifted copy
+    // from this rectangle and places that whole copy inside its own viewport.
+    fun bubbleRect(id: Long): Rect? = bubbleCoordinates[id]?.takeIf { it.isAttached }?.messageContextAnchorBounds() ?: mediaOrigin(id)
     var actionAnchorBounds by remember(chat.id) { mutableStateOf<Rect?>(null) }
     val actionMessage = actionsId?.let { id -> messages.firstOrNull { it.id == id } }
     // An album's reactions sit on one of its messages, so the picker and the chips act on that message.
