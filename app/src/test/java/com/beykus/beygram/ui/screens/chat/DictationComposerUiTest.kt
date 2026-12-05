@@ -19,8 +19,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
 import com.beykus.beygram.R
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
@@ -77,6 +80,60 @@ class DictationComposerUiTest {
             assertTrue(canceled)
             assertTrue(voiceSent)
         }
+    }
+
+    @Test
+    @Config(qualifiers = "de-rDE-w360dp-h780dp-xhdpi")
+    fun compactVoiceSendAndDictationEntryRemainDistinctAccessibleActionsInRtl() {
+        var sentVoice = false
+        var startedDictation = false
+        rule.setContent {
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides LayoutDirection.Rtl) {
+                BeyGramTheme {
+                    Column {
+                        DictationEntryAction(enabled = true) { startedDictation = true }
+                        Box(Modifier.width(220.dp)) {
+                            DictationLiveSurface(
+                                ui = DictationUiState(
+                                    phase = DictationPhase.Listening,
+                                    elapsedMs = 2_000,
+                                    stableText = "Hallo",
+                                    hasVoice = true,
+                                ),
+                                onPause = {},
+                                onResume = {},
+                                onCancel = {},
+                                onSendVoice = { sentVoice = true },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        rule.onNodeWithContentDescription("Nachricht diktieren. Text bleibt als Entwurf")
+            .assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+            .performClick()
+        rule.onNodeWithContentDescription("Sprachnachricht senden")
+            .assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+            .performClick()
+        rule.runOnIdle {
+            assertTrue(startedDictation)
+            assertTrue(sentVoice)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w360dp-h780dp-xhdpi")
+    fun russianDictationEntryKeepsItsDraftMeaningAndTouchTarget() {
+        rule.setContent {
+            BeyGramTheme {
+                DictationEntryAction(enabled = true) {}
+            }
+        }
+
+        rule.onNodeWithContentDescription("Надиктовать сообщение. Текст останется черновиком")
+            .assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
     }
 
     @Test

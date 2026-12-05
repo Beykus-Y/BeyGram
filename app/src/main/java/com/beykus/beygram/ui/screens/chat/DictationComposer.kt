@@ -28,11 +28,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardVoice
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -163,12 +166,21 @@ internal fun DictationEntryAction(enabled: Boolean, onClick: () -> Unit) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            Icons.Rounded.KeyboardVoice,
-            contentDescription = null,
-            tint = if (enabled) palette.accentInk else palette.disabled,
-            modifier = Modifier.size(ComposerIconSize),
-        )
+        Box(Modifier.size(ComposerIconSize), contentAlignment = Alignment.Center) {
+            Icon(
+                Icons.Rounded.RecordVoiceOver,
+                contentDescription = null,
+                tint = if (enabled) palette.accentInk else palette.disabled,
+                modifier = Modifier.size(ComposerIconSize),
+            )
+            Icon(
+                Icons.Rounded.Subtitles,
+                contentDescription = null,
+                tint = if (enabled) palette.accentInk else palette.disabled,
+                modifier = Modifier.align(Alignment.BottomEnd).size(12.dp)
+                    .background(palette.accentSoft, CircleShape),
+            )
+        }
     }
 }
 
@@ -322,10 +334,8 @@ internal fun DictationLiveSurface(
                     } else {
                         DictationControlSlot {
                             if (ui.canSendVoice && ui.phase != DictationPhase.Failed) {
-                                DictationIconButton(
-                                    icon = Icons.Rounded.Mic,
+                                DictationSendVoiceButton(
                                     label = stringResource(R.string.bg_speech_send_voice),
-                                    tag = "dictation_send_voice",
                                     enabled = interactive,
                                     onClick = onSendVoice,
                                 )
@@ -386,6 +396,38 @@ private val DictationMinimalSurfaceBelow = 220.dp
 @Composable
 private fun DictationControlSlot(content: @Composable () -> Unit) {
     Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { content() }
+}
+
+/** Compact explicit audio-send action; the waveform and send glyph cannot be mistaken for recording. */
+@Composable
+private fun DictationSendVoiceButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val palette = beyGramPalette()
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(48.dp).testTag("dictation_send_voice")
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = label
+                if (!enabled) disabled()
+            },
+    ) {
+        Box(Modifier.size(ComposerIconSize)) {
+            Icon(
+                Icons.Rounded.GraphicEq,
+                contentDescription = null,
+                tint = palette.textSecondary,
+                modifier = Modifier.align(Alignment.Center).size(20.dp),
+            )
+            Icon(
+                Icons.AutoMirrored.Rounded.Send,
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.align(Alignment.BottomEnd).size(12.dp)
+                    .background(palette.surface, CircleShape),
+            )
+        }
+    }
 }
 
 /** The composer's right control while dictating: an explicit finish, never an automatic send. */

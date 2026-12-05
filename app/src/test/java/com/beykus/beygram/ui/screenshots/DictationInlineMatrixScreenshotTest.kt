@@ -262,7 +262,7 @@ class DictationInlineAccessibilityLayoutTest {
 /** Narrow IME-frame review on the production input/header/reply and record-button geometry. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "en-rUS-w360dp-h780dp-xhdpi", application = Application::class)
+@Config(sdk = [34], qualifiers = "en-rUS-w320dp-h780dp-xhdpi", application = Application::class)
 class DictationNarrowImeScreenshotTest(private val dark: Boolean) {
     @get:Rule val compose = createComposeRule()
 
