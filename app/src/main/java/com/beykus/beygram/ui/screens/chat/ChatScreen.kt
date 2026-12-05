@@ -1667,6 +1667,7 @@ fun ChatScreen(
                 senderHeader = senderHeaderByKey["message:${actionMessage.id}"] == true,
                 anchorBounds = actionAnchorBounds,
                 paneBounds = composerLaunch.overlayBounds,
+                composerBounds = composerLaunch.composerBounds,
                 quoteMaxLength = limits.quote,
                 observeFile = observeFile,
                 onDownloadFile = onDownloadFile,

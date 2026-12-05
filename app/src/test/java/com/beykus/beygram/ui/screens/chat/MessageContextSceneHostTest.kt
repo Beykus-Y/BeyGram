@@ -415,6 +415,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                         senderHeader = false,
                         anchorBounds = anchor,
                         paneBounds = null,
+                        composerBounds = null,
                         quoteMaxLength = 1024,
                         observeFile = { file },
                         onDownloadFile = {},

@@ -12,6 +12,7 @@ import java.util.Date
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.slideInVertically
@@ -356,6 +357,10 @@ internal fun ChatComposerSection(
     val showRecord = recordingActive || (!editing && !attachments.active && fieldText.isBlank())
     // Exactly one bottom inset owner, including modes without a composer (search, selection, deletion).
     val showBottomComposer = !deleting && !searching && !selectionMode
+    DisposableEffect(composerLaunch, showBottomComposer, canPostHere) {
+        if (!showBottomComposer || !canPostHere) composerLaunch.composerBounds = null
+        onDispose { }
+    }
     // Chats the user cannot write to get no composer, only a plain notice, as in Telegram.
     if (showBottomComposer && !canPostHere) ReadOnlyChatBar(
         when {
@@ -365,7 +370,9 @@ internal fun ChatComposerSection(
             else -> stringResource(R.string.chat_read_only)
         }
     )
-    if (showBottomComposer && canPostHere) ChatScreenColumn(Modifier.fillMaxWidth().then(
+    if (showBottomComposer && canPostHere) ChatScreenColumn(Modifier.fillMaxWidth().onGloballyPositioned {
+        composerLaunch.composerBounds = it.boundsInWindow()
+    }.then(
         // Signature keeps the composer on the canvas behind one hairline; the field itself is the only filled plane.
         if (chatGlass || floatingComposer) Modifier
         else if (design.components.composer == ComposerVariant.Signature) Modifier.signatureChrome(palette.screen, palette.divider, HairlineEdge.Top)

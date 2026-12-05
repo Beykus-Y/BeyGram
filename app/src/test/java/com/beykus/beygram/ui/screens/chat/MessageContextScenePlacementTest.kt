@@ -90,6 +90,39 @@ class MessageContextScenePlacementTest {
         assertTrue(reactions.left >= viewport.left && reactions.right <= viewport.right)
     }
 
+    @Test fun composerIsExcludedFromTheSceneAndClosingMessageHandoff() {
+        val window = Rect(0f, 0f, 400f, 800f)
+        val composer = Rect(0f, 680f, 400f, 800f)
+        val anchor = Rect(100f, 620f, 300f, 670f)
+
+        // Reproduce the reported D2 geometry: using the whole window places the reaction capsule over the composer.
+        val oldScene = requireNotNull(computeMessageContextScene(anchor, window, 280, 140, 248, 8, false, 200, 56))
+        assertTrue(requireNotNull(oldScene.reactionBounds).bottom > composer.top)
+
+        val viewport = computeMessageContextViewport(window, paneBounds = window, composerBounds = composer)
+        assertEquals(Rect(0f, 0f, 400f, 680f), viewport)
+        val scene = requireNotNull(computeMessageContextScene(anchor, viewport, 280, 140, 248, 8, false, 200, 56))
+        val reactions = requireNotNull(scene.reactionBounds)
+        assertTrue(reactions.bottom <= composer.top)
+
+        // A partially covered source row must not carry the lifted bubble through the composer while closing.
+        val partlyCoveredAnchor = Rect(100f, 650f, 300f, 720f)
+        listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { progress ->
+            val frame = computeMessageContextTransitionBounds(partlyCoveredAnchor, scene.messageBounds, viewport, progress)
+            assertTrue("frame starts inside viewport at progress=$progress", frame.top >= viewport.top)
+            assertTrue("frame ends above composer at progress=$progress", frame.bottom <= composer.top)
+        }
+    }
+
+    @Test fun contextScrimStopsBeforeTheComposerInsteadOfCuttingThroughItsControls() {
+        val root = Rect(0f, 0f, 400f, 800f)
+        val composer = Rect(0f, 680f, 400f, 800f)
+        val scrim = computeMessageContextScrimBounds(root, composer)
+
+        assertEquals(Rect(0f, 0f, 400f, 680f), scrim)
+        assertTrue(scrim.intersect(composer).isEmpty)
+    }
+
     private fun scene(message: Rect) =
         requireNotNull(computeMessageContextScene(message, viewport, 280, 140, 248, 8, true))
 }
