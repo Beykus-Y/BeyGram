@@ -43,7 +43,8 @@ class BgKineticCoverWashScreenshotTest {
 
     @Test
     fun anotherTracksCoverLeavesTheThemeSurface() {
-        show("cover-theme", ambient = Color(0xFF3B5BDB), ambientTrackKey = "previous-track")
+        // The same track key as the wash golden, so the composition differs only by the rejected ambience.
+        show("cover-wash", ambient = Color(0xFF3B5BDB), ambientTrackKey = "previous-track")
         compose.onRoot().captureRoboImage("src/test/screenshots/bg_kinetic_cover_theme.png")
     }
 
