@@ -12,16 +12,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.SemanticsProperties
 import org.robolectric.RuntimeEnvironment
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.MessageAnimationConfig
@@ -110,6 +116,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -150,6 +157,21 @@ class TextSendUiTest {
         testScope.cancel()
         app.filesDir.listFiles()?.filter { it.name.startsWith("pending-text") }?.forEach { it.deleteRecursively() }
         app.noBackupFilesDir.listFiles()?.filter { it.name.startsWith("pending-text") }?.forEach { it.deleteRecursively() }
+    }
+
+    @Test
+    fun chatScreen_idleComposerKeepsOnlyTheStandardVoiceVideoRecorderEntry() {
+        renderChatScreen(repo = FakeConversationRepository())
+
+        compose.onAllNodesWithTag("dictation_entry_action").assertCountEquals(0)
+        val recorder = compose.onNodeWithTag("recording_control_button")
+        recorder.assertIsDisplayed()
+        val before = recorder.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
+
+        // A normal tap continues to switch the existing video/voice mode; hold-to-record remains on the same control.
+        recorder.performTouchInput { click() }
+        val after = recorder.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
+        assertNotEquals(before, after)
     }
 
     @Test

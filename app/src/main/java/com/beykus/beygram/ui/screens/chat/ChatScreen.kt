@@ -1104,27 +1104,6 @@ fun ChatScreen(
             else conversation.startChatActivity(chat.id, ChatActivity.Typing)
         }
     }
-    // Inline dictation is declared after editComposerText so the finished text is inserted at the real cursor with
-    // the same entity adjustment as any other outside edit. It never runs while an edit or attachment is active.
-    val dictation = rememberChatDictation(
-        service = speech.service,
-        language = speech.settings.language,
-        accountId = accountId,
-        chatId = chat.id,
-        topicId = forumTopicId,
-        enabled = speech.settings.enabled && speech.settings.dictation && canPostHere && !secretChatClosed &&
-            editMessage == null && !attachments.active && !hidingComposerForLaunch,
-        microphoneBusy = audioNote.active || videoNote.active || attachments.cameraOpen,
-        secure = chat.isSecret || chat.hasProtectedContent,
-        onPermissionDenied = { error = context.getString(R.string.voice_recorder_permission_denied) },
-        onText = { recognized ->
-            if (recognized.isNotBlank()) {
-                editComposerText { text, selection -> insertDictationText(text, selection, recognized) }
-                replyFocusRequest++
-            }
-        },
-        onVoice = { capturedRecording(it, previewFirst = false) },
-    )
     ChatMessageActionEffects(messageActions, conversation, chat.id, actionMessage?.id, reactionOwner?.id) {
         it.userMessage(context, R.string.err_chat_actions_load_failed)
     }
@@ -1986,7 +1965,6 @@ fun ChatScreen(
             closeEdit = { closeEdit() },
             onSubmitEdit = { submitEdit() },
             startRecording = { startRecording() },
-            dictation = dictation,
             requestBotWebApp = { url, botUserId, messageId, source, buttonText -> requestBotWebApp(url, botUserId, messageId, source, buttonText) },
             editComposerText = { edit -> editComposerText(edit) },
             closeActions = { closeActions() },
