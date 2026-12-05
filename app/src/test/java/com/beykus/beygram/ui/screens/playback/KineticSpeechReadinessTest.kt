@@ -6,7 +6,8 @@ import org.junit.Test
 
 class KineticSpeechReadinessTest {
     @Test
-    fun actionRequiresEveryReadinessCondition() {
+    fun compatibleModelMayOfferActionWhileInstalledStateLoads() {
+        // Model metadata is synchronous; installation is checked by the composable afterwards.
         assertTrue(
             canOfferKineticSpeechAction(
                 speechEnabled = true,
