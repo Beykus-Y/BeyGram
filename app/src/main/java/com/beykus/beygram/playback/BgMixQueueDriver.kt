@@ -101,7 +101,7 @@ internal class BgMixQueueDriver(private val cacheDir: File) {
      * local beat grid, phase and confidence and falls back to the full search when the narrow window is not confident.
      */
     private fun bpmOf(item: PlaybackItem): Double? =
-        ProviderTracks.byKey(item.key)?.audioMetadata?.tempoPrior
+        ProviderTracks.tempoPriorByKey(item.key)
 
     /**
      * Gives every queue item with [key] the cover [path], in the active session and in the staged one. The engine copies
