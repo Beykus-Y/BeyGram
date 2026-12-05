@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Mic
@@ -25,6 +27,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -32,12 +35,17 @@ import androidx.compose.ui.res.stringResource
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
+import com.beykus.beygram.data.media.ComposerRecordingMode
 import com.beykus.beygram.ui.design.designFor
+import com.beykus.beygram.ui.screens.chat.DictationEntryAction
 import com.beykus.beygram.ui.screens.chat.DictationFinishControl
 import com.beykus.beygram.ui.screens.chat.ComposerDictationTransition
 import com.beykus.beygram.ui.screens.chat.DictationPhase
 import com.beykus.beygram.ui.screens.chat.DictationUiState
 import com.beykus.beygram.ui.screens.chat.FormattingTextField
+import com.beykus.beygram.ui.screens.chat.StickerPanelEntryButton
+import com.beykus.beygram.ui.screens.chat.RecordingControlButton
+import com.beykus.beygram.ui.screens.chat.ChatReplyHeaderStrip
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.DarkTokens
 import com.beykus.beygram.ui.theme.LightTokens
@@ -77,7 +85,7 @@ class DictationInlineMatrixScreenshotTest(private val style: DesignStyle, privat
             current.value = state
             compose.waitForIdle()
             if (state.isActive) compose.onNodeWithContentDescription("Finish and keep text in draft").assertExists()
-            if (state.phase == DictationPhase.Idle) compose.onNodeWithText("Speak a message").assertExists()
+            if (state.phase == DictationPhase.Idle) compose.onNodeWithTag("dictation_entry_action").assertIsDisplayed()
             when {
                 System.getProperty("roborazzi.test.record") == "true" -> compose.onRoot().captureRoboImage(imagePath(state.phase))
                 System.getProperty("roborazzi.test.compare") == "true" ->
@@ -162,15 +170,22 @@ private fun DictationReviewScene(state: DictationUiState, setState: (DictationUi
                 header = {
                     ComposerDictationTransition(
                         ui = state,
-                        enabled = true,
-                        onStart = { setState(DictationUiState(phase = DictationPhase.Preparing)) },
                         onPause = { setState(state.copy(phase = DictationPhase.Paused)) },
                         onResume = { setState(state.copy(phase = DictationPhase.Listening)) },
                         onCancel = { setState(DictationUiState()) },
                         onSendVoice = {},
                     )
                 },
+                trailingAction = if (!state.isActive) {
+                    {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            DictationEntryAction(enabled = true) { setState(DictationUiState(phase = DictationPhase.Preparing)) }
+                            StickerPanelEntryButton(open = false, enabled = true, onClick = {})
+                        }
+                    }
+                } else null,
             )
+            androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
             if (state.isActive) {
                 DictationFinishControl({ state }) { setState(state.copy(phase = DictationPhase.Finalizing)) }
             } else {
@@ -241,6 +256,130 @@ class DictationInlineAccessibilityLayoutTest {
             }
         }
         compose.runOnIdle { assertTrue("system reduced motion should snap the meter", instant) }
+    }
+}
+
+/** Narrow IME-frame review on the production input/header/reply and record-button geometry. */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "en-rUS-w360dp-h780dp-xhdpi", application = Application::class)
+class DictationNarrowImeScreenshotTest(private val dark: Boolean) {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun idleListeningAndPausedStayInTheComposerRowAboveIme() {
+        val state = mutableStateOf(DictationUiState())
+        compose.setContent {
+            BeyGramTheme(
+                darkTheme = dark,
+                tokens = if (dark) DarkTokens else LightTokens,
+                design = designFor(DesignStyle.Default, GlassQuality.Balanced),
+            ) {
+                NarrowImeDictationScene(state.value) { state.value = it }
+            }
+        }
+        listOf(
+            DictationUiState(),
+            DictationUiState(
+                phase = DictationPhase.Listening,
+                elapsedMs = 12_400,
+                level = 0.72f,
+                stableText = "Could you send the revised draft",
+                draftText = "before lunch?",
+            ),
+            DictationUiState(
+                phase = DictationPhase.Paused,
+                elapsedMs = 18_200,
+                stableText = "Could you send the revised draft before lunch?",
+            ),
+        ).forEach { frame ->
+            state.value = frame
+            compose.waitForIdle()
+            if (frame.isActive) compose.onNodeWithContentDescription("Finish and keep text in draft").assertIsDisplayed()
+            else compose.onNodeWithTag("dictation_entry_action").assertIsDisplayed()
+            compose.onNodeWithText("Replying to Sam").assertIsDisplayed()
+            when (frame.phase) {
+                DictationPhase.Listening -> compose.onNodeWithContentDescription("Pause").assertIsDisplayed()
+                DictationPhase.Paused -> compose.onNodeWithContentDescription("Resume").assertIsDisplayed()
+                else -> Unit
+            }
+            if (System.getProperty("roborazzi.test.compare") == "true") {
+                val status = if (frame.phase == DictationPhase.Idle) "idle" else frame.phase.name.lowercase()
+                compose.onRoot().captureRoboImage("build/outputs/roborazzi/dictation_ime_${if (dark) "dark" else "light"}_$status.png")
+            }
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "narrow_ime_dark={0}")
+        fun cases(): List<Array<Any>> = listOf(false, true).map { arrayOf<Any>(it) }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun NarrowImeDictationScene(state: DictationUiState, setState: (DictationUiState) -> Unit) {
+    val palette = com.beykus.beygram.ui.components.beyGramPalette()
+    Column(Modifier.fillMaxSize().background(palette.screen)) {
+        Spacer(Modifier.weight(1f))
+        Column(Modifier.fillMaxWidth().height(220.dp).padding(horizontal = 10.dp).padding(bottom = 8.dp)) {
+            Spacer(Modifier.height(48.dp))
+            Spacer(Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.Bottom) {
+                FormattingTextField(
+                    value = "",
+                    entities = emptyList(),
+                    onChange = {},
+                    onEntitiesChange = {},
+                    placeholder = stringResource(R.string.chat_message),
+                    locked = false,
+                    isError = false,
+                    modifier = Modifier.weight(1f),
+                    header = {
+                        ComposerDictationTransition(
+                            ui = state,
+                            onPause = { setState(state.copy(phase = DictationPhase.Paused)) },
+                            onResume = { setState(state.copy(phase = DictationPhase.Listening)) },
+                            onCancel = { setState(DictationUiState()) },
+                            onSendVoice = {},
+                        )
+                        ChatReplyHeaderStrip("Replying to Sam", "Original message preview", false, false) {}
+                    },
+                    trailingAction = if (!state.isActive) {
+                        {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                DictationEntryAction(true) { setState(DictationUiState(phase = DictationPhase.Preparing)) }
+                                StickerPanelEntryButton(false, true) {}
+                            }
+                        }
+                    } else null,
+                )
+                Spacer(Modifier.width(8.dp))
+                if (state.isActive) {
+                    DictationFinishControl({ state }) { setState(state.copy(phase = DictationPhase.Finalizing)) }
+                } else {
+                    RecordingControlButton(
+                        mode = ComposerRecordingMode.Voice,
+                        active = false,
+                        canceling = false,
+                        enabled = true,
+                        onTap = {},
+                        onStart = {},
+                        onAccessibleStart = {},
+                        onCanceling = {},
+                        onLock = {},
+                        onRelease = {},
+                    )
+                }
+            }
+        }
+        // Synthetic keyboard block documents the reduced viewport; it is not a platform IME capture.
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxWidth().height(240.dp).background(palette.surface2),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            androidx.compose.material3.Text("Synthetic keyboard · 220 dp composer viewport", color = palette.textSecondary)
+        }
     }
 }
 
