@@ -211,10 +211,10 @@ class PlaybackEngineFocusTest {
 
     @Test
     @Config(shadows = [FocusOrderAudioManagerShadow::class])
-    fun backgroundNewQueueKeepsDevFocusBeforeServiceOrder() = withRestoredMusic { context, player ->
+    fun resumedButNotTopNewQueueKeepsDevFocusBeforeServiceOrder() = withRestoredMusic { context, player ->
         val audio = shadowOf(context.getSystemService(AudioManager::class.java))
         val app = shadowOf(context)
-        engine.setForeground(false)
+        assertTrue(field("foreground").getBoolean(engine))
         engine.setTopResumedActivity(false)
         FocusOrderProbe.serviceWasStartedAtFocusRequest = null
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
