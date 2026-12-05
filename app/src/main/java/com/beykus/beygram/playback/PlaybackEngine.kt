@@ -1988,7 +1988,7 @@ object PlaybackEngine {
         // At ENDED ExoPlayer keeps playWhenReady=true; the user's Play must restart, not "pause" an already silent item.
         if (_state.value.ended) {
             if (currentQueueIsEndless()) {
-                triggerManualEndlessRecovery(startServiceIfNeeded = true)
+                triggerManualEndlessRecovery()
                 return
             }
             _state.update { it.copy(failed = false, intentPlaying = true) }
@@ -3295,7 +3295,7 @@ object PlaybackEngine {
     private fun bgMixPlay() {
         if (_state.value.ended) {
             if (currentQueueIsEndless()) {
-                triggerManualEndlessRecovery(startServiceIfNeeded = false)
+                triggerManualEndlessRecovery()
                 return
             }
             playQueueIndex(_state.value.queueIndex)
@@ -3451,7 +3451,7 @@ object PlaybackEngine {
                     continueBgMixQueueOnExo(state.queue, state.queueIndex + 1, autoPlay = state.playing || state.intentPlaying || state.ended)
                 }
                 state.repeatMode == PlaybackRepeatMode.All -> restartBgMix(state.queue, 0, 0L, state.intentPlaying || state.ended)
-                currentQueueIsEndless() -> triggerManualEndlessRecovery(startServiceIfNeeded = false)
+                currentQueueIsEndless() -> triggerManualEndlessRecovery()
             }
             return
         }
@@ -3461,7 +3461,7 @@ object PlaybackEngine {
         val fallback = if (state.shuffleEnabled) null else (state.queueIndex + 1).takeIf { it in state.queue.indices }
         val wrapAll = state.repeatMode == PlaybackRepeatMode.All && target.mediaItemCount > 1
         if (!hasNext && !wrapAll && fallback == null) {
-            if (currentQueueIsEndless()) triggerManualEndlessRecovery(startServiceIfNeeded = true)
+            if (currentQueueIsEndless()) triggerManualEndlessRecovery()
             return
         }
         _manualSkips.update { it + 1 }
@@ -4488,7 +4488,7 @@ object PlaybackEngine {
      * pending resume; [endlessRecovery] carries that intent to the page result, which would otherwise see ended=false
      * and never start playback — the regression reported against build 815.
      */
-    private fun triggerManualEndlessRecovery(startServiceIfNeeded: Boolean) {
+    private fun triggerManualEndlessRecovery() {
         queuePageRetries = 0
         queuePageRetryJob?.cancel()
         queuePageRetryJob = null
@@ -4497,7 +4497,6 @@ object PlaybackEngine {
         endlessWaitingForRecovery = true
         endlessRecovery = EndlessRecovery(generation = queuePageGeneration, manual = true)
         _state.update { it.copy(failed = false, ended = false, intentPlaying = true, isBuffering = true) }
-        if (startServiceIfNeeded && _state.value.item?.systemPrivate != true) startPlaybackService()
         loadNextQueuePage()
     }
 
