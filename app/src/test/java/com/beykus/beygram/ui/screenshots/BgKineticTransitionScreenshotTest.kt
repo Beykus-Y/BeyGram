@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import com.beykus.beygram.domain.lyrics.LyricWord
 import com.beykus.beygram.domain.lyrics.LyricsAttribution
@@ -38,6 +41,9 @@ class BgKineticTransitionScreenshotTest {
 
     @Test
     fun aLineChangeShowsBothScenesDuringTheMontage() {
+        // Keep the screenshot phases tied to explicit playback positions. Auto-advancing while
+        // waitUntil polls can otherwise move the Compose transition clock past the intended frame.
+        compose.mainClock.autoAdvance = false
         val position = mutableLongStateOf(1_500)
         val document = LyricsDocument(
             syncMode = LyricsSyncMode.LineSynced,
@@ -66,26 +72,25 @@ class BgKineticTransitionScreenshotTest {
                 }
             }
         }
-        waitForCanvas()
-        compose.runOnIdle { position.longValue = 3_100 }
-        waitForCanvas()
-        compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
-        }
+        waitForCanvasText("Первый кадр")
+        // Advance in controlled frames instead of jumping over the asynchronous next-scene
+        // prewarm. A large position jump can cancel that producer before the montage is ready.
+        advancePlaybackTo(position, 3_100)
+        waitForCanvasText("Первый кадр")
+        assertCanvasText("Первый кадр")
+        compose.onAllNodesWithText("Второй кадр").assertCountEquals(0)
         capture("bg_kinetic_gap_hold.png")
-        compose.runOnIdle { position.longValue = 3_300 }
-        compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
-        }
+        advancePlaybackTo(position, 3_300)
+        waitForCanvasText("Второй кадр")
+        assertCanvasText("Второй кадр")
+        // The unchanged start golden checks that the previous phrase is still drawn alongside
+        // this current-line semantic during the montage's first frame.
         capture("bg_kinetic_transition_start.png")
-        compose.runOnIdle { position.longValue = 3_420 }
-        waitForCanvas()
-        compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
-        }
+        advancePlaybackTo(position, 3_420)
+        assertCanvasText("Второй кадр")
         capture("bg_kinetic_transition.png")
-        compose.runOnIdle { position.longValue = 3_580 }
-        waitForCanvas()
+        advancePlaybackTo(position, 3_580)
+        assertCanvasText("Второй кадр")
         capture("bg_kinetic_transition_end.png")
     }
 
@@ -200,6 +205,29 @@ class BgKineticTransitionScreenshotTest {
         }
     }
 
+    private fun waitForCanvasText(expected: String) {
+        repeat(MAX_CONTROLLED_FRAMES) {
+            if (compose.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty()) return
+            compose.mainClock.advanceTimeByFrame()
+        }
+        error("BG Kinetic canvas did not expose expected line: $expected")
+    }
+
+    private fun assertCanvasText(expected: String) {
+        compose.onNodeWithTag("bg-kinetic-canvas").assertTextEquals(expected)
+    }
+
+    private fun advancePlaybackTo(position: androidx.compose.runtime.MutableLongState, targetMs: Long) {
+        var currentMs = position.longValue
+        require(targetMs >= currentMs)
+        while (currentMs < targetMs) {
+            val nextMs = (currentMs + CONTROLLED_FRAME_MS).coerceAtMost(targetMs)
+            compose.runOnUiThread { position.longValue = nextMs }
+            compose.mainClock.advanceTimeByFrame()
+            currentMs = nextMs
+        }
+    }
+
     // A 3D-transformed glyph can be anti-aliased differently depending on which glyphs the
     // screenshot run rasterized before it (the record job runs only the screenshot package while
     // the release job runs the whole unit suite). The grid is 0.5% of the 640x1280 frame, far
@@ -212,6 +240,9 @@ class BgKineticTransitionScreenshotTest {
     }
 
     private companion object {
+        const val CONTROLLED_FRAME_MS = 16L
+        const val MAX_CONTROLLED_FRAMES = 300
+
         val SEQUENCE_SCREENSHOT_OPTIONS = RoborazziOptions(
             compareOptions = RoborazziOptions.CompareOptions(changeThreshold = 0.005f),
         )
