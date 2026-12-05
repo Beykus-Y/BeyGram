@@ -349,6 +349,7 @@ class LyricsPanelUiTest {
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodesWithText("Local track line").fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithText(context.getString(R.string.lyrics_style_title)).assertDoesNotExist()
         compose.onNodeWithText("Restricted selected line").assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.lyrics_copy_line)).assertDoesNotExist()
     }

@@ -70,6 +70,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -166,7 +167,7 @@ internal fun rememberLyricsAudioDownloadState(item: PlaybackItem): State<Boolean
     val source = item.growing
     val hasReadyLocalCopy = item.hasReadyLocalCopy
     val initiallyDownloading = !hasReadyLocalCopy && source?.let {
-        !runCatching(it.isComplete).getOrDefault(false) && runCatching(it.isDownloading).getOrDefault(false)
+        !runCatching { it.isComplete() }.getOrDefault(false) && runCatching { it.isDownloading() }.getOrDefault(false)
     } == true
     return produceState(
         initialValue = initiallyDownloading,
@@ -184,8 +185,8 @@ internal fun rememberLyricsAudioDownloadState(item: PlaybackItem): State<Boolean
         // GrowingPlaybackSource exposes the resolver's transfer/complete state, not Media3 buffering. Poll only while
         // this LyricsPanel is composed; this also observes a transfer that starts after the panel first appears.
         while (true) {
-            val complete = hasReadyLocalCopy || runCatching(source.isComplete).getOrDefault(false)
-            value = !complete && runCatching(source.isDownloading).getOrDefault(false)
+            val complete = hasReadyLocalCopy || runCatching { source.isComplete() }.getOrDefault(false)
+            value = !complete && runCatching { source.isDownloading() }.getOrDefault(false)
             if (complete) break
             delay(500)
         }
@@ -290,6 +291,8 @@ internal fun LyricsPanel(
     }
     var styleSheetRequest by remember { mutableStateOf<BoundLyricsStyleSheet?>(null) }
     val activeStyleSheet = styleSheetRequest?.takeIf { it.track == sheetTrackScope }
+    val currentSheetTrackScope by rememberUpdatedState(sheetTrackScope)
+    val currentCanExportLine by rememberUpdatedState(audioUsePolicy.canExportDisplayedLyrics)
     LaunchedEffect(sheetTrackScope) {
         if (styleSheetRequest?.track != sheetTrackScope) styleSheetRequest = null
     }
@@ -461,8 +464,8 @@ internal fun LyricsPanel(
             canCopyLine = activeStyleSheet.selectedLine != null && audioUsePolicy.canExportDisplayedLyrics,
             onCopyLine = { text ->
                 val request = styleSheetRequest
-                if (request?.track != sheetTrackScope || request.selectedLine != text ||
-                    !audioUsePolicy.canExportDisplayedLyrics
+                if (request == null || request.track != currentSheetTrackScope || request.selectedLine != text ||
+                    !currentCanExportLine
                 ) return@LyricsStyleSheet
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 clipboard?.setPrimaryClip(ClipData.newPlainText("lyric", text))
@@ -470,7 +473,7 @@ internal fun LyricsPanel(
                 styleSheetRequest = null
             },
             onDismiss = {
-                if (styleSheetRequest?.track == sheetTrackScope) styleSheetRequest = null
+                if (styleSheetRequest?.track == currentSheetTrackScope) styleSheetRequest = null
             }
         )
     }
