@@ -180,12 +180,46 @@ class PlaybackEngineFocusTest {
         engine.pause()
         assertNull(app.nextStoppedService)
         val pausedKey = engine.state.value.item?.key
+        val pausedQueue = engine.state.value.queue.map { it.key }
 
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
         engine.togglePlayPauseFromUi()
 
         assertEquals(pausedKey, engine.state.value.item?.key)
+        assertEquals(pausedQueue, engine.state.value.queue.map { it.key })
         assertFalse(player.playWhenReady)
+        assertNull(app.nextStartedService)
+        assertNull(app.nextStoppedService)
+    }
+
+    @Test
+    fun deniedFocusOnNewSingleDoesNotLeavePlaybackServiceStarted() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        val current = engine.state.value.item!!
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+
+        engine.play(context, current.copy(key = "denied-focus-new-single", title = "New track"))
+
+        assertFalse(player.playWhenReady)
+        assertFalse(engine.state.value.intentPlaying)
+        assertNull(app.nextStartedService)
+        assertNull(app.nextStoppedService)
+    }
+
+    @Test
+    fun deniedFocusOnNewQueueDoesNotLeavePlaybackServiceStarted() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        val current = engine.state.value.item!!
+        val first = current.copy(key = "denied-focus-queue-first", title = "First")
+        val second = current.copy(key = "denied-focus-queue-second", title = "Second")
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+
+        engine.playQueue(context, listOf(first, second), 0)
+
+        assertFalse(player.playWhenReady)
+        assertFalse(engine.state.value.intentPlaying)
         assertNull(app.nextStartedService)
         assertNull(app.nextStoppedService)
     }
