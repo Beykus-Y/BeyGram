@@ -79,6 +79,28 @@ class ComposerTextEditsTest {
     }
 
     @Test
+    fun dictationReplacementUsesTheKnownSelectionRangeForEntities() {
+        val before = "First line\n😀 note\nlast line"
+        val selectedEmojiStart = "First line\n".length
+        val selectedEmojiEnd = selectedEmojiStart + "😀".length
+        val customEmoji = MessageTextEntity(selectedEmojiStart, "😀".length, TextStyleKind.CustomEmoji, "42")
+        val trailingBold = MessageTextEntity(before.indexOf("last"), 4, TextStyleKind.Bold)
+
+        val edit = insertDictationText(
+            before,
+            TextRange(selectedEmojiStart, selectedEmojiEnd),
+            "😀 spoken",
+        )
+
+        assertEquals("First line\n😀 spoken note\nlast line", edit.text)
+        assertEquals(TextRange(selectedEmojiStart + "😀 spoken".length), edit.selection)
+        assertEquals(
+            listOf(trailingBold.copy(offset = edit.text.indexOf("last"))),
+            edit.entitiesAfter(before, listOf(customEmoji, trailingBold)),
+        )
+    }
+
+    @Test
     fun blankDictationResultIsANoOp() {
         val edit = insertDictationText("hello", TextRange(2), "   ")
         assertEquals("hello", edit.text)
