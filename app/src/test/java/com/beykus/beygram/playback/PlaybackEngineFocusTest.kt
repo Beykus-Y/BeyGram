@@ -26,13 +26,29 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowAudioManager
 import org.robolectric.shadows.ShadowAudioTrack
+
+private object FocusOrderProbe {
+    var serviceWasStartedAtFocusRequest: Boolean? = null
+}
+
+@Implements(value = AudioManager::class, inheritImplementationMethods = true)
+class FocusOrderAudioManagerShadow : ShadowAudioManager() {
+    @Implementation(minSdk = 26)
+    override fun requestAudioFocus(request: android.media.AudioFocusRequest): Int {
+        val app = RuntimeEnvironment.getApplication<Application>()
+        FocusOrderProbe.serviceWasStartedAtFocusRequest = shadowOf(app).nextStartedService != null
+        return super.requestAudioFocus(request)
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -59,6 +75,7 @@ class PlaybackEngineFocusTest {
         field("systemFocusGain").setFloat(engine, 1f)
         field("actionFocus").set(engine, null)
         field("coexistenceContext").set(engine, null)
+        engine.setTopResumedActivity(false)
         (field("recordingOwners").get(engine) as MutableMap<*, *>).clear()
     }
 
@@ -193,7 +210,29 @@ class PlaybackEngineFocusTest {
     }
 
     @Test
-    fun deniedFocusOnNewSingleDoesNotLeavePlaybackServiceStarted() = withRestoredMusic { context, player ->
+    @Config(shadows = [FocusOrderAudioManagerShadow::class])
+    fun backgroundNewQueueKeepsDevFocusBeforeServiceOrder() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        engine.setForeground(false)
+        engine.setTopResumedActivity(false)
+        FocusOrderProbe.serviceWasStartedAtFocusRequest = null
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        val current = engine.state.value.item!!
+
+        engine.playQueue(context, listOf(
+            current.copy(key = "background-focus-first", title = "First"),
+            current.copy(key = "background-focus-second", title = "Second"),
+        ), 0)
+
+        assertFalse(player.playWhenReady)
+        assertEquals(false, FocusOrderProbe.serviceWasStartedAtFocusRequest)
+        assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+        assertNull(app.nextStoppedService)
+    }
+
+    @Test
+    fun deniedFocusOnNewVisibleSingleDoesNotLeavePlaybackServiceStarted() = withRestoredMusic { context, player ->
         val audio = shadowOf(context.getSystemService(AudioManager::class.java))
         val app = shadowOf(context)
         val current = engine.state.value.item!!
@@ -208,7 +247,7 @@ class PlaybackEngineFocusTest {
     }
 
     @Test
-    fun deniedFocusOnNewQueueDoesNotLeavePlaybackServiceStarted() = withRestoredMusic { context, player ->
+    fun deniedFocusOnNewVisibleQueueDoesNotLeavePlaybackServiceStarted() = withRestoredMusic { context, player ->
         val audio = shadowOf(context.getSystemService(AudioManager::class.java))
         val app = shadowOf(context)
         val current = engine.state.value.item!!
@@ -247,6 +286,7 @@ class PlaybackEngineFocusTest {
                 loadMore = null,
             )
             engine.setForeground(true)
+            engine.setTopResumedActivity(true)
             engine.restoreQueue(context, listOf(item), 0, source, 0, false, PlaybackRepeatMode.Off)
             // The test reset clears the focus context, but halt intentionally retains the process-wide player.
             // A reused player does not run createPlayer/ensureCoexistence again. Bind this test's AudioManager.
@@ -255,6 +295,7 @@ class PlaybackEngineFocusTest {
             block(context, field("exo").get(engine) as ExoPlayer)
         } finally {
             engine.setForeground(false)
+            engine.setTopResumedActivity(false)
             engine.stopAll()
             file.delete()
         }

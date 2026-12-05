@@ -452,6 +452,8 @@ object PlaybackEngine {
     private var startedCallback: Pair<String, () -> Unit>? = null
     /** Приложение на переднем плане. Отметку репозиторий принимает только отсюда, поэтому файл, начавший играть в фоне, ждёт возврата. */
     private var foreground = false
+    /** MainActivity's top-resumed signal; lifecycle RESUMED alone also occurs in multi-window. */
+    private var topResumedActivity = false
     /** Changing this token invalidates an asynchronously delivered ENDED from the previous source. */
     private var transitionToken = 0L
     private var activeAccountId: String? = null
@@ -843,11 +845,11 @@ object PlaybackEngine {
         TrackTransitionSettings.load(context)
         _audioSessionId.value = null
         return object : ForwardingPlayer(created), ForegroundMusicPlay {
-            override fun play() = playWithService()
+            override fun play() = playWithService(startAfterFocus = false)
 
-            override fun playWithFocusBeforeService() = playWithService()
+            override fun playWithFocusBeforeService() = playWithService(startAfterFocus = true)
 
-            private fun playWithService() {
+            private fun playWithService(startAfterFocus: Boolean) {
                 if (bgMixActive()) {
                     bgMixPlay()
                     return
@@ -866,8 +868,9 @@ object PlaybackEngine {
                 // Повтор доигравшего файла снимает отметку конца сразу, чтобы возврат музыки не сработал до первого события плеера.
                 _state.update { it.copy(ended = false, failed = false, intentPlaying = true) }
                 val needsService = _state.value.item?.systemPrivate != true
+                if (!startAfterFocus && needsService) startPlaybackService()
                 if (requestPrimaryFocus()) {
-                    if (needsService) startPlaybackService()
+                    if (startAfterFocus && needsService) startPlaybackService()
                     super.play()
                 }
                 prefetchNext()
@@ -1310,6 +1313,13 @@ object PlaybackEngine {
         if (active) fireStartedCallback()
     }
 
+    /** True only while MainActivity is the top-resumed Activity (or resumed on pre-Q devices). */
+    internal fun setTopResumedActivity(active: Boolean) {
+        topResumedActivity = active
+    }
+
+    private fun canRequestFocusAsTopApp(): Boolean = foreground && topResumedActivity
+
     /**
      * The app's selected Telegram account changed. Music from the previous account must never keep playing under
      * another account's UI or leak its queue/artwork into the new session.
@@ -1447,7 +1457,17 @@ object PlaybackEngine {
             return
         }
         pendingStartFraction = if (startPositionMs == null) startFraction.coerceIn(0f, 1f) else 0f
-        if (playPrimary(target) && !item.systemPrivate) startPlaybackService()
+        if (canRequestFocusAsTopApp()) {
+            if (requestPrimaryFocus()) {
+                if (!item.systemPrivate) startPlaybackService()
+                target.play()
+            }
+        } else {
+            // Keep the existing lifecycle/order outside the top app. On Android 15 the focus request
+            // may be refused in background unless an already-running media service makes it eligible.
+            playPrimary(target)
+            if (!item.systemPrivate) startPlaybackService()
+        }
         startProgress()
         prefetchNext()
         requestSilenceMeasurement()
@@ -1505,8 +1525,16 @@ object PlaybackEngine {
             return
         }
         pendingStartFraction = if (startPositionMs == null) startFraction.coerceIn(0f, 1f) else 0f
-        val started = playPrimary(target)
-        if (resolved.systemPrivate) stopPlaybackService() else if (started) startPlaybackService()
+        if (canRequestFocusAsTopApp()) {
+            if (requestPrimaryFocus()) {
+                if (!resolved.systemPrivate) startPlaybackService()
+                target.play()
+            }
+        } else {
+            // Keep the existing lifecycle/order outside the top app.
+            playPrimary(target)
+            if (resolved.systemPrivate) stopPlaybackService() else startPlaybackService()
+        }
         startProgress()
     }
 
@@ -1800,8 +1828,8 @@ object PlaybackEngine {
         applySpeed(target, completed)
         target.prepare()
         if (resume) {
-            val started = playPrimary(target)
-            if (completed.systemPrivate) stopPlaybackService() else if (started) startPlaybackService()
+            playPrimary(target)
+            if (completed.systemPrivate) stopPlaybackService() else startPlaybackService()
             startProgress()
         } else {
             target.pause()
@@ -1876,8 +1904,8 @@ object PlaybackEngine {
             deferredSeek = DeferredGrowingSeek(item.key, requestedStart, resume = play)
             startDeferredSeekWatcher()
         } else if (play) {
-            val started = playPrimary(target)
-            if (item.systemPrivate) stopPlaybackService() else if (started) startPlaybackService()
+            playPrimary(target)
+            if (item.systemPrivate) stopPlaybackService() else startPlaybackService()
             startProgress()
         } else {
             target.pause()
@@ -1953,13 +1981,8 @@ object PlaybackEngine {
         // This is an explicit resume request, not a toggle. A voice note that is still buffering already has
         // intentPlaying=true; calling togglePlayPause() here would pause it instead of letting it continue.
         _state.update { it.copy(failed = false, intentPlaying = true) }
-        val musicPlay = target as? ForegroundMusicPlay
-        if (musicPlay != null) {
-            musicPlay.play()
-        } else if (requestPrimaryFocus()) {
-            if (_state.value.item?.systemPrivate != true) startPlaybackService()
-            target.play()
-        }
+        if (_state.value.item?.systemPrivate != true) startPlaybackService()
+        target.play()
         prefetchNext()
     }
 
@@ -1988,7 +2011,7 @@ object PlaybackEngine {
         // At ENDED ExoPlayer keeps playWhenReady=true; the user's Play must restart, not "pause" an already silent item.
         if (_state.value.ended) {
             if (currentQueueIsEndless()) {
-                triggerManualEndlessRecovery()
+                triggerManualEndlessRecovery(startServiceIfNeeded = true)
                 return
             }
             _state.update { it.copy(failed = false, intentPlaying = true) }
@@ -2009,19 +2032,15 @@ object PlaybackEngine {
 
     private fun playAfterManualToggle(target: Player, fromForegroundUi: Boolean) {
         val item = _state.value.item
-        val musicPlay = target as? ForegroundMusicPlay
-        // Resolve focus before creating a MediaSession notification. A running service is left alone on refusal.
-        if (musicPlay != null) {
-            if (fromForegroundUi && foreground && item?.isMusic == true && !item.systemPrivate) {
-                musicPlay.playWithFocusBeforeService()
-            } else {
-                musicPlay.play()
-            }
-        } else if (requestPrimaryFocus()) {
+        // A resumed in-app control can request focus first. Leave MediaSession and background starts unchanged:
+        // Android may require an already running foreground service when this app is not on top.
+        if (fromForegroundUi && foreground && item?.isMusic == true && !item.systemPrivate &&
+            target is ForegroundMusicPlay
+        ) {
+            target.playWithFocusBeforeService()
+        } else {
             if (item?.systemPrivate != true) startPlaybackService()
             target.play()
-        } else {
-            // Focus refusal leaves any pre-existing paused-session notification untouched.
         }
     }
 
@@ -2256,14 +2275,8 @@ object PlaybackEngine {
         return false
     }
 
-    private fun playPrimary(target: ExoPlayer, beforePlay: (() -> Boolean)? = null): Boolean {
-        if (!requestPrimaryFocus()) return false
-        if (beforePlay?.invoke() == false) {
-            releasePrimaryFocus()
-            return false
-        }
-        target.play()
-        return true
+    private fun playPrimary(target: ExoPlayer) {
+        if (requestPrimaryFocus()) target.play()
     }
 
     private fun releasePrimaryFocus() {
@@ -3295,7 +3308,7 @@ object PlaybackEngine {
     private fun bgMixPlay() {
         if (_state.value.ended) {
             if (currentQueueIsEndless()) {
-                triggerManualEndlessRecovery()
+                triggerManualEndlessRecovery(startServiceIfNeeded = false)
                 return
             }
             playQueueIndex(_state.value.queueIndex)
@@ -3451,7 +3464,7 @@ object PlaybackEngine {
                     continueBgMixQueueOnExo(state.queue, state.queueIndex + 1, autoPlay = state.playing || state.intentPlaying || state.ended)
                 }
                 state.repeatMode == PlaybackRepeatMode.All -> restartBgMix(state.queue, 0, 0L, state.intentPlaying || state.ended)
-                currentQueueIsEndless() -> triggerManualEndlessRecovery()
+                currentQueueIsEndless() -> triggerManualEndlessRecovery(startServiceIfNeeded = false)
             }
             return
         }
@@ -3461,7 +3474,7 @@ object PlaybackEngine {
         val fallback = if (state.shuffleEnabled) null else (state.queueIndex + 1).takeIf { it in state.queue.indices }
         val wrapAll = state.repeatMode == PlaybackRepeatMode.All && target.mediaItemCount > 1
         if (!hasNext && !wrapAll && fallback == null) {
-            if (currentQueueIsEndless()) triggerManualEndlessRecovery()
+            if (currentQueueIsEndless()) triggerManualEndlessRecovery(startServiceIfNeeded = true)
             return
         }
         _manualSkips.update { it + 1 }
@@ -3484,10 +3497,8 @@ object PlaybackEngine {
         _state.update { it.copy(intentPlaying = wasPlaying).withTimelineNavigation(target) }
         if (wasPlaying) {
             if (target.playbackState == Player.STATE_IDLE) target.prepare()
-            playPrimary(target) {
-                if (state.item?.systemPrivate != true) startPlaybackService()
-                true
-            }
+            if (state.item?.systemPrivate != true) startPlaybackService()
+            playPrimary(target)
             startProgress()
         }
         loadNextQueuePage()
@@ -3533,10 +3544,8 @@ object PlaybackEngine {
         _state.update { it.copy(ended = false, failed = false, intentPlaying = true) }
         target.seekTo(index, 0L)
         if (target.playbackState == Player.STATE_IDLE || target.playbackState == Player.STATE_ENDED) target.prepare()
-        playPrimary(target) {
-            startPlaybackService()
-            true
-        }
+        playPrimary(target)
+        startPlaybackService()
         startProgress()
         prefetchNext()
         loadNextQueuePage()
@@ -3581,10 +3590,8 @@ object PlaybackEngine {
             target.seekTo(0L)
             if (resume) {
                 if (target.playbackState == Player.STATE_IDLE) target.prepare()
-                playPrimary(target) {
-                    if (state.item?.systemPrivate != true) startPlaybackService()
-                    true
-                }
+                if (state.item?.systemPrivate != true) startPlaybackService()
+                playPrimary(target)
                 startProgress()
             }
             _state.update {
@@ -3628,10 +3635,8 @@ object PlaybackEngine {
         _state.update { it.copy(intentPlaying = wasPlaying).withTimelineNavigation(target) }
         if (wasPlaying) {
             if (target.playbackState == Player.STATE_IDLE) target.prepare()
-            playPrimary(target) {
-                if (state.item?.systemPrivate != true) startPlaybackService()
-                true
-            }
+            if (state.item?.systemPrivate != true) startPlaybackService()
+            playPrimary(target)
             startProgress()
         }
     }
@@ -3857,7 +3862,8 @@ object PlaybackEngine {
             if (ended) {
                 target.seekTo(base.size, 0L)
                 if (target.playbackState == Player.STATE_IDLE || target.playbackState == Player.STATE_ENDED) target.prepare()
-                if (playPrimary(target)) startPlaybackService()
+                playPrimary(target)
+                startPlaybackService()
                 startProgress()
             }
             return true
@@ -4488,7 +4494,7 @@ object PlaybackEngine {
      * pending resume; [endlessRecovery] carries that intent to the page result, which would otherwise see ended=false
      * and never start playback — the regression reported against build 815.
      */
-    private fun triggerManualEndlessRecovery() {
+    private fun triggerManualEndlessRecovery(startServiceIfNeeded: Boolean) {
         queuePageRetries = 0
         queuePageRetryJob?.cancel()
         queuePageRetryJob = null
@@ -4497,6 +4503,7 @@ object PlaybackEngine {
         endlessWaitingForRecovery = true
         endlessRecovery = EndlessRecovery(generation = queuePageGeneration, manual = true)
         _state.update { it.copy(failed = false, ended = false, intentPlaying = true, isBuffering = true) }
+        if (startServiceIfNeeded && _state.value.item?.systemPrivate != true) startPlaybackService()
         loadNextQueuePage()
     }
 
@@ -4574,7 +4581,8 @@ object PlaybackEngine {
                     if (target.playbackState == Player.STATE_IDLE || target.playbackState == Player.STATE_ENDED) target.prepare()
                     // Android 12+ refuses a background foreground-service start. Audio must never begin without the
                     // notification and its controls: the new page stays queued and the listener resumes it in the app.
-                    if (playPrimary(target) { startPlaybackService() }) {
+                    if (startPlaybackService()) {
+                        playPrimary(target)
                         startProgress()
                     } else {
                         _state.update { it.copy(ended = true, isBuffering = false, intentPlaying = true) }
@@ -4757,10 +4765,8 @@ object PlaybackEngine {
         }
         _state.update { it.copy(intentPlaying = resume).withTimelineNavigation(targetPlayer) }
         if (resume) {
-            playPrimary(targetPlayer) {
-                if (!current.systemPrivate) startPlaybackService()
-                true
-            }
+            if (!current.systemPrivate) startPlaybackService()
+            playPrimary(targetPlayer)
             startProgress()
         }
         loadNextQueuePage()
