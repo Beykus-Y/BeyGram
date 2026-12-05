@@ -16,6 +16,7 @@ import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.domain.lyrics.LyricsAnalysisBlockReason
 import com.beykus.beygram.domain.lyrics.LyricsAudioUsePolicy
 import com.beykus.beygram.domain.lyrics.LyricsExportBlockReason
+import com.beykus.beygram.domain.lyrics.LyricsAnalysisBlockReason.LocalAudioUnavailable
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.screens.playback.LyricsNoTextWithPolicy
 import com.beykus.beygram.ui.theme.BeyGramTheme
@@ -61,8 +62,33 @@ class LyricsSourcePolicyScreenshotTest(private val style: DesignStyle, private v
         captureReviewFrame()
     }
 
-    private fun captureReviewFrame() {
-        val path = "build/outputs/roborazzi/lyrics_source_policy_${style.name.lowercase()}_${if (dark) "dark" else "light"}.png"
+    @Test
+    fun activeDownloadShowsWaitStateWithoutStartingAnotherDownload() {
+        val policy = LyricsAudioUsePolicy(
+            analysisBlock = LocalAudioUnavailable,
+            exportBlock = null,
+        )
+        compose.setContent {
+            BeyGramTheme(
+                darkTheme = dark,
+                tokens = if (dark) DarkTokens else LightTokens,
+                design = designFor(style, GlassQuality.Balanced),
+            ) {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize()) {
+                        LyricsNoTextWithPolicy(policy = policy, audioDownloading = true)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Audio is downloading").assertExists()
+        compose.onNodeWithText("BG Lyrics will wait for the current download to finish. It will not start another download.").assertExists()
+        compose.onNodeWithText("Transcribe on device").assertDoesNotExist()
+        captureReviewFrame("download")
+    }
+
+    private fun captureReviewFrame(suffix: String = "restricted") {
+        val path = "build/outputs/roborazzi/lyrics_source_policy_${style.name.lowercase()}_${if (dark) "dark" else "light"}_$suffix.png"
         if (System.getProperty("roborazzi.test.record") == "true" ||
             System.getProperty("roborazzi.test.compare") == "true"
         ) {

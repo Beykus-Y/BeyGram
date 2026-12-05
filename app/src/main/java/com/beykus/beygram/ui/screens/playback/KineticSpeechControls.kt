@@ -68,11 +68,12 @@ internal fun rememberKineticSpeech(
     track: TrackIdentity,
     lyrics: LyricsLoadState,
     playing: Boolean,
+    hasLocalAudio: Boolean = !track.localFilePath.isNullOrBlank(),
 ): KineticSpeechActions? {
     val context = LocalContext.current
     val service = remember(context) { SpeechService.get(context) }
     val settings by service.settings.settings.collectAsStateWithLifecycle()
-    val usePolicy = lyricsAudioUsePolicy(track, hasLocalAudio = !track.localFilePath.isNullOrBlank())
+    val usePolicy = lyricsAudioUsePolicy(track, hasLocalAudio = hasLocalAudio)
     if (!settings.enabled || !usePolicy.canAnalyzeLocally || track.durationMs <= 0L
     ) return null
     val original = (lyrics as? LyricsLoadState.Ready)?.takeUnless { it.isUpgrading }?.document
@@ -95,6 +96,14 @@ internal fun rememberKineticSpeech(
     }
     val language = settings.language
     val model = service.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
+    LaunchedEffect(state, model, missing, settings.generateLyrics) {
+        if (missing && settings.generateLyrics && model != null && state.missingModelSize == null &&
+            model.id !in service.models.installed()
+        ) {
+            state.missingModelSize = model.downloadMiB
+            state.generateAfterDownload = missing
+        }
+    }
 
     fun start(generate: Boolean, downloadModel: Boolean = false) {
         if (playing || state.running) return

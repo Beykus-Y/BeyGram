@@ -74,4 +74,13 @@
     <string name="bg_speech_lyrics_private_export">No se puede copiar texto de contenido privado.</string>
     <string name="bg_speech_lyrics_protected_export">No se puede copiar texto en un chat protegido.</string>
     <string name="bg_speech_lyrics_analysis_denied">Las reglas de la fuente o los ajustes de privacidad bloquean el análisis.</string>
+    <string name="bg_speech_audio_download_in_progress">Descargando audio</string>
+    <string name="bg_speech_audio_wait_for_download">BG Lyrics esperará a que termine la descarga actual. No iniciará otra.</string>
+    <string name="bg_speech_disabled_for_lyrics">BG Speech está desactivado</string>
+    <string name="bg_speech_enable_for_lyrics">Activa BG Speech en ajustes para transcribir localmente.</string>
+    <string name="bg_speech_generation_disabled">La transcripción local está desactivada</string>
+    <string name="bg_speech_enable_generation">Activa la generación de texto en los ajustes de BG Speech.</string>
+    <string name="bg_speech_transcription_unavailable">La transcripción no está disponible</string>
+    <string name="bg_speech_transcription_try_again">Comprueba el modelo y la disponibilidad del audio local.</string>
+    <string name="bg_speech_open_settings">Ajustes de BG Speech</string>
 </resources>

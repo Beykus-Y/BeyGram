@@ -71,6 +71,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -128,6 +129,7 @@ import com.beykus.beygram.media.bgbeat.BgBeatManager
 import com.beykus.beygram.media.bgbeat.BgBeatUiState
 import com.beykus.beygram.playback.PlaybackEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.beykus.beygram.ui.components.BeyGramSheet
@@ -143,6 +145,9 @@ import com.beykus.beygram.ui.motion.rememberMotionSpec
 import com.beykus.beygram.ui.motion.scrollToItemRespectingMotion
 import com.beykus.beygram.ui.screens.music.rememberProviderCover
 import com.beykus.beygram.domain.lyrics.LyricLine as TimedLyricLine
+
+internal val LocalOpenSpeechSettings = staticCompositionLocalOf<(() -> Unit)?> { null }
+internal val LocalOpenSpeechExperiments = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /** What the lyrics view shows for one track. Failures are mapped to reasons, never to raw provider text. */
 internal sealed interface YandexLyricsState {
@@ -263,8 +268,18 @@ internal fun LyricsPanel(
     val audioUsePolicy = remember(trackIdentity) {
         lyricsAudioUsePolicy(
             track = trackIdentity,
-            hasLocalAudio = !trackIdentity.localFilePath.isNullOrBlank(),
+            hasLocalAudio = player.item.hasReadyLocalCopy,
         )
+    }
+    val growingAudio = player.item.growing
+    val audioDownloading by produceState(
+        initialValue = growingAudio?.isDownloading?.invoke() == true,
+        key1 = growingAudio,
+    ) {
+        while (growingAudio != null && value) {
+            delay(500)
+            value = growingAudio?.isDownloading?.invoke() == true
+        }
     }
 
     val legacyState: YandexLyricsState? = if (fetchLyrics != null) {
@@ -290,7 +305,12 @@ internal fun LyricsPanel(
         reducedMotion = styleConfig.kinetic.reducedMotion || reducedMotion,
     )
     val speechLyrics = if (fetchLyrics == null) {
-        rememberKineticSpeech(trackIdentity, v2State, player.intentPlaying)
+        rememberKineticSpeech(
+            trackIdentity,
+            v2State,
+            player.intentPlaying,
+            hasLocalAudio = player.item.hasReadyLocalCopy,
+        )
     } else null
     val speechDocument = speechLyrics?.state?.let { state -> state.document.takeUnless { state.showOriginal } }
     val visibleLyrics = speechDocument?.let { LyricsLoadState.Ready(it) } ?: v2State
@@ -361,9 +381,13 @@ internal fun LyricsPanel(
                         LyricsSettingsStore.setExternalLookupEnabled(context, true)
                     },
                     localPolicyNotice = audioUsePolicy.takeIf {
-                        isYandexTrack && v2State is LyricsLoadState.Unavailable &&
+                        v2State is LyricsLoadState.Unavailable &&
                             (v2State as LyricsLoadState.Unavailable).reason == LyricsUnavailableReasonV2.NoText
                     },
+                    noTextSpeech = speechLyrics,
+                    audioDownloading = audioDownloading,
+                    onOpenSpeechSettings = LocalOpenSpeechSettings.current,
+                    onOpenSpeechExperiments = LocalOpenSpeechExperiments.current,
                     onRetry = {
                         if (isYandexTrack) {
                             MusicProviders.yandex(context)?.invalidateLyrics(trackId)
@@ -663,6 +687,10 @@ private fun LyricsContentV2(
     onLongPressLine: (String) -> Unit,
     onEnableExternal: () -> Unit,
     localPolicyNotice: LyricsAudioUsePolicy? = null,
+    noTextSpeech: KineticSpeechActions? = null,
+    audioDownloading: Boolean = false,
+    onOpenSpeechSettings: (() -> Unit)? = null,
+    onOpenSpeechExperiments: (() -> Unit)? = null,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -671,11 +699,15 @@ private fun LyricsContentV2(
         LyricsLoadState.Loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = palette.accent)
         }
-        is LyricsLoadState.Unavailable -> if (
-            state.reason == LyricsUnavailableReasonV2.NoText && localPolicyNotice != null
-        ) {
+        is LyricsLoadState.Unavailable -> if (state.reason == LyricsUnavailableReasonV2.NoText && localPolicyNotice != null) {
             Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LyricsNoTextWithPolicy(localPolicyNotice)
+                LyricsNoTextWithPolicy(
+                    policy = localPolicyNotice,
+                    actions = noTextSpeech,
+                    audioDownloading = audioDownloading,
+                    onOpenSpeechSettings = onOpenSpeechSettings,
+                    onOpenSpeechExperiments = onOpenSpeechExperiments,
+                )
             }
         } else Box(
             modifier.fillMaxSize().padding(horizontal = 24.dp),

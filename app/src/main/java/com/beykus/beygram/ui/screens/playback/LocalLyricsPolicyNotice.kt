@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -19,7 +21,10 @@ import com.beykus.beygram.R
 import com.beykus.beygram.domain.lyrics.LyricsAnalysisBlockReason
 import com.beykus.beygram.domain.lyrics.LyricsAudioUsePolicy
 import com.beykus.beygram.domain.lyrics.LyricsExportBlockReason
+import com.beykus.beygram.data.speech.SpeechService
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.ui.components.beyGramPalette
+import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.design.styledShape
 
 @Composable
@@ -65,6 +70,10 @@ internal fun LocalLyricsPolicyNotice(
 @Composable
 internal fun LyricsNoTextWithPolicy(
     policy: LyricsAudioUsePolicy,
+    actions: KineticSpeechActions? = null,
+    audioDownloading: Boolean = false,
+    onOpenSpeechSettings: (() -> Unit)? = null,
+    onOpenSpeechExperiments: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = beyGramPalette()
@@ -80,7 +89,70 @@ internal fun LyricsNoTextWithPolicy(
             modifier = Modifier.padding(horizontal = 4.dp),
         )
         Spacer(Modifier.height(12.dp))
-        LocalLyricsPolicyNotice(policy = policy, modifier = Modifier.fillMaxWidth())
+        when {
+            policy.analysisBlock != null &&
+                policy.analysisBlock == LyricsAnalysisBlockReason.LocalAudioUnavailable && audioDownloading -> {
+                LocalLyricsStatus(
+                    title = R.string.bg_speech_audio_download_in_progress,
+                    detail = R.string.bg_speech_audio_wait_for_download,
+                )
+            }
+            policy.analysisBlock != null -> LocalLyricsPolicyNotice(policy = policy, modifier = Modifier.fillMaxWidth())
+            actions != null -> KineticSpeechControls(actions)
+            else -> LocalLyricsSpeechSetup(onOpenSpeechSettings, onOpenSpeechExperiments)
+        }
+    }
+}
+
+@Composable
+private fun LocalLyricsSpeechSetup(onOpenSettings: (() -> Unit)?, onOpenExperiments: (() -> Unit)?) {
+    val context = LocalContext.current
+    val service = androidx.compose.runtime.remember(context) { SpeechService.get(context) }
+    val settings by service.settings.settings.collectAsStateWithLifecycle()
+    when {
+        !settings.enabled -> LocalLyricsSetupPrompt(
+            title = R.string.bg_speech_disabled_for_lyrics,
+            detail = R.string.bg_speech_enable_for_lyrics,
+            onOpenSettings = onOpenSettings,
+        )
+        !settings.generateLyrics -> LocalLyricsSetupPrompt(
+            title = R.string.bg_speech_generation_disabled,
+            detail = R.string.bg_speech_enable_generation,
+            onOpenSettings = onOpenExperiments,
+        )
+        else -> LocalLyricsSetupPrompt(
+            title = R.string.bg_speech_transcription_unavailable,
+            detail = R.string.bg_speech_transcription_try_again,
+            onOpenSettings = onOpenSettings,
+        )
+    }
+}
+
+@Composable
+private fun LocalLyricsSetupPrompt(title: Int, detail: Int, onOpenSettings: (() -> Unit)?) {
+    val palette = beyGramPalette()
+    Surface(shape = styledShape(14.dp), color = palette.surface2, contentColor = palette.textPrimary) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text(stringResource(title), color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(stringResource(detail), color = palette.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+            if (onOpenSettings != null) {
+                Spacer(Modifier.height(6.dp))
+                TextButton(onClick = onOpenSettings) { Text(stringResource(R.string.bg_speech_open_settings)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalLyricsStatus(title: Int, detail: Int) {
+    val palette = beyGramPalette()
+    Surface(shape = styledShape(14.dp), color = palette.surface2, contentColor = palette.textPrimary) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text(stringResource(title), color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(stringResource(detail), color = palette.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+        }
     }
 }
 

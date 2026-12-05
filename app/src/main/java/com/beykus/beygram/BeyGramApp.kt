@@ -279,6 +279,8 @@ import com.beykus.beygram.ui.screens.playback.MusicSearchScreen
 import com.beykus.beygram.ui.screens.playback.LocalOpenEqualizer
 import com.beykus.beygram.ui.screens.playback.LocalOpenMusicSearch
 import com.beykus.beygram.ui.screens.playback.LocalOpenMyMusic
+import com.beykus.beygram.ui.screens.playback.LocalOpenSpeechSettings
+import com.beykus.beygram.ui.screens.playback.LocalOpenSpeechExperiments
 import com.beykus.beygram.ui.screens.bgmusic.LocalOpenMusicPlaylist
 import com.beykus.beygram.ui.screens.music.ProviderMusicHosts
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderAlbum
@@ -2955,6 +2957,12 @@ internal fun BeyGramAppContent(
         LocalOpenMusicSettings provides {
             musicSettingsReturnRouteName = routeName
             routeName = AppRoute.MusicSettings.name
+        },
+        LocalOpenSpeechSettings provides {
+            routeName = AppRoute.SpeechSettings.name
+        },
+        LocalOpenSpeechExperiments provides {
+            routeName = AppRoute.Experiments.name
         },
         LocalRailCreateChat provides { routeName = AppRoute.NewChat.name },
         LocalOpenMyMusic provides {
