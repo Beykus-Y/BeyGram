@@ -41,19 +41,16 @@ class VideoNoteRecorderPolicyTest {
 
     @Test fun lateGpuCompletionCannotDeliverAfterDisposeOrTakeReplacement() {
         assertTrue(shouldDeliverGpuVideoNoteResult(
-            cancelRequested = false, discarded = false, stillCurrent = true, hasResult = true
+            cancelRequested = false, discarded = false, stillCurrent = true
         ))
         assertFalse(shouldDeliverGpuVideoNoteResult(
-            cancelRequested = false, discarded = true, stillCurrent = true, hasResult = true
+            cancelRequested = false, discarded = true, stillCurrent = true
         ))
         assertFalse(shouldDeliverGpuVideoNoteResult(
-            cancelRequested = false, discarded = false, stillCurrent = false, hasResult = true
+            cancelRequested = false, discarded = false, stillCurrent = false
         ))
         assertFalse(shouldDeliverGpuVideoNoteResult(
-            cancelRequested = true, discarded = false, stillCurrent = true, hasResult = true
-        ))
-        assertFalse(shouldDeliverGpuVideoNoteResult(
-            cancelRequested = false, discarded = false, stillCurrent = true, hasResult = false
+            cancelRequested = true, discarded = false, stillCurrent = true
         ))
     }
 

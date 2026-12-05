@@ -1019,11 +1019,10 @@ internal class VideoNoteRecorder(
                 onCoexistence(null)
                 outcome.fold(
                     onSuccess = { result ->
-                        if (!shouldDeliverGpuVideoNoteResult(
+                        if (result == null || !shouldDeliverGpuVideoNoteResult(
                                 cancelRequested = cancel,
                                 discarded = current.discard,
-                                stillCurrent = stillCurrent,
-                                hasResult = result != null
+                                stillCurrent = stillCurrent
                             )) {
                             finishGpuDiagnostic(current, cancelled = true, failed = false)
                             current.file.parentFile?.deleteRecursively()
@@ -1422,9 +1421,8 @@ internal fun shouldStartGpuDisposeCleanup(finalizationStarted: Boolean): Boolean
 internal fun shouldDeliverGpuVideoNoteResult(
     cancelRequested: Boolean,
     discarded: Boolean,
-    stillCurrent: Boolean,
-    hasResult: Boolean
-): Boolean = !cancelRequested && !discarded && stillCurrent && hasResult
+    stillCurrent: Boolean
+): Boolean = !cancelRequested && !discarded && stillCurrent
 
 internal fun videoTakeOutcome(error: Int, discard: Boolean, durationSeconds: Int, stopRequested: Boolean): VideoTakeOutcome = when {
     error != 0 -> VideoTakeOutcome.SaveFailed
