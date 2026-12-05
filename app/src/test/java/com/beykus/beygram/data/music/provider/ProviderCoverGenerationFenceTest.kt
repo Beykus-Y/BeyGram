@@ -40,9 +40,11 @@ class ProviderCoverGenerationFenceTest {
     fun queuedRequestClearedBeforePermitDoesNotOpenConnection() = runBlocking {
         val context = cacheContext()
         val opens = AtomicInteger()
+        val downloadGate = Semaphore(1)
+        downloadGate.acquire()
         val runtime = runtime(
             ioDispatcher = Dispatchers.Unconfined,
-            downloadSlots = Semaphore(0),
+            downloadSlots = downloadGate,
             openConnection = { url -> opens.incrementAndGet(); FakeConnection(url, 200) },
         )
         ProviderCovers.clearForTest(context, runtime)
@@ -53,7 +55,7 @@ class ProviderCoverGenerationFenceTest {
         assertFalse(request.isCompleted) // Suspended at the real bounded-download semaphore.
 
         ProviderCovers.clearForTest(context, runtime)
-        runtime.downloadSlots.release()
+        downloadGate.release()
 
         assertNull(request.await())
         assertEquals("stale queued work must not start HTTP", 0, opens.get())
@@ -261,7 +263,7 @@ class ProviderCoverGenerationFenceTest {
     )
 
     private fun cacheContext(): Context {
-        val directory = temporaryFolder.newFolder("cache")
+        val directory = temporaryFolder.newFolder()
         val application = ApplicationProvider.getApplicationContext<Context>()
         return object : ContextWrapper(application) {
             override fun getCacheDir(): File = directory
