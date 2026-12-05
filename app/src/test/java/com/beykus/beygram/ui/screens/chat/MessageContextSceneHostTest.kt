@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -68,6 +70,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import com.github.takahirom.roborazzi.captureRoboImage
 
 /**
  * The context scene through the contract ChatScreen actually uses. Each case renders [MessageContextSceneHost] with a
@@ -131,6 +134,26 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         open(privateChat(), textMessage())
         editor.assertIsDisplayed()
         compose.onNodeWithText(quoteLabel).assertIsDisplayed()
+    }
+
+    @Test fun aVideoNoteKeepsItsSquareFrameWhenLiftedIntoTheContextScene() {
+        val note = textMessage("").copy(media = MessageMedia(MediaKind.VideoNote, fileId = 71, durationSeconds = 16))
+        open(privateChat(), note)
+        val lifted = compose.onNode(
+            hasTestTag("message-bubble:1") and hasAnyAncestor(isPopup()),
+            useUnmergedTree = true
+        )
+        lifted.assertIsDisplayed()
+        if (java.lang.Boolean.getBoolean("roborazzi.test.compare")) {
+            compose.onRoot().captureRoboImage("build/outputs/roborazzi/context-video-note-${style.name.lowercase()}.png")
+        }
+        val frame = compose.onNode(
+            hasTestTag("video-note-frame:71") and hasAnyAncestor(isPopup()),
+            useUnmergedTree = true
+        )
+        frame.assertIsDisplayed()
+        val bounds = frame.fetchSemanticsNode().boundsInRoot
+        assertEquals("video note media frame must stay square in the lifted scene", bounds.width, bounds.height, 1f)
     }
 
     @Test fun longPressingAWordInAPrivateChatQuotesTheExactFragment() {

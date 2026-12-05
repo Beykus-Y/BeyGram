@@ -117,7 +117,8 @@ internal fun PlayerExpansionHost() {
         enabled = true,
         maxAmount = FULL_COVER_TINT,
         base = sheetSurfaceColor(),
-        visualScope = player?.item?.origin?.accountId ?: "local"
+        visualScope = player?.item?.origin?.accountId ?: "local",
+        visualKey = player?.item?.key
     )
     // Always composed, so the overlay's root coordinates exist before the player first opens.
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { PlayerExpansion.rootCoords = it }) {
@@ -276,6 +277,8 @@ private fun PlayerOverlay(
                     onOpenMusicSearch = onOpenMusicSearch,
                     onOpenMyMusic = onOpenMyMusic,
                     ambientAccent = cover.ambientAccent,
+                    kineticAmbientAccent = cover.ambientTarget,
+                    ambientTrackKey = cover.ambientKey,
                     modifier = Modifier.weight(1f)
                 )
             }

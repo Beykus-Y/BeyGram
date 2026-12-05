@@ -226,7 +226,9 @@ internal fun LyricsPanel(
     fetchLyrics: (suspend (String) -> YandexLyricsState)? = null,
     positionMsOverride: State<Long>? = null,
     onSeekToMs: ((Long) -> Unit)? = null,
-    showTimeline: Boolean = positionMsOverride == null
+    showTimeline: Boolean = positionMsOverride == null,
+    ambientAccent: Color? = null,
+    ambientTrackKey: String? = null
 ) {
     val context = LocalContext.current
     val styleConfig = rememberLyricsStyleConfig()
@@ -340,6 +342,8 @@ internal fun LyricsPanel(
                     positionMs = lyricsPosition,
                     playing = player.playing,
                     style = styleConfig,
+                    ambientAccent = ambientAccent,
+                    ambientTrackKey = ambientTrackKey,
                     onSeekToMs = seekHandler,
                     onLongPressLine = { lineText ->
                         selectedLineForSheet = lineText
@@ -639,6 +643,8 @@ private fun LyricsContentV2(
     positionMs: State<Long>,
     playing: Boolean,
     style: LyricsStyleConfig,
+    ambientAccent: Color? = null,
+    ambientTrackKey: String? = null,
     onSeekToMs: (Long) -> Unit,
     onLongPressLine: (String) -> Unit,
     onEnableExternal: () -> Unit,
@@ -708,7 +714,17 @@ private fun LyricsContentV2(
                 } else {
                     null
                 }
-                BgKineticStage(trackKey, state.document, positionMs, style.size, modifier, motion, beat)
+                BgKineticStage(
+                    trackKey = trackKey,
+                    document = state.document,
+                    position = positionMs,
+                    textSize = style.size,
+                    modifier = modifier,
+                    motion = motion,
+                    beatSignal = beat,
+                    ambientAccent = ambientAccent,
+                    ambientTrackKey = ambientTrackKey,
+                )
             } else {
                 ReadyLyricsV2(
                     trackKey = trackKey,
