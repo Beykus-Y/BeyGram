@@ -12,6 +12,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoNoteRecorderPolicyTest {
+    @Test fun disposingDuringGpuFinalizationLeavesCleanupToFinalizer() {
+        assertTrue(shouldStartGpuDisposeCleanup(finalizationStarted = false))
+        assertFalse(shouldStartGpuDisposeCleanup(finalizationStarted = true))
+    }
+
+    @Test fun lateGpuCompletionCannotDeliverAfterDisposeOrTakeReplacement() {
+        assertTrue(shouldDeliverGpuVideoNoteResult(
+            cancelRequested = false, discarded = false, stillCurrent = true, hasResult = true
+        ))
+        assertFalse(shouldDeliverGpuVideoNoteResult(
+            cancelRequested = false, discarded = true, stillCurrent = true, hasResult = true
+        ))
+        assertFalse(shouldDeliverGpuVideoNoteResult(
+            cancelRequested = false, discarded = false, stillCurrent = false, hasResult = true
+        ))
+        assertFalse(shouldDeliverGpuVideoNoteResult(
+            cancelRequested = true, discarded = false, stillCurrent = true, hasResult = true
+        ))
+        assertFalse(shouldDeliverGpuVideoNoteResult(
+            cancelRequested = false, discarded = false, stillCurrent = true, hasResult = false
+        ))
+    }
+
     @Test fun hdAt30PrefersFourThreeToReduceSquareCrop() {
         assertTrue(videoNotePreferFourThreeCapture(VideoNoteSourceQuality.HD, 30..30))
         assertTrue(videoNotePreferFourThreeCapture(VideoNoteSourceQuality.HD, 15..30))
