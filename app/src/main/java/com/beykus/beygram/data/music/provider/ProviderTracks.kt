@@ -32,6 +32,7 @@ object ProviderTracks {
     private const val YANDEX_MUSIC_WEB = "https://music.yandex.ru"
 
     private val tracks = LinkedHashMap<String, ProviderTrack>()
+    private val tempoPriors = ProviderTempoPriorCache(MAX_REMEMBERED)
 
     private val _liked = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
@@ -45,7 +46,10 @@ object ProviderTracks {
     fun remember(list: List<ProviderTrack>, startedAt: Long? = null) {
         synchronized(tracks) {
             if (tracks.size > MAX_REMEMBERED) tracks.clear()
-            list.forEach { tracks[it.key] = it }
+            list.forEach {
+                tempoPriors.remember(it)
+                tracks[it.key] = it
+            }
         }
         val known = list.mapNotNull { track -> track.liked?.let { track.trackId to it } }
         if (known.isEmpty()) return
@@ -71,6 +75,9 @@ object ProviderTracks {
 
     /** The source track behind a player key, if the app has seen it. */
     fun byKey(key: String): ProviderTrack? = synchronized(tracks) { tracks[key] }
+
+    /** Rotor tempo prior for the original provider track, retained across metadata-sparse catalog refreshes. */
+    fun tempoPriorByKey(key: String): Double? = tempoPriors.byKey(key)
 
     /** Whether [key] is a track of a source rather than a Telegram file. */
     fun isProviderKey(key: String): Boolean = key.startsWith(YANDEX_TRACK_KEY_PREFIX)
