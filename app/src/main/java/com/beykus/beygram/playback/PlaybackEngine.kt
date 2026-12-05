@@ -1427,6 +1427,9 @@ object PlaybackEngine {
         if (autoPlay) target.prepare()
         updateAudioSessionId()
 
+        // Private media must never keep a public playback service/MediaSession alive. Stop it before
+        // publishing the private item, including when the app is top-resumed.
+        if (item.systemPrivate) stopPlaybackService()
         val speed = effectiveSpeed(item)
         val playing = false
         _state.value = stateFor(
@@ -1457,16 +1460,20 @@ object PlaybackEngine {
             return
         }
         pendingStartFraction = if (startPositionMs == null) startFraction.coerceIn(0f, 1f) else 0f
-        if (canRequestFocusAsTopApp()) {
+        if (item.systemPrivate) {
+            // Keep private playback on the established path; the top-app focus ordering only applies
+            // to public playback, whose foreground service must follow a successful focus request.
+            playPrimary(target)
+        } else if (canRequestFocusAsTopApp()) {
             if (requestPrimaryFocus()) {
-                if (!item.systemPrivate) startPlaybackService()
+                startPlaybackService()
                 target.play()
             }
         } else {
             // Keep the existing lifecycle/order outside the top app. On Android 15 the focus request
             // may be refused in background unless an already-running media service makes it eligible.
             playPrimary(target)
-            if (!item.systemPrivate) startPlaybackService()
+            startPlaybackService()
         }
         startProgress()
         prefetchNext()
@@ -1525,15 +1532,19 @@ object PlaybackEngine {
             return
         }
         pendingStartFraction = if (startPositionMs == null) startFraction.coerceIn(0f, 1f) else 0f
-        if (canRequestFocusAsTopApp()) {
+        if (resolved.systemPrivate) {
+            // Preserve the legacy private-media ordering and avoid exposing it through a public service.
+            playPrimary(target)
+            stopPlaybackService()
+        } else if (canRequestFocusAsTopApp()) {
             if (requestPrimaryFocus()) {
-                if (!resolved.systemPrivate) startPlaybackService()
+                startPlaybackService()
                 target.play()
             }
         } else {
             // Keep the existing lifecycle/order outside the top app.
             playPrimary(target)
-            if (resolved.systemPrivate) stopPlaybackService() else startPlaybackService()
+            startPlaybackService()
         }
         startProgress()
     }

@@ -263,6 +263,49 @@ class PlaybackEngineFocusTest {
         assertNull(app.nextStoppedService)
     }
 
+    @Test
+    fun privateSingleStopsExistingPublicPlaybackService() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        val publicItem = engine.state.value.item!!
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.togglePlayPauseFromUi()
+        assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+        assertNull(app.nextStartedService)
+        engine.pause()
+        assertNull(app.nextStoppedService)
+
+        engine.play(context, publicItem.copy(key = "private-single", secret = true))
+
+        assertTrue(engine.state.value.item?.systemPrivate == true)
+        assertEquals(PlaybackService::class.java.name, app.nextStoppedService?.component?.className)
+        assertNull(app.nextStoppedService)
+        assertNull(app.nextStartedService)
+        assertTrue(player.playWhenReady)
+    }
+
+    @Test
+    fun privateQueueStopsExistingPublicPlaybackService() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        val publicItem = engine.state.value.item!!
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.togglePlayPauseFromUi()
+        assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+        assertNull(app.nextStartedService)
+        engine.pause()
+        assertNull(app.nextStoppedService)
+
+        val privateItem = publicItem.copy(key = "private-queue", secret = true)
+        engine.playQueue(context, listOf(privateItem), 0)
+
+        assertTrue(engine.state.value.item?.systemPrivate == true)
+        assertEquals(PlaybackService::class.java.name, app.nextStoppedService?.component?.className)
+        assertNull(app.nextStoppedService)
+        assertNull(app.nextStartedService)
+        assertTrue(player.playWhenReady)
+    }
+
     private fun withRestoredMusic(block: (Application, ExoPlayer) -> Unit) {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val app = shadowOf(context)
