@@ -128,6 +128,7 @@ import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
 import com.beykus.beygram.media.bgbeat.BgBeatManager
 import com.beykus.beygram.media.bgbeat.BgBeatUiState
 import com.beykus.beygram.playback.PlaybackEngine
+import com.beykus.beygram.playback.PlaybackItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -148,6 +149,48 @@ import com.beykus.beygram.domain.lyrics.LyricLine as TimedLyricLine
 
 internal val LocalOpenSpeechSettings = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalOpenSpeechExperiments = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+internal data class LyricsSheetTrackScope(
+    val accountId: String,
+    val playbackKey: String,
+    val occurrenceId: String,
+)
+
+internal data class BoundLyricsStyleSheet(
+    val track: LyricsSheetTrackScope,
+    val selectedLine: String?,
+)
+
+@Composable
+internal fun rememberLyricsAudioDownloadState(item: PlaybackItem): State<Boolean> {
+    val source = item.growing
+    val hasReadyLocalCopy = item.hasReadyLocalCopy
+    val initiallyDownloading = !hasReadyLocalCopy && source?.let {
+        !runCatching(it.isComplete).getOrDefault(false) && runCatching(it.isDownloading).getOrDefault(false)
+    } == true
+    return produceState(
+        initialValue = initiallyDownloading,
+        item.accountId,
+        item.key,
+        item.occurrenceId,
+        item.fileId,
+        source,
+        hasReadyLocalCopy,
+    ) {
+        if (source == null || hasReadyLocalCopy) {
+            value = false
+            return@produceState
+        }
+        // GrowingPlaybackSource exposes the resolver's transfer/complete state, not Media3 buffering. Poll only while
+        // this LyricsPanel is composed; this also observes a transfer that starts after the panel first appears.
+        while (true) {
+            val complete = hasReadyLocalCopy || runCatching(source.isComplete).getOrDefault(false)
+            value = !complete && runCatching(source.isDownloading).getOrDefault(false)
+            if (complete) break
+            delay(500)
+        }
+    }
+}
 
 /** What the lyrics view shows for one track. Failures are mapped to reasons, never to raw provider text. */
 internal sealed interface YandexLyricsState {
@@ -242,8 +285,14 @@ internal fun LyricsPanel(
     val isYandexTrack = player.item.key.startsWith(YANDEX_TRACK_KEY_PREFIX)
     val trackId = remember(player.item.key) { player.item.key.removePrefix(YANDEX_TRACK_KEY_PREFIX) }
     var retryNonce by remember(player.item.key) { mutableIntStateOf(0) }
-    var styleSheetOpen by remember { mutableStateOf(false) }
-    var selectedLineForSheet by remember { mutableStateOf<String?>(null) }
+    val sheetTrackScope = remember(player.item.accountId, player.item.key, player.item.occurrenceId) {
+        LyricsSheetTrackScope(player.item.accountId, player.item.key, player.item.occurrenceId)
+    }
+    var styleSheetRequest by remember { mutableStateOf<BoundLyricsStyleSheet?>(null) }
+    val activeStyleSheet = styleSheetRequest?.takeIf { it.track == sheetTrackScope }
+    LaunchedEffect(sheetTrackScope) {
+        if (styleSheetRequest?.track != sheetTrackScope) styleSheetRequest = null
+    }
 
     val fallbackDurationMs = player.item.durationSeconds.coerceAtLeast(0) * 1000L
 
@@ -271,19 +320,7 @@ internal fun LyricsPanel(
             hasLocalAudio = player.item.hasReadyLocalCopy,
         )
     }
-    val growingAudio = player.item.growing
-    val readyLocalAudio = player.item.hasReadyLocalCopy
-    // Report only the resolver's transfer state. Media3 buffering is not an audio download and must not turn this into
-    // a misleading wait message.
-    val audioDownloading by produceState(
-        initialValue = !readyLocalAudio && growingAudio?.isDownloading?.invoke() == true,
-        key1 = growingAudio to readyLocalAudio,
-    ) {
-        while (!readyLocalAudio && growingAudio != null && value) {
-            delay(500)
-            value = !readyLocalAudio && growingAudio?.isDownloading?.invoke() == true
-        }
-    }
+    val audioDownloading by rememberLyricsAudioDownloadState(player.item)
 
     val legacyState: YandexLyricsState? = if (fetchLyrics != null) {
         rememberLyricsState(trackId = player.item.key, retryNonce = retryNonce, fetch = fetchLyrics)
@@ -333,8 +370,7 @@ internal fun LyricsPanel(
             player = player,
             onBack = onBack,
             onOpenStyle = {
-                selectedLineForSheet = null
-                styleSheetOpen = true
+                styleSheetRequest = BoundLyricsStyleSheet(sheetTrackScope, null)
             },
             backFocus = backFocus
         )
@@ -354,8 +390,7 @@ internal fun LyricsPanel(
                     style = styleConfig,
                     onSeekToMs = seekHandler,
                     onLongPressLine = { lineText ->
-                        selectedLineForSheet = lineText
-                        styleSheetOpen = true
+                        styleSheetRequest = BoundLyricsStyleSheet(sheetTrackScope, lineText)
                     },
                     onRetry = {
                         if (isYandexTrack) {
@@ -377,8 +412,7 @@ internal fun LyricsPanel(
                     ambientTrackKey = ambientTrackKey,
                     onSeekToMs = seekHandler,
                     onLongPressLine = { lineText ->
-                        selectedLineForSheet = lineText
-                        styleSheetOpen = true
+                        styleSheetRequest = BoundLyricsStyleSheet(sheetTrackScope, lineText)
                     },
                     onEnableExternal = {
                         LyricsSettingsStore.setExternalLookupEnabled(context, true)
@@ -409,11 +443,11 @@ internal fun LyricsPanel(
         LyricsTransportBar(player = player)
     }
 
-    if (styleSheetOpen) {
+    if (activeStyleSheet != null) {
         LyricsStyleSheet(
             config = styleConfig,
             sourceSettings = sourceSettings,
-            selectedLine = selectedLineForSheet,
+            selectedLine = activeStyleSheet.selectedLine,
             onUpdate = { transform -> LyricsStyleStore.update(context, transform) },
             onToggleExternal = {
                 LyricsSettingsStore.setExternalLookupEnabled(context, !sourceSettings.externalLookupEnabled)
@@ -424,15 +458,20 @@ internal fun LyricsPanel(
                     Toast.makeText(context, R.string.lyrics_cache_cleared, Toast.LENGTH_SHORT).show()
                 }
             },
-            canCopyLine = audioUsePolicy.canExportDisplayedLyrics,
+            canCopyLine = activeStyleSheet.selectedLine != null && audioUsePolicy.canExportDisplayedLyrics,
             onCopyLine = { text ->
-                if (!audioUsePolicy.canExportDisplayedLyrics) return@LyricsStyleSheet
+                val request = styleSheetRequest
+                if (request?.track != sheetTrackScope || request.selectedLine != text ||
+                    !audioUsePolicy.canExportDisplayedLyrics
+                ) return@LyricsStyleSheet
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 clipboard?.setPrimaryClip(ClipData.newPlainText("lyric", text))
                 Toast.makeText(context, R.string.lyrics_copied, Toast.LENGTH_SHORT).show()
-                styleSheetOpen = false
+                styleSheetRequest = null
             },
-            onDismiss = { styleSheetOpen = false }
+            onDismiss = {
+                if (styleSheetRequest?.track == sheetTrackScope) styleSheetRequest = null
+            }
         )
     }
 }

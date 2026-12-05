@@ -88,18 +88,18 @@ internal fun LyricsNoTextWithPolicy(
             lineHeight = 22.sp,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
-        Spacer(Modifier.height(12.dp))
-        when {
-            policy.analysisBlock != null &&
+        if (!(policy.canAnalyzeLocally && actions != null)) {
+            Spacer(Modifier.height(12.dp))
+            when {
                 policy.analysisBlock == LyricsAnalysisBlockReason.LocalAudioUnavailable && audioDownloading -> {
-                LocalLyricsStatus(
-                    title = R.string.bg_speech_audio_download_in_progress,
-                    detail = R.string.bg_speech_audio_wait_for_download,
-                )
+                    LocalLyricsStatus(
+                        title = R.string.bg_speech_audio_download_in_progress,
+                        detail = R.string.bg_speech_audio_wait_for_download,
+                    )
+                }
+                policy.analysisBlock != null -> LocalLyricsPolicyNotice(policy = policy, modifier = Modifier.fillMaxWidth())
+                else -> LocalLyricsSpeechSetup(onOpenSpeechSettings, onOpenSpeechExperiments)
             }
-            policy.analysisBlock != null -> LocalLyricsPolicyNotice(policy = policy, modifier = Modifier.fillMaxWidth())
-            actions != null -> KineticSpeechControls(actions)
-            else -> LocalLyricsSpeechSetup(onOpenSpeechSettings, onOpenSpeechExperiments)
         }
     }
 }

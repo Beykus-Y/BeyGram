@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -169,7 +170,7 @@ internal fun rememberKineticSpeech(
 internal fun KineticSpeechControls(actions: KineticSpeechActions) {
     val palette = beyGramPalette()
     val state = actions.state
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("kinetic_speech_controls")) {
         if (state.running) {
             if (state.downloading) {
                 Text(stringResource(R.string.bg_speech_downloading_model), color = palette.textSecondary, fontSize = 12.sp)

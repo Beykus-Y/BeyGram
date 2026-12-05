@@ -301,4 +301,55 @@ class LyricsPanelUiTest {
 
         assertEquals(LyricsVisualStyle.Focus, LyricsStyleStore.flow(context).value.visual)
     }
+
+    @Test
+    fun switchingFromRestrictedLyricsToLocalTrackDoesNotCarrySelectedLineIntoCopySheet() {
+        val restrictedLyrics = ProviderLyrics(
+            lines = listOf(LyricLine(1_000L, "Restricted selected line")),
+            plainText = null,
+            copyrightHolder = null,
+        )
+        val localLyrics = ProviderLyrics(
+            lines = listOf(LyricLine(1_000L, "Local track line")),
+            plainText = null,
+            copyrightHolder = null,
+        )
+        var player by mutableStateOf(playerUi(key = "ym:restricted", playing = false))
+
+        compose.setContent {
+            BeyGramTheme {
+                LyricsPanel(
+                    player = player,
+                    onBack = {},
+                    showTimeline = false,
+                    fetchLyrics = { key ->
+                        YandexLyricsState.Ready(if (key.startsWith("ym:")) restrictedLyrics else localLyrics)
+                    },
+                )
+            }
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("Restricted selected line").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Restricted selected line").performTouchInput { longClick() }
+        compose.onNodeWithText(context.getString(R.string.lyrics_style_title)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.lyrics_copy_line)).assertDoesNotExist()
+
+        val sameTrackInAnotherAccount = playerUi(key = "ym:restricted", playing = false)
+        player = sameTrackInAnotherAccount.copy(
+            item = sameTrackInAnotherAccount.item.copy(accountId = "account-b"),
+        )
+        compose.waitForIdle()
+        compose.onNodeWithText(context.getString(R.string.lyrics_style_title)).assertDoesNotExist()
+        compose.onNodeWithText("Restricted selected line").performTouchInput { longClick() }
+        compose.onNodeWithText(context.getString(R.string.lyrics_style_title)).assertIsDisplayed()
+
+        val localTrack = playerUi(key = "local|second-track", playing = false)
+        player = localTrack.copy(item = localTrack.item.copy(accountId = "account-b"))
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("Local track line").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Restricted selected line").assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.lyrics_copy_line)).assertDoesNotExist()
+    }
 }

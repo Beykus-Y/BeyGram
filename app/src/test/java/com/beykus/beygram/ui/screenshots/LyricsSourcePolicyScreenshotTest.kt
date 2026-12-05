@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -19,6 +21,9 @@ import com.beykus.beygram.domain.lyrics.LyricsAnalysisBlockReason.LocalAudioUnav
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.screens.playback.LyricsNoTextWithPolicy
 import com.beykus.beygram.ui.screens.playback.LocalLyricsSetupPrompt
+import com.beykus.beygram.ui.screens.playback.KineticSpeechActions
+import com.beykus.beygram.ui.screens.playback.KineticSpeechControls
+import com.beykus.beygram.ui.screens.playback.KineticSpeechUi
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.DarkTokens
 import com.beykus.beygram.ui.theme.LightTokens
@@ -108,6 +113,38 @@ class LyricsSourcePolicyScreenshotTest(private val style: DesignStyle, private v
         }
         compose.onNodeWithText("BG Speech settings").performClick()
         assertEquals(1, opened)
+    }
+
+    @Test
+    fun noTextWithSpeechActionKeepsExactlyOneToolbarControl() {
+        val actions = KineticSpeechActions(
+            state = KineticSpeechUi(),
+            label = com.beykus.beygram.R.string.bg_speech_lyrics_generate,
+            playing = false,
+            start = {},
+            hasOriginal = false,
+            generateAnother = null,
+        )
+        compose.setContent {
+            BeyGramTheme(
+                darkTheme = dark,
+                tokens = if (dark) DarkTokens else LightTokens,
+                design = designFor(style, GlassQuality.Balanced),
+            ) {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize()) {
+                        // This is the LyricsPanel toolbar owner; the no-text content receives the same action state.
+                        KineticSpeechControls(actions)
+                        LyricsNoTextWithPolicy(
+                            policy = LyricsAudioUsePolicy(analysisBlock = null, exportBlock = null),
+                            actions = actions,
+                        )
+                    }
+                }
+            }
+        }
+        compose.onAllNodesWithTag("kinetic_speech_controls").assertCountEquals(1)
+        captureReviewFrame("allowed_toolbar")
     }
 
     private fun captureReviewFrame(suffix: String = "restricted") {
