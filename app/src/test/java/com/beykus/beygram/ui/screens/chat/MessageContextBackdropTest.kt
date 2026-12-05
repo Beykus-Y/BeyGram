@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.click
@@ -49,17 +50,15 @@ class MessageContextBackdropTest {
             }
         }
 
-        compose.onNodeWithTag("host").performTouchInput {
-            click(Offset(size.width / 2f, size.height * 0.875f))
-        }
+        val host = compose.onNodeWithTag("host")
+        val hostBounds = host.fetchSemanticsNode().boundsInRoot
+        host.performTouchInput { click(Offset(hostBounds.width / 2f, hostBounds.height * 0.875f)) }
         compose.runOnIdle {
             assertEquals(0, composerClicks.get())
             assertEquals(1, dismisses.get())
         }
 
-        compose.onNodeWithTag("host").performTouchInput {
-            click(Offset(size.width / 2f, size.height * 0.2f))
-        }
+        host.performTouchInput { click(Offset(hostBounds.width / 2f, hostBounds.height * 0.2f)) }
         compose.runOnIdle {
             assertEquals(0, composerClicks.get())
             assertEquals(2, dismisses.get())
