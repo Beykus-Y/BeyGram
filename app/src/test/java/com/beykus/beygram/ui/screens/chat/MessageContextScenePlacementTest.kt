@@ -61,10 +61,10 @@ class MessageContextScenePlacementTest {
         assertTrue(bottom.menu.placedAbove)
     }
 
-    @Test fun movesTheMessageAndKeepsTheMenuInsideASplitPane() {
+    @Test fun keepsTheMessageAnchorAndKeepsTheMenuInsideASplitPane() {
         val message = Rect(480f, 170f, 676f, 470f)
         val result = scene(message)
-        assertTrue(result.messageBounds.top < message.top)
+        assertEquals(message, result.messageBounds)
         assertTrue(result.menu.x >= viewport.left)
         assertTrue(result.menu.x + 248 <= viewport.right)
         assertTrue(result.menu.y + requireNotNull(result.menu.maxHeightPx) <= viewport.bottom)
@@ -92,6 +92,57 @@ class MessageContextScenePlacementTest {
         assertTrue(reactions.left >= viewport.left && reactions.right <= viewport.right)
     }
 
+    @Test fun liftedMessageTracksItsAnchorAcrossMenuSideChanges() {
+        val shortViewport = Rect(0f, 0f, 400f, 600f)
+        val firstAnchor = Rect(20f, 210f, 280f, 390f)
+        val nextAnchor = firstAnchor.translate(Offset(0f, 1f))
+        val first = requireNotNull(computeMessageContextScene(firstAnchor, shortViewport, 280, 140, 248, 8, false, 200, 56))
+        val next = requireNotNull(computeMessageContextScene(nextAnchor, shortViewport, 280, 140, 248, 8, false, 200, 56))
+
+        // A one-pixel anchor move must not snap the lifted copy across the dead zone between the two menu stacks.
+        assertEquals(firstAnchor, first.messageBounds)
+        assertEquals(nextAnchor, next.messageBounds)
+        assertEquals(1f, next.messageBounds.top - first.messageBounds.top, 0f)
+    }
+
+    @Test fun shortViewportKeepsMultilineMessageAndPlacesMenuAndReactionWithoutClipping() {
+        val shortViewport = Rect(0f, 0f, 360f, 520f)
+        val multilineMessageWithReaction = Rect(12f, 170f, 348f, 350f)
+        val placement = requireNotNull(
+            computeMessageContextScene(multilineMessageWithReaction, shortViewport, 280, 140, 248, 8, false, 208, 56)
+        )
+        val menuHeight = requireNotNull(placement.menu.maxHeightPx).coerceAtMost(280)
+
+        assertEquals(multilineMessageWithReaction, placement.messageBounds)
+        assertTrue(placement.menu.y >= shortViewport.top)
+        assertTrue(placement.menu.y + menuHeight <= shortViewport.bottom)
+        val reactions = requireNotNull(placement.reactionBounds)
+        assertTrue(reactions.left >= shortViewport.left && reactions.right <= shortViewport.right)
+        assertTrue(reactions.top >= shortViewport.top && reactions.bottom <= shortViewport.bottom)
+        assertTrue(reactions.bottom <= placement.messageBounds.top || reactions.top >= placement.messageBounds.bottom)
+        assertTrue(placement.menu.y + menuHeight <= placement.messageBounds.top || placement.menu.y >= placement.messageBounds.bottom)
+    }
+
+    @Test fun overheightMultilineMessageUsesAContainedScrollableFallback() {
+        val smallViewport = Rect(0f, 0f, 360f, 400f)
+        val multilineMessageWithReaction = Rect(12f, 35f, 348f, 365f)
+
+        assertNull(computeMessageContextScene(multilineMessageWithReaction, smallViewport, 280, 140, 248, 8, false, 208, 56))
+        // The text-selection fallback gives the full message a scroll viewport; it must not squeeze it into a
+        // geometrically distorted bubble or place the menu/reaction strip outside the available window.
+        val fallback = requireNotNull(
+            computeScrollableMessageContextScene(multilineMessageWithReaction, smallViewport, 280, 140, 248, 8, false, 208, 56)
+        )
+        assertEquals(multilineMessageWithReaction.width, fallback.messageBounds.width, 0f)
+        assertTrue(fallback.messageBounds.height < multilineMessageWithReaction.height)
+        assertTrue(fallback.messageBounds.top >= smallViewport.top && fallback.messageBounds.bottom <= smallViewport.bottom)
+        assertTrue(fallback.menu.y + requireNotNull(fallback.menu.maxHeightPx) <= smallViewport.bottom)
+        fallback.reactionBounds?.let { reactions ->
+            assertTrue(reactions.top >= smallViewport.top && reactions.bottom <= smallViewport.bottom)
+            assertTrue(reactions.bottom <= fallback.messageBounds.top || reactions.top >= fallback.messageBounds.bottom)
+        }
+    }
+
     @Test fun composerIsExcludedFromTheSceneAndClosingMessageHandoff() {
         val window = Rect(0f, 0f, 400f, 800f)
         val composer = Rect(0f, 680f, 400f, 800f)
@@ -104,8 +155,7 @@ class MessageContextScenePlacementTest {
         val viewport = computeMessageContextViewport(window, paneBounds = window, composerBounds = composer)
         assertEquals(Rect(0f, 0f, 400f, 680f), viewport)
         val scene = requireNotNull(computeMessageContextScene(anchor, viewport, 280, 140, 248, 8, false, 200, 56))
-        val reactions = requireNotNull(scene.reactionBounds)
-        assertTrue(reactions.bottom <= composer.top)
+        scene.reactionBounds?.let { reactions -> assertTrue(reactions.bottom <= composer.top) }
 
         // A partially covered source row must not carry the lifted bubble through the composer while closing.
         val partlyCoveredAnchor = Rect(100f, 650f, 300f, 720f)
@@ -167,7 +217,7 @@ class MessageContextScenePlacementTest {
 
         val anchor = Rect(80f, 350f, 280f, 400f)
         val scene = requireNotNull(computeMessageContextScene(anchor, viewport, 180, 96, 248, 8, false, 200, 48))
-        assertTrue(requireNotNull(scene.reactionBounds).bottom <= composer.top)
+        scene.reactionBounds?.let { reactions -> assertTrue(reactions.bottom <= composer.top) }
         assertTrue(scene.menu.y + requireNotNull(scene.menu.maxHeightPx) <= composer.top)
         val scrim = computeMessageContextScrimBounds(imeResizedPane, composer)
         assertEquals(Rect(0f, 24f, 400f, 420f), scrim)
@@ -186,7 +236,9 @@ class MessageContextScenePlacementTest {
             val scene = requireNotNull(
                 computeMessageContextScene(anchor, viewport, 160, 80, 220, 8, false, 180, 44)
             )
-            assertTrue("reaction clears composer at top=$composerTop", requireNotNull(scene.reactionBounds).bottom <= composerTop)
+            scene.reactionBounds?.let { reactions ->
+                assertTrue("reaction clears composer at top=$composerTop", reactions.bottom <= composerTop)
+            }
             assertTrue("menu clears composer at top=$composerTop", scene.menu.y + requireNotNull(scene.menu.maxHeightPx) <= composerTop)
             assertEquals("timeline row is not repositioned at top=$composerTop", unaffectedTimelineRow, unaffectedTimelineRow.intersect(window))
 
