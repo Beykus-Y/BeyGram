@@ -181,8 +181,9 @@ internal fun RecordingControlButton(
         Box(Modifier.size(ComposerButtonSize).graphicsLayer { translationX = dragX.floatValue; translationY = dragY.floatValue }
             .clip(CircleShape).testTag("recording_control_button"), contentAlignment = Alignment.Center) {
             if (active && activeIcon != null) {
-                // Shared-PCM dictation keeps this pointer-input node mounted but renders the ordinary send face.
-                SendControlFace(busy = false, canSend = currentActiveEnabled ?: enabled, editing = false)
+                // Keep the standard send affordance and add a compact audio cue so its active meaning is distinct
+                // from sending the text currently in the composer.
+                DictationVoiceSendControlFace(canSend = currentActiveEnabled ?: enabled)
             } else {
                 ComposerMaterial(
                     when {
