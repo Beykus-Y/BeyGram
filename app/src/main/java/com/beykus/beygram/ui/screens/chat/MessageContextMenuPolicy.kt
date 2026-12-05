@@ -170,7 +170,10 @@ internal data class MessageContextScenePlacement(
     val reactionBounds: Rect? = null
 )
 
-/** Chooses the layout that exposes the most menu content with the least movement of the message. */
+/**
+ * Keeps the full measured message anchored while choosing a menu side from the space actually available around it.
+ * The reaction strip uses the opposite side when it fits; otherwise the caller places it inside the scrollable menu.
+ */
 internal fun computeMessageContextScene(
     message: Rect,
     viewport: Rect,
@@ -182,29 +185,42 @@ internal fun computeMessageContextScene(
     reactionWidth: Int = 0,
     reactionHeight: Int = 0
 ): MessageContextScenePlacement? {
-    if (message.width <= 0 || message.height <= 0 || menuWidth > viewport.width ||
-        message.width > viewport.width || message.bottom <= viewport.top || message.top >= viewport.bottom
+    if (message.width <= 0 || message.height <= 0 || menuWidth <= 0 || viewport.width <= 0 || viewport.height <= 0 ||
+        menuWidth > viewport.width || message.width > viewport.width || message.height > viewport.height ||
+        message.bottom <= viewport.top || message.top >= viewport.bottom
     ) return null
 
-    val reactionStack = if (reactionHeight > 0 && reactionWidth > 0) reactionHeight + gap else 0
-    val available = (viewport.height - message.height - gap - reactionStack).toInt()
-    if (available < minMenuHeight) return null
-    val menuHeight = minOf(available, maxOf(minMenuHeight, desiredMenuHeight))
+    // Clamp only at the viewport edge. The previous algorithm chose between two disjoint valid message bands
+    // (menu+reactions above vs below); at their midpoint, a one-pixel anchor change could teleport the bubble.
     val left = message.left.coerceIn(viewport.left, viewport.right - message.width)
-    val topWithMenuBelow = message.top.coerceIn(viewport.top + reactionStack, viewport.bottom - message.height - gap - menuHeight)
-    val topWithMenuAbove = message.top.coerceIn(viewport.top + menuHeight + gap, viewport.bottom - message.height - reactionStack)
-    val menuAbove = kotlin.math.abs(topWithMenuAbove - message.top) < kotlin.math.abs(topWithMenuBelow - message.top)
-    val top = if (menuAbove) topWithMenuAbove else topWithMenuBelow
+    val top = message.top.coerceIn(viewport.top, viewport.bottom - message.height)
     val destination = Rect(left, top, left + message.width, top + message.height)
+    val spaceAbove = (destination.top - viewport.top - gap).toInt().coerceAtLeast(0)
+    val spaceBelow = (viewport.bottom - destination.bottom - gap).toInt().coerceAtLeast(0)
+    if (maxOf(spaceAbove, spaceBelow) < minMenuHeight) return null
+
+    // Keep the default below placement while it can show the desired menu height. Flip only when the opposite
+    // side has strictly more room; the message itself remains anchored throughout the transition.
+    val menuAbove = when {
+        spaceBelow >= desiredMenuHeight -> false
+        spaceAbove >= desiredMenuHeight -> true
+        else -> spaceAbove > spaceBelow
+    }
+    val availableOnSide = if (menuAbove) spaceAbove else spaceBelow
+    if (availableOnSide < minMenuHeight) return null
+    val menuHeight = minOf(availableOnSide, maxOf(minMenuHeight, desiredMenuHeight))
     val menuX = (if (isOutgoing) destination.right - menuWidth else left)
         .coerceIn(viewport.left, viewport.right - menuWidth)
-    val menuY = if (menuAbove) top - gap - menuHeight else destination.bottom + gap
-    val reactionBounds = if (reactionStack > 0) {
+    val menuY = if (menuAbove) destination.top - gap - menuHeight else destination.bottom + gap
+    val reactionBounds = if (reactionWidth > 0 && reactionHeight > 0) {
         val width = minOf(reactionWidth.toFloat(), viewport.width)
         val rx = (if (isOutgoing) destination.right - width else destination.left)
             .coerceIn(viewport.left, viewport.right - width)
-        val ry = if (menuAbove) destination.bottom + gap else destination.top - reactionStack
-        Rect(rx, ry, rx + width, ry + reactionHeight)
+        val reactionSpace = if (menuAbove) spaceBelow else spaceAbove
+        if (reactionSpace >= reactionHeight) {
+            val ry = if (menuAbove) destination.bottom + gap else destination.top - gap - reactionHeight
+            Rect(rx, ry, rx + width, ry + reactionHeight)
+        } else null
     } else null
     return MessageContextScenePlacement(
         destination,
