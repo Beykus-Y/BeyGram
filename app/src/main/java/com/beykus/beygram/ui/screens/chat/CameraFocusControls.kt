@@ -63,6 +63,23 @@ internal data class CameraFocusIndicator(val position: Offset, val request: Long
 internal data class CameraExposure(val range: IntRange, val index: Int)
 internal data class CameraExposureVerticalBounds(val minTopPx: Float, val maxTopPx: Float)
 
+internal fun cameraExposureRailHeightPx(
+    heightPx: Float,
+    safeTopPx: Float,
+    safeBottomPx: Float,
+    bottomChromeTopPx: Float?,
+    preferredHeightPx: Float,
+    minimumHeightPx: Float,
+    edgeGapPx: Float
+): Float? {
+    val measuredBottom = bottomChromeTopPx ?: return null
+    if (preferredHeightPx < minimumHeightPx || minimumHeightPx <= 0f) return null
+    val minTop = safeTopPx + edgeGapPx
+    val availableBottom = minOf(heightPx - safeBottomPx, measuredBottom - edgeGapPx)
+    val availableHeight = availableBottom - minTop
+    return preferredHeightPx.coerceAtMost(availableHeight).takeIf { it >= minimumHeightPx }
+}
+
 internal fun cameraExposureForUi(
     exposure: CameraExposure?,
     settingsExpanded: Boolean,
@@ -154,11 +171,15 @@ internal fun CameraFocusControls(
             drawRoundRect(ringTint, cornerRadius = radius, style = Stroke(2.dp.toPx()))
         }
         val railWidth = 48.dp
-        val railHeight = 148.dp
+        val preferredRailHeightPx = with(density) { 148.dp.toPx() }
+        val minimumRailHeightPx = with(density) { 104.dp.toPx() }
         val horizontalGap = with(density) { ringSize.toPx() / 2f + 10.dp.toPx() }
         val viewportWidthPx = with(density) { width.toPx() }
         val ringWidthPx = with(density) { ringSize.toPx() }
         val railWidthPx = with(density) { railWidth.toPx() }
+        val viewportHeightPx = with(density) { height.toPx() }
+        val safeTopPx = with(density) { safeTop.toPx() }
+        val safeBottomPx = with(density) { safeBottom.toPx() }
         val safeLeftPx = WindowInsets.safeDrawing.getLeft(density, layoutDirection).toFloat()
         val safeRightPx = WindowInsets.safeDrawing.getRight(density, layoutDirection).toFloat()
         val horizontalLeftPx = cameraExposureRailLeftPx(
@@ -166,20 +187,25 @@ internal fun CameraFocusControls(
             safeLeftPx, safeRightPx
         )
         val edgeGapPx = with(density) { 8.dp.toPx() }
-        val verticalBounds = with(density) {
+        val railHeightPx = cameraExposureRailHeightPx(
+            viewportHeightPx, safeTopPx, safeBottomPx, bottomChromeTopPx,
+            preferredRailHeightPx, minimumRailHeightPx, edgeGapPx
+        )
+        val verticalBounds = railHeightPx?.let { railHeight ->
             cameraExposureVerticalBounds(
-                with(density) { height.toPx() }, safeTop.toPx(), safeBottom.toPx(), bottomChromeTopPx,
-                railHeight.toPx(), edgeGapPx
+                viewportHeightPx, safeTopPx, safeBottomPx, bottomChromeTopPx, railHeight, edgeGapPx
             )
         }
         val canShowExposure = exposure != null && exposure.range.first < exposure.range.last &&
-            width >= railWidth && verticalBounds != null && horizontalLeftPx != null
+            width >= railWidth && railHeightPx != null && verticalBounds != null && horizontalLeftPx != null
         if (canShowExposure) {
             val railDescription = stringResource(R.string.camera_exposure)
             val railState = stringResource(R.string.camera_exposure_value, exposure.index)
             val resetDescription = stringResource(R.string.camera_exposure_reset)
             val railTestTag = "cameraExposureRailBounds"
             val railShape = styledShape(24.dp)
+            val railHeight = with(density) { requireNotNull(railHeightPx).toDp() }
+            val compactRail = railHeight < 120.dp
             val railSurface = MaterialTheme.colorScheme.surface
             val railRim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
             val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
@@ -191,12 +217,14 @@ internal fun CameraFocusControls(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        Icons.Rounded.Brightness6,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-                        modifier = Modifier.padding(top = 8.dp).size(18.dp)
-                    )
+                    if (!compactRail) {
+                        Icon(
+                            Icons.Rounded.Brightness6,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                            modifier = Modifier.padding(top = 8.dp).size(18.dp)
+                        )
+                    }
                     val trackTop = with(density) { 12.dp.toPx() }
                     val trackBottom = with(density) { 12.dp.toPx() }
                     Box(
@@ -271,7 +299,7 @@ internal fun CameraFocusControls(
             val positionModifier = Modifier.absoluteOffset {
                     val x = requireNotNull(horizontalLeftPx)
                     val bounds = requireNotNull(verticalBounds)
-                    val y = (indicator.position.y - railHeight.toPx() / 2f)
+                    val y = (indicator.position.y - requireNotNull(railHeightPx) / 2f)
                         .coerceIn(bounds.minTopPx, bounds.maxTopPx)
                     IntOffset(x.roundToInt(), y.roundToInt())
                 }

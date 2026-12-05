@@ -87,6 +87,7 @@ internal fun MessageContextSceneHost(
     senderHeader: Boolean,
     anchorBounds: Rect?,
     paneBounds: Rect?,
+    composerBounds: Rect?,
     quoteMaxLength: Int,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     onDownloadFile: (Int) -> Unit,
@@ -107,6 +108,7 @@ internal fun MessageContextSceneHost(
     MessageContextPopover(
         anchorBounds = anchorBounds,
         paneBounds = paneBounds,
+        composerBounds = composerBounds,
         foreground = if (eligible) {
             { selection ->
                 MessageContextForegroundBubble(

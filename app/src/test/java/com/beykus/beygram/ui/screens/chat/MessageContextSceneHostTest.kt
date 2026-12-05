@@ -15,7 +15,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
@@ -406,7 +405,9 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                         // The chat screen passes the account exactly for the chats that can carry a BG Wave card.
                         waveAccountId = "acc".takeIf { isWaveChat(chat) },
                         onActions = { opened = true },
-                        onBubblePositioned = { anchor = it.boundsInWindow() }
+                        // Mirror the chat timeline: the scene anchor is the full measured bubble, not the
+                        // clipped slice that boundsInWindow() leaves at the history edges.
+                        onBubblePositioned = { anchor = it.messageContextAnchorBounds() }
                     )
                     if (opened) MessageContextSceneHost(
                         chat = chat,
@@ -415,6 +416,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                         senderHeader = false,
                         anchorBounds = anchor,
                         paneBounds = null,
+                        composerBounds = null,
                         quoteMaxLength = 1024,
                         observeFile = { file },
                         onDownloadFile = {},

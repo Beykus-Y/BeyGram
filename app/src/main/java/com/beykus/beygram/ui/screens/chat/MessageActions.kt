@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -54,12 +53,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -259,6 +258,7 @@ internal fun MessageActionsBar(
 internal fun MessageContextPopover(
     anchorBounds: Rect?,
     paneBounds: Rect? = null,
+    composerBounds: Rect? = null,
     foreground: (@Composable (MessageContextTextSelection?) -> Unit)? = null,
     foregroundText: String? = null,
     foregroundEntities: List<MessageTextEntity> = emptyList(),
@@ -360,7 +360,7 @@ internal fun MessageContextPopover(
         )
     } ?: Rect.Zero
 
-    val viewportBounds = paneBounds?.intersect(windowBounds) ?: windowBounds
+    val viewportBounds = computeMessageContextViewport(windowBounds, paneBounds, composerBounds)
     val sceneViewport = viewportBounds.deflate(marginPx.toFloat())
     val paneWidth = with(density) { sceneViewport.width.coerceAtLeast(0f).toDp() }
     val expandedWidth = minOf(360.dp, paneWidth)
@@ -416,6 +416,10 @@ internal fun MessageContextPopover(
         maxCardHeightPx
     }
     val maxCardHeightDp = if (effectiveMaxHeightPx > 0) with(density) { effectiveMaxHeightPx.toDp() } else 360.dp
+    val composerBottomInset = rootBounds?.let { root ->
+        composerBounds?.let { (root.bottom - it.top).roundToInt().coerceAtLeast(0) }
+    } ?: 0
+    val sceneBottomInset = maxOf(safeBottom, composerBottomInset)
 
 
     Popup(
@@ -438,7 +442,7 @@ internal fun MessageContextPopover(
         Box(
             Modifier
                 .fillMaxSize()
-                .onGloballyPositioned { rootBounds = it.boundsInWindow() }
+                .onGloballyPositioned { rootBounds = it.mediaScreenBounds() }
                 .pointerInput(closing) {
                     if (closing) {
                         awaitPointerEventScope {
@@ -449,24 +453,24 @@ internal fun MessageContextPopover(
                         }
                     }
                 }
-                .background(Color.Black.copy(alpha = (if (showForeground) 0.62f else 0.28f) * progress))
         ) {
-            Box(
-                Modifier.fillMaxSize().clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = dismiss
-                )
+            MessageContextBackdrop(
+                rootBounds = rootBounds,
+                composerBounds = composerBounds,
+                progress = progress,
+                showForeground = showForeground,
+                onDismiss = dismiss
             )
             if (scene != null && foreground != null) {
                 val root = rootBounds ?: Rect.Zero
                 val target = scene.messageBounds
                 val origin = if (scrollForeground) target else anchorBounds ?: target
+                val transition = computeMessageContextTransitionBounds(origin, target, sceneViewport, progress)
                 Box(
                     Modifier.absoluteOffset {
                         IntOffset(
-                            (origin.left + (target.left - origin.left) * progress - root.left).roundToInt(),
-                            (origin.top + (target.top - origin.top) * progress - root.top).roundToInt()
+                            (transition.left - root.left).roundToInt(),
+                            (transition.top - root.top).roundToInt()
                         )
                     }.size(with(density) { target.width.toDp() }, with(density) { target.height.toDp() }).clipToBounds()
                         .contextSurfaceHitTarget()
@@ -709,7 +713,7 @@ internal fun MessageContextPopover(
                     .fillMaxWidth()
                     .widthIn(max = 420.dp)
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = with(density) { (safeBottom + marginPx).toDp() })
+                    .padding(bottom = with(density) { (sceneBottomInset + marginPx).toDp() })
             } else {
                 val rootLeft = rootBounds?.left ?: 0f
                 val rootTop = rootBounds?.top ?: 0f

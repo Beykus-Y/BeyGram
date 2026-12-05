@@ -260,9 +260,11 @@ internal fun ChatTimelineList(
                         bubbleCoordinates[message.id] = coordinates
                         val inActionMenu = actionsId == message.id
                         if (inActionMenu || launch != null) {
-                            val rect = coordinates.boundsInWindow()
-                            if (inActionMenu) onActionAnchorBounds(rect)
-                            launch?.positionRow(message.id, rect)
+                            // The scene lifts the whole bubble, not the slice that the timeline clip leaves on
+                            // screen. A clipped anchor shortens the lifted copy and flattens a video note at
+                            // the history edges. The composer launch keeps its window-space visible row.
+                            if (inActionMenu) coordinates.messageContextAnchorBounds()?.let(onActionAnchorBounds)
+                            launch?.positionRow(message.id, coordinates.boundsInWindow())
                         }
                     }
                     val isCenteredRow = message.serviceText != null

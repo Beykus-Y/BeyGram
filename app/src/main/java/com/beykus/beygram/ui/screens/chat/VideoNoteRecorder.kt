@@ -202,6 +202,37 @@ private data class GpuUiSurface(val surface: Surface, val width: Int, val height
 private fun Throwable.hasGpuCleanupTimeout(): Boolean = generateSequence(this) { it.cause }
     .any { it is GpuResourceReleaseTimeoutException }
 
+internal sealed interface GpuLegacyStart {
+    data object Started : GpuLegacyStart
+    data class NotStarted(val failure: Throwable?, val retryRequired: Boolean) : GpuLegacyStart
+}
+
+/**
+ * A prepared GPU session owns the camera lease until [releaseGpu] acknowledges cleanup. The
+ * existing take may enter the legacy CameraX path only after that acknowledgement; a failed
+ * release keeps the same take identity and reports a retry instead of binding the regular camera.
+ */
+internal suspend fun <T> releaseGpuThenStartLegacy(
+    take: T,
+    releaseGpu: suspend () -> Throwable?,
+    startLegacy: suspend (T) -> Boolean
+): GpuLegacyStart {
+    val releaseFailure = releaseGpu()
+    if (releaseFailure != null) {
+        return GpuLegacyStart.NotStarted(
+            failure = releaseFailure,
+            retryRequired = releaseFailure.hasGpuCleanupTimeout()
+        )
+    }
+    return if (startLegacy(take)) GpuLegacyStart.Started
+    else GpuLegacyStart.NotStarted(failure = null, retryRequired = false)
+}
+
+/** Explicit cleanup retry when the prepared GPU lease cannot prove that its camera was released. */
+internal fun gpuLegacyFailureMessage(cleanupUnconfirmed: Boolean, fallback: GpuLegacyStart.NotStarted): Int =
+    if (cleanupUnconfirmed || fallback.retryRequired) R.string.video_note_gpu_cleanup_failed
+    else R.string.recorder_start_failed
+
 /** Запись кружка через CameraX: квадратный кадр по центру (ViewPort 1:1). Отпускание отправляет, сдвиг влево отменяет. */
 internal class VideoNoteRecorder(
     private val context: Context,
@@ -712,22 +743,33 @@ internal class VideoNoteRecorder(
                 Log.w(TAG, "gpu_video_note_prestart_fallback", failure)
                 val cleanupUnconfirmed = failure.hasGpuCleanupTimeout()
                 if (active && currentAttempt == attempt && !lifecycleRegistration.hasLifecycleEnded && !current.gpuStarted && selection?.hasStarted != true && !cleanupUnconfirmed) {
-                    val releaseFailure = withContext(Dispatchers.IO) {
-                        runCatching { selection?.let { dispatcher.releaseGpuBeforeLegacyFallback(it) {} } }
-                            .exceptionOrNull()
-                    }
-                    withContext(Dispatchers.Main.immediate) {
-                        if (active && currentAttempt == attempt && !lifecycleRegistration.hasLifecycleEnded && releaseFailure == null) {
-                            current.gpuSelection = null
-                            current.gpuRequested = false
-                            take = null
-                            legacyFallbackTake = current
-                            gpuStartJob = null
-                            gpuPreviewVisible = false
-                            gpuPreviewFinalizing = false
-                            onError(context.getString(R.string.video_note_gpu_fallback, failure.message ?: failure.javaClass.simpleName))
-                            openCamera(currentAttempt, settings)
-                        } else {
+                    val fallbackStart = releaseGpuThenStartLegacy(
+                        take = current,
+                        releaseGpu = {
+                            withContext(Dispatchers.IO) {
+                                runCatching { selection?.let { dispatcher.releaseGpuBeforeLegacyFallback(it) {} } }
+                                    .exceptionOrNull()
+                            }
+                        },
+                        startLegacy = { fallbackTake ->
+                            withContext(Dispatchers.Main.immediate) {
+                                if (active && currentAttempt == attempt && !lifecycleRegistration.hasLifecycleEnded) {
+                                    current.gpuSelection = null
+                                    current.gpuRequested = false
+                                    take = null
+                                    legacyFallbackTake = fallbackTake
+                                    gpuStartJob = null
+                                    gpuPreviewVisible = false
+                                    gpuPreviewFinalizing = false
+                                    onError(context.getString(R.string.video_note_gpu_fallback, failure.message ?: failure.javaClass.simpleName))
+                                    openCamera(currentAttempt, settings)
+                                    true
+                                } else false
+                            }
+                        }
+                    )
+                    if (fallbackStart is GpuLegacyStart.NotStarted) {
+                        withContext(Dispatchers.Main.immediate) {
                             finishGpuDiagnostic(current, cancelled = false, failed = true)
                             current.file.parentFile?.deleteRecursively()
                             if (take === current) take = null
@@ -736,8 +778,7 @@ internal class VideoNoteRecorder(
                             gpuStartJob = null
                             onCoexistence(null)
                             onError(context.getString(
-                                if (cleanupUnconfirmed || releaseFailure?.hasGpuCleanupTimeout() == true)
-                                    R.string.video_note_gpu_cleanup_failed else R.string.recorder_start_failed
+                                gpuLegacyFailureMessage(cleanupUnconfirmed, fallbackStart)
                             ))
                         }
                     }

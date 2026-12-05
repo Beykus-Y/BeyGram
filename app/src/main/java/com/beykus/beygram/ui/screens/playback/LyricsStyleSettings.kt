@@ -25,6 +25,7 @@ internal data class LyricsStyleConfig(
     val kineticAvailable: Boolean = false,
     val kineticSelected: Boolean = false,
     val kinetic: KineticMotionOptions = KineticMotionOptions(),
+    val visualSceneCoverEnabled: Boolean = false,
 )
 
 /**
@@ -39,6 +40,7 @@ internal object LyricsStyleStore {
     private const val KEY_ALIGNMENT = "alignment"
     private const val KEY_KINETIC_AVAILABLE = "kinetic_available"
     private const val KEY_KINETIC_SELECTED = "kinetic_selected"
+    private const val KEY_VISUAL_SCENE_COVER = "kinetic_visual_scene_cover"
 
     private val lock = Any()
     @Volatile
@@ -66,6 +68,7 @@ internal object LyricsStyleStore {
             .putString(KEY_ALIGNMENT, next.alignment.name)
             .putBoolean(KEY_KINETIC_AVAILABLE, next.kineticAvailable)
             .putBoolean(KEY_KINETIC_SELECTED, next.kineticSelected)
+            .putBoolean(KEY_VISUAL_SCENE_COVER, next.visualSceneCoverEnabled)
             .putBoolean("kinetic_camera", next.kinetic.followCamera)
             .putBoolean("kinetic_music", next.kinetic.reactToMusic)
             .putBoolean("kinetic_reduce_motion", next.kinetic.reducedMotion)
@@ -96,6 +99,7 @@ internal object LyricsStyleStore {
                 visual, motion, size, alignment,
                 kineticAvailable = prefs.getBoolean(KEY_KINETIC_AVAILABLE, false),
                 kineticSelected = prefs.getBoolean(KEY_KINETIC_SELECTED, false),
+                visualSceneCoverEnabled = prefs.getBoolean(KEY_VISUAL_SCENE_COVER, false),
                 kinetic = KineticMotionOptions(
                     followCamera = prefs.getBoolean("kinetic_camera", false),
                     reactToMusic = prefs.getBoolean("kinetic_music", false),

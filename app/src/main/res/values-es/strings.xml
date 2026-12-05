@@ -1174,6 +1174,7 @@
     <string name="bg_kinetic_standard">Letra estándar</string>
     <string name="bg_kinetic_camera">Cámara</string>
     <string name="bg_kinetic_music">Reacción a la música</string>
+    <string name="bg_kinetic_visual_scene_cover">Portada en pausas largas</string>
     <string name="bg_kinetic_reduce_motion">Reducir movimiento</string>
     <string name="bg_kinetic_power_saver">Ahorro de energía</string>
     <string name="bg_kinetic_diagnostics">Diagnóstico de BG Kinetic</string>
