@@ -16,7 +16,7 @@
     <string name="camera_settings_title">Réglages de l’appareil photo</string>
     <string name="camera_settings_open">Ouvrir les réglages de l’appareil photo</string>
     <string name="camera_settings_close">Fermer les réglages de l’appareil photo</string>
-    <string name="camera_lens_group_title">Objectif</string>
+    <string name="camera_choice_group_title">Caméras disponibles</string>
     <string name="camera_switch_description">Changer d’appareil photo</string>
     <string name="camera_switch_stop_recording">Arrêtez l’enregistrement pour changer d’appareil</string>
     <string name="camera_switch_state_back">Caméra arrière</string>
@@ -181,7 +181,7 @@
     <string name="camera_exposure">Exposition</string>
     <string name="camera_exposure_value">Exposition %1$d</string>
     <string name="camera_exposure_reset">Réinitialiser l’exposition</string>
-    <string name="camera_lens_number">Caméra %1$d</string>
+    <string name="camera_number">Caméra %1$d</string>
     <string name="camera_preview_timeout">L’aperçu de la caméra est indisponible</string>
     <string name="camera_preview_retry">Relancer la caméra</string>
     <string name="camera_ultra_hdr_group">Appareil photo</string>

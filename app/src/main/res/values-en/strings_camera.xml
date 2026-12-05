@@ -16,7 +16,7 @@
     <string name="camera_settings_title">Camera settings</string>
     <string name="camera_settings_open">Open camera settings</string>
     <string name="camera_settings_close">Close camera settings</string>
-    <string name="camera_lens_group_title">Lens</string>
+    <string name="camera_choice_group_title">Available cameras</string>
     <string name="camera_switch_description">Switch camera</string>
     <string name="camera_switch_stop_recording">Stop recording to switch cameras</string>
     <string name="camera_switch_state_back">Back camera</string>
@@ -181,7 +181,7 @@
     <string name="camera_exposure">Exposure</string>
     <string name="camera_exposure_value">Exposure %1$d</string>
     <string name="camera_exposure_reset">Reset exposure</string>
-    <string name="camera_lens_number">Camera %1$d</string>
+    <string name="camera_number">Camera %1$d</string>
     <string name="camera_preview_timeout">Camera preview is unavailable</string>
     <string name="camera_preview_retry">Retry camera</string>
     <string name="camera_ultra_hdr_group">Camera</string>
