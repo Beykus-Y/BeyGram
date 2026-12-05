@@ -22,6 +22,7 @@
     <string name="bg_speech_show">Développer</string>
     <string name="bg_speech_highlight">Surligner les mots pendant la lecture</string>
     <string name="bg_speech_dictation">Dictée</string>
+    <string name="bg_speech_dictation_behavior">Maintenez le bouton vocal pour dicter ; relâchez pour mettre en pause. L’envoi vocal ou l’ajout au brouillon demande une action distincte.</string>
     <string name="bg_speech_entry_title">Dicter un message</string>
     <string name="bg_speech_entry_hint">Le texte reste en brouillon</string>
     <string name="bg_speech_finish_and_use_text">Terminer et garder le texte en brouillon</string>
@@ -36,6 +37,7 @@
     <string name="bg_speech_resume">Reprendre</string>
     <string name="bg_speech_finish">Terminer l’enregistrement</string>
     <string name="bg_speech_use_text">Insérer le texte</string>
+    <string name="bg_speech_to_draft">En brouillon</string>
     <string name="bg_speech_send_voice">Envoyer le message vocal</string>
     <string name="bg_speech_voice_encode_error">Impossible de créer le message vocal. Vous pouvez insérer le texte reconnu.</string>
     <string name="bg_speech_lyrics_generate">Générer les paroles</string>

@@ -22,6 +22,7 @@
     <string name="bg_speech_show">Ausklappen</string>
     <string name="bg_speech_highlight">Wörter bei der Wiedergabe hervorheben</string>
     <string name="bg_speech_dictation">Diktat</string>
+    <string name="bg_speech_dictation_behavior">Gedrückthalten der Sprachaufnahme startet das Diktat; Loslassen pausiert es. Senden und Textentwurf sind separate Aktionen.</string>
     <string name="bg_speech_entry_title">Nachricht diktieren</string>
     <string name="bg_speech_entry_hint">Text bleibt als Entwurf</string>
     <string name="bg_speech_finish_and_use_text">Beenden und Text als Entwurf behalten</string>
@@ -36,6 +37,7 @@
     <string name="bg_speech_resume">Fortsetzen</string>
     <string name="bg_speech_finish">Aufnahme beenden</string>
     <string name="bg_speech_use_text">Text einfügen</string>
+    <string name="bg_speech_to_draft">In den Entwurf</string>
     <string name="bg_speech_send_voice">Sprachnachricht senden</string>
     <string name="bg_speech_voice_encode_error">Die Sprachnachricht konnte nicht erstellt werden. Der erkannte Text kann eingefügt werden.</string>
     <string name="bg_speech_lyrics_generate">Liedtext generieren</string>

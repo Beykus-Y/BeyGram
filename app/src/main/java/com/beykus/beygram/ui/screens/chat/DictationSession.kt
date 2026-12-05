@@ -108,6 +108,7 @@ internal class DictationSession(
     // Invalidates any capture/encoding coroutine that outlives a cancel or a new session.
     private var runId = 0L
     private val paused = AtomicBoolean(false)
+    private val pauseRequestedDuringPreparation = AtomicBoolean(false)
     private val finishRequested = AtomicBoolean(false)
     private val voiceRequested = AtomicBoolean(false)
     private val overflow = AtomicBoolean(false)
@@ -179,6 +180,12 @@ internal class DictationSession(
     }
 
     fun pause() {
+        if (mutableUi.value.phase == DictationPhase.Preparing) {
+            // A hold can be released before AudioRecord finishes opening. Remember that release so capture starts
+            // paused instead of silently continuing after the user's finger is up.
+            pauseRequestedDuringPreparation.set(true)
+            return
+        }
         if (mutableUi.value.phase != DictationPhase.Listening) return
         paused.set(true)
         mutableUi.value = mutableUi.value.copy(phase = DictationPhase.Paused, level = 0f)
@@ -283,6 +290,8 @@ internal class DictationSession(
             return
         }
         val token = ++runId
+        paused.set(false)
+        pauseRequestedDuringPreparation.set(false)
         mutableUi.value = DictationUiState(phase = DictationPhase.Preparing)
         sessionJob = scope.launch { captureLoop(token) }
     }
@@ -301,7 +310,7 @@ internal class DictationSession(
             temporary = directory
             val raw = File(directory, "voice.pcm")
             rawAudio = raw
-            paused.set(false)
+            paused.set(pauseRequestedDuringPreparation.getAndSet(false))
             finishRequested.set(false)
             voiceRequested.set(false)
             overflow.set(false)
@@ -310,8 +319,8 @@ internal class DictationSession(
                 cleanup()
                 return
             }
-            mutableUi.value = DictationUiState(phase = DictationPhase.Listening)
-            onRecording(true)
+            mutableUi.value = DictationUiState(phase = if (paused.get()) DictationPhase.Paused else DictationPhase.Listening)
+            onRecording(!paused.get())
             coroutineScope {
                 val live = async {
                     try {

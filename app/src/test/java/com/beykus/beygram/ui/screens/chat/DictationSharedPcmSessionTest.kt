@@ -59,6 +59,37 @@ class DictationSharedPcmSessionTest {
     }
 
     @Test
+    fun releasingTheHoldDuringPreparationStartsCapturePausedUntilExplicitResume() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        var captureCount = 0
+        var startedWhilePaused = false
+        var resumed = false
+        val session = session(scope, capture = { raw, paused, finished, _, _ ->
+            captureCount++
+            startedWhilePaused = paused()
+            while (paused() && !finished()) delay(5)
+            resumed = !paused()
+            raw.writeBytes(byteArrayOf(1, 2))
+            while (!finished()) delay(5)
+            4_800
+        })
+
+        session.startVoiceNote()
+        assertEquals(DictationPhase.Preparing, session.ui.value.phase)
+        session.pause()
+        awaitPhase(session, DictationPhase.Paused)
+        withTimeout(2_000) { while (captureCount == 0) delay(5) }
+        assertTrue("release during preparation is remembered before mic read", startedWhilePaused)
+        assertEquals(false, resumed)
+        session.resume()
+        withTimeout(2_000) { while (!resumed) delay(5) }
+        assertEquals(1, captureCount)
+        session.cancel()
+        job.cancel()
+    }
+
+    @Test
     fun unavailableTinyAsrStillEncodesTheSamePcmCaptureAsAStandardVoiceNote() = runBlocking {
         val job = SupervisorJob()
         val scope = CoroutineScope(job + Dispatchers.Unconfined)

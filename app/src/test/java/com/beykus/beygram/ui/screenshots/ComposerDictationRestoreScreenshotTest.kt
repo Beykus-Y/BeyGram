@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
@@ -35,6 +37,7 @@ import com.beykus.beygram.ui.screens.chat.DictationFinishControl
 import com.beykus.beygram.ui.screens.chat.DictationLiveSurface
 import com.beykus.beygram.ui.screens.chat.DictationPhase
 import com.beykus.beygram.ui.screens.chat.DictationUiState
+import com.beykus.beygram.ui.screens.chat.DictationVoiceRecordingDock
 import com.beykus.beygram.ui.screens.chat.FormattingTextField
 import com.beykus.beygram.ui.screens.chat.RecordingControlButton
 import com.beykus.beygram.ui.screens.chat.StickerPanelEntryButton
@@ -50,7 +53,7 @@ import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Synthetic before/after composer geometry using the same production field and control composables. */
+/** Synthetic before/after composer geometry using the production dictation dock and recorder control. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "en-rUS-w360dp-h780dp-xhdpi", application = Application::class)
@@ -66,11 +69,12 @@ class ComposerDictationRestoreScreenshotTest(private val style: DesignStyle, pri
         )
         val currentSize = mutableStateOf(sizes.first().second)
         val showPrevious = mutableStateOf(true)
+        val currentUi = mutableStateOf(active)
         compose.setContent {
             theme {
                 val size = currentSize.value
                 if (showPrevious.value) PreviousDictationComposerScene(size.first, size.second)
-                else RestoredComposerScene(size.first, size.second)
+                else ActiveComposerScene(size.first, size.second, currentUi.value)
             }
         }
         sizes.forEach { (sizeName, size) ->
@@ -83,10 +87,18 @@ class ComposerDictationRestoreScreenshotTest(private val style: DesignStyle, pri
                 "build/outputs/roborazzi/review/composer-dictation-before-$variant-$sizeName.png"
             )
 
-            compose.runOnIdle { showPrevious.value = false }
+            compose.runOnIdle {
+                showPrevious.value = false
+                currentUi.value = active
+            }
             compose.waitForIdle()
             compose.onNodeWithTag("review_composer").captureRoboImage(
-                "build/outputs/roborazzi/review/composer-dictation-after-$variant-$sizeName.png"
+                "build/outputs/roborazzi/review/composer-dictation-after-$variant-$sizeName-recording.png"
+            )
+            compose.runOnIdle { currentUi.value = active.copy(phase = DictationPhase.Paused) }
+            compose.waitForIdle()
+            compose.onNodeWithTag("review_composer").captureRoboImage(
+                "build/outputs/roborazzi/review/composer-dictation-after-$variant-$sizeName-paused.png"
             )
         }
     }
@@ -145,7 +157,7 @@ class ComposerDictationRestoreScreenshotTest(private val style: DesignStyle, pri
     }
 
     @Composable
-    private fun RestoredComposerScene(width: Dp, height: Dp) {
+    private fun ActiveComposerScene(width: Dp, height: Dp, ui: DictationUiState) {
         val palette = beyGramPalette()
         Box(Modifier.width(width).height(height).background(palette.screen).testTag("review_composer")) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
@@ -157,16 +169,20 @@ class ComposerDictationRestoreScreenshotTest(private val style: DesignStyle, pri
                     }
                 } else Spacer(Modifier.weight(1f))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
-                    FormattingTextField(
-                        value = "", entities = emptyList(), onChange = {}, onEntitiesChange = {},
-                        placeholder = stringResource(R.string.chat_message), locked = false, isError = false,
-                        modifier = Modifier.weight(1f),
-                        trailingAction = { StickerPanelEntryButton(open = false, enabled = true, onClick = {}) },
-                    )
+                    Column(Modifier.weight(1f)) {
+                        DictationVoiceRecordingDock(
+                            ui = ui,
+                            locked = true,
+                            onPause = {},
+                            onResume = {},
+                            onCancel = {},
+                            onUseText = {},
+                        )
+                    }
                     Spacer(Modifier.width(8.dp))
                     RecordingControlButton(
-                        mode = ComposerRecordingMode.Video,
-                        active = false,
+                        mode = ComposerRecordingMode.Voice,
+                        active = true,
                         canceling = false,
                         enabled = true,
                         onTap = {},
@@ -175,6 +191,11 @@ class ComposerDictationRestoreScreenshotTest(private val style: DesignStyle, pri
                         onCanceling = {},
                         onLock = {},
                         onRelease = {},
+                        activeDescription = stringResource(R.string.bg_speech_send_voice),
+                        activeIcon = Icons.AutoMirrored.Rounded.Send,
+                        onActiveClick = {},
+                        activeActionLabel = stringResource(R.string.bg_speech_send_voice),
+                        onActiveAction = {},
                     )
                 }
             }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -195,7 +196,13 @@ internal fun SpeechSettingsContent(
             }
             SettingsGroup(stringResource(R.string.bg_speech_preferences)) {
                 SpeechSwitch(R.string.bg_speech_enabled, settings.enabled, supported == true, onEnabled)
-                SpeechSwitch(R.string.bg_speech_dictation, settings.dictation, supported == true && settings.enabled, onDictation)
+                SpeechSwitch(
+                    R.string.bg_speech_dictation,
+                    settings.dictation,
+                    supported == true && settings.enabled,
+                    onDictation,
+                    helper = R.string.bg_speech_dictation_behavior,
+                )
                 SpeechSwitch(R.string.bg_speech_highlight, settings.highlight, supported == true && settings.enabled, onHighlight)
                 SettingsLink(Icons.Rounded.Translate, stringResource(R.string.bg_speech_language),
                     onClick = { chooseLanguage = true }, subtitle = languageName(settings.language.code))
@@ -257,13 +264,22 @@ internal fun SpeechSettingsContent(
 }
 
 @Composable
-private fun SpeechSwitch(@StringRes label: Int, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+private fun SpeechSwitch(
+    @StringRes label: Int,
+    checked: Boolean,
+    enabled: Boolean,
+    change: (Boolean) -> Unit,
+    @StringRes helper: Int? = null,
+) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(label), Modifier.weight(1f), color = beyGramPalette().textPrimary)
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(label), color = beyGramPalette().textPrimary)
+            helper?.let { Text(stringResource(it), color = beyGramPalette().textSecondary, style = MaterialTheme.typography.bodySmall) }
+        }
         Switch(checked = checked, onCheckedChange = change, enabled = enabled)
     }
 }

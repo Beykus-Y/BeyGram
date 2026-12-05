@@ -22,6 +22,7 @@
     <string name="bg_speech_show">Развернуть</string>
     <string name="bg_speech_highlight">Подсветка слов при прослушивании</string>
     <string name="bg_speech_dictation">Диктовка</string>
+    <string name="bg_speech_dictation_behavior">Удержание кнопки голоса запускает диктовку; отпускание ставит её на паузу. Отправка голоса и добавление текста в черновик — отдельные действия.</string>
     <string name="bg_speech_entry_title">Надиктовать сообщение</string>
     <string name="bg_speech_entry_hint">Текст останется черновиком</string>
     <string name="bg_speech_finish_and_use_text">Завершить и оставить текст в черновике</string>
@@ -36,6 +37,7 @@
     <string name="bg_speech_resume">Продолжить</string>
     <string name="bg_speech_finish">Завершить запись</string>
     <string name="bg_speech_use_text">Вставить текст</string>
+    <string name="bg_speech_to_draft">В черновик</string>
     <string name="bg_speech_send_voice">Отправить голосовое</string>
     <string name="bg_speech_voice_encode_error">Не удалось создать голосовое. Можно вставить распознанный текст.</string>
     <string name="bg_speech_lyrics_generate">Сгенерировать текст песни</string>

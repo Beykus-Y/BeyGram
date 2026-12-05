@@ -297,8 +297,15 @@ internal fun ChatComposerSection(
     val recordingMode = state.recordingMode
     val dictationUi = dictation.ui.value
     val dictationActive = dictationUi.isActive
-    var dictationLocked by remember(chat.id, forumTopicId) { mutableStateOf(false) }
-    LaunchedEffect(dictationActive) { if (!dictationActive) dictationLocked = false }
+    val dictationLockedState = remember(chat.id, forumTopicId) { mutableStateOf(false) }
+    val dictationLocked by dictationLockedState
+    val dictationCancelingState = remember(chat.id, forumTopicId) { mutableStateOf(false) }
+    LaunchedEffect(dictationUi.phase) {
+        if (dictationUi.phase == DictationPhase.Idle) {
+            dictationLockedState.value = false
+            dictationCancelingState.value = false
+        }
+    }
 
     // Keep presence above the entire composer, including any staged attachment tray.
     // Never place it between attachment previews and the caption/keyboard.
@@ -341,7 +348,11 @@ internal fun ChatComposerSection(
         recordingMode == ComposerRecordingMode.Voice -> audioNote.locked
         else -> videoNote.locked
     }
-    val recordingCanceling = if (recordingMode == ComposerRecordingMode.Voice) audioNote.canceling else videoNote.canceling
+    val recordingCanceling = when {
+        dictationActive -> dictationCancelingState.value
+        recordingMode == ComposerRecordingMode.Voice -> audioNote.canceling
+        else -> videoNote.canceling
+    }
     val showRecord = recordingActive || (!editing && !attachments.active && fieldText.isBlank())
     // Exactly one bottom inset owner, including modes without a composer (search, selection, deletion).
     val showBottomComposer = !deleting && !searching && !selectionMode
@@ -441,13 +452,14 @@ internal fun ChatComposerSection(
         else if (dictationActive) {
             Column(Modifier.weight(1f)) {
                 replyHeader?.invoke()
-                DictationLiveSurface(
+                DictationVoiceRecordingDock(
                     ui = dictationUi,
+                    locked = dictationLocked,
                     modifier = Modifier.fillMaxWidth(),
                     onPause = dictation.pause,
                     onResume = dictation.resume,
                     onCancel = dictation.cancel,
-                    onSendVoice = dictation.sendVoice,
+                    onUseText = dictation.finish,
                 )
             }
         }
@@ -488,8 +500,7 @@ internal fun ChatComposerSection(
         Spacer(Modifier.width(8.dp))
         // Keep the same pointer-input node mounted while recording. Removing the button here
         // cancels its gesture coroutine immediately after onStart changes active to true.
-        if (dictationActive && dictationLocked) DictationFinishControl({ dictationUi }) { dictation.finish() }
-        else if (recordingActive && recordingLocked) Box(
+        if (recordingActive && recordingLocked && !dictationActive) Box(
             Modifier.size(ComposerButtonSize)
                 .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button) {
                     if (recordingMode == ComposerRecordingMode.Voice) audioNote.finishLocked() else videoNote.sendLocked()
@@ -500,8 +511,22 @@ internal fun ChatComposerSection(
             SendControlFace(busy = busy, canSend = true, editing = false)
         }
         else if (showRecord) RecordingControlButton(
-            mode = recordingMode, active = recordingActive, canceling = recordingCanceling, enabled = !sending && !busy,
-            onTap = { if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice) },
+            mode = recordingMode,
+            active = recordingActive,
+            canceling = recordingCanceling,
+            // Keep the pointerInput node alive from onStart (Preparing) through the current hold/release gesture;
+            // the active arrow's own semantics/face use canSendVoice separately.
+            enabled = !sending && !busy && (!dictationActive || !dictationUi.sendingVoice),
+            activeDescription = if (dictationActive) stringResource(R.string.bg_speech_send_voice) else null,
+            activeIcon = if (dictationActive) Icons.AutoMirrored.Rounded.Send else null,
+            activeEnabled = if (dictationActive) dictationUi.canSendVoice else null,
+            onActiveClick = if (dictationActive) dictation.sendVoice else null,
+            activeActionLabel = if (dictationActive) stringResource(R.string.bg_speech_send_voice) else null,
+            onActiveAction = if (dictationActive) dictation.sendVoice else null,
+            onTap = {
+                if (dictation.ui.value.isActive) dictation.sendVoice()
+                else if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice)
+            },
             onStart = {
                 if (!recordingActive) {
                     if (voiceNoteCaptureRoute(
@@ -512,7 +537,7 @@ internal fun ChatComposerSection(
                             ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
                         ) == VoiceNoteCaptureRoute.SharedPcmDictation
                     ) {
-                        dictationLocked = false
+                        dictationLockedState.value = false
                         checkNotNull(dictation.startVoiceNote).invoke()
                     } else startRecording()
                 }
@@ -530,7 +555,7 @@ internal fun ChatComposerSection(
                             ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
                         ) == VoiceNoteCaptureRoute.SharedPcmDictation
                     ) {
-                        dictationLocked = true
+                        dictationLockedState.value = true
                         checkNotNull(dictation.startVoiceNote).invoke()
                     } else {
                         startRecording()
@@ -538,17 +563,21 @@ internal fun ChatComposerSection(
                     }
                 }
             },
-            onCanceling = { if (dictationActive) Unit else if (recordingMode == ComposerRecordingMode.Voice) audioNote.onDrag(it) else videoNote.onDrag(it) },
+            onCanceling = {
+                if (dictation.ui.value.isActive) dictationCancelingState.value = it
+                else if (recordingMode == ComposerRecordingMode.Voice) audioNote.onDrag(it) else videoNote.onDrag(it)
+            },
             onLock = {
-                if (dictationActive) dictationLocked = true
+                if (dictation.ui.value.isActive) dictationLockedState.value = true
                 else if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock()
             },
             onRelease = { cancel ->
-                if (dictationActive) {
+                if (dictation.ui.value.isActive) {
+                    dictationCancelingState.value = false
                     if (cancel) dictation.cancel()
-                    else if (!dictationLocked) {
+                    else if (!dictationLockedState.value) {
                         // Releasing without the lock gesture pauses and presents explicit text/voice choices.
-                        dictationLocked = true
+                        dictationLockedState.value = true
                         dictation.pause()
                     }
                 } else if (recordingMode == ComposerRecordingMode.Voice) audioNote.release(cancel) else videoNote.release(cancel)
