@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
@@ -30,7 +34,7 @@ import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.screens.chat.DictationFinishControl
-import com.beykus.beygram.ui.screens.chat.DictationLiveSurface
+import com.beykus.beygram.ui.screens.chat.ComposerDictationTransition
 import com.beykus.beygram.ui.screens.chat.DictationPhase
 import com.beykus.beygram.ui.screens.chat.DictationUiState
 import com.beykus.beygram.ui.screens.chat.FormattingTextField
@@ -72,7 +76,8 @@ class DictationInlineMatrixScreenshotTest(private val style: DesignStyle, privat
         states.forEach { state ->
             current.value = state
             compose.waitForIdle()
-            compose.onNodeWithContentDescription("Finish recording").assertExists()
+            if (state.isActive) compose.onNodeWithContentDescription("Finish and keep text in draft").assertExists()
+            if (state.phase == DictationPhase.Idle) compose.onNodeWithText("Speak a message").assertExists()
             when {
                 System.getProperty("roborazzi.test.record") == "true" -> compose.onRoot().captureRoboImage(imagePath(state.phase))
                 System.getProperty("roborazzi.test.compare") == "true" ->
@@ -86,6 +91,7 @@ class DictationInlineMatrixScreenshotTest(private val style: DesignStyle, privat
 
     companion object {
         private val states = listOf(
+            DictationUiState(),
             DictationUiState(
                 phase = DictationPhase.Listening,
                 elapsedMs = 12_400,
@@ -154,17 +160,24 @@ private fun DictationReviewScene(state: DictationUiState, setState: (DictationUi
                 isError = false,
                 modifier = Modifier.weight(1f),
                 header = {
-                    DictationLiveSurface(
+                    ComposerDictationTransition(
                         ui = state,
+                        enabled = true,
+                        onStart = { setState(DictationUiState(phase = DictationPhase.Preparing)) },
                         onPause = { setState(state.copy(phase = DictationPhase.Paused)) },
                         onResume = { setState(state.copy(phase = DictationPhase.Listening)) },
                         onCancel = { setState(DictationUiState()) },
                         onSendVoice = {},
-                        onInsertPartial = {},
                     )
                 },
             )
-            DictationFinishControl({ state }) { setState(state.copy(phase = DictationPhase.Finalizing)) }
+            if (state.isActive) {
+                DictationFinishControl({ state }) { setState(state.copy(phase = DictationPhase.Finalizing)) }
+            } else {
+                androidx.compose.material3.IconButton(onClick = {}) {
+                    Icon(Icons.Rounded.Mic, contentDescription = "Record voice message", tint = palette.accentInk)
+                }
+            }
         }
     }
 }
@@ -198,7 +211,7 @@ class DictationInlineAccessibilityLayoutTest {
                 }
             }
         }
-        compose.onNodeWithContentDescription("Finish recording").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Finish and keep text in draft").assertIsDisplayed()
         compose.onNodeWithContentDescription("Pause").assertIsDisplayed()
         compose.onNodeWithContentDescription("Cancel dictation").assertIsDisplayed()
         compose.onNodeWithContentDescription("Send voice message").assertIsDisplayed()

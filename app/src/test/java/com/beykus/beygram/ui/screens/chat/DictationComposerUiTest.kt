@@ -2,13 +2,18 @@ package com.beykus.beygram.ui.screens.chat
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
@@ -32,6 +37,7 @@ class DictationComposerUiTest {
     fun listeningShowsTheLiveTextAndExplicitControls() {
         var paused = false
         var canceled = false
+        var voiceSent = false
         rule.setContent {
             BeyGramTheme {
                 Box(Modifier.width(320.dp)) {
@@ -45,8 +51,7 @@ class DictationComposerUiTest {
                         onPause = { paused = true },
                         onResume = {},
                         onCancel = { canceled = true },
-                        onSendVoice = {},
-                        onInsertPartial = {},
+                        onSendVoice = { voiceSent = true },
                     )
                 }
             }
@@ -55,11 +60,13 @@ class DictationComposerUiTest {
         rule.onNodeWithText("0:03").assertExists()
         rule.onNodeWithText("Listening…").assertExists()
         rule.onNodeWithText("hello wor").assertExists()
+        rule.onNodeWithText("Send voice message").assertIsDisplayed().performClick()
         rule.onNodeWithContentDescription("Pause").performClick()
         rule.onNodeWithContentDescription("Cancel dictation").performClick()
         rule.runOnIdle {
             assertTrue(paused)
             assertTrue(canceled)
+            assertTrue(voiceSent)
         }
     }
 
@@ -73,7 +80,6 @@ class DictationComposerUiTest {
                     onResume = {},
                     onCancel = {},
                     onSendVoice = {},
-                    onInsertPartial = {},
                 )
             }
         }
@@ -86,21 +92,24 @@ class DictationComposerUiTest {
     fun failureKeepsTheTextAndTheVoiceRecordingAvailable() {
         var inserted = false
         var voiceSent = false
+        val failure = DictationUiState(
+            phase = DictationPhase.Failed,
+            stableText = "hello",
+            failure = R.string.bg_speech_recognition_error,
+            hasVoice = true,
+        )
         rule.setContent {
             BeyGramTheme {
-                DictationLiveSurface(
-                    ui = DictationUiState(
-                        phase = DictationPhase.Failed,
-                        stableText = "hello",
-                        failure = R.string.bg_speech_recognition_error,
-                        hasVoice = true,
-                    ),
-                    onPause = {},
-                    onResume = {},
-                    onCancel = {},
-                    onSendVoice = { voiceSent = true },
-                    onInsertPartial = { inserted = true },
-                )
+                Column {
+                    DictationLiveSurface(
+                        ui = failure,
+                        onPause = {},
+                        onResume = {},
+                        onCancel = {},
+                        onSendVoice = { voiceSent = true },
+                    )
+                    DictationFinishControl({ failure }) { inserted = true }
+                }
             }
         }
         rule.onNodeWithText("Could not transcribe the recording.").assertExists()
@@ -123,7 +132,7 @@ class DictationComposerUiTest {
                 ) { finished = true }
             }
         }
-        rule.onNodeWithContentDescription("Finish recording").assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("Finish and keep text in draft").assertIsEnabled().performClick()
         rule.runOnIdle { assertTrue(finished) }
     }
 
@@ -134,6 +143,48 @@ class DictationComposerUiTest {
                 DictationFinishControl({ DictationUiState(phase = DictationPhase.Finalizing) }) {}
             }
         }
-        rule.onNodeWithContentDescription("Finish recording").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Finish and keep text in draft").assertIsNotEnabled()
+    }
+
+    @Test
+    fun entryTransitionsInsideTheFieldAndCancelKeepsExistingDraft() {
+        val current = mutableStateOf(DictationUiState())
+        var draft = "Keep this typed draft"
+        rule.setContent {
+            BeyGramTheme {
+                Column {
+                    FormattingTextField(
+                        value = draft,
+                        entities = emptyList(),
+                        onChange = { draft = it },
+                        onEntitiesChange = {},
+                        placeholder = "Message",
+                        locked = false,
+                        isError = false,
+                        modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                        header = {
+                            ComposerDictationTransition(
+                                ui = current.value,
+                                enabled = true,
+                                onStart = { current.value = DictationUiState(phase = DictationPhase.Listening) },
+                                onPause = { current.value = current.value.copy(phase = DictationPhase.Paused) },
+                                onResume = { current.value = current.value.copy(phase = DictationPhase.Listening) },
+                                onCancel = { current.value = DictationUiState() },
+                                onSendVoice = {},
+                            )
+                        },
+                    )
+                    DictationFinishControl({ current.value }) { current.value = DictationUiState() }
+                }
+            }
+        }
+
+        rule.onNodeWithTag("dictation_entry_surface").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Listening…").assertExists()
+        rule.onNodeWithContentDescription("Cancel dictation").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("dictation_entry_surface").assertIsDisplayed()
+        rule.runOnIdle { assertTrue(draft == "Keep this typed draft") }
     }
 }
