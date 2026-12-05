@@ -8,6 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -22,15 +23,30 @@ internal class ProviderCoverGenerationFence {
 
     fun snapshot(): Int = synchronized(lock) { generation }
 
+    fun isCurrent(requestGeneration: Int): Boolean = synchronized(lock) { requestGeneration == generation }
+
+    fun runIfCurrent(requestGeneration: Int, action: () -> Unit): Boolean = synchronized(lock) {
+        if (requestGeneration != generation) return@synchronized false
+        action()
+        true
+    }
+
     fun invalidate(clear: () -> Unit) = synchronized(lock) {
         generation++
         clear()
     }
-
-    fun publishIfCurrent(requestGeneration: Int, publish: () -> Boolean): Boolean = synchronized(lock) {
-        requestGeneration == generation && publish()
-    }
 }
+
+/** Injectable only inside this module so cache races can be tested without a real connection or timing sleeps. */
+internal class ProviderCoverRuntime(
+    val ioDispatcher: CoroutineDispatcher,
+    val downloadSlots: Semaphore,
+    val openConnection: (URL) -> HttpURLConnection,
+    val onBeforeCacheHitRemember: (() -> Unit)? = null,
+    val onAfterRenameBeforeRemember: (() -> Unit)? = null,
+    val onPartialCreated: ((File) -> Unit)? = null,
+    val onBeforeClear: (() -> Unit)? = null,
+)
 
 /**
  * Disk cache of the cover pictures of an optional music source. A cover is downloaded once by its address into the
@@ -46,8 +62,13 @@ object ProviderCovers {
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 15_000
 
-    /** Rows scrolling into view ask together; a few downloads at a time keep the list and the service calm. */
-    private val downloads = Semaphore(4)
+    private val productionRuntime = ProviderCoverRuntime(
+        ioDispatcher = Dispatchers.IO,
+        downloadSlots = Semaphore(4),
+        openConnection = { url -> MihomoProxyClient.openConnection(url, proxy = null) },
+    )
+    private val partialFileLock = Any()
+    private val preparedPartialDirectories = HashSet<String>()
 
     /** One lock per address, so two rows with the same cover download it once. */
     private val locks = HashMap<String, Mutex>()
@@ -79,24 +100,37 @@ object ProviderCovers {
     fun sized(url: String, sizePx: Int): String = url.replace(SIZE_SUFFIX, "/${sizePx}x$sizePx")
 
     /** The cached file of [url], downloading it when needed. Null when it cannot be downloaded. Call it off the main thread. */
-    suspend fun file(context: Context, url: String): File? {
+    suspend fun file(context: Context, url: String): File? = fileInternal(context, url, productionRuntime)
+
+    /** Same cache path as [file], with deterministic IO injected by JVM tests. */
+    internal suspend fun fileForTest(context: Context, url: String, runtime: ProviderCoverRuntime): File? =
+        fileInternal(context, url, runtime)
+
+    private suspend fun fileInternal(context: Context, url: String, runtime: ProviderCoverRuntime): File? {
         if (!url.startsWith("https://")) return null
         // Capture when the request is made, before it can wait on a URL mutex or the global download semaphore.
         val requestGeneration = generationFence.snapshot()
-        return withContext(Dispatchers.IO) {
+        return withContext(runtime.ioDispatcher) {
             val target = File(root(context), hash(url))
-            if (target.isFile && target.length() > 0) {
-                target.setLastModified(System.currentTimeMillis())
-                rememberResolved(url, target)
-                return@withContext target
+            cachedFileIfCurrent(url, target, requestGeneration, runtime)?.let { return@withContext it }
+            if (!generationFence.isCurrent(requestGeneration)) return@withContext null
+
+            var failedAt: Long? = null
+            if (!generationFence.runIfCurrent(requestGeneration) { failedAt = synchronized(failed) { failed[url] } }) {
+                return@withContext null
             }
-            val failedAt = synchronized(failed) { failed[url] }
-            if (failedAt != null && System.currentTimeMillis() - failedAt < RETRY_AFTER_MS) return@withContext null
+            val previousFailure = failedAt
+            if (previousFailure != null && System.currentTimeMillis() - previousFailure < RETRY_AFTER_MS) return@withContext null
             val lock = synchronized(locks) { locks.getOrPut(url) { Mutex() } }
             try {
                 lock.withLock {
-                    if (target.isFile && target.length() > 0) return@withLock target.also { rememberResolved(url, it) }
-                    downloads.withPermit { download(context, url, target, requestGeneration) }
+                    cachedFileIfCurrent(url, target, requestGeneration, runtime)?.let { return@withLock it }
+                    if (!generationFence.isCurrent(requestGeneration)) return@withLock null
+                    runtime.downloadSlots.withPermit {
+                        // Recheck after waiting for capacity: old queued requests must not open a connection post-clear.
+                        if (!generationFence.isCurrent(requestGeneration)) null
+                        else download(context, url, target, requestGeneration, runtime)
+                    }
                 }
             } finally {
                 synchronized(locks) { if (!lock.isLocked) locks.remove(url) }
@@ -111,8 +145,42 @@ object ProviderCovers {
         synchronized(resolved) { resolved[url] = file.absolutePath }
     }
 
+    private fun newPartialFile(dir: File, target: File): File = synchronized(partialFileLock) {
+        val directoryKey = dir.absolutePath
+        if (directoryKey !in preparedPartialDirectories) {
+            dir.listFiles()?.filter { it.isFile && it.name.endsWith(".part") }?.forEach { it.delete() }
+        }
+        val partial = File.createTempFile("${target.name}.", ".part", dir)
+        preparedPartialDirectories += directoryKey
+        partial
+    }
+
+    private fun cachedFileIfCurrent(
+        url: String,
+        target: File,
+        requestGeneration: Int,
+        runtime: ProviderCoverRuntime,
+    ): File? {
+        var cached: File? = null
+        generationFence.runIfCurrent(requestGeneration) {
+            if (target.isFile && target.length() > 0) {
+                runtime.onBeforeCacheHitRemember?.invoke()
+                target.setLastModified(System.currentTimeMillis())
+                rememberResolved(url, target)
+                cached = target
+            }
+        }
+        return cached
+    }
+
     /** Deletes every cached cover, for example after sign-out. */
-    suspend fun clear(context: Context) = withContext(Dispatchers.IO) {
+    suspend fun clear(context: Context) = clearInternal(context, productionRuntime)
+
+    /** Same clear path as [clear], with a deterministic dispatcher/hook for JVM tests. */
+    internal suspend fun clearForTest(context: Context, runtime: ProviderCoverRuntime) = clearInternal(context, runtime)
+
+    private suspend fun clearInternal(context: Context, runtime: ProviderCoverRuntime) = withContext(runtime.ioDispatcher) {
+        runtime.onBeforeClear?.invoke()
         generationFence.invalidate {
             synchronized(failed) { failed.clear() }
             synchronized(resolved) { resolved.clear() }
@@ -120,20 +188,34 @@ object ProviderCovers {
         }
     }
 
-    private fun download(context: Context, url: String, target: File, requestGeneration: Int): File? {
+    private fun download(
+        context: Context,
+        url: String,
+        target: File,
+        requestGeneration: Int,
+        runtime: ProviderCoverRuntime,
+    ): File? {
+        if (!generationFence.isCurrent(requestGeneration)) return null
         val dir = root(context)
         dir.mkdirs()
-        val partial = File(dir, target.name + ".part")
+        var partial: File? = null
         var connection: HttpURLConnection? = null
         return try {
-            connection = MihomoProxyClient.openConnection(URL(url), proxy = null)
+            val attemptFile = newPartialFile(dir, target)
+            partial = attemptFile
+            runtime.onPartialCreated?.invoke(attemptFile)
+            if (!generationFence.isCurrent(requestGeneration)) {
+                attemptFile.delete()
+                return null
+            }
+            connection = runtime.openConnection(URL(url))
             connection.connectTimeout = CONNECT_TIMEOUT_MS
             connection.readTimeout = READ_TIMEOUT_MS
             connection.instanceFollowRedirects = true
             if (connection.responseCode !in 200..299) throw IOException("HTTP ${connection.responseCode}")
             var written = 0L
             connection.inputStream.use { input ->
-                partial.outputStream().use { output ->
+                attemptFile.outputStream().use { output ->
                     val buffer = ByteArray(16 * 1024)
                     while (true) {
                         val read = input.read(buffer)
@@ -145,19 +227,31 @@ object ProviderCovers {
                 }
             }
             if (written == 0L) throw IOException("empty cover")
-            val published = generationFence.publishIfCurrent(requestGeneration) { partial.renameTo(target) }
+            val sourcePartial = attemptFile
+            var result: File? = null
+            val published = generationFence.runIfCurrent(requestGeneration) {
+                if (sourcePartial.renameTo(target)) {
+                    runtime.onAfterRenameBeforeRemember?.invoke()
+                    trim(dir)
+                    if (target.isFile && target.length() > 0) {
+                        rememberResolved(url, target)
+                        result = target
+                    }
+                }
+            }
             if (!published) {
-                partial.delete()
+                sourcePartial.delete()
                 return null
             }
-            trim(dir)
-            target
+            result
         } catch (e: CancellationException) {
-            partial.delete()
+            partial?.delete()
             throw e
         } catch (e: Exception) {
-            partial.delete()
-            synchronized(failed) { failed[url] = System.currentTimeMillis() }
+            partial?.delete()
+            generationFence.runIfCurrent(requestGeneration) {
+                synchronized(failed) { failed[url] = System.currentTimeMillis() }
+            }
             null
         } finally {
             connection?.disconnect()

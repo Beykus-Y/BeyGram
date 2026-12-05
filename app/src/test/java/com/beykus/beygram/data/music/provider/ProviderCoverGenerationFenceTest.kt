@@ -1,34 +1,262 @@
 package com.beykus.beygram.data.music.provider
 
+import android.app.Application
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.test.core.app.ApplicationProvider
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.rules.TemporaryFolder
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class ProviderCoverGenerationFenceTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
-    fun requestWaitingForDownloadSlotCannotPublishAfterClear() {
-        val fence = ProviderCoverGenerationFence()
-        val requestGeneration = fence.snapshot()
-        var published = false
+    fun queuedRequestClearedBeforePermitDoesNotOpenConnection() = runBlocking {
+        val context = cacheContext()
+        val opens = AtomicInteger()
+        val runtime = runtime(
+            ioDispatcher = Dispatchers.Unconfined,
+            downloadSlots = Semaphore(0),
+            openConnection = { url -> opens.incrementAndGet(); FakeConnection(url, 200) },
+        )
+        ProviderCovers.clearForTest(context, runtime)
 
-        // Models clear running while the request is queued behind the bounded-download semaphore.
-        fence.invalidate { }
+        val request = async(start = CoroutineStart.UNDISPATCHED) {
+            ProviderCovers.fileForTest(context, URL_TEXT, runtime)
+        }
+        assertFalse(request.isCompleted) // Suspended at the real bounded-download semaphore.
 
-        assertFalse(fence.publishIfCurrent(requestGeneration) { published = true; true })
-        assertFalse(published)
+        ProviderCovers.clearForTest(context, runtime)
+        runtime.downloadSlots.release()
+
+        assertNull(request.await())
+        assertEquals("stale queued work must not start HTTP", 0, opens.get())
+        assertTrue(cacheDirectory(context).listFiles().isNullOrEmpty())
     }
 
     @Test
-    fun currentRequestCanPublishAndClearRunsAfterItsPublication() {
-        val fence = ProviderCoverGenerationFence()
-        val requestGeneration = fence.snapshot()
-        var published = false
-        var cleared = false
+    fun cacheHitCannotRestoreResolvedMetadataAfterClear() = runBlocking {
+        val context = cacheContext()
+        val seedRuntime = runtime(openConnection = { url -> FakeConnection(url, 200) })
+        ProviderCovers.clearForTest(context, seedRuntime)
+        val cached = ProviderCovers.fileForTest(context, URL_TEXT, seedRuntime)!!
+        assertEquals(cached.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
 
-        assertTrue(fence.publishIfCurrent(requestGeneration) { published = true; true })
-        fence.invalidate { cleared = true }
+        val cacheHitPaused = CountDownLatch(1)
+        val releaseCacheHit = CountDownLatch(1)
+        val hitRuntime = runtime(
+            onBeforeCacheHitRemember = {
+                cacheHitPaused.countDown()
+                check(releaseCacheHit.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            },
+        )
+        val hit = async(Dispatchers.IO) { ProviderCovers.fileForTest(context, URL_TEXT, hitRuntime) }
+        await(cacheHitPaused)
 
-        assertTrue(published)
-        assertTrue(cleared)
+        val clearStarted = CountDownLatch(1)
+        val clearRuntime = runtime(onBeforeClear = { clearStarted.countDown() })
+        val clear = async(Dispatchers.IO) { ProviderCovers.clearForTest(context, clearRuntime) }
+        await(clearStarted)
+        assertFalse("clear must serialize behind a cache-hit metadata update", completesWithin(clear))
+
+        releaseCacheHit.countDown()
+        assertEquals(cached, hit.await())
+        clear.await()
+        assertNull(ProviderCovers.cachedPath(URL_TEXT))
+        assertFalse(cached.exists())
+    }
+
+    @Test
+    fun clearBetweenRenameAndMetadataRememberLeavesNoFileOrPath() = runBlocking {
+        val context = cacheContext()
+        val resetRuntime = runtime()
+        ProviderCovers.clearForTest(context, resetRuntime)
+        val orphan = File(cacheDirectory(context), "abandoned.part").apply {
+            parentFile?.mkdirs()
+            writeBytes(byteArrayOf(9))
+        }
+        val renameReached = CountDownLatch(1)
+        val releaseRename = CountDownLatch(1)
+        val partials = mutableListOf<File>()
+        val runtime = runtime(
+            onAfterRenameBeforeRemember = {
+                renameReached.countDown()
+                check(releaseRename.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            },
+            onPartialCreated = { partials += it },
+            openConnection = { url -> FakeConnection(url, 200) },
+        )
+
+        val request = async(Dispatchers.IO) { ProviderCovers.fileForTest(context, URL_TEXT, runtime) }
+        await(renameReached)
+        assertFalse("first cache use reaps abandoned temp files", orphan.exists())
+        val clearStarted = CountDownLatch(1)
+        val clearRuntime = runtime(onBeforeClear = { clearStarted.countDown() })
+        val clear = async(Dispatchers.IO) { ProviderCovers.clearForTest(context, clearRuntime) }
+        await(clearStarted)
+        assertFalse("clear must serialize behind rename plus resolved-path update", completesWithin(clear))
+
+        releaseRename.countDown()
+        val published = request.await()!!
+        clear.await()
+        assertNull(ProviderCovers.cachedPath(URL_TEXT))
+        assertFalse(published.exists())
+        assertEquals(1, partials.size)
+        assertFalse("the renamed attempt temp file is gone", partials.single().exists())
+    }
+
+    @Test
+    fun failureFromOldGenerationDoesNotPoisonNegativeCache() = runBlocking {
+        val context = cacheContext()
+        val responseStarted = CountDownLatch(1)
+        val releaseFailure = CountDownLatch(1)
+        val opens = AtomicInteger()
+        val runtime = runtime(
+            openConnection = { url ->
+                if (opens.incrementAndGet() == 1) {
+                    FakeConnection(url, 503) {
+                        responseStarted.countDown()
+                        check(releaseFailure.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                    }
+                } else {
+                    FakeConnection(url, 200)
+                }
+            },
+        )
+        ProviderCovers.clearForTest(context, runtime)
+
+        val stale = async(Dispatchers.IO) { ProviderCovers.fileForTest(context, URL_TEXT, runtime) }
+        await(responseStarted)
+        ProviderCovers.clearForTest(context, runtime)
+        releaseFailure.countDown()
+        assertNull(stale.await())
+
+        assertTrue("new generation must retry instead of honoring stale negative cache",
+            ProviderCovers.fileForTest(context, URL_TEXT, runtime)?.isFile == true)
+        assertEquals(2, opens.get())
+    }
+
+    @Test
+    fun retriesUseDistinctPartFilesAndOldCleanupCannotDeleteNewResult() = runBlocking {
+        val context = cacheContext()
+        val responseStarted = CountDownLatch(1)
+        val releaseResponse = CountDownLatch(1)
+        val opens = AtomicInteger()
+        val partials = mutableListOf<File>()
+        val runtime = runtime(
+            onPartialCreated = { synchronized(partials) { partials += it } },
+            openConnection = { url ->
+                if (opens.incrementAndGet() == 1) {
+                    FakeConnection(url, 200) {
+                        responseStarted.countDown()
+                        check(releaseResponse.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                    }
+                } else FakeConnection(url, 200)
+            },
+        )
+        ProviderCovers.clearForTest(context, runtime)
+
+        val oldRequest = async(Dispatchers.IO) { ProviderCovers.fileForTest(context, URL_TEXT, runtime) }
+        await(responseStarted)
+        ProviderCovers.clearForTest(context, runtime)
+        val newRequest = async(Dispatchers.IO) { ProviderCovers.fileForTest(context, URL_TEXT, runtime) }
+        releaseResponse.countDown()
+
+        assertNull(oldRequest.await())
+        val newFile = newRequest.await()!!
+        assertTrue(newFile.isFile)
+        assertEquals(2, opens.get())
+        assertEquals(2, partials.size)
+        assertNotEquals("new attempt must not share the old .part path", partials[0], partials[1])
+        assertFalse(partials[0].exists())
+        assertFalse(partials[1].exists())
+        assertEquals(newFile.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
+    }
+
+    private fun runtime(
+        ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
+        downloadSlots: Semaphore = Semaphore(4),
+        openConnection: (URL) -> HttpURLConnection = { url -> FakeConnection(url, 200) },
+        onBeforeCacheHitRemember: (() -> Unit)? = null,
+        onAfterRenameBeforeRemember: (() -> Unit)? = null,
+        onPartialCreated: ((File) -> Unit)? = null,
+        onBeforeClear: (() -> Unit)? = null,
+    ) = ProviderCoverRuntime(
+        ioDispatcher = ioDispatcher,
+        downloadSlots = downloadSlots,
+        openConnection = openConnection,
+        onBeforeCacheHitRemember = onBeforeCacheHitRemember,
+        onAfterRenameBeforeRemember = onAfterRenameBeforeRemember,
+        onPartialCreated = onPartialCreated,
+        onBeforeClear = onBeforeClear,
+    )
+
+    private fun cacheContext(): Context {
+        val directory = temporaryFolder.newFolder("cache")
+        val application = ApplicationProvider.getApplicationContext<Context>()
+        return object : ContextWrapper(application) {
+            override fun getCacheDir(): File = directory
+            override fun getApplicationContext(): Context = this
+        }
+    }
+
+    private fun cacheDirectory(context: Context) = File(context.cacheDir, "provider-covers")
+
+    private fun await(latch: CountDownLatch) =
+        assertTrue("test seam was not reached", latch.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
+    private suspend fun completesWithin(job: kotlinx.coroutines.Deferred<Unit>): Boolean =
+        withTimeoutOrNull(CLEAR_LOCK_ASSERT_TIMEOUT_MS) { job.await(); true } ?: false
+
+    private class FakeConnection(
+        url: URL,
+        private val status: Int,
+        private val beforeResponse: (() -> Unit)? = null,
+        private val bytes: ByteArray = byteArrayOf(1, 2, 3),
+    ) : HttpURLConnection(url) {
+        override fun connect() = Unit
+        override fun disconnect() = Unit
+        override fun usingProxy() = false
+        override fun getResponseCode(): Int {
+            beforeResponse?.invoke()
+            return status
+        }
+
+        override fun getInputStream(): InputStream {
+            if (status !in 200..299) throw IOException("HTTP $status")
+            return ByteArrayInputStream(bytes)
+        }
+    }
+
+    private companion object {
+        const val URL_TEXT = "https://covers.example.test/album/200x200"
+        const val TEST_TIMEOUT_SECONDS = 3L
+        const val CLEAR_LOCK_ASSERT_TIMEOUT_MS = 500L
     }
 }
