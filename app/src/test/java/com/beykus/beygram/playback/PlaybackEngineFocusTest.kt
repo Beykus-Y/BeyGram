@@ -40,11 +40,11 @@ private object FocusOrderProbe {
     var serviceWasStartedAtFocusRequest: Boolean? = null
 }
 
-@Implements(value = AudioManager::class, inheritImplementationMethods = true)
+@Implements(AudioManager::class)
 class FocusOrderAudioManagerShadow : ShadowAudioManager() {
     @Implementation(minSdk = 26)
     override fun requestAudioFocus(request: android.media.AudioFocusRequest): Int {
-        val app = RuntimeEnvironment.getApplication<Application>()
+        val app = RuntimeEnvironment.getApplication() as Application
         FocusOrderProbe.serviceWasStartedAtFocusRequest = shadowOf(app).nextStartedService != null
         return super.requestAudioFocus(request)
     }
