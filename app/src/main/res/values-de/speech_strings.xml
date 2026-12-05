@@ -63,4 +63,15 @@
     <string name="bg_speech_downloaded_size">Heruntergeladen · %1$d MiB</string>
     <string name="bg_speech_download_percent">Download · %1$d%%</string>
     <string name="bg_speech_lyrics_original">Originalergebnis</string>
+    <string name="bg_speech_lyrics_local_unavailable_title">Lokale Transkription nicht verfügbar</string>
+    <string name="bg_speech_lyrics_source_unconfirmed">Die verfügbaren Yandex-Music-Bedingungen bestätigen keine lokale Audioanalyse. Wiedergabe allein erteilt keine Erlaubnis. BG Lyrics hat weder eine Analyse noch einen separaten Download gestartet.</string>
+    <string name="bg_speech_lyrics_private_media">Die lokale Analyse privater oder selbstlöschender Inhalte ist gesperrt.</string>
+    <string name="bg_speech_lyrics_protected_content">Die Einstellung für geschützte Chats blockiert die Analyse dieses Audios.</string>
+    <string name="bg_speech_lyrics_privacy_unknown">Die Datenschutzeinstellungen konnten nicht bestätigt werden; die Analyse ist gesperrt.</string>
+    <string name="bg_speech_lyrics_restricted_catalog">Katalogbeschränkungen blockieren die Analyse dieses Audios.</string>
+    <string name="bg_speech_lyrics_audio_unavailable">Die Audiodatei ist lokal nicht verfügbar. BG Lyrics lädt sie nicht automatisch herunter.</string>
+    <string name="bg_speech_lyrics_restricted_export">Text kann bei beschränkten Inhalten nicht kopiert oder exportiert werden.</string>
+    <string name="bg_speech_lyrics_private_export">Text kann bei privaten Inhalten nicht kopiert werden.</string>
+    <string name="bg_speech_lyrics_protected_export">Text kann in einem geschützten Chat nicht kopiert werden.</string>
+    <string name="bg_speech_lyrics_analysis_denied">Die Analyse ist durch Quellenregeln oder Datenschutzeinstellungen gesperrt.</string>
 </resources>

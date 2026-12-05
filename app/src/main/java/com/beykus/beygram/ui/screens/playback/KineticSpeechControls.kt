@@ -34,6 +34,7 @@ import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.SpeechLyricAlignment
 import com.beykus.beygram.domain.music.TrackIdentity
+import com.beykus.beygram.domain.lyrics.lyricsAudioUsePolicy
 import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.speech.downloadFailureText
@@ -71,8 +72,8 @@ internal fun rememberKineticSpeech(
     val context = LocalContext.current
     val service = remember(context) { SpeechService.get(context) }
     val settings by service.settings.settings.collectAsStateWithLifecycle()
-    if (!settings.enabled || !track.privacy.allowsExternalMetadataLookup ||
-        track.privacy.isRestrictedCatalog || track.localFilePath == null || track.durationMs <= 0L
+    val usePolicy = lyricsAudioUsePolicy(track, hasLocalAudio = !track.localFilePath.isNullOrBlank())
+    if (!settings.enabled || !usePolicy.canAnalyzeLocally || track.durationMs <= 0L
     ) return null
     val original = (lyrics as? LyricsLoadState.Ready)?.takeUnless { it.isUpgrading }?.document
     val missing = (lyrics as? LyricsLoadState.Unavailable)?.reason == LyricsUnavailableReasonV2.NoText
@@ -130,6 +131,7 @@ internal fun rememberKineticSpeech(
                     SpeechError.ModelMissing -> null
                     SpeechError.LanguageUnavailable -> R.string.bg_speech_model_missing
                     SpeechError.Unsupported -> R.string.bg_speech_unsupported
+                    SpeechError.PolicyDenied -> R.string.bg_speech_lyrics_analysis_denied
                     else -> failure.reason.downloadFailureText ?: R.string.bg_speech_lyrics_error
                 }
             } catch (_: Exception) {

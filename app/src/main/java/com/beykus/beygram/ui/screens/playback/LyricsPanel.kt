@@ -113,12 +113,14 @@ import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.data.music.provider.YANDEX_TRACK_KEY_PREFIX
 import com.beykus.beygram.data.yandex.YandexConfig
 import com.beykus.beygram.domain.lyrics.LyricsDocument
+import com.beykus.beygram.domain.lyrics.LyricsAudioUsePolicy
 import com.beykus.beygram.domain.lyrics.LyricsLoadState
 import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.lyrics.LyricsTimeline
 import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.RichLyricLine
+import com.beykus.beygram.domain.lyrics.lyricsAudioUsePolicy
 import com.beykus.beygram.domain.lyrics.SyncedLyrics
 import com.beykus.beygram.domain.music.TrackIdentity
 import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
@@ -258,6 +260,12 @@ internal fun LyricsPanel(
             durationOverrideMs = fallbackDurationMs,
         )
     }
+    val audioUsePolicy = remember(trackIdentity) {
+        lyricsAudioUsePolicy(
+            track = trackIdentity,
+            hasLocalAudio = !trackIdentity.localFilePath.isNullOrBlank(),
+        )
+    }
 
     val legacyState: YandexLyricsState? = if (fetchLyrics != null) {
         rememberLyricsState(trackId = player.item.key, retryNonce = retryNonce, fetch = fetchLyrics)
@@ -352,6 +360,10 @@ internal fun LyricsPanel(
                     onEnableExternal = {
                         LyricsSettingsStore.setExternalLookupEnabled(context, true)
                     },
+                    localPolicyNotice = audioUsePolicy.takeIf {
+                        isYandexTrack && v2State is LyricsLoadState.Unavailable &&
+                            (v2State as LyricsLoadState.Unavailable).reason == LyricsUnavailableReasonV2.NoText
+                    },
                     onRetry = {
                         if (isYandexTrack) {
                             MusicProviders.yandex(context)?.invalidateLyrics(trackId)
@@ -385,7 +397,9 @@ internal fun LyricsPanel(
                     Toast.makeText(context, R.string.lyrics_cache_cleared, Toast.LENGTH_SHORT).show()
                 }
             },
+            canCopyLine = audioUsePolicy.canExportDisplayedLyrics,
             onCopyLine = { text ->
+                if (!audioUsePolicy.canExportDisplayedLyrics) return@LyricsStyleSheet
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 clipboard?.setPrimaryClip(ClipData.newPlainText("lyric", text))
                 Toast.makeText(context, R.string.lyrics_copied, Toast.LENGTH_SHORT).show()
@@ -648,6 +662,7 @@ private fun LyricsContentV2(
     onSeekToMs: (Long) -> Unit,
     onLongPressLine: (String) -> Unit,
     onEnableExternal: () -> Unit,
+    localPolicyNotice: LyricsAudioUsePolicy? = null,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -656,7 +671,13 @@ private fun LyricsContentV2(
         LyricsLoadState.Loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = palette.accent)
         }
-        is LyricsLoadState.Unavailable -> Box(
+        is LyricsLoadState.Unavailable -> if (
+            state.reason == LyricsUnavailableReasonV2.NoText && localPolicyNotice != null
+        ) {
+            Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                LyricsNoTextWithPolicy(localPolicyNotice)
+            }
+        } else Box(
             modifier.fillMaxSize().padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -1424,6 +1445,7 @@ private fun LyricsStyleSheet(
     onUpdate: ((LyricsStyleConfig) -> LyricsStyleConfig) -> Unit,
     onToggleExternal: () -> Unit,
     onClearCache: () -> Unit,
+    canCopyLine: Boolean,
     onCopyLine: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1451,28 +1473,37 @@ private fun LyricsStyleSheet(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 46.dp)
-                        .clip(styledShape(12.dp))
-                        .background(palette.accentSoft)
-                        .clickable(role = Role.Button) { onCopyLine(selectedLine) }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Rounded.ContentCopy,
-                        contentDescription = null,
-                        tint = palette.accentInk,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
+                if (canCopyLine) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp)
+                            .clip(styledShape(12.dp))
+                            .background(palette.accentSoft)
+                            .clickable(role = Role.Button) { onCopyLine(selectedLine) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            tint = palette.accentInk,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.lyrics_copy_line),
+                            color = palette.accentInk,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
                     Text(
-                        text = stringResource(R.string.lyrics_copy_line),
-                        color = palette.accentInk,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = stringResource(R.string.bg_speech_lyrics_restricted_export),
+                        color = palette.warningText,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                     )
                 }
                 Spacer(Modifier.height(14.dp))

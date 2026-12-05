@@ -63,4 +63,15 @@
     <string name="bg_speech_downloaded_size">Скачано · %1$d МиБ</string>
     <string name="bg_speech_download_percent">Загрузка · %1$d%%</string>
     <string name="bg_speech_lyrics_original">Исходный результат</string>
+    <string name="bg_speech_lyrics_local_unavailable_title">Локальная расшифровка недоступна</string>
+    <string name="bg_speech_lyrics_source_unconfirmed">Условия Яндекс Музыки, доступные приложению, не подтверждают локальный анализ аудио. Само воспроизведение не означает разрешение. BG Lyrics не запускает анализ или отдельную загрузку.</string>
+    <string name="bg_speech_lyrics_private_media">Локальный анализ приватного или исчезающего содержимого запрещён.</string>
+    <string name="bg_speech_lyrics_protected_content">Настройки защищённого чата запрещают анализ этого аудио.</string>
+    <string name="bg_speech_lyrics_privacy_unknown">Настройки приватности не подтверждены, поэтому анализ заблокирован.</string>
+    <string name="bg_speech_lyrics_restricted_catalog">Ограничения каталога запрещают анализ этого аудио.</string>
+    <string name="bg_speech_lyrics_audio_unavailable">Локальный аудиофайл недоступен. BG Lyrics не скачивает его автоматически.</string>
+    <string name="bg_speech_lyrics_restricted_export">Копирование и экспорт текста недоступны для ограниченного содержимого.</string>
+    <string name="bg_speech_lyrics_private_export">Копирование текста недоступно для приватного содержимого.</string>
+    <string name="bg_speech_lyrics_protected_export">Копирование текста недоступно в защищённом чате.</string>
+    <string name="bg_speech_lyrics_analysis_denied">Анализ запрещён правилами источника или настройками приватности.</string>
 </resources>

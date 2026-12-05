@@ -1,0 +1,81 @@
+package com.beykus.beygram.ui.screenshots
+
+import android.app.Application
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import com.beykus.beygram.data.appearance.DesignStyle
+import com.beykus.beygram.data.appearance.GlassQuality
+import com.beykus.beygram.domain.lyrics.LyricsAnalysisBlockReason
+import com.beykus.beygram.domain.lyrics.LyricsAudioUsePolicy
+import com.beykus.beygram.domain.lyrics.LyricsExportBlockReason
+import com.beykus.beygram.ui.design.designFor
+import com.beykus.beygram.ui.screens.playback.LyricsNoTextWithPolicy
+import com.beykus.beygram.ui.theme.BeyGramTheme
+import com.beykus.beygram.ui.theme.DarkTokens
+import com.beykus.beygram.ui.theme.LightTokens
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Synthetic no-lyrics state: source policy blocks analysis while restricted catalog independently blocks export. */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "en-rUS-w320dp-h640dp-xhdpi", application = Application::class)
+class LyricsSourcePolicyScreenshotTest(private val style: DesignStyle, private val dark: Boolean) {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun noTextStateShowsThePolicyBlockWithoutOfferingAnUnsafeAction() {
+        val policy = LyricsAudioUsePolicy(
+            analysisBlock = LyricsAnalysisBlockReason.ProviderPolicyUnconfirmed,
+            exportBlock = LyricsExportBlockReason.RestrictedCatalog,
+        )
+        compose.setContent {
+            BeyGramTheme(
+                darkTheme = dark,
+                tokens = if (dark) DarkTokens else LightTokens,
+                design = designFor(style, GlassQuality.Balanced),
+            ) {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize()) { LyricsNoTextWithPolicy(policy) }
+                }
+            }
+        }
+        compose.onNodeWithText("There are no lyrics for this track").assertExists()
+        compose.onNodeWithText("Local transcription unavailable").assertExists()
+        compose.onNodeWithText("Copying and exporting text are unavailable for restricted content.").assertExists()
+        compose.onNodeWithTag("lyrics_local_policy_notice").assertExists()
+        compose.onNodeWithText("Transcribe on device").assertDoesNotExist()
+        captureReviewFrame()
+    }
+
+    private fun captureReviewFrame() {
+        val path = "build/outputs/roborazzi/lyrics_source_policy_${style.name.lowercase()}_${if (dark) "dark" else "light"}.png"
+        if (System.getProperty("roborazzi.test.record") == "true" ||
+            System.getProperty("roborazzi.test.compare") == "true"
+        ) {
+            compose.onRoot().captureRoboImage(path)
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}-{1}")
+        fun cases(): List<Array<Any>> = listOf(
+            arrayOf(DesignStyle.Default, false),
+            arrayOf(DesignStyle.LiquidGlass, true),
+        )
+    }
+}

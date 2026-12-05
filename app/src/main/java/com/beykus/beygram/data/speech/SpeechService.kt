@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 internal enum class SpeechError {
-    Unsupported, LanguageUnavailable, ModelMissing, ModelIncompatible, Integrity, Storage,
+    Unsupported, LanguageUnavailable, ModelMissing, ModelIncompatible, Integrity, Storage, PolicyDenied,
     Network, MeteredNetwork, Download, AudioTooLong, InvalidAudio, Recognition
 }
 
