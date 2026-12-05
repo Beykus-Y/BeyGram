@@ -36,6 +36,9 @@ class VideoNoteFrameClipTest {
                 Box(Modifier.fillMaxSize().videoNoteFrameClip().background(Color.Red))
             }
         }
+        // Capturing and pixel-reading a synthetic frame is an explicit local/CI review mode. Normal verify mode
+        // must not create an unreviewed golden just to inspect the rendered pixels.
+        if (!java.lang.Boolean.getBoolean("roborazzi.test.compare")) return
         val capturePath = "build/outputs/roborazzi/video-note-frame-clip.png"
         val imageFile = File("build/outputs/roborazzi/video-note-frame-clip_actual.png")
         imageFile.parentFile?.mkdirs()
