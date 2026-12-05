@@ -230,6 +230,7 @@ internal fun ChatComposerSection(
     closeEdit: () -> Unit,
     onSubmitEdit: () -> Unit,
     startRecording: () -> Unit,
+    dictation: ChatDictation,
     requestBotWebApp: (String, Long, Long, BotWebAppSource, String) -> Unit,
     editComposerText: ((String, TextRange) -> ComposerTextEdit) -> Unit,
     closeActions: () -> Unit,
@@ -294,6 +295,10 @@ internal fun ChatComposerSection(
     val videoNote = state.videoNote
     val recordingSettings = state.recordingSettings
     val recordingMode = state.recordingMode
+    val dictationUi = dictation.ui.value
+    val dictationActive = dictationUi.isActive
+    var dictationLocked by remember(chat.id, forumTopicId) { mutableStateOf(false) }
+    LaunchedEffect(dictationActive) { if (!dictationActive) dictationLocked = false }
 
     // Keep presence above the entire composer, including any staged attachment tray.
     // Never place it between attachment previews and the caption/keyboard.
@@ -330,11 +335,13 @@ internal fun ChatComposerSection(
     }
     val sendLabel = if (editing) stringResource(R.string.common_save) else stringResource(R.string.common_send)
     val sendState = if (busy) stringResource(R.string.chat_sending_description) else null
-    val recordingActive = videoNote.active || audioNote.active
-    val recordingLocked = if (recordingMode == ComposerRecordingMode.Voice) audioNote.locked else videoNote.locked
+    val recordingActive = videoNote.active || audioNote.active || dictationActive
+    val recordingLocked = when {
+        dictationActive -> dictationLocked
+        recordingMode == ComposerRecordingMode.Voice -> audioNote.locked
+        else -> videoNote.locked
+    }
     val recordingCanceling = if (recordingMode == ComposerRecordingMode.Voice) audioNote.canceling else videoNote.canceling
-    // Keep one microphone entry and one recorder. Live dictation returns after AudioNoteRecorder can expose a bounded
-    // PCM tap, so the composer never starts a parallel AudioRecord session or overlays a second empty text field.
     val showRecord = recordingActive || (!editing && !attachments.active && fieldText.isBlank())
     // Exactly one bottom inset owner, including modes without a composer (search, selection, deletion).
     val showBottomComposer = !deleting && !searching && !selectionMode
@@ -431,6 +438,19 @@ internal fun ChatComposerSection(
         }
         if (audioNote.active) AudioNoteRecordingDock(audioNote, Modifier.weight(1f), onCancel = audioNote::discardLocked)
         else if (videoNote.active) VideoNoteRecordingDock(videoNote, Modifier.weight(1f), onCancel = videoNote::discardLocked)
+        else if (dictationActive) {
+            Column(Modifier.weight(1f)) {
+                replyHeader?.invoke()
+                DictationLiveSurface(
+                    ui = dictationUi,
+                    modifier = Modifier.fillMaxWidth(),
+                    onPause = dictation.pause,
+                    onResume = dictation.resume,
+                    onCancel = dictation.cancel,
+                    onSendVoice = dictation.sendVoice,
+                )
+            }
+        }
         else Column(Modifier.weight(1f)) {
             FormattingTextField(displayedFieldText, displayedFieldEntities,
             onChange = { if (!hidingComposerForLaunch) { if (stickerPanelOpen) setStickerPanelOpen(false); if (editing) setEditText(it) else typedDraft(it) } },
@@ -468,7 +488,8 @@ internal fun ChatComposerSection(
         Spacer(Modifier.width(8.dp))
         // Keep the same pointer-input node mounted while recording. Removing the button here
         // cancels its gesture coroutine immediately after onStart changes active to true.
-        if (recordingActive && recordingLocked) Box(
+        if (dictationActive && dictationLocked) DictationFinishControl({ dictationUi }) { dictation.finish() }
+        else if (recordingActive && recordingLocked) Box(
             Modifier.size(ComposerButtonSize)
                 .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button) {
                     if (recordingMode == ComposerRecordingMode.Voice) audioNote.finishLocked() else videoNote.sendLocked()
@@ -481,19 +502,57 @@ internal fun ChatComposerSection(
         else if (showRecord) RecordingControlButton(
             mode = recordingMode, active = recordingActive, canceling = recordingCanceling, enabled = !sending && !busy,
             onTap = { if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice) },
-            onStart = { if (!recordingActive) startRecording() },
+            onStart = {
+                if (!recordingActive) {
+                    if (voiceNoteCaptureRoute(
+                            mode = recordingMode,
+                            dictationEnabled = dictation.startVoiceNote != null,
+                            microphonePermissionGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                context, android.Manifest.permission.RECORD_AUDIO
+                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+                        ) == VoiceNoteCaptureRoute.SharedPcmDictation
+                    ) {
+                        dictationLocked = false
+                        checkNotNull(dictation.startVoiceNote).invoke()
+                    } else startRecording()
+                }
+            },
             // Accessibility activation starts hands-free and locks synchronously.
             // If permission is missing or the camera refuses to start, lock() is a no-op.
             // The user can grant access and activate the control again.
             onAccessibleStart = {
                 if (!recordingActive) {
-                    startRecording()
-                    if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock()
+                    if (voiceNoteCaptureRoute(
+                            mode = recordingMode,
+                            dictationEnabled = dictation.startVoiceNote != null,
+                            microphonePermissionGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                context, android.Manifest.permission.RECORD_AUDIO
+                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+                        ) == VoiceNoteCaptureRoute.SharedPcmDictation
+                    ) {
+                        dictationLocked = true
+                        checkNotNull(dictation.startVoiceNote).invoke()
+                    } else {
+                        startRecording()
+                        if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock()
+                    }
                 }
             },
-            onCanceling = { if (recordingMode == ComposerRecordingMode.Voice) audioNote.onDrag(it) else videoNote.onDrag(it) },
-            onLock = { if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock() },
-            onRelease = { if (recordingMode == ComposerRecordingMode.Voice) audioNote.release(it) else videoNote.release(it) }
+            onCanceling = { if (dictationActive) Unit else if (recordingMode == ComposerRecordingMode.Voice) audioNote.onDrag(it) else videoNote.onDrag(it) },
+            onLock = {
+                if (dictationActive) dictationLocked = true
+                else if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock()
+            },
+            onRelease = { cancel ->
+                if (dictationActive) {
+                    if (cancel) dictation.cancel()
+                    else if (!dictationLocked) {
+                        // Releasing without the lock gesture pauses and presents explicit text/voice choices.
+                        dictationLocked = true
+                        dictation.pause()
+                    }
+                } else if (recordingMode == ComposerRecordingMode.Voice) audioNote.release(cancel) else videoNote.release(cancel)
+            }
         )
         else Box(Modifier.size(ComposerButtonSize)
             // A tap must not move focus off the text field, or the keyboard closes.

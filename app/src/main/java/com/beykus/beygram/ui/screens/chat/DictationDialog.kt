@@ -109,6 +109,8 @@ internal fun DictationSetupDialog(
 internal class ChatDictation(
     val ui: State<DictationUiState>,
     val start: (() -> Unit)?,
+    /** Opt-in voice-note capture sharing its one PCM source with TinyASR. */
+    val startVoiceNote: (() -> Unit)?,
     val pause: () -> Unit,
     val resume: () -> Unit,
     val finish: () -> Unit,
@@ -128,6 +130,7 @@ internal fun rememberChatDictation(
     microphoneBusy: Boolean,
     secure: Boolean,
     onPermissionDenied: () -> Unit,
+    onCaptureUnavailable: () -> Unit = {},
     onText: (String) -> Unit,
     onVoice: (OutgoingMedia) -> Unit,
 ): ChatDictation = key(accountId, chatId, topicId, language) {
@@ -137,6 +140,7 @@ internal fun rememberChatDictation(
     val owner = remember { Any() }
     val currentOnText by rememberUpdatedState(onText)
     val currentOnVoice by rememberUpdatedState(onVoice)
+    val currentOnCaptureUnavailable by rememberUpdatedState(onCaptureUnavailable)
     val currentEnabled by rememberUpdatedState(enabled)
     val currentMicrophoneBusy by rememberUpdatedState(microphoneBusy)
     val currentOwner by rememberUpdatedState(Triple(accountId, chatId, topicId))
@@ -166,15 +170,21 @@ internal fun rememberChatDictation(
             },
             onText = { currentOnText(it) },
             onVoice = { currentOnVoice(it) },
+            onCaptureUnavailable = { currentOnCaptureUnavailable() },
         )
     }
     var permissionPending by remember { mutableStateOf(false) }
+    var pendingVoiceNoteStart by remember { mutableStateOf(false) }
     val permissionRequest = remember { PendingDictationPermissionStart() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionPending = false
         val stillCurrent = permissionRequest.consumeResult()
+        val voiceNote = pendingVoiceNoteStart
+        pendingVoiceNoteStart = false
         if (stillCurrent && !granted) onPermissionDenied()
-        else if (stillCurrent && granted && canCapture()) session.start()
+        else if (stillCurrent && granted && canCapture()) {
+            if (voiceNote) session.startVoiceNote() else session.start()
+        }
     }
     LaunchedEffect(enabled) {
         if (!enabled) session.cancel()
@@ -189,6 +199,7 @@ internal fun rememberChatDictation(
                 foreground.set(false)
                 captureConditions.set(captureConditions.get().copy(foreground = false))
                 permissionPending = false
+                pendingVoiceNoteStart = false
                 permissionRequest.cancel()
                 session.stopForLifecycle()
             }
@@ -210,23 +221,28 @@ internal fun rememberChatDictation(
             onCancel = session::dismissSetup,
         )
     }
-    val start: (() -> Unit)? = if (enabled) {
-        {
-            if (!session.ui.value.isActive && canCapture() && !permissionPending) {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    session.start()
-                } else {
-                    AppLockManager.get(context).expectExternalActivity()
-                    permissionPending = true
-                    permissionRequest.begin()
-                    permission.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            }
+    fun requestStart(voiceNote: Boolean) {
+        if (session.ui.value.isActive || !canCapture() || permissionPending) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            if (voiceNote) session.startVoiceNote() else session.start()
+        } else {
+            AppLockManager.get(context).expectExternalActivity()
+            pendingVoiceNoteStart = voiceNote
+            permissionPending = true
+            permissionRequest.begin()
+            permission.launch(Manifest.permission.RECORD_AUDIO)
         }
+    }
+    val start: (() -> Unit)? = if (enabled) {
+        { requestStart(voiceNote = false) }
+    } else null
+    val startVoiceNote: (() -> Unit)? = if (enabled) {
+        { requestStart(voiceNote = true) }
     } else null
     ChatDictation(
         ui = session.ui,
         start = start,
+        startVoiceNote = startVoiceNote,
         pause = session::pause,
         resume = session::resume,
         finish = session::finish,

@@ -7,6 +7,7 @@ import androidx.compose.ui.text.TextRange
 import com.beykus.beygram.R
 import com.beykus.beygram.data.speech.SpeechError
 import com.beykus.beygram.data.speech.DictationCaptureRejected
+import com.beykus.beygram.data.speech.BoundedSpeechPcmTap
 import com.beykus.beygram.data.speech.SpeechException
 import com.beykus.beygram.data.speech.SpeechLanguage
 import com.beykus.beygram.data.speech.SpeechPartial
@@ -25,9 +26,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -83,6 +83,12 @@ internal class DictationSession(
     private val onRecording: (Boolean) -> Unit,
     private val onText: (String) -> Unit,
     private val onVoice: (OutgoingMedia) -> Unit,
+    /** Called only if the opt-in PCM microphone cannot start before it has captured any audio. */
+    private val onCaptureUnavailable: () -> Unit = {},
+    private val captureAudio: suspend (
+        File, () -> Boolean, () -> Boolean, () -> Boolean, (SpeechPcm, Long) -> Unit
+    ) -> Int = ::captureDictation,
+    private val encodeAudio: suspend (File, File) -> Unit = ::encodeDictationVoice,
 ) {
     private val appContext = context.applicationContext
     private val mutableUi = mutableStateOf(DictationUiState())
@@ -125,6 +131,16 @@ internal class DictationSession(
             }
             if (runId == token) preparationJob = null
         }
+    }
+
+    /**
+     * Starts the voice-note/ASR shared capture without requiring an installed TinyASR model first. The capture and
+     * OGG/Opus encoder remain useful when ASR is unavailable; the session then exposes the saved voice for explicit
+     * sending instead of opening a second microphone or blocking ordinary voice capture on model setup.
+     */
+    fun startVoiceNote() {
+        if (mutableUi.value.phase != DictationPhase.Idle || !canCapture()) return
+        beginCapture()
     }
 
     fun download() {
@@ -272,7 +288,7 @@ internal class DictationSession(
     }
 
     private suspend fun captureLoop(token: Long) {
-        val channel = Channel<SpeechPcm>(50)
+        val tap = BoundedSpeechPcmTap()
         try {
             val directory = withContext(Dispatchers.IO) {
                 Files.createTempDirectory(appContext.cacheDir.toPath(), "dictation-").toFile()
@@ -284,6 +300,7 @@ internal class DictationSession(
             }
             temporary = directory
             val raw = File(directory, "voice.pcm")
+            rawAudio = raw
             paused.set(false)
             finishRequested.set(false)
             voiceRequested.set(false)
@@ -298,7 +315,7 @@ internal class DictationSession(
             coroutineScope {
                 val live = async {
                     try {
-                        service.stream(language, channel.receiveAsFlow()) { event ->
+                        service.stream(language, tap.flow) { event ->
                             withContext(Dispatchers.Main.immediate) { applyPartial(event) }
                         }
                     } catch (cancelled: CancellationException) {
@@ -308,11 +325,11 @@ internal class DictationSession(
                     }
                 }
                 val frames = withContext(Dispatchers.IO) {
-                    captureDictation(raw, { paused.get() }, { finishRequested.get() }, mayStartMicrophone = canCapture) { block, milliseconds ->
+                    captureAudio(raw, { paused.get() }, { finishRequested.get() }, canCapture) { block, milliseconds ->
                         lastElapsedMs = milliseconds
-                        if (!overflow.get() && channel.trySend(block).isFailure) {
+                        if (!overflow.get() && !tap.offer(block)) {
                             overflow.set(true)
-                            channel.close()
+                            tap.close()
                         }
                         val level = pcmLevel(block)
                         scope.launch(Dispatchers.Main.immediate) {
@@ -324,7 +341,7 @@ internal class DictationSession(
                     }
                 }
                 onRecording(false)
-                channel.close()
+                tap.close()
                 if (runId != token) return@coroutineScope
                 rawAudio = raw.takeIf { frames > 0 }
                 elapsedMs = lastElapsedMs
@@ -339,6 +356,7 @@ internal class DictationSession(
                     elapsedMs = elapsedMs,
                 )
                 if (voiceRequested.get()) {
+                    live.cancelAndJoin()
                     encodeAndSend()
                     return@coroutineScope
                 }
@@ -374,9 +392,18 @@ internal class DictationSession(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            fail(R.string.voice_recorder_start_failed, keepVoice = rawAudio != null)
+            val raw = rawAudio
+            if (raw == null || raw.length() == 0L) {
+                sessionJob = null
+                mutableUi.value = DictationUiState()
+                cleanup()
+                onRecording(false)
+                onCaptureUnavailable()
+            } else {
+                fail(R.string.voice_recorder_start_failed, keepVoice = true)
+            }
         } finally {
-            channel.close()
+            tap.close()
             onRecording(false)
         }
     }
@@ -423,13 +450,13 @@ internal class DictationSession(
             try {
                 withContext(Dispatchers.IO) {
                     check(target.parentFile?.mkdirs() == true)
-                    encodeDictationVoice(raw, target)
+                    encodeAudio(raw, target)
                 }
                 if (runId != token) return@launch
                 onVoice(OutgoingMedia(
                     path = target.absolutePath,
                     fileName = target.name,
-                    mimeType = "audio/ogg",
+                    mimeType = com.beykus.beygram.data.speech.VOICE_NOTE_MIME_TYPE,
                     kind = MediaKind.Voice,
                     durationSeconds = (elapsedMs / 1000).toInt().coerceAtLeast(1),
                 ))
