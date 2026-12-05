@@ -190,6 +190,7 @@ internal fun DictationLiveSurface(
     val palette = beyGramPalette()
     val scroll = rememberScrollState()
     val design = LocalDesignSystem.current
+    val glassContour = rememberDictationGlassContour(ui.phase, ui.level, palette, design.shapes.composer)
     val type = androidx.compose.material3.MaterialTheme.typography
     val annotated = remember(ui.stableText, ui.draftText, palette.textPrimary, palette.textSecondary) {
         buildAnnotatedString {
@@ -211,7 +212,7 @@ internal fun DictationLiveSurface(
         val compact = maxHeight.value.isFinite() && maxHeight < DictationCompactSurfaceBelow
         val minimal = maxHeight.value.isFinite() && maxHeight < DictationMinimalSurfaceBelow
         val spaciousControls = maxWidth >= 240.dp
-        Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().then(glassContour)) {
             Row(
                 Modifier.fillMaxWidth().padding(
                     horizontal = design.spacing.md,
