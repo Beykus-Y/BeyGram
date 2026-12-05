@@ -239,6 +239,10 @@ internal fun kineticCueEntryOffset(entry: Float, index: Int, viewport: IntSize):
 internal fun kineticMotionActive(motion: KineticMotionOptions): Boolean =
     !motion.reducedMotion && motion.style != LyricsMotionStyle.Calm
 
+/** Colour fades follow the same rule as the rest of the scene; Calm, reduced motion and power saver snap instead. */
+internal fun kineticBackdropAnimated(motion: KineticMotionOptions): Boolean =
+    kineticMotionActive(motion) && !motion.powerSaver
+
 /** A slow, position-derived drift keeps long lines alive without inventing a second clock. */
 internal fun kineticDrift(atMs: Long): Offset {
     val seconds = atMs.coerceAtLeast(0L) / 1_000.0
