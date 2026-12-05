@@ -292,7 +292,6 @@ internal fun LyricsPanel(
     var styleSheetRequest by remember { mutableStateOf<BoundLyricsStyleSheet?>(null) }
     val activeStyleSheet = styleSheetRequest?.takeIf { it.track == sheetTrackScope }
     val currentSheetTrackScope by rememberUpdatedState(sheetTrackScope)
-    val currentCanExportLine by rememberUpdatedState(audioUsePolicy.canExportDisplayedLyrics)
     LaunchedEffect(sheetTrackScope) {
         if (styleSheetRequest?.track != sheetTrackScope) styleSheetRequest = null
     }
@@ -323,6 +322,7 @@ internal fun LyricsPanel(
             hasLocalAudio = player.item.hasReadyLocalCopy,
         )
     }
+    val currentCanExportLine by rememberUpdatedState(audioUsePolicy.canExportDisplayedLyrics)
     val audioDownloading by rememberLyricsAudioDownloadState(player.item)
 
     val legacyState: YandexLyricsState? = if (fetchLyrics != null) {
