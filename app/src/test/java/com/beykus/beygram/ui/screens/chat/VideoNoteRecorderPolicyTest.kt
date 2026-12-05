@@ -1,6 +1,11 @@
 package com.beykus.beygram.ui.screens.chat
 
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 import com.beykus.beygram.data.media.VideoNoteSourceQuality
 import com.beykus.beygram.ui.screens.chat.VideoTakeOutcome.Discarded
 import com.beykus.beygram.ui.screens.chat.VideoTakeOutcome.SaveFailed
@@ -15,6 +20,23 @@ class VideoNoteRecorderPolicyTest {
     @Test fun disposingDuringGpuFinalizationLeavesCleanupToFinalizer() {
         assertTrue(shouldStartGpuDisposeCleanup(finalizationStarted = false))
         assertFalse(shouldStartGpuDisposeCleanup(finalizationStarted = true))
+    }
+
+    @Test fun gpuTerminalFinalizerOutlivesRecorderScopeCancellation() = runBlocking {
+        val owner = Job()
+        val scope = CoroutineScope(owner + Dispatchers.Unconfined)
+        val releaseGate = CompletableDeferred<Unit>()
+        var cleanupCompleted = false
+
+        val finalizer = scope.launchGpuVideoNoteTerminalFinalizer {
+            releaseGate.await()
+            cleanupCompleted = true
+        }
+        owner.cancel()
+        releaseGate.complete(Unit)
+        finalizer.join()
+
+        assertTrue(cleanupCompleted)
     }
 
     @Test fun lateGpuCompletionCannotDeliverAfterDisposeOrTakeReplacement() {

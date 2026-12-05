@@ -986,7 +986,7 @@ internal class VideoNoteRecorder(
             return
         }
         gpuPreviewFinalizing = true
-        scope.launch {
+        scope.launchGpuVideoNoteTerminalFinalizer {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     if (cancel) {
@@ -1413,6 +1413,10 @@ internal fun videoNoteLightMode(front: Boolean, hasFlashUnit: Boolean): VideoNot
  * Отправка разрешена только после явного [stopRequested]: внеплановый Finalize без команды пользователя
  * не должен превращаться в отправку, даже если CameraX не сообщил об ошибке.
  */
+internal fun CoroutineScope.launchGpuVideoNoteTerminalFinalizer(
+    block: suspend CoroutineScope.() -> Unit
+): Job = launch(NonCancellable, block = block)
+
 internal fun shouldStartGpuDisposeCleanup(finalizationStarted: Boolean): Boolean = !finalizationStarted
 
 internal fun shouldDeliverGpuVideoNoteResult(
