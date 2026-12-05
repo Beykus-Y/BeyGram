@@ -356,14 +356,14 @@ private fun CameraChrome(
                                 boundVideoProfile = controller.boundVideoProfile,
                                 videoLimitSeconds = controller.videoLimitSeconds,
                                 estimatedVideoSeconds = controller.videoBudget?.estimatedSeconds,
-                                lenses = controller.lenses,
-                                selectedLens = controller.selectedLens,
+                                availableCameras = controller.availableCameras,
+                                selectedCamera = controller.selectedCamera,
                                 onSelectPhotoMode = controller::selectPhotoMode,
                                 onNextTimer = controller::nextTimer,
                                 onCyclePhotoFlash = controller::cyclePhotoFlash,
                                 onSelectCompactVideo = controller::selectCompactVideo,
                                 onSetVideoLimit = controller::setVideoLimit,
-                                onSelectLens = controller::selectLens
+                                onSelectCamera = controller::selectCamera
                             )
                             Spacer(Modifier.height(8.dp))
                         }
@@ -514,14 +514,14 @@ internal fun CameraQuickSettingsPanel(
     boundVideoProfile: CameraCaptureController.VideoProfile?,
     videoLimitSeconds: Int,
     estimatedVideoSeconds: Int?,
-    lenses: List<CameraCaptureController.Lens>,
-    selectedLens: CameraCaptureController.Lens?,
+    availableCameras: List<CameraCaptureController.CameraChoice>,
+    selectedCamera: CameraCaptureController.CameraChoice?,
     onSelectPhotoMode: (CameraPhotoMode) -> Unit,
     onNextTimer: () -> Unit,
     onCyclePhotoFlash: () -> Unit,
     onSelectCompactVideo: (Boolean) -> Unit,
     onSetVideoLimit: (Int) -> Unit,
-    onSelectLens: (CameraCaptureController.Lens) -> Unit
+    onSelectCamera: (CameraCaptureController.CameraChoice) -> Unit
 ) {
     val design = LocalDesignSystem.current
     val surface = MaterialTheme.colorScheme.surface
@@ -558,13 +558,13 @@ internal fun CameraQuickSettingsPanel(
                 CameraDurationChips(videoLimitSeconds, onSetVideoLimit)
                 CameraVideoStorageEstimate(estimatedVideoSeconds, videoLimitSeconds)
             }
-            if (lenses.size > 1) {
-                Text(stringResource(R.string.camera_lens_group_title), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (availableCameras.size > 1) {
+                Text(stringResource(R.string.camera_choice_group_title), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    lenses.forEach { lens ->
-                        val label = stringResource(R.string.camera_lens_number, lens.number)
-                        CameraValueChip(label, lens == selectedLens, label) { onSelectLens(lens) }
+                    availableCameras.forEach { cameraChoice ->
+                        val label = stringResource(R.string.camera_number, cameraChoice.number)
+                        CameraValueChip(label, cameraChoice == selectedCamera, label) { onSelectCamera(cameraChoice) }
                     }
                 }
             }

@@ -109,14 +109,14 @@ class CameraQuickSettingsLayoutTest {
                                         boundVideoProfile = CameraCaptureController.VideoProfile.FullHd,
                                         videoLimitSeconds = 600,
                                         estimatedVideoSeconds = 45,
-                                        lenses = emptyList(),
-                                        selectedLens = null,
+                                        availableCameras = emptyList(),
+                                        selectedCamera = null,
                                         onSelectPhotoMode = {},
                                         onNextTimer = {},
                                         onCyclePhotoFlash = {},
                                         onSelectCompactVideo = {},
                                         onSetVideoLimit = {},
-                                        onSelectLens = {}
+                                        onSelectCamera = {}
                                     )
                                 }
                             ) {

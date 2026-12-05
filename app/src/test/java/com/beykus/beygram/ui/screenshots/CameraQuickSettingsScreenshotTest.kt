@@ -84,14 +84,14 @@ class CameraQuickSettingsScreenshotTest(
                         boundVideoProfile = CameraCaptureController.VideoProfile.FullHd,
                         videoLimitSeconds = selectedDuration.intValue,
                         estimatedVideoSeconds = 45,
-                        lenses = emptyList(),
-                        selectedLens = null,
+                        availableCameras = emptyList(),
+                        selectedCamera = null,
                         onSelectPhotoMode = {},
                         onNextTimer = {},
                         onCyclePhotoFlash = {},
                         onSelectCompactVideo = {},
                         onSetVideoLimit = { selectedDuration.intValue = it },
-                        onSelectLens = {}
+                        onSelectCamera = {}
                     )
                     }
                   }
