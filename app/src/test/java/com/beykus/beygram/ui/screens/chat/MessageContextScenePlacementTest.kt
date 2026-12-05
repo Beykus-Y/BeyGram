@@ -123,6 +123,59 @@ class MessageContextScenePlacementTest {
         assertTrue(scrim.intersect(composer).isEmpty)
     }
 
+    @Test fun hiddenComposerLeavesTheExistingPaneViewportAndVisibleRowsUntouched() {
+        val window = Rect(0f, 0f, 400f, 800f)
+        val chatPane = Rect(0f, 48f, 400f, 752f)
+        val viewportWithoutComposer = computeMessageContextViewport(window, chatPane, composerBounds = null)
+
+        // In read-only/selection states no composer bound is reported. The context scene must not
+        // invent a bottom inset or pull the other list rows into a smaller viewport.
+        assertEquals(chatPane, viewportWithoutComposer)
+        assertEquals(chatPane, computeMessageContextViewport(window, chatPane, Rect(0f, 752f, 400f, 800f)))
+
+        val visibleRow = Rect(24f, 690f, 376f, 744f)
+        assertTrue(visibleRow.bottom <= viewportWithoutComposer.bottom)
+        assertEquals(visibleRow, visibleRow.intersect(viewportWithoutComposer))
+    }
+
+    @Test fun imeResizedViewportStillPlacesSceneAndScrimAboveMeasuredComposer() {
+        val window = Rect(0f, 0f, 400f, 800f)
+        // Typical adjust-resize frame with IME visible; the measured composer sits above the IME.
+        val imeResizedPane = Rect(0f, 24f, 400f, 500f)
+        val composer = Rect(0f, 420f, 400f, 500f)
+        val viewport = computeMessageContextViewport(window, imeResizedPane, composer)
+        assertEquals(Rect(0f, 24f, 400f, 420f), viewport)
+
+        val anchor = Rect(80f, 350f, 280f, 400f)
+        val scene = requireNotNull(computeMessageContextScene(anchor, viewport, 180, 96, 248, 8, false, 200, 48))
+        assertTrue(requireNotNull(scene.reactionBounds).bottom <= composer.top)
+        assertTrue(scene.menu.y + requireNotNull(scene.menu.maxHeightPx) <= composer.top)
+        val scrim = computeMessageContextScrimBounds(imeResizedPane, composer)
+        assertEquals(Rect(0f, 24f, 400f, 420f), scrim)
+        assertTrue(scrim.intersect(composer).isEmpty)
+    }
+
+    @Test fun changingComposerHeightRecomputesSceneAndTransitionBoundsWithoutStaleOverlap() {
+        val window = Rect(0f, 0f, 400f, 800f)
+        val anchor = Rect(90f, 640f, 290f, 670f)
+        val composerTopsDuringResize = listOf(660f, 675f, 700f, 724f)
+
+        composerTopsDuringResize.forEach { composerTop ->
+            val composer = Rect(0f, composerTop, 400f, 800f)
+            val viewport = computeMessageContextViewport(window, window, composer)
+            val scene = requireNotNull(
+                computeMessageContextScene(anchor, viewport, 160, 80, 220, 8, false, 180, 44)
+            )
+            assertTrue("reaction clears composer at top=$composerTop", requireNotNull(scene.reactionBounds).bottom <= composerTop)
+            assertTrue("menu clears composer at top=$composerTop", scene.menu.y + requireNotNull(scene.menu.maxHeightPx) <= composerTop)
+
+            listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { progress ->
+                val frame = computeMessageContextTransitionBounds(anchor, scene.messageBounds, viewport, progress)
+                assertTrue("handoff clears current composer at top=$composerTop progress=$progress", frame.bottom <= composerTop)
+            }
+        }
+    }
+
     private fun scene(message: Rect) =
         requireNotNull(computeMessageContextScene(message, viewport, 280, 140, 248, 8, true))
 }
