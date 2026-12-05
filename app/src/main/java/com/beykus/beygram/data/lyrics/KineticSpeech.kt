@@ -15,6 +15,7 @@ import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import com.beykus.beygram.domain.lyrics.SpeechLyricAlignment
 import com.beykus.beygram.domain.lyrics.VocalWord
+import com.beykus.beygram.domain.lyrics.lyricsAudioUsePolicy
 import com.beykus.beygram.domain.lyrics.alignSpeechLyrics
 import com.beykus.beygram.domain.music.TrackIdentity
 import kotlinx.coroutines.Dispatchers
@@ -34,10 +35,15 @@ internal class KineticSpeech(context: Context) {
         language: SpeechLanguage,
         progress: (Float) -> Unit,
     ): SpeechLyricAlignment = withContext(Dispatchers.IO) {
+        val policy = lyricsAudioUsePolicy(track, hasLocalAudio = !track.localFilePath.isNullOrBlank())
+        if (!policy.canAnalyzeLocally) {
+            // Defense in depth: UI gating is not the permission boundary for decoding source audio.
+            throw SpeechException(SpeechError.PolicyDenied)
+        }
         if (!speech.isSupported()) throw SpeechException(SpeechError.Unsupported)
         val model = speech.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
             ?: throw SpeechException(SpeechError.LanguageUnavailable)
-        val path = track.localFilePath?.takeIf { track.privacy.allowsExternalMetadataLookup && !track.privacy.isRestrictedCatalog }
+        val path = track.localFilePath
             ?: throw SpeechException(SpeechError.InvalidAudio)
         val audio = File(path)
         val length = audio.length()

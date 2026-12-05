@@ -41,6 +41,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton as MaterialTextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -392,6 +393,96 @@ internal fun DictationLiveSurface(
  */
 private val DictationCompactSurfaceBelow = 300.dp
 private val DictationMinimalSurfaceBelow = 220.dp
+
+/** Compact active recorder content used by the production composer while shared-PCM dictation is opted in. */
+@Composable
+internal fun DictationVoiceRecordingDock(
+    ui: DictationUiState,
+    locked: Boolean,
+    modifier: Modifier = Modifier,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+    onUseText: () -> Unit,
+) {
+    val palette = beyGramPalette()
+    val design = LocalDesignSystem.current
+    val type = androidx.compose.material3.MaterialTheme.typography
+    val annotated = remember(ui.stableText, ui.draftText, palette.textPrimary, palette.textSecondary) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = palette.textPrimary)) { append(ui.stableText) }
+            if (ui.stableText.isNotEmpty() && ui.draftText.isNotEmpty()) append(' ')
+            withStyle(SpanStyle(color = palette.textSecondary, fontStyle = FontStyle.Italic)) { append(ui.draftText) }
+        }
+    }
+    Column(modifier.fillMaxWidth().testTag("dictation_voice_recording_dock")) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = design.spacing.md, vertical = design.spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(design.spacing.sm),
+        ) {
+            DictationLevelMeter(ui.level, ui.phase == DictationPhase.Listening)
+            Text(duration((ui.elapsedMs / 1000).toInt()), color = palette.textPrimary, style = type.labelMedium, maxLines = 1)
+            Text(
+                stringResource(dictationStatus(ui)),
+                color = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
+                style = type.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).statusAnnouncement(),
+            )
+            if (ui.phase == DictationPhase.Finalizing) {
+                CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), color = palette.accent, strokeWidth = 2.dp)
+            }
+        }
+        if (locked && ui.hasLiveText) {
+            Text(
+                annotated,
+                color = palette.textPrimary,
+                style = type.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = design.spacing.md).testTag("dictation_locked_preview"),
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = design.spacing.xs, vertical = design.spacing.xxs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(design.spacing.xxs),
+        ) {
+            if (ui.canPause) DictationIconButton(
+                icon = Icons.Rounded.Pause,
+                label = stringResource(R.string.bg_speech_pause),
+                tag = "dictation_pause",
+                enabled = true,
+                onClick = onPause,
+            )
+            else if (ui.canResume) DictationIconButton(
+                icon = Icons.Rounded.PlayArrow,
+                label = stringResource(R.string.bg_speech_resume),
+                tag = "dictation_resume",
+                enabled = true,
+                onClick = onResume,
+            )
+            DictationIconButton(
+                icon = Icons.Rounded.Close,
+                label = stringResource(R.string.bg_speech_cancel_dictation),
+                tag = "dictation_cancel",
+                tint = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
+                enabled = true,
+                onClick = onCancel,
+            )
+            Spacer(Modifier.weight(1f))
+            MaterialTextButton(
+                onClick = onUseText,
+                enabled = ui.canFinish || ui.canInsertPartial,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_use_text"),
+            ) {
+                Text(stringResource(R.string.bg_speech_to_draft), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
 
 @Composable
 private fun DictationControlSlot(content: @Composable () -> Unit) {

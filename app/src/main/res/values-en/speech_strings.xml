@@ -22,6 +22,7 @@
     <string name="bg_speech_show">Expand</string>
     <string name="bg_speech_highlight">Highlight words during playback</string>
     <string name="bg_speech_dictation">Dictation</string>
+    <string name="bg_speech_dictation_behavior">Holding the voice control starts dictation; release pauses it. Sending voice or adding text to draft takes a separate action.</string>
     <string name="bg_speech_entry_title">Speak a message</string>
     <string name="bg_speech_entry_hint">Text stays in your draft</string>
     <string name="bg_speech_finish_and_use_text">Finish and keep text in draft</string>
@@ -36,6 +37,7 @@
     <string name="bg_speech_resume">Resume</string>
     <string name="bg_speech_finish">Finish recording</string>
     <string name="bg_speech_use_text">Insert text</string>
+    <string name="bg_speech_to_draft">To draft</string>
     <string name="bg_speech_send_voice">Send voice message</string>
     <string name="bg_speech_voice_encode_error">Could not create the voice message. You can still insert the recognized text.</string>
     <string name="bg_speech_lyrics_generate">Generate lyrics</string>
@@ -61,4 +63,26 @@
     <string name="bg_speech_downloaded_size">Downloaded · %1$d MiB</string>
     <string name="bg_speech_download_percent">Downloading · %1$d%%</string>
     <string name="bg_speech_lyrics_original">Original result</string>
+    <string name="bg_speech_lyrics_local_unavailable_title">Local transcription unavailable</string>
+    <string name="bg_speech_lyrics_source_unconfirmed">The Yandex Music terms available to the app do not confirm local audio analysis. Playback alone does not grant permission. BG Lyrics has not started analysis or a separate download.</string>
+    <string name="bg_speech_lyrics_private_media">Local analysis of private or expiring content is blocked.</string>
+    <string name="bg_speech_lyrics_protected_content">The protected-chat setting blocks analysis of this audio.</string>
+    <string name="bg_speech_lyrics_privacy_unknown">Privacy settings could not be confirmed, so analysis is blocked.</string>
+    <string name="bg_speech_lyrics_restricted_catalog">Catalog restrictions block analysis of this audio.</string>
+    <string name="bg_speech_lyrics_audio_unavailable">The audio file is not locally available. BG Lyrics will not download it automatically.</string>
+    <string name="bg_speech_lyrics_restricted_export">Copying and exporting text are unavailable for restricted content.</string>
+    <string name="bg_speech_lyrics_private_export">Copying text is unavailable for private content.</string>
+    <string name="bg_speech_lyrics_protected_export">Copying text is unavailable in a protected chat.</string>
+    <string name="bg_speech_lyrics_analysis_denied">Analysis is blocked by source policy or privacy settings.</string>
+    <string name="bg_speech_audio_download_in_progress">Audio is downloading</string>
+    <string name="bg_speech_audio_wait_for_download">BG Lyrics will wait for the current download to finish. It will not start another download.</string>
+    <string name="bg_speech_disabled_for_lyrics">BG Speech is off</string>
+    <string name="bg_speech_enable_for_lyrics">Turn on BG Speech in settings to run local transcription.</string>
+    <string name="bg_speech_generation_disabled">Local transcription is off</string>
+    <string name="bg_speech_enable_generation">Enable text generation in BG Speech settings.</string>
+    <string name="bg_speech_transcription_unavailable">Transcription is unavailable</string>
+    <string name="bg_speech_transcription_try_again">Check the model and local audio availability.</string>
+    <string name="bg_speech_open_settings">BG Speech settings</string>
+    <string name="bg_speech_model_unavailable_title">No model is available for this language</string>
+    <string name="bg_speech_model_unavailable_detail">Choose an available model or language in BG Speech settings.</string>
 </resources>

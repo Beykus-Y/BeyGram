@@ -22,6 +22,7 @@
     <string name="bg_speech_show">Развернуть</string>
     <string name="bg_speech_highlight">Подсветка слов при прослушивании</string>
     <string name="bg_speech_dictation">Диктовка</string>
+    <string name="bg_speech_dictation_behavior">Удержание кнопки голоса запускает диктовку; отпускание ставит её на паузу. Отправка голоса и добавление текста в черновик — отдельные действия.</string>
     <string name="bg_speech_entry_title">Надиктовать сообщение</string>
     <string name="bg_speech_entry_hint">Текст останется черновиком</string>
     <string name="bg_speech_finish_and_use_text">Завершить и оставить текст в черновике</string>
@@ -36,6 +37,7 @@
     <string name="bg_speech_resume">Продолжить</string>
     <string name="bg_speech_finish">Завершить запись</string>
     <string name="bg_speech_use_text">Вставить текст</string>
+    <string name="bg_speech_to_draft">В черновик</string>
     <string name="bg_speech_send_voice">Отправить голосовое</string>
     <string name="bg_speech_voice_encode_error">Не удалось создать голосовое. Можно вставить распознанный текст.</string>
     <string name="bg_speech_lyrics_generate">Сгенерировать текст песни</string>
@@ -61,4 +63,26 @@
     <string name="bg_speech_downloaded_size">Скачано · %1$d МиБ</string>
     <string name="bg_speech_download_percent">Загрузка · %1$d%%</string>
     <string name="bg_speech_lyrics_original">Исходный результат</string>
+    <string name="bg_speech_lyrics_local_unavailable_title">Локальная расшифровка недоступна</string>
+    <string name="bg_speech_lyrics_source_unconfirmed">Условия Яндекс Музыки, доступные приложению, не подтверждают локальный анализ аудио. Само воспроизведение не означает разрешение. BG Lyrics не запускает анализ или отдельную загрузку.</string>
+    <string name="bg_speech_lyrics_private_media">Локальный анализ приватного или исчезающего содержимого запрещён.</string>
+    <string name="bg_speech_lyrics_protected_content">Настройки защищённого чата запрещают анализ этого аудио.</string>
+    <string name="bg_speech_lyrics_privacy_unknown">Настройки приватности не подтверждены, поэтому анализ заблокирован.</string>
+    <string name="bg_speech_lyrics_restricted_catalog">Ограничения каталога запрещают анализ этого аудио.</string>
+    <string name="bg_speech_lyrics_audio_unavailable">Локальный аудиофайл недоступен. BG Lyrics не скачивает его автоматически.</string>
+    <string name="bg_speech_lyrics_restricted_export">Копирование и экспорт текста недоступны для ограниченного содержимого.</string>
+    <string name="bg_speech_lyrics_private_export">Копирование текста недоступно для приватного содержимого.</string>
+    <string name="bg_speech_lyrics_protected_export">Копирование текста недоступно в защищённом чате.</string>
+    <string name="bg_speech_lyrics_analysis_denied">Анализ запрещён правилами источника или настройками приватности.</string>
+    <string name="bg_speech_audio_download_in_progress">Загрузка аудио</string>
+    <string name="bg_speech_audio_wait_for_download">BG Lyrics подождёт завершения уже начатой загрузки. Новую загрузку не запускает.</string>
+    <string name="bg_speech_disabled_for_lyrics">BG Speech выключен</string>
+    <string name="bg_speech_enable_for_lyrics">Включите BG Speech в настройках, чтобы запускать локальную расшифровку.</string>
+    <string name="bg_speech_generation_disabled">Локальная расшифровка выключена</string>
+    <string name="bg_speech_enable_generation">Разрешите генерацию текста в настройках BG Speech.</string>
+    <string name="bg_speech_transcription_unavailable">Расшифровка сейчас недоступна</string>
+    <string name="bg_speech_transcription_try_again">Проверьте модель и доступность локального аудио.</string>
+    <string name="bg_speech_open_settings">Настройки BG Speech</string>
+    <string name="bg_speech_model_unavailable_title">Модель для выбранного языка недоступна</string>
+    <string name="bg_speech_model_unavailable_detail">Выберите доступную модель или язык в настройках BG Speech.</string>
 </resources>

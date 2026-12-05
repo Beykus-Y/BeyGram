@@ -22,6 +22,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import com.beykus.beygram.R
@@ -210,6 +214,190 @@ class DictationComposerUiTest {
             }
         }
         rule.onNodeWithContentDescription("Finish and keep text in draft").assertIsNotEnabled()
+    }
+
+    @Test
+    fun activeComposerUsesItsStandardArrowForVoiceAndKeepsDraftAsASecondaryAction() {
+        val ui = mutableStateOf(DictationUiState(phase = DictationPhase.Listening, stableText = "stable phrase", draftText = "provisional"))
+        val locked = mutableStateOf(false)
+        var voiceSent = false
+        var inserted = false
+        rule.setContent {
+            BeyGramTheme {
+                Row(Modifier.width(320.dp), verticalAlignment = androidx.compose.ui.Alignment.Bottom) {
+                    DictationVoiceRecordingDock(
+                        ui = ui.value,
+                        locked = locked.value,
+                        modifier = Modifier.weight(1f),
+                        onPause = { ui.value = ui.value.copy(phase = DictationPhase.Paused) },
+                        onResume = { ui.value = ui.value.copy(phase = DictationPhase.Listening) },
+                        onCancel = { ui.value = DictationUiState() },
+                        onUseText = { inserted = true },
+                    )
+                    RecordingControlButton(
+                        mode = com.beykus.beygram.data.media.ComposerRecordingMode.Voice,
+                        active = ui.value.isActive,
+                        canceling = false,
+                        enabled = true,
+                        onTap = { if (ui.value.isActive) voiceSent = true },
+                        onStart = {},
+                        onAccessibleStart = {},
+                        onCanceling = {},
+                        onLock = {},
+                        onRelease = {},
+                        activeDescription = "Send voice message",
+                        activeIcon = Icons.AutoMirrored.Rounded.Send,
+                        onActiveClick = { voiceSent = true },
+                        activeActionLabel = "Send voice message",
+                        onActiveAction = { voiceSent = true },
+                    )
+                }
+            }
+        }
+
+        rule.onNodeWithTag("dictation_voice_recording_dock").assertIsDisplayed()
+        rule.onNodeWithTag("dictation_locked_preview").assertDoesNotExist()
+        rule.onNodeWithTag("dictation_live_text").assertDoesNotExist()
+        rule.onNodeWithText("To draft").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Send voice message").assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertTrue("voice send remains an explicit action", voiceSent)
+            assertTrue("text is not inserted automatically", !inserted)
+            voiceSent = false
+            locked.value = true
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Pause").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Cancel dictation").assertIsDisplayed()
+        rule.onNodeWithText("To draft").performClick()
+        rule.runOnIdle { assertTrue(inserted) }
+    }
+
+    @Test
+    fun lockGestureUsesCurrentSessionStateAndReleaseDoesNotFinishIt() {
+        val current = mutableStateOf(DictationUiState())
+        val locked = mutableStateOf(false)
+        var releasedWhileActive = false
+        rule.setContent {
+            BeyGramTheme {
+                RecordingControlButton(
+                    mode = com.beykus.beygram.data.media.ComposerRecordingMode.Voice,
+                    active = current.value.isActive,
+                    canceling = false,
+                    enabled = true,
+                    onTap = {},
+                    onStart = { current.value = DictationUiState(phase = DictationPhase.Preparing) },
+                    onAccessibleStart = {},
+                    onCanceling = {},
+                    onLock = {
+                        if (current.value.isActive) {
+                            locked.value = true
+                            current.value = current.value.copy(phase = DictationPhase.Listening)
+                        }
+                    },
+                    onRelease = { cancel ->
+                        if (current.value.isActive && !cancel) releasedWhileActive = true
+                    },
+                    activeDescription = "Send voice message",
+                    activeIcon = Icons.AutoMirrored.Rounded.Send,
+                    activeEnabled = current.value.canSendVoice,
+                )
+            }
+        }
+        val lockTravel = with(rule.density) { 84.dp.toPx() }
+        rule.onNodeWithTag("recording_control_button", useUnmergedTree = true).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 20L)
+            moveTo(Offset(center.x, center.y - lockTravel))
+            advanceEventTime(20L)
+            up()
+        }
+        rule.runOnIdle {
+            assertEquals(DictationPhase.Listening, current.value.phase)
+            assertTrue("lock callback sees session started earlier in this gesture", locked.value)
+            assertTrue("release callback sees active session and does not drop it", releasedWhileActive)
+        }
+    }
+
+    @Test
+    fun ordinaryHoldReleasePausesForExplicitChoicesInsteadOfAutoSending() {
+        val current = mutableStateOf(DictationUiState())
+        val locked = mutableStateOf(false)
+        var voiceSent = false
+        rule.setContent {
+            BeyGramTheme {
+                RecordingControlButton(
+                    mode = com.beykus.beygram.data.media.ComposerRecordingMode.Voice,
+                    active = current.value.isActive,
+                    canceling = false,
+                    enabled = true,
+                    onTap = {},
+                    onStart = { current.value = DictationUiState(phase = DictationPhase.Listening) },
+                    onAccessibleStart = {},
+                    onCanceling = {},
+                    onLock = { locked.value = true },
+                    onRelease = { cancel ->
+                        if (current.value.isActive && cancel) current.value = DictationUiState()
+                        else if (current.value.isActive && !locked.value) {
+                            locked.value = true
+                            current.value = current.value.copy(phase = DictationPhase.Paused)
+                        }
+                    },
+                )
+            }
+        }
+        rule.onNodeWithTag("recording_control_button", useUnmergedTree = true).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 20L)
+            up()
+        }
+        rule.runOnIdle {
+            assertEquals(DictationPhase.Paused, current.value.phase)
+            assertTrue(locked.value)
+            assertTrue("hold release keeps voice sending explicit", !voiceSent)
+        }
+    }
+
+    @Test
+    fun swipeCancelUsesTheActiveSessionStateAndCancelsInsteadOfSending() {
+        val current = mutableStateOf(DictationUiState())
+        var canceled = false
+        var voiceSent = false
+        rule.setContent {
+            BeyGramTheme {
+                RecordingControlButton(
+                    mode = com.beykus.beygram.data.media.ComposerRecordingMode.Voice,
+                    active = current.value.isActive,
+                    canceling = false,
+                    enabled = true,
+                    onTap = { if (current.value.isActive) voiceSent = true },
+                    onStart = { current.value = DictationUiState(phase = DictationPhase.Listening) },
+                    onAccessibleStart = {},
+                    onCanceling = {},
+                    onLock = {},
+                    onRelease = { cancel ->
+                        if (current.value.isActive && cancel) {
+                            canceled = true
+                            current.value = DictationUiState()
+                        }
+                    },
+                )
+            }
+        }
+        val cancelTravel = with(rule.density) { 104.dp.toPx() }
+        rule.onNodeWithTag("recording_control_button", useUnmergedTree = true).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 20L)
+            moveTo(Offset(center.x - cancelTravel, center.y))
+            advanceEventTime(20L)
+            up()
+        }
+        rule.runOnIdle {
+            assertTrue(canceled)
+            assertEquals(DictationPhase.Idle, current.value.phase)
+            assertTrue("swipe cancel never sends voice", !voiceSent)
+        }
     }
 
     @Test

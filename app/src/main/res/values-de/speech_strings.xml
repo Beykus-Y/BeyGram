@@ -22,6 +22,7 @@
     <string name="bg_speech_show">Ausklappen</string>
     <string name="bg_speech_highlight">Wörter bei der Wiedergabe hervorheben</string>
     <string name="bg_speech_dictation">Diktat</string>
+    <string name="bg_speech_dictation_behavior">Gedrückthalten der Sprachaufnahme startet das Diktat; Loslassen pausiert es. Senden und Textentwurf sind separate Aktionen.</string>
     <string name="bg_speech_entry_title">Nachricht diktieren</string>
     <string name="bg_speech_entry_hint">Text bleibt als Entwurf</string>
     <string name="bg_speech_finish_and_use_text">Beenden und Text als Entwurf behalten</string>
@@ -36,6 +37,7 @@
     <string name="bg_speech_resume">Fortsetzen</string>
     <string name="bg_speech_finish">Aufnahme beenden</string>
     <string name="bg_speech_use_text">Text einfügen</string>
+    <string name="bg_speech_to_draft">In den Entwurf</string>
     <string name="bg_speech_send_voice">Sprachnachricht senden</string>
     <string name="bg_speech_voice_encode_error">Die Sprachnachricht konnte nicht erstellt werden. Der erkannte Text kann eingefügt werden.</string>
     <string name="bg_speech_lyrics_generate">Liedtext generieren</string>
@@ -61,4 +63,26 @@
     <string name="bg_speech_downloaded_size">Heruntergeladen · %1$d MiB</string>
     <string name="bg_speech_download_percent">Download · %1$d%%</string>
     <string name="bg_speech_lyrics_original">Originalergebnis</string>
+    <string name="bg_speech_lyrics_local_unavailable_title">Lokale Transkription nicht verfügbar</string>
+    <string name="bg_speech_lyrics_source_unconfirmed">Die verfügbaren Yandex-Music-Bedingungen bestätigen keine lokale Audioanalyse. Wiedergabe allein erteilt keine Erlaubnis. BG Lyrics hat weder eine Analyse noch einen separaten Download gestartet.</string>
+    <string name="bg_speech_lyrics_private_media">Die lokale Analyse privater oder selbstlöschender Inhalte ist gesperrt.</string>
+    <string name="bg_speech_lyrics_protected_content">Die Einstellung für geschützte Chats blockiert die Analyse dieses Audios.</string>
+    <string name="bg_speech_lyrics_privacy_unknown">Die Datenschutzeinstellungen konnten nicht bestätigt werden; die Analyse ist gesperrt.</string>
+    <string name="bg_speech_lyrics_restricted_catalog">Katalogbeschränkungen blockieren die Analyse dieses Audios.</string>
+    <string name="bg_speech_lyrics_audio_unavailable">Die Audiodatei ist lokal nicht verfügbar. BG Lyrics lädt sie nicht automatisch herunter.</string>
+    <string name="bg_speech_lyrics_restricted_export">Text kann bei beschränkten Inhalten nicht kopiert oder exportiert werden.</string>
+    <string name="bg_speech_lyrics_private_export">Text kann bei privaten Inhalten nicht kopiert werden.</string>
+    <string name="bg_speech_lyrics_protected_export">Text kann in einem geschützten Chat nicht kopiert werden.</string>
+    <string name="bg_speech_lyrics_analysis_denied">Die Analyse ist durch Quellenregeln oder Datenschutzeinstellungen gesperrt.</string>
+    <string name="bg_speech_audio_download_in_progress">Audio wird heruntergeladen</string>
+    <string name="bg_speech_audio_wait_for_download">BG Lyrics wartet auf den laufenden Download und startet keinen weiteren.</string>
+    <string name="bg_speech_disabled_for_lyrics">BG Speech ist ausgeschaltet</string>
+    <string name="bg_speech_enable_for_lyrics">Aktiviere BG Speech in den Einstellungen für lokale Transkription.</string>
+    <string name="bg_speech_generation_disabled">Lokale Transkription ist ausgeschaltet</string>
+    <string name="bg_speech_enable_generation">Aktiviere die Texterstellung in den BG Speech-Einstellungen.</string>
+    <string name="bg_speech_transcription_unavailable">Transkription ist nicht verfügbar</string>
+    <string name="bg_speech_transcription_try_again">Prüfe Modell und lokale Audioverfügbarkeit.</string>
+    <string name="bg_speech_open_settings">BG Speech-Einstellungen</string>
+    <string name="bg_speech_model_unavailable_title">Für diese Sprache ist kein Modell verfügbar</string>
+    <string name="bg_speech_model_unavailable_detail">Wähle in den BG Speech-Einstellungen ein verfügbares Modell oder eine Sprache.</string>
 </resources>

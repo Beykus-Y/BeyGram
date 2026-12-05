@@ -22,6 +22,7 @@
     <string name="bg_speech_show">Développer</string>
     <string name="bg_speech_highlight">Surligner les mots pendant la lecture</string>
     <string name="bg_speech_dictation">Dictée</string>
+    <string name="bg_speech_dictation_behavior">Maintenez le bouton vocal pour dicter ; relâchez pour mettre en pause. L’envoi vocal ou l’ajout au brouillon demande une action distincte.</string>
     <string name="bg_speech_entry_title">Dicter un message</string>
     <string name="bg_speech_entry_hint">Le texte reste en brouillon</string>
     <string name="bg_speech_finish_and_use_text">Terminer et garder le texte en brouillon</string>
@@ -36,6 +37,7 @@
     <string name="bg_speech_resume">Reprendre</string>
     <string name="bg_speech_finish">Terminer l’enregistrement</string>
     <string name="bg_speech_use_text">Insérer le texte</string>
+    <string name="bg_speech_to_draft">En brouillon</string>
     <string name="bg_speech_send_voice">Envoyer le message vocal</string>
     <string name="bg_speech_voice_encode_error">Impossible de créer le message vocal. Vous pouvez insérer le texte reconnu.</string>
     <string name="bg_speech_lyrics_generate">Générer les paroles</string>
@@ -61,4 +63,26 @@
     <string name="bg_speech_downloaded_size">Téléchargé · %1$d Mio</string>
     <string name="bg_speech_download_percent">Téléchargement · %1$d%%</string>
     <string name="bg_speech_lyrics_original">Résultat original</string>
+    <string name="bg_speech_lyrics_local_unavailable_title">Transcription locale indisponible</string>
+    <string name="bg_speech_lyrics_source_unconfirmed">Les conditions Yandex Music accessibles ne confirment pas l’analyse audio locale. La lecture seule ne vaut pas autorisation. BG Lyrics n’a lancé ni analyse ni téléchargement distinct.</string>
+    <string name="bg_speech_lyrics_private_media">L’analyse locale d’un contenu privé ou temporaire est bloquée.</string>
+    <string name="bg_speech_lyrics_protected_content">Le réglage du chat protégé bloque l’analyse de cet audio.</string>
+    <string name="bg_speech_lyrics_privacy_unknown">Les réglages de confidentialité n’ont pas pu être confirmés ; l’analyse est bloquée.</string>
+    <string name="bg_speech_lyrics_restricted_catalog">Les restrictions du catalogue bloquent l’analyse de cet audio.</string>
+    <string name="bg_speech_lyrics_audio_unavailable">Le fichier audio n’est pas disponible localement. BG Lyrics ne le téléchargera pas automatiquement.</string>
+    <string name="bg_speech_lyrics_restricted_export">La copie et l’export du texte sont indisponibles pour les contenus restreints.</string>
+    <string name="bg_speech_lyrics_private_export">La copie du texte est indisponible pour les contenus privés.</string>
+    <string name="bg_speech_lyrics_protected_export">La copie du texte est indisponible dans un chat protégé.</string>
+    <string name="bg_speech_lyrics_analysis_denied">Les règles de la source ou les réglages de confidentialité bloquent l’analyse.</string>
+    <string name="bg_speech_audio_download_in_progress">Téléchargement audio en cours</string>
+    <string name="bg_speech_audio_wait_for_download">BG Lyrics attendra la fin du téléchargement en cours sans en lancer un autre.</string>
+    <string name="bg_speech_disabled_for_lyrics">BG Speech est désactivé</string>
+    <string name="bg_speech_enable_for_lyrics">Activez BG Speech dans les réglages pour transcrire localement.</string>
+    <string name="bg_speech_generation_disabled">La transcription locale est désactivée</string>
+    <string name="bg_speech_enable_generation">Activez la génération de texte dans les réglages BG Speech.</string>
+    <string name="bg_speech_transcription_unavailable">Transcription indisponible</string>
+    <string name="bg_speech_transcription_try_again">Vérifiez le modèle et la disponibilité de l’audio local.</string>
+    <string name="bg_speech_open_settings">Réglages BG Speech</string>
+    <string name="bg_speech_model_unavailable_title">Aucun modèle disponible pour cette langue</string>
+    <string name="bg_speech_model_unavailable_detail">Choisissez un modèle ou une langue disponible dans les réglages BG Speech.</string>
 </resources>
