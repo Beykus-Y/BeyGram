@@ -3,7 +3,6 @@ package com.beykus.beygram.ui.screenshots
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,7 +45,7 @@ import org.robolectric.annotation.GraphicsMode
 /** Synthetic chat captures use the production active voice dock and standard recording/send control. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "en-rUS-w360dp-h780dp-xhdpi", application = Application::class)
+@Config(sdk = [34], qualifiers = "en-rUS-w320dp-h780dp-xhdpi", application = Application::class)
 class DictationVoiceDockScreenshotTest(private val style: DesignStyle, private val dark: Boolean) {
     @get:Rule val compose = createComposeRule()
 
@@ -83,7 +82,7 @@ class DictationVoiceDockScreenshotTest(private val style: DesignStyle, private v
         compose.onNodeWithContentDescription("Cancel dictation").assertExists()
         compose.onNodeWithText("To draft").assertExists()
         compose.onNodeWithContentDescription("Send voice message").assertExists()
-        compose.onNodeWithTag("dictation_audio_send_indicator").assertExists()
+        compose.onNodeWithTag("dictation_audio_send_indicator", useUnmergedTree = true).assertExists()
 
         if (System.getProperty("roborazzi.test.record") == "true") {
             compose.onRoot().captureRoboImage(
