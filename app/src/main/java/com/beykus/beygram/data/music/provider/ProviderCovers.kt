@@ -15,6 +15,23 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
+/** Fences downloads that were requested before a cache clear, including requests still waiting for a download slot. */
+internal class ProviderCoverGenerationFence {
+    private val lock = Any()
+    private var generation = 0
+
+    fun snapshot(): Int = synchronized(lock) { generation }
+
+    fun invalidate(clear: () -> Unit) = synchronized(lock) {
+        generation++
+        clear()
+    }
+
+    fun publishIfCurrent(requestGeneration: Int, publish: () -> Boolean): Boolean = synchronized(lock) {
+        requestGeneration == generation && publish()
+    }
+}
+
 /**
  * Disk cache of the cover pictures of an optional music source. A cover is downloaded once by its address into the
  * app cache and then shown from the file, so the existing artwork view and the player read it like any other cover.
@@ -48,12 +65,10 @@ object ProviderCovers {
     }
 
     /**
-     * Bumped by [clear]. A download that started before a clear does not publish its file: the cover of a signed-out
-     * account never comes back after the cache was emptied. Publishing and clearing hold [publishLock].
+     * Bumped by [clear]. A download requested before a clear does not publish its file, even if it was still queued for
+     * a download slot. Publication and clearing use the same generation fence.
      */
-    @Volatile
-    private var generation = 0
-    private val publishLock = Any()
+    private val generationFence = ProviderCoverGenerationFence()
 
     private fun root(context: Context): File = File(context.applicationContext.cacheDir, DIRECTORY)
 
@@ -64,24 +79,28 @@ object ProviderCovers {
     fun sized(url: String, sizePx: Int): String = url.replace(SIZE_SUFFIX, "/${sizePx}x$sizePx")
 
     /** The cached file of [url], downloading it when needed. Null when it cannot be downloaded. Call it off the main thread. */
-    suspend fun file(context: Context, url: String): File? = withContext(Dispatchers.IO) {
-        if (!url.startsWith("https://")) return@withContext null
-        val target = File(root(context), hash(url))
-        if (target.isFile && target.length() > 0) {
-            target.setLastModified(System.currentTimeMillis())
-            rememberResolved(url, target)
-            return@withContext target
-        }
-        val failedAt = synchronized(failed) { failed[url] }
-        if (failedAt != null && System.currentTimeMillis() - failedAt < RETRY_AFTER_MS) return@withContext null
-        val lock = synchronized(locks) { locks.getOrPut(url) { Mutex() } }
-        try {
-            lock.withLock {
-                if (target.isFile && target.length() > 0) return@withLock target.also { rememberResolved(url, it) }
-                downloads.withPermit { download(context, url, target) }
+    suspend fun file(context: Context, url: String): File? {
+        if (!url.startsWith("https://")) return null
+        // Capture when the request is made, before it can wait on a URL mutex or the global download semaphore.
+        val requestGeneration = generationFence.snapshot()
+        return withContext(Dispatchers.IO) {
+            val target = File(root(context), hash(url))
+            if (target.isFile && target.length() > 0) {
+                target.setLastModified(System.currentTimeMillis())
+                rememberResolved(url, target)
+                return@withContext target
             }
-        } finally {
-            synchronized(locks) { if (!lock.isLocked) locks.remove(url) }
+            val failedAt = synchronized(failed) { failed[url] }
+            if (failedAt != null && System.currentTimeMillis() - failedAt < RETRY_AFTER_MS) return@withContext null
+            val lock = synchronized(locks) { locks.getOrPut(url) { Mutex() } }
+            try {
+                lock.withLock {
+                    if (target.isFile && target.length() > 0) return@withLock target.also { rememberResolved(url, it) }
+                    downloads.withPermit { download(context, url, target, requestGeneration) }
+                }
+            } finally {
+                synchronized(locks) { if (!lock.isLocked) locks.remove(url) }
+            }
         }
     }
 
@@ -94,18 +113,16 @@ object ProviderCovers {
 
     /** Deletes every cached cover, for example after sign-out. */
     suspend fun clear(context: Context) = withContext(Dispatchers.IO) {
-        synchronized(failed) { failed.clear() }
-        synchronized(resolved) { resolved.clear() }
-        synchronized(publishLock) {
-            generation++
+        generationFence.invalidate {
+            synchronized(failed) { failed.clear() }
+            synchronized(resolved) { resolved.clear() }
             root(context).listFiles()?.forEach { it.delete() }
         }
     }
 
-    private fun download(context: Context, url: String, target: File): File? {
+    private fun download(context: Context, url: String, target: File, requestGeneration: Int): File? {
         val dir = root(context)
         dir.mkdirs()
-        val startedIn = generation
         val partial = File(dir, target.name + ".part")
         var connection: HttpURLConnection? = null
         return try {
@@ -128,7 +145,7 @@ object ProviderCovers {
                 }
             }
             if (written == 0L) throw IOException("empty cover")
-            val published = synchronized(publishLock) { startedIn == generation && partial.renameTo(target) }
+            val published = generationFence.publishIfCurrent(requestGeneration) { partial.renameTo(target) }
             if (!published) {
                 partial.delete()
                 return null
