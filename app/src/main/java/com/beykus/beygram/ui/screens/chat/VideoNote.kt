@@ -77,6 +77,15 @@ import java.util.Date
 
 private val IDLE_SIZE = 220.dp
 internal val VideoNoteBackground = Brush.linearGradient(listOf(Color(0xFF2B2640), Color(0xFF17151D)))
+/** Applies the circular viewport at the AndroidView boundary, not only at an ancestor. */
+internal fun Modifier.videoNoteFrameClip(): Modifier = clip(CircleShape)
+
+/** Configures the actual playback TextureView to honor the same native circular outline. */
+internal fun configureVideoNotePlaybackTextureView(view: TextureView): TextureView = view.apply {
+    setOpaque(false)
+    outlineProvider = CircularVideoNoteOutlineProvider
+    clipToOutline = true
+}
 /** Состояние для кружка без миниатюры: не наблюдаем фиктивный файл с id 0, которого в хранилище нет. */
 private val NoThumbnailState = MutableStateFlow(MediaFileState(0)).asStateFlow()
 
@@ -300,7 +309,11 @@ internal fun VideoNoteBubble(
             label = "video note size"
         )
         Column(horizontalAlignment = if (localControl != null && !outgoing) Alignment.Start else Alignment.End) {
-            Box(Modifier.size(minOf(size, availableWidth)).then(if (highlighted) Modifier.border(2.dp, palette.accent, CircleShape) else Modifier)) {
+            Box(
+                Modifier.size(minOf(size, availableWidth))
+                    .testTag("video-note-frame:${media.fileId}")
+                    .then(if (highlighted) Modifier.border(2.dp, palette.accent, CircleShape) else Modifier)
+            ) {
                 Box(
                     Modifier.fillMaxSize().clip(CircleShape).background(VideoNoteBackground)
                         .then(
@@ -325,8 +338,10 @@ internal fun VideoNoteBubble(
                     else if (!media.isSecret) media.minithumbnail?.let { MinithumbnailImage(it, Modifier.fillMaxSize()) }
                     // Кадры выводятся в общий плеер, пока кружок показан. Звук от них не зависит: без экрана он продолжает играть.
                     if (showing) AndroidView(
-                        factory = { TextureView(it).apply { setOpaque(false) } },
+                        factory = { configureVideoNotePlaybackTextureView(TextureView(it)) },
                         update = {
+                            // Keep the View-level mask in place even if AndroidView reuses this instance.
+                            configureVideoNotePlaybackTextureView(it)
                             VideoNoteInlineSurfaceRegistry.register(row)
                             PlaybackEngine.attachSpeechVideo(key, row, it)
                         },
@@ -334,7 +349,10 @@ internal fun VideoNoteBubble(
                             VideoNoteInlineSurfaceRegistry.unregister(row)
                             PlaybackEngine.detachSpeechVideo(row)
                         },
-                        modifier = Modifier.fillMaxSize()
+                        // TextureView is hosted by AndroidView. Keep the clip on the view boundary as well as
+                        // on its Compose parent so lifting this bubble into the context popup cannot expose
+                        // the rectangular video surface during the handoff.
+                        modifier = Modifier.fillMaxSize().videoNoteFrameClip()
                     )
                     // Свой кружок во время загрузки на сервер: кольцо показывает прогресс, после приёма кружок принимает обычный вид.
                     if (showing) ProgressRing({ scrubFraction ?: fraction }, { scrubFraction != null })
