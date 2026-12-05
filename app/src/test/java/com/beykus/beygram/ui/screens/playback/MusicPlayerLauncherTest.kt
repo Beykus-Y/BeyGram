@@ -29,4 +29,43 @@ class MusicPlayerLauncherTest {
 
         assertEquals(PlayerPanel.Player, request.await())
     }
+
+    @Test
+    fun launcherRequestsChangeInitialPanelOnlyForANewCollapsedOverlay() {
+        assertEquals(
+            PlayerPanel.Lyrics,
+            initialPanelForOpenRequest(
+                currentInitialPanel = PlayerPanel.Player,
+                requestedPanel = PlayerPanel.Lyrics,
+                phase = PlayerExpansionPhase.Collapsed
+            )
+        )
+        // A repeated ordinary open is a controller no-op while the visible Lyrics panel is mounted.
+        assertEquals(
+            PlayerPanel.Lyrics,
+            initialPanelForOpenRequest(
+                currentInitialPanel = PlayerPanel.Lyrics,
+                requestedPanel = PlayerPanel.Player,
+                phase = PlayerExpansionPhase.Expanded
+            )
+        )
+        // Opening during reverse collapse must keep the mounted panel and only reverse the animation.
+        assertEquals(
+            PlayerPanel.Lyrics,
+            initialPanelForOpenRequest(
+                currentInitialPanel = PlayerPanel.Lyrics,
+                requestedPanel = PlayerPanel.Player,
+                phase = PlayerExpansionPhase.Collapsing
+            )
+        )
+        // A normal open after the previous overlay fully closed still starts on Player.
+        assertEquals(
+            PlayerPanel.Player,
+            initialPanelForOpenRequest(
+                currentInitialPanel = PlayerPanel.Lyrics,
+                requestedPanel = PlayerPanel.Player,
+                phase = PlayerExpansionPhase.Collapsed
+            )
+        )
+    }
 }

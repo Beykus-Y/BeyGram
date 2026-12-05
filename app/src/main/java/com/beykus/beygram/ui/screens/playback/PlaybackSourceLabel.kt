@@ -27,6 +27,13 @@ internal object MusicPlayerLauncher {
     }
 }
 
+/** A launcher request selects a panel only when it will create a fresh overlay mount. */
+internal fun initialPanelForOpenRequest(
+    currentInitialPanel: PlayerPanel,
+    requestedPanel: PlayerPanel,
+    phase: PlayerExpansionPhase
+): PlayerPanel = if (phase == PlayerExpansionPhase.Collapsed) requestedPanel else currentInitialPanel
+
 /** Only the selected Telegram account's repository may resolve the music origin. */
 internal data class PlaybackRepositorySource(val accountId: String, val repository: TelegramRepository)
 

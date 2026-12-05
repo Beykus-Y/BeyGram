@@ -103,7 +103,11 @@ internal fun PlayerExpansionHost() {
     LaunchedEffect(Unit) {
         MusicPlayerLauncher.openRequests.collect { requestedPanel ->
             if (PlaybackEngine.state.value.item?.isMusic == true) {
-                panelForNextOpen = requestedPanel
+                panelForNextOpen = initialPanelForOpenRequest(
+                    currentInitialPanel = panelForNextOpen,
+                    requestedPanel = requestedPanel,
+                    phase = PlayerExpansion.phase
+                )
                 PlayerExpansion.open(null)
             }
         }
