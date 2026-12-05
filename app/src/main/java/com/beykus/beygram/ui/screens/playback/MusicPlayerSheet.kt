@@ -262,7 +262,8 @@ internal fun MusicPlayerContent(
     onOpenMusicSearch: (() -> Unit)?,
     onOpenMyMusic: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    ambientAccent: Color = beyGramPalette().surface
+    ambientAccent: Color = beyGramPalette().surface,
+    ambientTrackKey: String? = null
 ) {
     val source = rememberPlaybackSourceLabel(
         origin = player.item.origin,
@@ -519,7 +520,9 @@ internal fun MusicPlayerContent(
                 LyricsPanel(
                     player = player,
                     onBack = { onPanel(PlayerPanel.Player) },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    ambientAccent = ambientAccent,
+                    ambientTrackKey = ambientTrackKey
                 )
             }
             if (showQueue) {

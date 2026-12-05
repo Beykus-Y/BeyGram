@@ -2,6 +2,9 @@
 
 import android.os.Trace
 import android.util.Log
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -85,6 +89,8 @@ internal fun BgKineticStage(
     modifier: Modifier = Modifier,
     motion: KineticMotionOptions = KineticMotionOptions(),
     beatSignal: KineticBeatSignal? = null,
+    ambientAccent: Color? = null,
+    ambientTrackKey: String? = null,
 ) {
     val phrases = remember(document) { KineticPhraseTimeline(document) }
     val earlyEntryEnabled = kineticMotionActive(motion) && !motion.powerSaver
@@ -120,6 +126,16 @@ internal fun BgKineticStage(
         modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 28.dp).clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
+        key(trackKey) {
+            KineticSceneBackdrop(
+                surface = palette.surface,
+                ambient = kineticSceneAmbient(trackKey, ambientTrackKey, ambientAccent),
+                text = palette.textPrimary,
+                accent = palette.accent,
+                motion = motion,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - with(density) { 28.dp.roundToPx() }).coerceAtLeast(0))
         val viewportHeightDp = with(density) { viewport.height.toDp() }
         val cache = remember(document, trackKey, viewport, style, measurer, gap, strokeWidthPx) {
@@ -614,6 +630,59 @@ internal fun BgKineticStage(
 
 
 
+
+private const val KINETIC_BACKDROP_FADE_MS = 420
+
+/**
+ * A static cover wash behind the kinetic scene. It contains no drift, parallax or beat motion: Calm and reduced motion
+ * show exactly the same gradient, and reducing motion only skips the colour fade. The composable is keyed by track
+ * above, so a new record starts from the theme surface and never borrows the previous track's palette.
+ */
+@Composable
+private fun KineticSceneBackdrop(
+    surface: Color,
+    ambient: Color?,
+    text: Color,
+    accent: Color,
+    motion: KineticMotionOptions,
+    modifier: Modifier = Modifier,
+) {
+    val wash = remember(surface, ambient, text, accent) {
+        kineticBackdropColor(surface, ambient, text, accent)
+    }
+    val animate = kineticBackdropAnimated(motion)
+    val alpha = remember {
+        Animatable(
+            when {
+                wash == null -> 0f
+                animate -> 0f
+                else -> 1f
+            }
+        )
+    }
+    LaunchedEffect(wash, animate) {
+        alpha.animateTo(
+            targetValue = if (wash == null) 0f else 1f,
+            animationSpec = if (animate) tween(KINETIC_BACKDROP_FADE_MS) else snap(),
+        )
+    }
+    val brush = remember(surface, wash) {
+        wash?.let {
+            Brush.verticalGradient(
+                0.0f to it,
+                0.72f to surface,
+                1.0f to surface,
+            )
+        }
+    }
+    Canvas(modifier.fillMaxSize()) {
+        val currentAlpha = alpha.value
+        val currentBrush = brush
+        if (currentAlpha > 0.001f && currentBrush != null) {
+            drawRect(brush = currentBrush, alpha = currentAlpha)
+        }
+    }
+}
 
 @Composable
 private fun KineticWorldBackground(

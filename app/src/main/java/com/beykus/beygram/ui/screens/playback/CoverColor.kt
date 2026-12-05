@@ -132,7 +132,9 @@ internal fun coverInkOn(surface: Color, base: Color, text: Color, muted: Color):
 internal data class CoverTokens(
     val tokens: BeyGramTokens,
     val surface: Color,
-    val ambientAccent: Color = surface
+    val ambientAccent: Color = surface,
+    /** The visual key (track key) whose cover produced [ambientAccent], or null before anything resolved. */
+    val ambientKey: String? = null
 )
 
 /**
@@ -144,6 +146,35 @@ internal fun coverAmbientColor(surface: Color, source: Color?, maxAmount: Float 
     return lerp(surface, source, maxAmount.coerceIn(0f, 1f))
 }
 
+/** Largest share of the precomputed cover ambient mixed into the kinetic scene wash. */
+internal const val KINETIC_BACKDROP_TINT = 0.50f
+
+/**
+ * The light wash behind the kinetic scene, or null when a track has no resolved cover palette and the scene must stay
+ * on the plain theme surface. [ambient] is already a subtle cover/surface mix; it is mixed further only while both the
+ * scene text and the accent keep the contrast they had on [surface]. No bitmap is decoded here.
+ */
+internal fun kineticBackdropColor(surface: Color, ambient: Color?, text: Color, accent: Color): Color? {
+    if (ambient == null || ambient == surface) return null
+    val textFloor = minOf(MinTextContrast, contrastRatio(text, surface))
+    val accentFloor = minOf(MinAccentContrast, contrastRatio(accent, surface))
+    var amount = KINETIC_BACKDROP_TINT
+    while (amount > 0f) {
+        val candidate = lerp(surface, ambient, amount)
+        if (contrastRatio(text, candidate) >= textFloor - 0.01f &&
+            contrastRatio(accent, candidate) >= accentFloor - 0.01f
+        ) {
+            return candidate
+        }
+        amount = (amount - TINT_STEP).coerceAtLeast(0f)
+    }
+    return null
+}
+
+/** An ambient colour is safe for [trackKey] only when it was resolved for that same track. */
+internal fun kineticSceneAmbient(trackKey: String, ambientKey: String?, ambient: Color?): Color? =
+    ambient.takeIf { ambientKey == trackKey }
+
 /**
  * Tokens of a player tinted by the cover of [artworkPath] and [audioPath]. A track without a cover takes the theme
  * accent instead. The requested cover and the displayed one are separate: while the next cover is still decoding, the
@@ -151,6 +182,8 @@ internal fun coverAmbientColor(surface: Color, source: Color?, maxAmount: Float 
  * With [enabled] false the tokens stay the theme's.
  *
  * [visualScope] owns the held colour — another account or another queue must not tint a player with it.
+ * [visualKey] identifies the record the colour belongs to, so a surface that must never borrow a previous track's
+ * palette (the kinetic scene) can tell a held colour from the current one.
  */
 @Composable
 internal fun rememberCoverTokens(
@@ -159,7 +192,8 @@ internal fun rememberCoverTokens(
     enabled: Boolean,
     maxAmount: Float,
     base: Color? = null,
-    visualScope: Any? = null
+    visualScope: Any? = null,
+    visualKey: String? = null
 ): CoverTokens {
     val tokens = LocalBeyGramTokens.current
     val surfaceBase = base ?: tokens.surface
@@ -178,12 +212,15 @@ internal fun rememberCoverTokens(
         resolvedColor = lookup.color,
         known = known,
         heldColor = held.color,
-        heldReady = held.ready
+        heldReady = held.ready,
+        visualKey = visualKey,
+        heldKey = held.key
     )
     // A resolved request (even a track without a cover) becomes the held surface; until then the previous one stays.
     if (resolved.ready && (lookup.key == key || known != null)) {
         held.color = resolved.color
         held.ready = true
+        held.key = resolved.key
     }
     val ready = resolved.ready
     val target = remember(ready, resolved.color, surfaceBase, tokens, maxAmount) {
@@ -212,19 +249,23 @@ internal fun rememberCoverTokens(
     val ink = remember(surface, surfaceBase, target.text, target.muted) {
         coverInkOn(surface, surfaceBase, target.text, target.muted)
     }
-    return remember(tokens, surface, ambient, ink) {
+    return remember(tokens, surface, ambient, ink, resolved.key) {
         CoverTokens(
             tokens = tokens.copy(bg = surface, surface = surface, text = ink.first, muted = ink.second),
             surface = surface,
-            ambientAccent = ambient
+            ambientAccent = ambient,
+            ambientKey = resolved.key
         )
     }
 }
 
 private data class CoverLookup(val key: String, val color: Color?)
 
-/** What a player surface tints with while [requestKey] resolves, and whether that colour belongs to the request. */
-internal data class CoverTintResolution(val color: Color?, val ready: Boolean)
+/**
+ * What a player surface tints with while [requestKey] resolves, whether that colour belongs to the request, and which
+ * [visualKey] produced it. A held colour keeps its previous key so another surface cannot claim it as its own.
+ */
+internal data class CoverTintResolution(val color: Color?, val ready: Boolean, val key: String? = null)
 
 /**
  * The colour a surface should show. A resolved answer for another request is stale and never becomes this one's tint:
@@ -238,12 +279,14 @@ internal fun resolveCoverTint(
     resolvedColor: Color?,
     known: CoverTint?,
     heldColor: Color?,
-    heldReady: Boolean
+    heldReady: Boolean,
+    visualKey: String? = null,
+    heldKey: String? = null
 ): CoverTintResolution = when {
     !enabled -> CoverTintResolution(null, false)
-    resolvedKey == requestKey -> CoverTintResolution(resolvedColor, true)
-    known != null -> CoverTintResolution(known.color, true)
-    heldReady -> CoverTintResolution(heldColor, true)
+    resolvedKey == requestKey -> CoverTintResolution(resolvedColor, true, visualKey)
+    known != null -> CoverTintResolution(known.color, true, visualKey)
+    heldReady -> CoverTintResolution(heldColor, true, heldKey)
     else -> CoverTintResolution(null, false)
 }
 
@@ -255,6 +298,7 @@ internal fun resolveCoverTint(
 private class CoverTintState {
     var color: Color? = null
     var ready: Boolean = false
+    var key: String? = null
 }
 
 /**

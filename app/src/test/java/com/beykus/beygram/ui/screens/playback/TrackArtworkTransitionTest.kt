@@ -176,6 +176,42 @@ class TrackArtworkTransitionTest {
     }
 
     @Test
+    fun aHeldTintKeepsTheTrackItCameFrom() {
+        val held = Color(0xFF335577)
+        val resolution = resolveCoverTint(
+            enabled = true,
+            requestKey = "new-cover",
+            resolvedKey = "old-cover",
+            resolvedColor = Color(0xFF992200),
+            known = null,
+            heldColor = held,
+            heldReady = true,
+            visualKey = "track-b",
+            heldKey = "track-a"
+        )
+        assertEquals(held, resolution.color)
+        assertEquals("track-a", resolution.key)
+    }
+
+    @Test
+    fun aCachedTintBelongsToTheRequestedTrack() {
+        val known = CoverTint(Color(0xFF224466))
+        val resolution = resolveCoverTint(
+            enabled = true,
+            requestKey = "cover",
+            resolvedKey = "",
+            resolvedColor = null,
+            known = known,
+            heldColor = Color(0xFF000000),
+            heldReady = true,
+            visualKey = "track-b",
+            heldKey = "track-a"
+        )
+        assertEquals(Color(0xFF224466), resolution.color)
+        assertEquals("track-b", resolution.key)
+    }
+
+    @Test
     fun aDisabledPlayerIgnoresEveryCover() {
         val resolution = resolveCoverTint(
             enabled = false,
