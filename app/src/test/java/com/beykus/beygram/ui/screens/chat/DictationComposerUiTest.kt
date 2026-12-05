@@ -259,6 +259,7 @@ class DictationComposerUiTest {
         rule.onNodeWithTag("dictation_locked_preview").assertDoesNotExist()
         rule.onNodeWithTag("dictation_live_text").assertDoesNotExist()
         rule.onNodeWithText("To draft").assertIsDisplayed()
+        rule.onNodeWithTag("dictation_audio_send_indicator", useUnmergedTree = true).assertExists()
         rule.onNodeWithContentDescription("Send voice message").assertIsDisplayed().performClick()
         rule.runOnIdle {
             assertTrue("voice send remains an explicit action", voiceSent)
@@ -271,7 +272,10 @@ class DictationComposerUiTest {
         rule.onNodeWithContentDescription("Pause").assertIsDisplayed()
         rule.onNodeWithContentDescription("Cancel dictation").assertIsDisplayed()
         rule.onNodeWithText("To draft").performClick()
-        rule.runOnIdle { assertTrue(inserted) }
+        rule.runOnIdle {
+            assertTrue("the explicit text action inserts into draft", inserted)
+            assertTrue("choosing draft never sends the audio", !voiceSent)
+        }
     }
 
     @Test
