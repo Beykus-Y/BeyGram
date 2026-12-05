@@ -22,6 +22,9 @@
     <string name="bg_speech_show">Expandir</string>
     <string name="bg_speech_highlight">Resaltar palabras durante la reproducción</string>
     <string name="bg_speech_dictation">Dictado</string>
+    <string name="bg_speech_entry_title">Dictar mensaje</string>
+    <string name="bg_speech_entry_hint">El texto queda en borrador</string>
+    <string name="bg_speech_finish_and_use_text">Terminar y guardar el texto como borrador</string>
     <string name="bg_speech_listening">Escuchando…</string>
     <string name="bg_speech_paused">En pausa</string>
     <string name="bg_speech_preparing">Preparando…</string>

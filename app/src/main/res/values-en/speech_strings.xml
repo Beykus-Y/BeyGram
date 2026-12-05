@@ -22,6 +22,9 @@
     <string name="bg_speech_show">Expand</string>
     <string name="bg_speech_highlight">Highlight words during playback</string>
     <string name="bg_speech_dictation">Dictation</string>
+    <string name="bg_speech_entry_title">Speak a message</string>
+    <string name="bg_speech_entry_hint">Text stays in your draft</string>
+    <string name="bg_speech_finish_and_use_text">Finish and keep text in draft</string>
     <string name="bg_speech_listening">Listening…</string>
     <string name="bg_speech_paused">Paused</string>
     <string name="bg_speech_preparing">Preparing…</string>

@@ -70,7 +70,6 @@ class DictationShortHeightComposerTest {
                     onCancel = { events += "cancel" },
                     onFinish = { events += "finish" },
                     onSendVoice = { events += "voice" },
-                    onInsertPartial = { events += "insert" },
                     onAvailablePositioned = { availableBottom = it },
                 )
             }
@@ -78,13 +77,13 @@ class DictationShortHeightComposerTest {
         compose.waitForIdle()
         assertTrue("the strip above the keyboard must be laid out", availableBottom > 0f)
 
-        compose.onNodeWithContentDescription("Finish recording").assertInsideAvailableHeight(availableBottom)
+        compose.onNodeWithContentDescription("Finish and keep text in draft").assertInsideAvailableHeight(availableBottom)
         compose.onNodeWithContentDescription("Pause").assertInsideAvailableHeight(availableBottom)
         compose.onNodeWithContentDescription("Cancel dictation").assertInsideAvailableHeight(availableBottom)
-        compose.onNodeWithContentDescription("Finish recording").assertIsEnabled()
+        compose.onNodeWithContentDescription("Finish and keep text in draft").assertIsEnabled()
         compose.onNodeWithContentDescription("Pause").performClick()
         compose.onNodeWithContentDescription("Cancel dictation").performClick()
-        compose.onNodeWithContentDescription("Finish recording").performClick()
+        compose.onNodeWithContentDescription("Finish and keep text in draft").performClick()
         compose.runOnIdle { assertEquals(listOf("pause", "cancel", "finish"), events) }
 
         compose.runOnIdle {
@@ -98,13 +97,13 @@ class DictationShortHeightComposerTest {
         }
         compose.waitForIdle()
 
-        compose.onNodeWithContentDescription("Finish recording").assertInsideAvailableHeight(availableBottom)
+        compose.onNodeWithContentDescription("Finish and keep text in draft").assertInsideAvailableHeight(availableBottom)
         compose.onNodeWithContentDescription("Cancel dictation").assertInsideAvailableHeight(availableBottom)
-        compose.onNodeWithText("Insert text").assertInsideAvailableHeight(availableBottom)
+        compose.onNodeWithContentDescription("Finish and keep text in draft").assertInsideAvailableHeight(availableBottom)
         compose.onNodeWithText("Send voice message").assertInsideAvailableHeight(availableBottom)
-        compose.onNodeWithText("Insert text").performClick()
+        compose.onNodeWithContentDescription("Finish and keep text in draft").performClick()
         compose.onNodeWithText("Send voice message").performClick()
-        compose.runOnIdle { assertTrue(events.containsAll(listOf("insert", "voice"))) }
+        compose.runOnIdle { assertTrue(events.containsAll(listOf("finish", "voice"))) }
     }
 }
 
@@ -121,7 +120,6 @@ private fun ShortDictationComposerScene(
     onCancel: () -> Unit,
     onFinish: () -> Unit,
     onSendVoice: () -> Unit,
-    onInsertPartial: () -> Unit,
     onAvailablePositioned: (Float) -> Unit,
 ) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
@@ -155,7 +153,6 @@ private fun ShortDictationComposerScene(
                                 onResume = onResume,
                                 onCancel = onCancel,
                                 onSendVoice = onSendVoice,
-                                onInsertPartial = onInsertPartial,
                             )
                         },
                     )

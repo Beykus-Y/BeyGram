@@ -22,6 +22,9 @@
     <string name="bg_speech_show">Развернуть</string>
     <string name="bg_speech_highlight">Подсветка слов при прослушивании</string>
     <string name="bg_speech_dictation">Диктовка</string>
+    <string name="bg_speech_entry_title">Надиктовать сообщение</string>
+    <string name="bg_speech_entry_hint">Текст останется черновиком</string>
+    <string name="bg_speech_finish_and_use_text">Завершить и оставить текст в черновике</string>
     <string name="bg_speech_listening">Слушаю…</string>
     <string name="bg_speech_paused">Пауза</string>
     <string name="bg_speech_preparing">Подготовка…</string>
