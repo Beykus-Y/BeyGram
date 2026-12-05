@@ -140,10 +140,10 @@ class ProviderCoverGenerationFenceTest {
         val runtime = runtime(
             openConnection = { url ->
                 if (opens.incrementAndGet() == 1) {
-                    FakeConnection(url, 503) {
+                    FakeConnection(url, 503, beforeResponse = {
                         responseStarted.countDown()
                         check(releaseFailure.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-                    }
+                    })
                 } else {
                     FakeConnection(url, 200)
                 }
@@ -173,10 +173,10 @@ class ProviderCoverGenerationFenceTest {
             onPartialCreated = { synchronized(partials) { partials += it } },
             openConnection = { url ->
                 if (opens.incrementAndGet() == 1) {
-                    FakeConnection(url, 200) {
+                    FakeConnection(url, 200, beforeResponse = {
                         responseStarted.countDown()
                         check(releaseResponse.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-                    }
+                    })
                 } else FakeConnection(url, 200)
             },
         )
@@ -199,10 +199,52 @@ class ProviderCoverGenerationFenceTest {
         assertEquals(newFile.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
     }
 
+    @Test
+    fun failedRenameAndRenameExceptionRemoveOnlyTheAttemptPart() = runBlocking {
+        assertFailedRenameCleansAttemptPart { _, _ -> false }
+        assertFailedRenameCleansAttemptPart { _, _ -> throw IOException("synthetic rename failure") }
+    }
+
+    @Test
+    fun exceptionAfterRenameDoesNotDeletePublishedTarget() = runBlocking {
+        val context = cacheContext()
+        val runtime = runtime(
+            onAfterRenameBeforeRemember = { throw IOException("synthetic metadata failure") },
+            openConnection = { url -> FakeConnection(url, 200) },
+        )
+        ProviderCovers.clearForTest(context, runtime)
+
+        assertNull(ProviderCovers.fileForTest(context, URL_TEXT, runtime))
+
+        val files = cacheDirectory(context).listFiles().orEmpty()
+        assertTrue(files.none { it.name.endsWith(".part") })
+        assertEquals("published file remains; only the temp path is cleaned", 1, files.size)
+        assertTrue(files.single().isFile)
+    }
+
+    private suspend fun assertFailedRenameCleansAttemptPart(renamePartial: (File, File) -> Boolean) {
+        val context = cacheContext()
+        var partial: File? = null
+        val runtime = runtime(
+            renamePartial = renamePartial,
+            onPartialCreated = { partial = it },
+            openConnection = { url -> FakeConnection(url, 200) },
+        )
+        ProviderCovers.clearForTest(context, runtime)
+
+        assertNull(ProviderCovers.fileForTest(context, URL_TEXT, runtime))
+
+        assertTrue("the attempt must have reached rename", partial != null)
+        assertFalse("failed rename/exception must clean only its temp path", checkNotNull(partial).exists())
+        assertTrue(cacheDirectory(context).listFiles().orEmpty().none { it.name.endsWith(".part") })
+        assertTrue("failed publication must not leave a target", cacheDirectory(context).listFiles().orEmpty().isEmpty())
+    }
+
     private fun runtime(
         ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
         downloadSlots: Semaphore = Semaphore(4),
         openConnection: (URL) -> HttpURLConnection = { url -> FakeConnection(url, 200) },
+        renamePartial: (File, File) -> Boolean = { partial, target -> partial.renameTo(target) },
         onBeforeCacheHitRemember: (() -> Unit)? = null,
         onAfterRenameBeforeRemember: (() -> Unit)? = null,
         onPartialCreated: ((File) -> Unit)? = null,
@@ -211,6 +253,7 @@ class ProviderCoverGenerationFenceTest {
         ioDispatcher = ioDispatcher,
         downloadSlots = downloadSlots,
         openConnection = openConnection,
+        renamePartial = renamePartial,
         onBeforeCacheHitRemember = onBeforeCacheHitRemember,
         onAfterRenameBeforeRemember = onAfterRenameBeforeRemember,
         onPartialCreated = onPartialCreated,

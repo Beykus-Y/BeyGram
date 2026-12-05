@@ -42,6 +42,7 @@ internal class ProviderCoverRuntime(
     val ioDispatcher: CoroutineDispatcher,
     val downloadSlots: Semaphore,
     val openConnection: (URL) -> HttpURLConnection,
+    val renamePartial: (File, File) -> Boolean = { partial, target -> partial.renameTo(target) },
     val onBeforeCacheHitRemember: (() -> Unit)? = null,
     val onAfterRenameBeforeRemember: (() -> Unit)? = null,
     val onPartialCreated: ((File) -> Unit)? = null,
@@ -230,7 +231,7 @@ object ProviderCovers {
             val sourcePartial = attemptFile
             var result: File? = null
             val published = generationFence.runIfCurrent(requestGeneration) {
-                if (sourcePartial.renameTo(target)) {
+                if (runtime.renamePartial(sourcePartial, target)) {
                     runtime.onAfterRenameBeforeRemember?.invoke()
                     trim(dir)
                     if (target.isFile && target.length() > 0) {
@@ -248,12 +249,14 @@ object ProviderCovers {
             partial?.delete()
             throw e
         } catch (e: Exception) {
-            partial?.delete()
             generationFence.runIfCurrent(requestGeneration) {
                 synchronized(failed) { failed[url] = System.currentTimeMillis() }
             }
             null
         } finally {
+            // A failed/aborted rename leaves only this attempt's unique temp path to remove.
+            // After a successful rename that path no longer exists; never delete the published target here.
+            partial?.delete()
             connection?.disconnect()
         }
     }
