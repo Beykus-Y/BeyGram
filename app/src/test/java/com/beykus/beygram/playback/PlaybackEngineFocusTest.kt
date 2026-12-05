@@ -279,6 +279,8 @@ class PlaybackEngineFocusTest {
 
         assertTrue(engine.state.value.item?.systemPrivate == true)
         assertEquals(PlaybackService::class.java.name, app.nextStoppedService?.component?.className)
+        // The established single-item path stops once before starting and once after playPrimary.
+        assertEquals(PlaybackService::class.java.name, app.nextStoppedService?.component?.className)
         assertNull(app.nextStoppedService)
         assertNull(app.nextStartedService)
         assertTrue(player.playWhenReady)
@@ -297,7 +299,27 @@ class PlaybackEngineFocusTest {
         assertNull(app.nextStoppedService)
 
         val privateItem = publicItem.copy(key = "private-queue", secret = true)
-        engine.playQueue(context, listOf(privateItem), 0)
+        // Public queue entry points intentionally route private media to startSingle. Exercise the
+        // defensive private-item branch in startQueue directly so this test covers that method too.
+        engine.javaClass.getDeclaredMethod(
+            "startQueue",
+            android.content.Context::class.java,
+            PlaybackQueue::class.java,
+            PlaybackQueueSource::class.java,
+            Long::class.javaObjectType,
+            Float::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }.invoke(
+            engine,
+            context,
+            PlaybackQueue(listOf(privateItem), 0),
+            null,
+            null,
+            0f,
+            true,
+            true,
+        )
 
         assertTrue(engine.state.value.item?.systemPrivate == true)
         assertEquals(PlaybackService::class.java.name, app.nextStoppedService?.component?.className)
