@@ -26,13 +26,29 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowAudioManager
 import org.robolectric.shadows.ShadowAudioTrack
+
+private object FocusOrderProbe {
+    var serviceWasStartedAtFocusRequest: Boolean? = null
+}
+
+@Implements(AudioManager::class)
+class FocusOrderAudioManagerShadow : ShadowAudioManager() {
+    @Implementation(minSdk = 26)
+    override fun requestAudioFocus(request: android.media.AudioFocusRequest): Int {
+        val app = RuntimeEnvironment.getApplication() as Application
+        FocusOrderProbe.serviceWasStartedAtFocusRequest = shadowOf(app).nextStartedService != null
+        return super.requestAudioFocus(request)
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -59,6 +75,7 @@ class PlaybackEngineFocusTest {
         field("systemFocusGain").setFloat(engine, 1f)
         field("actionFocus").set(engine, null)
         field("coexistenceContext").set(engine, null)
+        engine.setTopResumedActivity(false)
         (field("recordingOwners").get(engine) as MutableMap<*, *>).clear()
     }
 
@@ -180,14 +197,135 @@ class PlaybackEngineFocusTest {
         engine.pause()
         assertNull(app.nextStoppedService)
         val pausedKey = engine.state.value.item?.key
+        val pausedQueue = engine.state.value.queue.map { it.key }
 
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
         engine.togglePlayPauseFromUi()
 
         assertEquals(pausedKey, engine.state.value.item?.key)
+        assertEquals(pausedQueue, engine.state.value.queue.map { it.key })
         assertFalse(player.playWhenReady)
         assertNull(app.nextStartedService)
         assertNull(app.nextStoppedService)
+    }
+
+    @Test
+    @Config(shadows = [FocusOrderAudioManagerShadow::class])
+    fun resumedButNotTopNewQueueKeepsDevFocusBeforeServiceOrder() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        assertTrue(field("foreground").getBoolean(engine))
+        engine.setTopResumedActivity(false)
+        FocusOrderProbe.serviceWasStartedAtFocusRequest = null
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        val current = engine.state.value.item!!
+
+        engine.playQueue(context, listOf(
+            current.copy(key = "background-focus-first", title = "First"),
+            current.copy(key = "background-focus-second", title = "Second"),
+        ), 0)
+
+        assertFalse(player.playWhenReady)
+        assertEquals(false, FocusOrderProbe.serviceWasStartedAtFocusRequest)
+        assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+        assertNull(app.nextStoppedService)
+    }
+
+    @Test
+    fun deniedFocusOnNewVisibleSingleDoesNotLeavePlaybackServiceStarted() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        val current = engine.state.value.item!!
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+
+        engine.play(context, current.copy(key = "denied-focus-new-single", title = "New track"))
+
+        assertFalse(player.playWhenReady)
+        assertFalse(engine.state.value.intentPlaying)
+        assertNull(app.nextStartedService)
+        assertNull(app.nextStoppedService)
+    }
+
+    @Test
+    fun deniedFocusOnNewVisibleQueueDoesNotLeavePlaybackServiceStarted() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        val current = engine.state.value.item!!
+        val first = current.copy(key = "denied-focus-queue-first", title = "First")
+        val second = current.copy(key = "denied-focus-queue-second", title = "Second")
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+
+        engine.playQueue(context, listOf(first, second), 0)
+
+        assertFalse(player.playWhenReady)
+        assertFalse(engine.state.value.intentPlaying)
+        assertNull(app.nextStartedService)
+        assertNull(app.nextStoppedService)
+    }
+
+    @Test
+    fun privateSingleStopsExistingPublicPlaybackService() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        val publicItem = engine.state.value.item!!
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.togglePlayPauseFromUi()
+        assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+        assertNull(app.nextStartedService)
+        engine.pause()
+        assertNull(app.nextStoppedService)
+
+        engine.play(context, publicItem.copy(key = "private-single", secret = true))
+
+        assertTrue(engine.state.value.item?.systemPrivate == true)
+        assertEquals(PlaybackService::class.java.name, app.nextStoppedService?.component?.className)
+        // The established single-item path stops once before starting and once after playPrimary.
+        assertEquals(PlaybackService::class.java.name, app.nextStoppedService?.component?.className)
+        assertNull(app.nextStoppedService)
+        assertNull(app.nextStartedService)
+        assertTrue(player.playWhenReady)
+    }
+
+    @Test
+    fun privateQueueStopsExistingPublicPlaybackService() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        val publicItem = engine.state.value.item!!
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.togglePlayPauseFromUi()
+        assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+        assertNull(app.nextStartedService)
+        engine.pause()
+        assertNull(app.nextStoppedService)
+
+        val privateItem = publicItem.copy(key = "private-queue", secret = true)
+        // Public queue entry points intentionally route private media to startSingle. Exercise the
+        // defensive private-item branch in startQueue directly so this test covers that method too.
+        engine.javaClass.getDeclaredMethod(
+            "startQueue",
+            android.content.Context::class.java,
+            PlaybackQueue::class.java,
+            PlaybackQueueSource::class.java,
+            Long::class.javaObjectType,
+            Float::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }.invoke(
+            engine,
+            context,
+            PlaybackQueue(listOf(privateItem), 0),
+            null,
+            null,
+            0f,
+            true,
+            true,
+        )
+
+        assertTrue(engine.state.value.item?.systemPrivate == true)
+        assertEquals(PlaybackService::class.java.name, app.nextStoppedService?.component?.className)
+        assertNull(app.nextStoppedService)
+        assertNull(app.nextStartedService)
+        assertTrue(player.playWhenReady)
     }
 
     private fun withRestoredMusic(block: (Application, ExoPlayer) -> Unit) {
@@ -213,6 +351,7 @@ class PlaybackEngineFocusTest {
                 loadMore = null,
             )
             engine.setForeground(true)
+            engine.setTopResumedActivity(true)
             engine.restoreQueue(context, listOf(item), 0, source, 0, false, PlaybackRepeatMode.Off)
             // The test reset clears the focus context, but halt intentionally retains the process-wide player.
             // A reused player does not run createPlayer/ensureCoexistence again. Bind this test's AudioManager.
@@ -221,6 +360,7 @@ class PlaybackEngineFocusTest {
             block(context, field("exo").get(engine) as ExoPlayer)
         } finally {
             engine.setForeground(false)
+            engine.setTopResumedActivity(false)
             engine.stopAll()
             file.delete()
         }

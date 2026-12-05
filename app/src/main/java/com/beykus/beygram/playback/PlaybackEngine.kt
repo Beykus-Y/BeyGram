@@ -452,6 +452,8 @@ object PlaybackEngine {
     private var startedCallback: Pair<String, () -> Unit>? = null
     /** Приложение на переднем плане. Отметку репозиторий принимает только отсюда, поэтому файл, начавший играть в фоне, ждёт возврата. */
     private var foreground = false
+    /** MainActivity's top-resumed signal; lifecycle RESUMED alone also occurs in multi-window. */
+    private var topResumedActivity = false
     /** Changing this token invalidates an asynchronously delivered ENDED from the previous source. */
     private var transitionToken = 0L
     private var activeAccountId: String? = null
@@ -1311,6 +1313,13 @@ object PlaybackEngine {
         if (active) fireStartedCallback()
     }
 
+    /** True only while MainActivity is the top-resumed Activity (or resumed on pre-Q devices). */
+    internal fun setTopResumedActivity(active: Boolean) {
+        topResumedActivity = active
+    }
+
+    private fun canRequestFocusAsTopApp(): Boolean = foreground && topResumedActivity
+
     /**
      * The app's selected Telegram account changed. Music from the previous account must never keep playing under
      * another account's UI or leak its queue/artwork into the new session.
@@ -1418,6 +1427,9 @@ object PlaybackEngine {
         if (autoPlay) target.prepare()
         updateAudioSessionId()
 
+        // Private media must never keep a public playback service/MediaSession alive. Stop it before
+        // publishing the private item, including when the app is top-resumed.
+        if (item.systemPrivate) stopPlaybackService()
         val speed = effectiveSpeed(item)
         val playing = false
         _state.value = stateFor(
@@ -1448,8 +1460,21 @@ object PlaybackEngine {
             return
         }
         pendingStartFraction = if (startPositionMs == null) startFraction.coerceIn(0f, 1f) else 0f
-        playPrimary(target)
-        if (!item.systemPrivate) startPlaybackService()
+        if (item.systemPrivate) {
+            // Keep private playback on the established path; the top-app focus ordering only applies
+            // to public playback, whose foreground service must follow a successful focus request.
+            playPrimary(target)
+        } else if (canRequestFocusAsTopApp()) {
+            if (requestPrimaryFocus()) {
+                startPlaybackService()
+                target.play()
+            }
+        } else {
+            // Keep the existing lifecycle/order outside the top app. On Android 15 the focus request
+            // may be refused in background unless an already-running media service makes it eligible.
+            playPrimary(target)
+            startPlaybackService()
+        }
         startProgress()
         prefetchNext()
         requestSilenceMeasurement()
@@ -1507,8 +1532,20 @@ object PlaybackEngine {
             return
         }
         pendingStartFraction = if (startPositionMs == null) startFraction.coerceIn(0f, 1f) else 0f
-        playPrimary(target)
-        if (resolved.systemPrivate) stopPlaybackService() else startPlaybackService()
+        if (resolved.systemPrivate) {
+            // Preserve the legacy private-media ordering and avoid exposing it through a public service.
+            playPrimary(target)
+            stopPlaybackService()
+        } else if (canRequestFocusAsTopApp()) {
+            if (requestPrimaryFocus()) {
+                startPlaybackService()
+                target.play()
+            }
+        } else {
+            // Keep the existing lifecycle/order outside the top app.
+            playPrimary(target)
+            startPlaybackService()
+        }
         startProgress()
     }
 
