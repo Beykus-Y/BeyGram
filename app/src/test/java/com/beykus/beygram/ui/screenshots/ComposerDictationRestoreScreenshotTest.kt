@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screenshots
 
 import android.app.Application
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,10 +22,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import com.beykus.beygram.R
@@ -45,7 +49,7 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.DarkTokens
 import com.beykus.beygram.ui.theme.LightTokens
-import com.github.takahirom.roborazzi.captureRoboImage
+import java.io.File
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,23 +87,37 @@ class ComposerDictationRestoreScreenshotTest(private val style: DesignStyle, pri
                 showPrevious.value = true
             }
             compose.waitForIdle()
-            compose.onNodeWithTag("review_composer").captureRoboImage(
-                "build/outputs/roborazzi/review/composer-dictation-before-$variant-$sizeName.png"
-            )
+            writeReviewPng("composer-dictation-before-$variant-$sizeName.png")
 
             compose.runOnIdle {
                 showPrevious.value = false
                 currentUi.value = active
             }
             compose.waitForIdle()
-            compose.onNodeWithTag("review_composer").captureRoboImage(
-                "build/outputs/roborazzi/review/composer-dictation-after-$variant-$sizeName-recording.png"
-            )
+            assertActiveDock("dictation_pause")
+            writeReviewPng("composer-dictation-after-$variant-$sizeName-recording.png")
             compose.runOnIdle { currentUi.value = active.copy(phase = DictationPhase.Paused) }
             compose.waitForIdle()
-            compose.onNodeWithTag("review_composer").captureRoboImage(
-                "build/outputs/roborazzi/review/composer-dictation-after-$variant-$sizeName-paused.png"
-            )
+            assertActiveDock("dictation_resume")
+            writeReviewPng("composer-dictation-after-$variant-$sizeName-paused.png")
+        }
+    }
+
+    private fun assertActiveDock(transportTag: String) {
+        compose.onNodeWithTag("dictation_voice_recording_dock").assertIsDisplayed()
+        compose.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
+        compose.onNodeWithTag("dictation_use_text").assertIsDisplayed()
+        compose.onNodeWithTag(transportTag).assertIsDisplayed()
+        compose.onNodeWithTag("recording_control_button").assertIsDisplayed()
+    }
+
+    /** These frames are review artifacts, not baselines for the repository's Roborazzi comparisons. */
+    private fun writeReviewPng(name: String) {
+        val file = File("build/outputs/roborazzi/review", name)
+        file.parentFile?.mkdirs()
+        val bitmap = compose.onNodeWithTag("review_composer").captureToImage().asAndroidBitmap()
+        file.outputStream().use { output ->
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "Could not write ${file.name}" }
         }
     }
 
