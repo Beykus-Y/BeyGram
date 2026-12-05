@@ -273,7 +273,9 @@ class LyricsPanelUiTest {
         compose.setContent {
             BeyGramTheme {
                 LyricsPanel(
-                    player = playerUi(key = "ym:300", playing = false),
+                    // This UI fixture expects copy to be permitted; the lyrics themselves are injected by fetchLyrics.
+                    // A Yandex key resolves to restricted catalog policy and correctly hides the copy action.
+                    player = playerUi(key = "local|lyrics-copy-fixture", playing = false),
                     onBack = {},
                     positionMsOverride = pos,
                     showTimeline = true,
