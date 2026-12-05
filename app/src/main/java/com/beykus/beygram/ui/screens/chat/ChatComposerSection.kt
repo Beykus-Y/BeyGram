@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
-import androidx.compose.material.icons.rounded.KeyboardVoice
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -318,14 +317,23 @@ internal fun ChatComposerSection(
     })
     val editing = editMessage != null
     val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({
-        if (dictationActive) {
+        if (dictation.start != null) {
+            ComposerDictationTransition(
+                ui = dictationState.value,
+                enabled = !sending && !inlineSending && !attachments.active,
+                onStart = dictation.start,
+                onPause = dictation.pause,
+                onResume = dictation.resume,
+                onCancel = dictation.cancel,
+                onSendVoice = dictation.sendVoice,
+            )
+        } else if (dictationActive) {
             DictationLiveSurface(
                 ui = dictationState.value,
                 onPause = dictation.pause,
                 onResume = dictation.resume,
                 onCancel = dictation.cancel,
                 onSendVoice = dictation.sendVoice,
-                onInsertPartial = dictation.insertPartial,
             )
         }
         replyHeader?.invoke()
@@ -440,11 +448,6 @@ internal fun ChatComposerSection(
                     BotCommandButton(enabled = !sending && !inlineSending && !attachments.active) { setBotCommandMenuOpen(true) }
                 }
                 AttachmentButton(attachments, enabled = !sending && !inlineSending, embedded = embeddedAttachments)
-                dictation.start?.let { startDictation ->
-                    IconButton(onClick = startDictation, enabled = !sending && !inlineSending && !attachments.active) {
-                        Icon(Icons.Rounded.KeyboardVoice, stringResource(R.string.bg_speech_dictation), tint = palette.textSecondary)
-                    }
-                }
                 Spacer(Modifier.width(8.dp))
             } else Spacer(Modifier.width(8.dp))
         }

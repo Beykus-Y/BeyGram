@@ -22,6 +22,9 @@
     <string name="bg_speech_show">Ausklappen</string>
     <string name="bg_speech_highlight">Wörter bei der Wiedergabe hervorheben</string>
     <string name="bg_speech_dictation">Diktat</string>
+    <string name="bg_speech_entry_title">Nachricht diktieren</string>
+    <string name="bg_speech_entry_hint">Text bleibt als Entwurf</string>
+    <string name="bg_speech_finish_and_use_text">Beenden und Text als Entwurf behalten</string>
     <string name="bg_speech_listening">Höre zu…</string>
     <string name="bg_speech_paused">Pausiert</string>
     <string name="bg_speech_preparing">Vorbereitung…</string>
