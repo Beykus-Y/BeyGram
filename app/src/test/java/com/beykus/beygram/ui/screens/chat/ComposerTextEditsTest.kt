@@ -58,4 +58,30 @@ class ComposerTextEditsTest {
         assertEquals(TextRange(1), cursor.selectionFor("abc"))
         assertEquals(TextRange(4), cursor.selectionFor("abcd"))
     }
+
+    @Test
+    fun dictationInsertsAtTheCursorWithOneSeparatingSpace() {
+        val edit = insertDictationText("hello", TextRange(5), "world")
+        assertEquals("hello world", edit.text)
+        assertEquals(TextRange(11), edit.selection)
+    }
+
+    @Test
+    fun dictationKeepsExistingWhitespaceAndAddsNone() {
+        assertEquals("hello world", insertDictationText("hello ", TextRange(6), "world").text)
+        assertEquals("hello\nworld", insertDictationText("hello\n", TextRange(6), "world").text)
+    }
+
+    @Test
+    fun dictationReplacesTheSelectionAndDoesNotTouchAdjacentSpaces() {
+        assertEquals("hello brave world", insertDictationText("hello old world", TextRange(6, 9), "brave").text)
+        assertEquals("say hello", insertDictationText("say ", TextRange(4), "hello").text)
+    }
+
+    @Test
+    fun blankDictationResultIsANoOp() {
+        val edit = insertDictationText("hello", TextRange(2), "   ")
+        assertEquals("hello", edit.text)
+        assertEquals(TextRange(2), edit.selection)
+    }
 }

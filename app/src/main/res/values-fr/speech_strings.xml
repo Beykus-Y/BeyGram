@@ -8,7 +8,8 @@
     <string name="bg_speech_sizes">%1$d Mio à télécharger · %2$d Mio sur l’appareil</string>
     <string name="bg_speech_remove">Supprimer le modèle</string>
     <string name="bg_speech_download">Télécharger le modèle</string>
-    <string name="bg_speech_network">Connectez-vous à un réseau autorisé et réessayez.</string>
+    <string name="bg_speech_network">Pas de connexion Internet. Vérifiez votre connexion et réessayez.</string>
+    <string name="bg_speech_metered_network">Le téléchargement est réservé aux réseaux non limités. Connectez-vous à un réseau non limité, par exemple le Wi-Fi.</string>
     <string name="bg_speech_storage">Espace insuffisant ou échec de l’enregistrement du modèle.</string>
     <string name="bg_speech_corrupt">Le paquet est endommagé ou incompatible.</string>
     <string name="bg_speech_download_error">Impossible de télécharger le modèle.</string>
@@ -21,6 +22,13 @@
     <string name="bg_speech_show">Développer</string>
     <string name="bg_speech_highlight">Surligner les mots pendant la lecture</string>
     <string name="bg_speech_dictation">Dictée</string>
+    <string name="bg_speech_listening">Écoute…</string>
+    <string name="bg_speech_paused">En pause</string>
+    <string name="bg_speech_preparing">Préparation…</string>
+    <string name="bg_speech_finalizing">Finalisation…</string>
+    <string name="bg_speech_listening_hint">Parlez — le texte apparaîtra ici.</string>
+    <string name="bg_speech_voice_kept">Le message vocal est conservé.</string>
+    <string name="bg_speech_cancel_dictation">Annuler la dictée</string>
     <string name="bg_speech_pause">Pause</string>
     <string name="bg_speech_resume">Reprendre</string>
     <string name="bg_speech_finish">Terminer l’enregistrement</string>
@@ -44,6 +52,7 @@
     <string name="bg_speech_ready_to_start">Lancez la dictée quand vous êtes prêt.</string>
     <string name="bg_speech_start">Commencer la dictée</string>
     <string name="bg_speech_downloading_model">Téléchargement du modèle…</string>
+    <string name="bg_speech_downloading_input">Téléchargement de l’audio…</string>
     <string name="bg_speech_preferences">Paramètres de reconnaissance</string>
     <string name="bg_speech_language_downloads">Packs de langues</string>
     <string name="bg_speech_downloaded_size">Téléchargé · %1$d Mio</string>

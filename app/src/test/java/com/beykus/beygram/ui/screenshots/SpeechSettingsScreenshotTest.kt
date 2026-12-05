@@ -15,19 +15,25 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.appearance.NavigationPlacement
 import com.beykus.beygram.data.speech.SpeechError
 import com.beykus.beygram.data.speech.SpeechLanguage
+import com.beykus.beygram.data.speech.SpeechModel
 import com.beykus.beygram.data.speech.SpeechSettings
 import com.beykus.beygram.data.speech.SpeechTranscript
 import com.beykus.beygram.data.speech.SpeechWord
@@ -49,6 +55,7 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.chat.MessageBubble
 import com.beykus.beygram.ui.screens.chat.SpeechTranscriptText
 import com.beykus.beygram.ui.screens.chat.SpeechWordTimeline
+import com.beykus.beygram.ui.screens.chat.LocalSpeechPhase
 import com.beykus.beygram.ui.screens.chat.LocalSpeechState
 import com.beykus.beygram.ui.screens.chat.LocalSpeechUi
 import com.beykus.beygram.ui.screens.chat.DictationSetupDialog
@@ -94,10 +101,82 @@ class SpeechSettingsScreenshotTest {
     }
 
     @Test
+    fun downloadFailureIsAnnouncedAndRetriedInPlace() {
+        val view = mutableStateOf(SettingsState(failure = SpeechError.Network, failedModel = "en-ru-uk"))
+        var retried: SpeechModel? = null
+        renderSettingsState({ view.value }) { model ->
+            retried = model
+            view.value = view.value.copy(pending = model.id, progress = 0f, failure = null, failedModel = null)
+        }
+        val message = "No internet connection. Check your connection and retry the download."
+        compose.onNodeWithText(message)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        capture("speech_settings_download_error")
+        compose.onNodeWithText("Retry").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals("en-ru-uk", retried?.id) }
+        compose.onNodeWithText(message).assertDoesNotExist()
+        compose.onNodeWithText("Downloading · 0%").assertExists()
+        compose.onNodeWithText("Cancel").assertExists()
+    }
+
+    @Test
+    fun meteredFailureExplainsTheUnmeteredDownloadLimit() {
+        renderSettings(DesignStyle.LiquidGlass, dark = false, downloading = false,
+            failure = SpeechError.MeteredNetwork, failedModel = "en-ru-uk")
+        val metered = "Downloads are limited to unmetered networks. " +
+            "Connect to an unmetered network, such as Wi-Fi."
+        compose.onNodeWithText(metered)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithText("No internet connection. Check your connection and retry the download.")
+            .assertDoesNotExist()
+        compose.onNodeWithText("Retry").assertIsEnabled()
+        capture("speech_settings_metered_error")
+    }
+
+    @Test
+    fun removalFailureRetryRepeatsTheSameModel() {
+        val view = mutableStateOf(SettingsState(
+            installed = setOf("en-ru-uk"), failure = SpeechError.Storage, failedModel = "en-ru-uk"))
+        var removals = 0
+        renderSettingsState({ view.value }, style = DesignStyle.Material3) { model ->
+            if (model.id == "en-ru-uk") removals++
+        }
+        compose.onNodeWithText("Not enough space or the model could not be saved.")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithText("Remove model").assertExists()
+        compose.onNodeWithText("Retry").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1, removals) }
+    }
+
+    @Test
+    @Config(qualifiers = "de-rDE-w320dp-h740dp-xhdpi")
+    fun downloadErrorNoticeFitsNarrowDarkScreen() {
+        renderSettings(DesignStyle.Signature, dark = true, downloading = false,
+            failure = SpeechError.Network, failedModel = "fr-de")
+        compose.onNodeWithText("Keine Internetverbindung. Verbindung prüfen und erneut versuchen.")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithText("Wiederholen").assertIsEnabled()
+        capture("speech_settings_error_narrow_dark")
+    }
+
+    @Test
+    @Config(qualifiers = "de-rDE-w320dp-h740dp-xhdpi")
+    fun meteredErrorNoticeFitsNarrowDarkScreen() {
+        renderSettings(DesignStyle.Signature, dark = true, downloading = false,
+            failure = SpeechError.MeteredNetwork, failedModel = "fr-de")
+        compose.onNodeWithText(
+            "Downloads sind nur in nicht getakteten Netzen erlaubt. " +
+                "Mit einem nicht getakteten Netz verbinden, zum Beispiel WLAN.",
+        ).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithText("Wiederholen").assertIsEnabled()
+        capture("speech_settings_metered_error_narrow_dark")
+    }
+
+    @Test
     fun firstTranscriptionOffersAOneTapDownload() {
         val state = mutableStateOf<LocalSpeechState?>(null)
         showSpeechBubble(state = { state.value }, dark = true, request = { retry ->
-            state.value = if (retry) LocalSpeechState.Pending(0.42f, downloadingModel = true)
+            state.value = if (retry) LocalSpeechState.Pending(0.42f, LocalSpeechPhase.DownloadingModel)
             else LocalSpeechState.NeedsModel(34)
         })
         capture("speech_chat_voice_unrequested")
@@ -107,6 +186,30 @@ class SpeechSettingsScreenshotTest {
         compose.onNodeWithText("Download model").performClick()
         compose.onNodeWithText("Downloading model…").assertExists()
         capture("speech_chat_model_progress")
+    }
+
+    @Test
+    fun inputDownloadIsNotAnnouncedAsTranscribingAndCanBeReopened() {
+        val state = mutableStateOf<LocalSpeechState?>(null)
+        showSpeechBubble(state = { state.value }, request = { retry ->
+            check(!retry)
+            state.value = LocalSpeechState.Pending(null, LocalSpeechPhase.DownloadingInput)
+        })
+
+        compose.onNodeWithContentDescription("Transcribe").performClick()
+        compose.onNodeWithText("Downloading audio…").assertExists()
+        compose.onNodeWithText("Transcribing…").assertDoesNotExist()
+        val downloading = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Downloading audio…")
+        compose.onNodeWithContentDescription("Hide transcription").assert(downloading).performClick()
+        compose.onNodeWithText("Downloading audio…").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show transcription").assert(downloading).performClick()
+        compose.onNodeWithText("Downloading audio…").assertExists()
+
+        compose.runOnIdle { state.value = LocalSpeechState.Pending(null, LocalSpeechPhase.Recognizing) }
+        compose.onNodeWithText("Downloading audio…").assertDoesNotExist()
+        compose.onNodeWithText("Transcribing…").assertExists()
+        compose.onNodeWithContentDescription("Hide transcription")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Transcribing…"))
     }
 
     @Test
@@ -138,6 +241,28 @@ class SpeechSettingsScreenshotTest {
             fontScale = 1.35f, style = DesignStyle.Material3)
         compose.onNodeWithText(sentence).assertExists()
         capture("speech_chat_voice_long_outgoing")
+    }
+
+    @Test
+    fun collapsedVideoNoteStillAnnouncesTheRequiredSpeechModel() {
+        val state = mutableStateOf<LocalSpeechState?>(null)
+        var requests = 0
+        showSpeechBubble(state = { state.value }, kind = MediaKind.VideoNote, outgoing = true, request = { retry ->
+            check(!retry)
+            requests++
+            state.value = LocalSpeechState.NeedsModel(34)
+        })
+
+        compose.onNodeWithContentDescription("Transcribe").performClick()
+        val prompt = "Download the model (34 MiB) to continue."
+        val needsModel = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, prompt)
+        compose.onNodeWithText(prompt).assertExists()
+        compose.onNodeWithContentDescription("Hide transcription").assert(needsModel).performClick()
+
+        compose.onNodeWithText(prompt).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show transcription").assert(needsModel).performClick()
+        compose.onNodeWithText(prompt).assertExists()
+        compose.runOnIdle { assertEquals(1, requests) }
     }
 
     @Test
@@ -232,7 +357,12 @@ class SpeechSettingsScreenshotTest {
                 accent = beyGramPalette().accent
                 Surface {
                     Box(Modifier.width(180.dp).padding(10.dp)) {
-                        SpeechTranscriptText(transcript, highlightedWord = { active.intValue }, dimUnspoken = true)
+                        SpeechTranscriptText(
+                            transcript,
+                            highlightedWord = { active.intValue },
+                            dimUnspoken = true,
+                            spokenWord = { active.intValue },
+                        )
                     }
                 }
             }
@@ -283,13 +413,19 @@ class SpeechSettingsScreenshotTest {
             durationMs = 6_000,
         )
         val active = mutableIntStateOf(timeline.activeWord(key, playback))
+        val spoken = timeline.spokenWord(key, playback)
         var accent = androidx.compose.ui.graphics.Color.Unspecified
         compose.setContent {
             BeyGramTheme(darkTheme = false, design = design(DesignStyle.LiquidGlass)) {
                 accent = beyGramPalette().accent
                 Surface {
                     Box(Modifier.width(180.dp).padding(10.dp)) {
-                        SpeechTranscriptText(transcript, highlightedWord = { active.intValue }, dimUnspoken = true)
+                        SpeechTranscriptText(
+                            transcript,
+                            highlightedWord = { active.intValue },
+                            dimUnspoken = true,
+                            spokenWord = { spoken },
+                        )
                     }
                 }
             }
@@ -298,9 +434,45 @@ class SpeechSettingsScreenshotTest {
         val layouts = mutableListOf<TextLayoutResult>()
         text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(-1, active.intValue)
-        assertTrue("Long silence should clear the stale word highlight", layouts.single()
-            .layoutInput.text.spanStyles.none { it.item.color == accent })
+        assertEquals(1, spoken)
+        val spans = layouts.single().layoutInput.text.spanStyles
+        assertTrue("Long silence should clear the stale word highlight", spans.none { it.item.color == accent })
+        assertEquals("Only the upcoming word should be dimmed", 1, spans.size)
+        assertTrue(abs(spans.single().item.color.alpha - 0.5f) <= SRGB_ALPHA_HALF_STEP)
         capture("speech_chat_highlight_long_silence_after")
+    }
+
+    @Test
+    fun transcriptWithoutValidTimingsIsNotDimmed() {
+        val transcript = SpeechTranscript("en", listOf(
+            SpeechWord("No", -1, -1, false),
+            SpeechWord("usable", 0, 0, false),
+            SpeechWord("timings.", 5, 3, false),
+        ))
+        val timeline = SpeechWordTimeline(transcript.words)
+        assertTrue("Transcript has no usable timing", !timeline.hasTimings)
+        compose.setContent {
+            BeyGramTheme(darkTheme = false, design = design(DesignStyle.LiquidGlass)) {
+                Surface {
+                    Box(Modifier.width(180.dp).padding(10.dp)) {
+                        SpeechTranscriptText(
+                            transcript,
+                            highlightedWord = { timeline.activeWord("voice", PlaybackState()) },
+                            dimUnspoken = true,
+                            spokenWord = { timeline.spokenWord("voice", PlaybackState()) },
+                        )
+                    }
+                }
+            }
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(transcript.text)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(
+            "No valid timings must not dim the whole transcript",
+            layouts.single().layoutInput.text.spanStyles.isEmpty(),
+        )
+        capture("speech_chat_highlight_without_timings")
     }
 
     @Test
@@ -316,7 +488,12 @@ class SpeechSettingsScreenshotTest {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface {
                         Box(Modifier.width(180.dp).padding(10.dp)) {
-                            SpeechTranscriptText(transcript, highlightedWord = { active.intValue }, dimUnspoken = true)
+                            SpeechTranscriptText(
+                                transcript,
+                                highlightedWord = { active.intValue },
+                                dimUnspoken = true,
+                                spokenWord = { active.intValue },
+                            )
                         }
                     }
                 }
@@ -407,7 +584,13 @@ class SpeechSettingsScreenshotTest {
         }
     }
 
-    private fun renderSettings(style: DesignStyle, dark: Boolean, downloading: Boolean) {
+    private fun renderSettings(
+        style: DesignStyle,
+        dark: Boolean,
+        downloading: Boolean,
+        failure: SpeechError? = null,
+        failedModel: String? = null,
+    ) {
         compose.setContent {
             BeyGramTheme(darkTheme = dark, design = design(style)) {
                 SpeechSettingsContent(
@@ -417,7 +600,8 @@ class SpeechSettingsScreenshotTest {
                     installed = if (downloading) emptySet() else setOf("en-ru-uk"),
                     pending = if (downloading) "en-ru-uk" else null,
                     progress = 0.42f,
-                    error = null,
+                    error = failure,
+                    failed = failedModel,
                     onBack = {},
                     onEnabled = {},
                     onNetwork = {},
@@ -429,7 +613,46 @@ class SpeechSettingsScreenshotTest {
         }
     }
 
+    /** Renders the settings from a mutable [SettingsState], so a test can drive one state into the next. */
+    private fun renderSettingsState(
+        state: () -> SettingsState,
+        style: DesignStyle = DesignStyle.LiquidGlass,
+        dark: Boolean = false,
+        onModel: (SpeechModel) -> Unit,
+    ) {
+        compose.setContent {
+            BeyGramTheme(darkTheme = dark, design = design(style)) {
+                val view = state()
+                SpeechSettingsContent(
+                    settings = SpeechSettings(true, true, SpeechLanguage("en-ru-uk", "en")),
+                    models = TinyAsrModelSource.models,
+                    supported = true,
+                    installed = view.installed,
+                    pending = view.pending,
+                    progress = view.progress,
+                    error = view.failure,
+                    failed = view.failedModel,
+                    onBack = {},
+                    onEnabled = {},
+                    onNetwork = {},
+                    onLanguage = {},
+                    onModel = onModel,
+                    onCancel = {},
+                )
+            }
+        }
+    }
+
     private fun design(style: DesignStyle) = designFor(style, GlassQuality.Balanced, NavigationPlacement.Pinned)
+
+    /** The slice of [SpeechSettingsContent] state a download-failure test drives through. */
+    private data class SettingsState(
+        val installed: Set<String> = emptySet(),
+        val pending: String? = null,
+        val progress: Float = 0f,
+        val failure: SpeechError? = null,
+        val failedModel: String? = null,
+    )
 
     private fun capture(name: String) {
         if (java.lang.Boolean.getBoolean("roborazzi.test.record") ||

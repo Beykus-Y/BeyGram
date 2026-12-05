@@ -7,14 +7,19 @@ import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Looper
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.time.Duration
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
+import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.media.bgmix.BgMixPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -142,6 +147,83 @@ class PlaybackEngineFocusTest {
         assertEquals(granted.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
         granted.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
         assertEquals(1f, field("systemFocusGain").getFloat(engine), 0f)
+    }
+
+    @Test
+    fun foregroundPlayOfRestoredMusicStartsServiceOnlyOnceAfterFocusIsGranted() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        engine.togglePlayPauseFromUi()
+
+        assertFalse(player.playWhenReady)
+        assertFalse(engine.state.value.intentPlaying)
+        assertNull(app.nextStartedService)
+
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.togglePlayPauseFromUi()
+
+        assertTrue(player.playWhenReady)
+        assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+        assertNull(app.nextStartedService)
+    }
+
+    @Test
+    fun foregroundPlayWithDeniedFocusLeavesExistingPausedServiceAlone() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.togglePlayPauseFromUi()
+        assertTrue(player.playWhenReady)
+        assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+        assertNull(app.nextStartedService)
+        engine.pause()
+        assertNull(app.nextStoppedService)
+        val pausedKey = engine.state.value.item?.key
+
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        engine.togglePlayPauseFromUi()
+
+        assertEquals(pausedKey, engine.state.value.item?.key)
+        assertFalse(player.playWhenReady)
+        assertNull(app.nextStartedService)
+        assertNull(app.nextStoppedService)
+    }
+
+    private fun withRestoredMusic(block: (Application, ExoPlayer) -> Unit) {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val app = shadowOf(context)
+        while (app.nextStartedService != null) Unit
+        while (app.nextStoppedService != null) Unit
+        val dataSize = 16_000 // 1 second of silence, 8 kHz mono PCM16.
+        val file = File.createTempFile("foreground-focus", ".wav", context.cacheDir)
+        try {
+            file.writeBytes(ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray()).putInt(36 + dataSize).put("WAVEfmt ".toByteArray())
+                putInt(16).putShort(1).putShort(1).putInt(8_000).putInt(16_000).putShort(2).putShort(16)
+                put("data".toByteArray()).putInt(dataSize)
+            }.array())
+            val accountId = engine.activeAccount() ?: "foreground-focus-test"
+            val item = PlaybackItem("foreground-focus", MediaKind.Audio, file.path, "Silence", 1,
+                origin = PlaybackOrigin(1, 2, accountId))
+            val source = PlaybackQueueSource(
+                accountId = accountId,
+                observeFile = { MutableStateFlow(MediaFileState(id = it)) },
+                download = {},
+                loadMore = null,
+            )
+            engine.setForeground(true)
+            engine.restoreQueue(context, listOf(item), 0, source, 0, false, PlaybackRepeatMode.Off)
+            // The test reset clears the focus context, but halt intentionally retains the process-wide player.
+            // A reused player does not run createPlayer/ensureCoexistence again. Bind this test's AudioManager.
+            field("coexistenceContext").set(engine, context.applicationContext)
+            assertEquals(item.key, engine.state.value.item?.key)
+            block(context, field("exo").get(engine) as ExoPlayer)
+        } finally {
+            engine.setForeground(false)
+            engine.stopAll()
+            file.delete()
+        }
     }
 
     @Test

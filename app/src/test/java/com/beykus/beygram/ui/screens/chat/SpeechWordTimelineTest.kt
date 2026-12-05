@@ -61,6 +61,40 @@ class SpeechWordTimelineTest {
     }
 
     @Test
+    fun keepsSpokenBoundaryWhileLongPauseClearsActiveWord() {
+        assertEquals(-1, timeline.activeWord(item.key, playback.copy(positionMs = 1_500)))
+        assertEquals(1, timeline.spokenWord(item.key, playback.copy(positionMs = 1_500)))
+        assertEquals(-1, timeline.spokenWord(item.key, playback.copy(positionMs = 100)))
+        assertEquals(0, timeline.spokenWord(item.key, playback.copy(positionMs = 300)))
+        assertEquals(3, timeline.spokenWord(item.key, playback.copy(positionMs = 2_100)))
+    }
+
+    @Test
+    fun spokenBoundaryFollowsSeekInBothDirectionsAtEverySpeed() {
+        for (speed in listOf(0.5f, 1f, 1.5f, 2f)) {
+            val first = playback.copy(positionMs = 210, speed = speed)
+            assertEquals(0, timeline.spokenWord(item.key, first))
+            val seekForward = first.copy(positionMs = 2_100)
+            assertEquals(3, timeline.spokenWord(item.key, seekForward))
+            assertEquals(1, timeline.spokenWord(item.key, seekForward.copy(positionMs = 600)))
+            assertEquals(1, timeline.spokenWord(item.key, seekForward.copy(positionMs = 1_000)))
+            assertEquals(-1, timeline.spokenWord(item.key, seekForward.copy(playing = false, intentPlaying = false)))
+        }
+    }
+
+    @Test
+    fun noValidTimingsHasNoBoundaryAndNoActiveWord() {
+        val untimed = SpeechWordTimeline(listOf(
+            SpeechWord("No", -1, -1, false),
+            SpeechWord("usable", 0, 0, false),
+            SpeechWord("timings.", 5, 3, false),
+        ))
+        assertEquals(false, untimed.hasTimings)
+        assertEquals(-1, untimed.activeWord(item.key, playback.copy(positionMs = 2_100)))
+        assertEquals(-1, untimed.spokenWord(item.key, playback.copy(positionMs = 2_100)))
+    }
+
+    @Test
     fun followsMostRecentlyStartedWordWhenIntervalsOverlap() {
         val overlapping = SpeechWordTimeline(listOf(
             SpeechWord("long", 200, 1_000, false),

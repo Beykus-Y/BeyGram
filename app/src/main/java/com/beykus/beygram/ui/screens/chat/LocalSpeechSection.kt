@@ -53,6 +53,7 @@ import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
+import com.beykus.beygram.ui.speech.downloadFailureText
 import com.beykus.beygram.ui.theme.LocalMessageLineSpacing
 import com.beykus.beygram.ui.theme.LocalMessageTextSize
 
@@ -99,8 +100,8 @@ internal fun LocalSpeechButton(
         else -> R.string.video_note_show_transcription
     }
     val status = when {
-        pending?.downloadingModel == true -> stringResource(R.string.bg_speech_downloading_model)
-        pending != null -> stringResource(R.string.transcription_pending)
+        state is LocalSpeechState.NeedsModel -> stringResource(R.string.bg_speech_first_download, state.sizeMiB)
+        pending != null -> stringResource(pending.phase.labelResource)
         error != null -> stringResource(error.reason.messageResource)
         else -> null
     }
@@ -150,8 +151,7 @@ internal fun LocalSpeechSection(
                     TextButton(onClick = { ui.request(true) }) { Text(stringResource(R.string.bg_speech_download)) }
                 }
                 is LocalSpeechState.Pending -> {
-                    val label = if (state.downloadingModel) R.string.bg_speech_downloading_model else R.string.transcription_pending
-                    Text(stringResource(label), color = palette.textSecondary, fontSize = 13.sp)
+                    Text(stringResource(state.phase.labelResource), color = palette.textSecondary, fontSize = 13.sp)
                     val fraction = state.fraction
                     if (fraction == null) LinearProgressIndicator(Modifier.width(205.dp))
                     else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.width(205.dp))
@@ -183,16 +183,19 @@ internal fun LocalSpeechSection(
     }
 }
 
+private val LocalSpeechPhase.labelResource: Int
+    get() = when (this) {
+        LocalSpeechPhase.DownloadingModel -> R.string.bg_speech_downloading_model
+        LocalSpeechPhase.DownloadingInput -> R.string.bg_speech_downloading_input
+        LocalSpeechPhase.Recognizing -> R.string.transcription_pending
+    }
+
 private val SpeechError.messageResource: Int
     get() = when (this) {
         SpeechError.Unsupported -> R.string.bg_speech_unsupported
         SpeechError.ModelMissing, SpeechError.LanguageUnavailable -> R.string.bg_speech_model_missing
-        SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
-        SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
-        SpeechError.Storage -> R.string.bg_speech_storage
-        SpeechError.Download -> R.string.bg_speech_download_error
         SpeechError.AudioTooLong -> R.string.bg_speech_audio_long
-        else -> R.string.bg_speech_recognition_error
+        else -> downloadFailureText ?: R.string.bg_speech_recognition_error
     }
 
 @Composable
@@ -250,13 +253,26 @@ private fun LocalSpeechText(
             }
         }
     }
+    val spoken = remember(key, timeline, playback, displayPosition) {
+        derivedStateOf {
+            timeline.spokenWord(key, playback.value.copy(positionMs = displayPosition.longValue))
+        }
+    }
     val active = remember(key, timeline, playback, displayPosition) {
         derivedStateOf {
             timeline.activeWord(key, playback.value.copy(positionMs = displayPosition.longValue))
         }
     }
-    if (isPlaying) SpeechTranscriptText(transcript, highlightedWord = { active.value }, dimUnspoken = true)
-    else SpeechTranscriptText(transcript)
+    if (isPlaying) {
+        SpeechTranscriptText(
+            transcript,
+            highlightedWord = { active.value },
+            dimUnspoken = true,
+            spokenWord = { spoken.value },
+        )
+    } else {
+        SpeechTranscriptText(transcript)
+    }
 }
 
 @Composable
@@ -264,6 +280,7 @@ internal fun SpeechTranscriptText(
     transcript: SpeechTranscript,
     highlightedWord: (() -> Int)? = null,
     dimUnspoken: Boolean = false,
+    spokenWord: (() -> Int)? = null,
 ) {
     val palette = beyGramPalette()
     val textSize = LocalMessageTextSize.current
@@ -278,21 +295,23 @@ internal fun SpeechTranscriptText(
             if (offset > 0 && !word.join) offset++
             val start = offset
             offset += word.text.length
-            start until offset
+            WordRange(start until offset, word.hasTiming)
         }
     }
     val activeWord = highlightedWord()
-    val annotatedText = remember(transcript, ranges, activeWord, dimUnspoken, palette) {
+    // Dim only ahead of an explicit spoken boundary with usable timings; -1 alone must not dim the whole text.
+    val spoken = if (dimUnspoken && ranges.any { it.timed }) spokenWord?.invoke() else null
+    val annotatedText = remember(transcript, ranges, activeWord, spoken, palette) {
         buildAnnotatedString {
             append(transcript.text)
-            ranges.forEachIndexed { index, range ->
+            ranges.forEachIndexed { index, word ->
                 val color = when {
                     index == activeWord -> palette.accent
-                    dimUnspoken && index > activeWord -> palette.messageText.copy(alpha = 0.5f)
+                    spoken != null && word.timed && index > spoken -> palette.messageText.copy(alpha = 0.5f)
                     else -> null
                 } ?: return@forEachIndexed
-                if (!range.isEmpty() && range.first >= 0 && range.last < transcript.text.length) {
-                    addStyle(SpanStyle(color = color), range.first, range.last + 1)
+                if (!word.range.isEmpty() && word.range.first >= 0 && word.range.last < transcript.text.length) {
+                    addStyle(SpanStyle(color = color), word.range.first, word.range.last + 1)
                 }
             }
         }
@@ -304,3 +323,5 @@ internal fun SpeechTranscriptText(
         lineHeight = lineHeight,
     )
 }
+
+private class WordRange(val range: IntRange, val timed: Boolean)

@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -59,12 +60,11 @@ internal object ProviderPreview {
     private var focus: AudioFocusRequest? = null
     private var audioManager: AudioManager? = null
 
-    /** The queue item the preview paused and whether the user had it playing (not merely buffering). */
-    private var pausedKey: String? = null
-    private var pausedWasPlaying = false
+    private data class Request(val provider: YandexMusicProvider, val owner: ProviderPreviewOwner)
+    private data class PausedMain(val request: Request, val wasPlaying: Boolean)
 
-    /** The sign-in the current preview belongs to; a different generation stops it. */
-    private var generation: Long? = null
+    private var activeRequest: Request? = null
+    private var pausedMain: PausedMain? = null
 
     private var watched: YandexMusicProvider? = null
     private var appContext: Context? = null
@@ -79,8 +79,8 @@ internal object ProviderPreview {
     }
 
     fun start(context: Context, track: ProviderTrack) {
-        val hadActive = player != null || load != null
-        cancelActive(resume = !hadActive)
+        val keepPause = activeRequest?.let { ownsPlayback(it) } == true
+        cancelActive(resume = false, keepPause = keepPause)
         val app = context.applicationContext
         appContext = app
         if (!track.isAvailable || ProviderSpecialAudio.SMART_PREVIEW !in track.specialAudio) {
@@ -95,76 +95,66 @@ internal object ProviderPreview {
             fail(track, MusicProviderFailure.NotSignedIn)
             return
         }
-        generation = current
+        val request = Request(provider, ProviderPreviewOwner(playbackOwner(), current))
+        if (pausedMain == null) {
+            val playback = PlaybackEngine.state.value
+            val wasPlaying = playback.playing || playback.intentPlaying
+            pausedMain = PausedMain(request, wasPlaying)
+            if (wasPlaying) PlaybackEngine.pause()
+        }
+        activeRequest = request
         _state.value = ProviderPreviewState.Loading(track)
-        if (pausedKey == null) pauseMainPlayback()
         load = scope.launch {
             val result = withContext(Dispatchers.IO) {
                 provider.specialAudio(track.trackId, ProviderSpecialAudio.SMART_PREVIEW)
             }
-            // A newer preview, a stop or a sign-in change wins over this answer.
-            if (generation != current || (_state.value as? ProviderPreviewState.Loading)?.track?.trackId != track.trackId) {
-                return@launch
-            }
-            if (provider.accountGeneration() != current) {
-                stop()
-                return@launch
-            }
+            if (!acceptCallback(request)) return@launch
             when (result) {
                 is ProviderResult.Failure -> fail(track, result.failure)
-                is ProviderResult.Success -> play(app, track, result.value.url)
+                is ProviderResult.Success -> play(app, track, result.value.url, request)
             }
         }
     }
 
-    /** Stops the preview and, when it paused the main player, continues the same queue item at the same place. */
+    /** Stops the preview and, if its original queue item still belongs to it, restores playback intent. */
     fun stop(resume: Boolean = true) {
-        val hadSomething = player != null || _state.value !is ProviderPreviewState.Idle
         _state.value = ProviderPreviewState.Idle
-        cancelActive(resume = hadSomething && resume)
+        cancelActive(resume = resume)
     }
 
-    /** Stops the preview when the account changes or signs out; called once per process from the provider factory. */
+    /** A sign-out or a new provider login must not resume a queue paused by a previous preview. */
     fun watch(provider: YandexMusicProvider) {
         if (watched === provider) return
         watched = provider
         scope.launch {
-            var uid: String? = null
-            provider.state.collect { state ->
-                val next = (state as? MusicProviderState.SignedIn)?.account?.uid
-                if (uid != null && uid != next) {
-                    // The queue may belong to the account that just left: never resume it on its behalf.
-                    pausedKey = null
-                    pausedWasPlaying = false
-                    _state.value = ProviderPreviewState.Idle
-                    cancelActive(resume = false)
-                }
-                uid = next
+            provider.state.collect {
+                val request = activeRequest
+                if (request != null && request.provider === provider && !ownsPlayback(request)) stop(resume = false)
             }
         }
     }
 
-    /** Stops the main player for the preview. A password-style pause: intentPlaying goes to false and comes back on stop. */
-    private fun pauseMainPlayback() {
-        val playback = PlaybackEngine.state.value
-        pausedKey = playback.item?.key
-        pausedWasPlaying = playback.playing || playback.intentPlaying
-        if (pausedWasPlaying) PlaybackEngine.pause()
+    private fun playbackOwner(state: PlaybackState = PlaybackEngine.state.value): PreviewPlaybackOwner =
+        PreviewPlaybackOwner.from(state, PlaybackEngine.currentAccountId, PlaybackEngine.manualSkips.value)
+
+    private fun ownsPlayback(request: Request, state: PlaybackState = PlaybackEngine.state.value): Boolean =
+        request.owner.matches(playbackOwner(state), request.provider.accountGeneration())
+
+    private fun acceptCallback(request: Request): Boolean {
+        if (activeRequest !== request) return false
+        if (ownsPlayback(request)) return true
+        stop(resume = false)
+        return false
     }
 
-    private fun resumeMainPlayback() {
-        val key = pausedKey
-        val wasPlaying = pausedWasPlaying
-        pausedKey = null
-        pausedWasPlaying = false
-        if (!wasPlaying || key == null) return
+    private fun resumeMainPlayback(paused: PausedMain) {
         val state = PlaybackEngine.state.value
-        // Only the same, still paused queue item is continued: anything the user did meanwhile wins.
-        if (state.item?.key != key || state.intentPlaying) return
+        if (!paused.wasPlaying || state.intentPlaying || state.playing || !ownsPlayback(paused.request, state)) return
+        val key = state.item?.key ?: return
         if (state.bgMixActive) PlaybackEngine.togglePlayPause() else PlaybackEngine.resume(key) {}
     }
 
-    private fun play(context: Context, track: ProviderTrack, url: String) {
+    private fun play(context: Context, track: ProviderTrack, url: String, preview: Request) {
         val manager = context.getSystemService(AudioManager::class.java)
         audioManager = manager
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -174,7 +164,7 @@ internal object ProviderPreview {
                     change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
                     change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
                 ) {
-                    stop()
+                    if (acceptCallback(preview)) stop()
                 }
             }
             .build()
@@ -183,21 +173,25 @@ internal object ProviderPreview {
             return
         }
         focus = request
+        if (!acceptCallback(preview)) {
+            abandonFocus()
+            return
+        }
         val created = MediaPlayer()
         player = created
         created.setAudioAttributes(MEDIA_ATTRIBUTES)
         created.setOnPreparedListener { media ->
-            if (player !== media) return@setOnPreparedListener
+            if (player !== media || !acceptCallback(preview)) return@setOnPreparedListener
             _positionMs.value = 0L
             _state.value = ProviderPreviewState.Playing(track, media.duration.coerceAtLeast(0).toLong())
             media.start()
-            startTicker(media, media.duration.coerceAtLeast(0).toLong())
+            startTicker(media, media.duration.coerceAtLeast(0).toLong(), preview)
         }
         created.setOnCompletionListener { media ->
-            if (player === media) stop()
+            if (player === media && acceptCallback(preview)) stop()
         }
         created.setOnErrorListener { media, _, _ ->
-            if (player === media) fail(track, MusicProviderFailure.Unavailable)
+            if (player === media && acceptCallback(preview)) fail(track, MusicProviderFailure.Unavailable)
             true
         }
         try {
@@ -215,7 +209,10 @@ internal object ProviderPreview {
     }
 
     /** Releases everything a playing or loading preview owns. With [resume] the paused main player continues. */
-    private fun cancelActive(resume: Boolean) {
+    private fun cancelActive(resume: Boolean, keepPause: Boolean = false) {
+        val paused = pausedMain
+        if (!keepPause) pausedMain = null
+        activeRequest = null
         load?.cancel()
         load = null
         ticker?.cancel()
@@ -223,16 +220,15 @@ internal object ProviderPreview {
         _positionMs.value = 0L
         releasePlayer()
         abandonFocus()
-        generation = null
-        if (resume) resumeMainPlayback()
+        if (resume && paused != null) resumeMainPlayback(paused)
     }
 
     /** Follows the decoder position for the small bar; the preview itself is controlled by MediaPlayer. */
-    private fun startTicker(media: MediaPlayer, durationMs: Long) {
+    private fun startTicker(media: MediaPlayer, durationMs: Long, preview: Request) {
         ticker?.cancel()
         ticker = scope.launch {
             while (true) {
-                if (player !== media) break
+                if (player !== media || !acceptCallback(preview)) break
                 val position = runCatching { media.currentPosition.toLong() }.getOrDefault(0L)
                 _positionMs.value = position.coerceIn(0L, durationMs.coerceAtLeast(0L))
                 kotlinx.coroutines.delay(200L)
@@ -263,15 +259,13 @@ internal object ProviderPreview {
         .build()
 
     init {
-        // A full track started while the preview plays (the user's own tap or the system controls) wins: the preview
-        // stops without resuming anything, because the main player is already the sound the user asked for.
+        // Next advances the manual-skip counter before the queue index changes. It wins even if the new row is paused.
         scope.launch {
-            PlaybackEngine.state.collect { playback ->
-                if (_state.value is ProviderPreviewState.Playing && playback.playing) {
-                    pausedKey = null
-                    pausedWasPlaying = false
-                    _state.value = ProviderPreviewState.Idle
-                    cancelActive(resume = false)
+            combine(PlaybackEngine.state, PlaybackEngine.manualSkips) { _, _ -> Unit }.collect {
+                val request = activeRequest ?: return@collect
+                val playback = PlaybackEngine.state.value
+                if (!ownsPlayback(request, playback) || playback.playing || playback.intentPlaying) {
+                    stop(resume = false)
                 }
             }
         }

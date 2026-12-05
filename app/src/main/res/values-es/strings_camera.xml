@@ -18,6 +18,8 @@
     <string name="camera_lens_group_title">Lente</string>
     <string name="camera_switch_description">Cambiar cámara</string>
     <string name="camera_switch_stop_recording">Detén la grabación para cambiar de cámara</string>
+    <string name="camera_switch_state_back">Cámara trasera</string>
+    <string name="camera_switch_state_front">Cámara frontal</string>
     <string name="camera_preview_description">Visor de la cámara</string>
     <string name="camera_zoom_in">Acercar</string>
     <string name="camera_zoom_out">Alejar</string>
@@ -167,6 +169,7 @@
     <string name="camera_focus_metered">Exposición medida</string>
     <string name="camera_focus_failed">No se pudo enfocar</string>
     <string name="camera_exposure">Exposición</string>
+    <string name="camera_exposure_value">Exposición %1$d</string>
     <string name="camera_exposure_reset">Restablecer exposición</string>
     <string name="camera_lens_number">Cámara %1$d</string>
     <string name="camera_preview_timeout">La vista previa de la cámara no está disponible</string>

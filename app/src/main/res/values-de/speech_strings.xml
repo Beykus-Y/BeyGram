@@ -8,7 +8,8 @@
     <string name="bg_speech_sizes">%1$d MiB Download · %2$d MiB auf dem Gerät</string>
     <string name="bg_speech_remove">Modell entfernen</string>
     <string name="bg_speech_download">Modell laden</string>
-    <string name="bg_speech_network">Mit einem zulässigen Netz verbinden und erneut versuchen.</string>
+    <string name="bg_speech_network">Keine Internetverbindung. Verbindung prüfen und erneut versuchen.</string>
+    <string name="bg_speech_metered_network">Downloads sind nur in nicht getakteten Netzen erlaubt. Mit einem nicht getakteten Netz verbinden, zum Beispiel WLAN.</string>
     <string name="bg_speech_storage">Zu wenig Speicherplatz oder das Modell konnte nicht gespeichert werden.</string>
     <string name="bg_speech_corrupt">Das Paket ist beschädigt oder inkompatibel.</string>
     <string name="bg_speech_download_error">Das Modell konnte nicht geladen werden.</string>
@@ -21,6 +22,13 @@
     <string name="bg_speech_show">Ausklappen</string>
     <string name="bg_speech_highlight">Wörter bei der Wiedergabe hervorheben</string>
     <string name="bg_speech_dictation">Diktat</string>
+    <string name="bg_speech_listening">Höre zu…</string>
+    <string name="bg_speech_paused">Pausiert</string>
+    <string name="bg_speech_preparing">Vorbereitung…</string>
+    <string name="bg_speech_finalizing">Wird abgeschlossen…</string>
+    <string name="bg_speech_listening_hint">Sprechen Sie – der Text erscheint hier.</string>
+    <string name="bg_speech_voice_kept">Die Sprachnachricht bleibt erhalten.</string>
+    <string name="bg_speech_cancel_dictation">Diktat abbrechen</string>
     <string name="bg_speech_pause">Pause</string>
     <string name="bg_speech_resume">Fortsetzen</string>
     <string name="bg_speech_finish">Aufnahme beenden</string>
@@ -44,6 +52,7 @@
     <string name="bg_speech_ready_to_start">Starte das Diktat, wenn du bereit bist.</string>
     <string name="bg_speech_start">Diktat starten</string>
     <string name="bg_speech_downloading_model">Modell wird geladen…</string>
+    <string name="bg_speech_downloading_input">Audio wird heruntergeladen…</string>
     <string name="bg_speech_preferences">Erkennungseinstellungen</string>
     <string name="bg_speech_language_downloads">Sprachpakete</string>
     <string name="bg_speech_downloaded_size">Heruntergeladen · %1$d MiB</string>

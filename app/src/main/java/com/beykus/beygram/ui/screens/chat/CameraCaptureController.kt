@@ -197,7 +197,11 @@ internal class CameraCaptureController(
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
-    private var started = false
+    private val providerStartup = CameraProviderStartup(
+        request = ::requestCameraProvider,
+        onReady = ::onCameraProviderReady,
+        onFailure = ::onCameraProviderFailure,
+    )
     private var disposed = false
     private var closing = false
     private var lease: CameraUseArbiter.Lease? = null
@@ -222,31 +226,44 @@ internal class CameraCaptureController(
     }
 
     fun start() {
-        if (started || disposed) return
-        started = true
+        providerStartup.start()
+    }
+
+    private fun requestCameraProvider(complete: (Result<ProcessCameraProvider>) -> Unit) {
+        previewFailed = false
         requestedAtNs = SystemClock.elapsedRealtimeNanos()
-        val future = ProcessCameraProvider.getInstance(context)
+        val future = try {
+            ProcessCameraProvider.getInstance(context)
+        } catch (failure: Exception) {
+            complete(Result.failure(failure))
+            return
+        }
         future.addListener({
-            if (disposed) return@addListener
-            val cameraProvider = try {
-                future.get()
-            } catch (cancellation: CancellationException) {
-                throw cancellation
+            val result: Result<ProcessCameraProvider> = try {
+                Result.success(future.get())
             } catch (failure: Exception) {
-                val reportedFailure = failure.cause ?: failure
-                Log.e("BGCamera", "camera_provider_init_failed type=${reportedFailure.javaClass.simpleName}")
-                ready = false
-                onError(context.getString(R.string.camera_error_open))
-                return@addListener
+                Result.failure(failure)
             }
-            provider = cameraProvider
-            canSwitchCamera = runCatching {
-                cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) &&
-                    cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
-            }.getOrDefault(false)
-            // The PreviewView needs one layout pass before its display rotation is known.
-            previewView.post { if (!disposed) bindCurrentMode() }
+            complete(result)
         }, executor)
+    }
+
+    private fun onCameraProviderReady(cameraProvider: ProcessCameraProvider) {
+        provider = cameraProvider
+        canSwitchCamera = runCatching {
+            cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) &&
+                cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
+        }.getOrDefault(false)
+        // The PreviewView needs one layout pass before its display rotation is known.
+        previewView.post { if (!closing && provider === cameraProvider) bindCurrentMode() }
+    }
+
+    private fun onCameraProviderFailure(failure: Throwable) {
+        val reportedFailure = failure.cause ?: failure
+        Log.e("BGCamera", "camera_provider_init_failed type=${reportedFailure.javaClass.simpleName}")
+        ready = false
+        previewFailed = true
+        onError(context.getString(R.string.camera_error_open))
     }
 
     fun selectMode(value: CameraCaptureMode) {
@@ -257,7 +274,7 @@ internal class CameraCaptureController(
             photoFlash = CameraPhotoFlash.Off
         }
         mode = value
-        if (started) bindCurrentMode()
+        if (provider != null) bindCurrentMode()
     }
 
     fun selectPhotoMode(value: CameraPhotoMode) {
@@ -586,6 +603,7 @@ internal class CameraCaptureController(
 
     fun close() {
         closing = true
+        providerStartup.close()
         suspendCapture()
     }
 
@@ -599,7 +617,7 @@ internal class CameraCaptureController(
     override fun onPause(owner: LifecycleOwner) = suspendCapture()
 
     override fun onResume(owner: LifecycleOwner) {
-        if (started) bindCurrentMode()
+        if (provider != null) bindCurrentMode()
     }
 
     private fun suspendCapture() {
@@ -648,7 +666,8 @@ internal class CameraCaptureController(
     }
 
     fun retryPreview() {
-        if (previewFailed) bindCurrentMode()
+        if (!previewFailed || closing || disposed) return
+        if (provider == null) start() else bindCurrentMode()
     }
 
     private fun bindCurrentMode() {

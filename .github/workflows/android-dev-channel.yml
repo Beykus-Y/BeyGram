@@ -454,6 +454,7 @@ jobs:
           if-no-files-found: error
 
       - name: Check durable epoch gate and record epoch tag before public DEV publish
+        id: gate
         if: github.event_name == 'push' || inputs.mode == 'publish'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -471,17 +472,28 @@ jobs:
             gh release download "$latest_tag" --repo "$GITHUB_REPOSITORY" --pattern "manifest.json" --dir "$RUNNER_TEMP/latest-manifest" --clobber
             latest_epoch=$(python3 -c 'import json; print(json.load(open("'"$RUNNER_TEMP"'/latest-manifest/manifest.json")).get("storageEpoch", 0))')
           fi
+          soft_block_args=()
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            soft_block_args+=(--soft-block-epoch-bump)
+          fi
           gate_json=$(python3 scripts/dev_ota_gate.py check-publish \
             --candidate-epoch "$CANDIDATE_EPOCH" \
             --tag-floor "$tag_floor" \
-            --latest-manifest-epoch "$latest_epoch")
+            --latest-manifest-epoch "$latest_epoch" \
+            "${soft_block_args[@]}")
+          allowed=$(printf '%s' "$gate_json" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin)["allowed"] else "false")')
           record_tag=$(printf '%s' "$gate_json" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin)["recordEpochTag"] else "false")')
+          echo "publish_allowed=$allowed" >> "$GITHUB_OUTPUT"
+          if [ "$allowed" != "true" ]; then
+            echo "::notice::Public DEV OTA skipped because storageEpoch bumped to $CANDIDATE_EPOCH. Signed candidate artifact dev-signed-${{ github.run_id }} is uploaded and ready for workflow_dispatch(mode=promote, promote_run_id=${{ github.run_id }})."
+            exit 0
+          fi
           if [ "$record_tag" = "true" ]; then
             git push "$remote" "${CANDIDATE_COMMIT}:refs/tags/tdlib-dev-epoch-${CANDIDATE_EPOCH}"
           fi
 
       - name: Publish DEV prerelease
-        if: github.event_name == 'push' || inputs.mode == 'publish'
+        if: (github.event_name == 'push' || inputs.mode == 'publish') && steps.gate.outputs.publish_allowed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_COMMIT: ${{ needs.build.outputs.commit }}

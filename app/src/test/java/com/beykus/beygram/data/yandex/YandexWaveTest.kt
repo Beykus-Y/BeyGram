@@ -365,6 +365,31 @@ class YandexWaveTest {
     }
 
     @Test
+    fun originOfTrackIdKeepsNewestAlbumMatchWithoutCrossingTrackIdPrefix() = runTest {
+        val origins = linkedMapOf<String, WaveTrackOrigin>()
+        repeat(YandexWave.MAX_ORIGINS) { index ->
+            val queueId = when (index) {
+                20 -> "42:old-album"
+                21 -> "420:other-track"
+                YandexWave.MAX_ORIGINS - 1 -> "42:new-album"
+                else -> "track-$index:album-$index"
+            }
+            origins["player-key-$index"] = WaveTrackOrigin(queueId, "session-$index", "batch-$index")
+        }
+        val session = YandexWaveSession(
+            seeds = emptyList(),
+            start = { _, _ -> batch() },
+            next = { _, _ -> batch() },
+            initialOrigins = origins,
+        )
+
+        assertEquals(YandexWave.MAX_ORIGINS, session.origins().size)
+        assertEquals("42:new-album", session.originOfTrackId("42")?.queueId)
+        assertEquals("batch-${YandexWave.MAX_ORIGINS - 1}", session.originOfTrackId("42")?.batchId)
+        assertEquals("420:other-track", session.originOfTrackId("420")?.queueId)
+    }
+
+    @Test
     fun initialOriginsAreTrimmedToTheNewest() = runTest {
         val total = YandexWave.MAX_ORIGINS + 5
         val initial = (1..total).associate { "ym:$it" to WaveTrackOrigin("$it", "s0", "b0") }

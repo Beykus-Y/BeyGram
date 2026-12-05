@@ -8,7 +8,8 @@
     <string name="bg_speech_sizes">%1$d MiB download · %2$d MiB on device</string>
     <string name="bg_speech_remove">Remove model</string>
     <string name="bg_speech_download">Download model</string>
-    <string name="bg_speech_network">Connect to an allowed network and retry the download.</string>
+    <string name="bg_speech_network">No internet connection. Check your connection and retry the download.</string>
+    <string name="bg_speech_metered_network">Downloads are limited to unmetered networks. Connect to an unmetered network, such as Wi-Fi.</string>
     <string name="bg_speech_storage">Not enough space or the model could not be saved.</string>
     <string name="bg_speech_corrupt">The package is damaged or incompatible with the engine.</string>
     <string name="bg_speech_download_error">Could not download the model.</string>
@@ -21,6 +22,13 @@
     <string name="bg_speech_show">Expand</string>
     <string name="bg_speech_highlight">Highlight words during playback</string>
     <string name="bg_speech_dictation">Dictation</string>
+    <string name="bg_speech_listening">Listening…</string>
+    <string name="bg_speech_paused">Paused</string>
+    <string name="bg_speech_preparing">Preparing…</string>
+    <string name="bg_speech_finalizing">Finalizing…</string>
+    <string name="bg_speech_listening_hint">Speak — your words will appear here.</string>
+    <string name="bg_speech_voice_kept">The voice recording is kept.</string>
+    <string name="bg_speech_cancel_dictation">Cancel dictation</string>
     <string name="bg_speech_pause">Pause</string>
     <string name="bg_speech_resume">Resume</string>
     <string name="bg_speech_finish">Finish recording</string>
@@ -44,6 +52,7 @@
     <string name="bg_speech_ready_to_start">Start dictation when you’re ready.</string>
     <string name="bg_speech_start">Start dictation</string>
     <string name="bg_speech_downloading_model">Downloading model…</string>
+    <string name="bg_speech_downloading_input">Downloading audio…</string>
     <string name="bg_speech_preferences">Recognition settings</string>
     <string name="bg_speech_language_downloads">Language packs</string>
     <string name="bg_speech_downloaded_size">Downloaded · %1$d MiB</string>

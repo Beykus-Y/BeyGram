@@ -6,9 +6,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -44,7 +50,7 @@ class CameraSwitchControlTest {
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CameraSwitchControl(enabled = false, recording = true) { switchRequests++ }
+                            CameraSwitchControl(enabled = false, recording = true, front = true) { switchRequests++ }
                             CameraSwitchRecordingHint(recording = true)
                         }
                     }
@@ -52,7 +58,10 @@ class CameraSwitchControlTest {
             }
         }
 
-        compose.onNodeWithContentDescription("Stop recording to switch cameras").assertIsNotEnabled().performClick()
+        compose.onNodeWithContentDescription("Stop recording to switch cameras")
+            .assertIsNotEnabled()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Front camera"))
+            .performClick()
         compose.onNodeWithText("Stop recording to switch cameras").assertExists()
         when {
             System.getProperty("roborazzi.test.record") == "true" ->
@@ -68,11 +77,36 @@ class CameraSwitchControlTest {
         var switchRequests = 0
         compose.setContent {
             BeyGramTheme(darkTheme = false) {
-                CameraSwitchControl(enabled = true, recording = false) { switchRequests++ }
+                CameraSwitchControl(enabled = true, recording = false, front = false) { switchRequests++ }
             }
         }
 
-        compose.onNodeWithContentDescription("Switch camera").assertIsEnabled().performClick()
+        compose.onNodeWithContentDescription("Switch camera")
+            .assertIsEnabled()
+            .assertHasClickAction()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Back camera"))
+            .performClick()
         assertEquals(1, switchRequests)
+    }
+
+    @Test
+    fun switchAnnouncesTheActiveCameraAfterActivation() {
+        compose.setContent {
+            BeyGramTheme(darkTheme = false) {
+                val front = remember { mutableStateOf(false) }
+                CameraSwitchControl(
+                    enabled = true,
+                    recording = false,
+                    front = front.value,
+                    onSwitch = { front.value = !front.value }
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("Switch camera")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Back camera"))
+            .performClick()
+        compose.onNodeWithContentDescription("Switch camera")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Front camera"))
     }
 }

@@ -19,6 +19,8 @@
     <string name="camera_lens_group_title">Объектив</string>
     <string name="camera_switch_description">Переключить камеру</string>
     <string name="camera_switch_stop_recording">Остановите запись, чтобы переключить камеру</string>
+    <string name="camera_switch_state_back">Основная камера</string>
+    <string name="camera_switch_state_front">Фронтальная камера</string>
     <string name="camera_preview_description">Видоискатель камеры</string>
     <string name="camera_zoom_in">Приблизить</string>
     <string name="camera_zoom_out">Отдалить</string>
@@ -177,6 +179,7 @@
     <string name="camera_focus_metered">Экспозиция замерена</string>
     <string name="camera_focus_failed">Фокус не установлен</string>
     <string name="camera_exposure">Экспозиция</string>
+    <string name="camera_exposure_value">Экспозиция %1$d</string>
     <string name="camera_exposure_reset">Сбросить экспозицию</string>
     <string name="camera_lens_number">Камера %1$d</string>
     <string name="camera_preview_timeout">Предпросмотр камеры недоступен</string>

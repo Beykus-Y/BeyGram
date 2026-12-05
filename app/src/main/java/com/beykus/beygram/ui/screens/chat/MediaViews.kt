@@ -420,7 +420,11 @@ internal fun LocalMediaImage(
 }
 
 /** MediaMetadataRetriever is only used after still-image decoding fails, never for each visible photo. */
-private fun decodeVideoPosterFrame(path: String, maxDimension: Int): Bitmap? = runCatching {
+private fun decodeVideoPosterFrame(
+    path: String,
+    maxDimension: Int,
+    allowFullSizeFallback: Boolean = true,
+): Bitmap? = runCatching {
     val retriever = MediaMetadataRetriever()
     try {
         retriever.setDataSource(path)
@@ -429,11 +433,17 @@ private fun decodeVideoPosterFrame(path: String, maxDimension: Int): Bitmap? = r
         val (frameWidth, frameHeight) = fitVideoPosterSize(width, height, maxDimension)
         retriever.getScaledFrameAtTime(
             0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, frameWidth, frameHeight
-        ) ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        ) ?: if (allowFullSizeFallback) retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) else null
     } finally {
         retriever.release()
     }
 }.getOrNull()
+
+/** One uncached, size-bounded frame from an own finalized recording while its export is pending. */
+internal suspend fun decodePendingVideoNotePoster(path: String): ImageBitmap? =
+    withContext(MediaDecodeDispatcher) {
+        decodeVideoPosterFrame(path, maxDimension = 256, allowFullSizeFallback = false)?.asImageBitmap()
+    }
 
 /** Минипревью TDLib: крошечный JPEG, растянутый на весь кадр, поэтому выглядит размытым. Декодирование идёт вне UI-потока, результат кэшируется. */
 @Composable

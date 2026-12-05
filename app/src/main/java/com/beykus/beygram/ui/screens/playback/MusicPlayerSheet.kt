@@ -1426,7 +1426,7 @@ private fun PlayerStatusLine(player: MusicPlayerUi) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(stringResource(R.string.player_failed), color = palette.danger, fontSize = 13.sp)
-            TextButton(onClick = { PlaybackEngine.togglePlayPause() }) {
+            TextButton(onClick = { PlaybackEngine.togglePlayPauseFromUi() }) {
                 Text(stringResource(R.string.player_retry))
             }
         }
@@ -1878,7 +1878,7 @@ private fun PlayPauseButton(player: MusicPlayerUi, mediaMotion: MotionSpec) {
             .graphicsLayer { alpha = if (PlayerExpansion.fullSharedHidden(FlightRole.Play)) 0f else 1f }
             .clip(CircleShape)
             .background(palette.accent)
-            .clickable(role = Role.Button) { PlaybackEngine.togglePlayPause() }
+            .clickable(role = Role.Button) { PlaybackEngine.togglePlayPauseFromUi() }
             .semantics {
                 contentDescription = label
                 stateDescription = stateText
@@ -2334,7 +2334,7 @@ private fun QueuePanel(
                     QueueCurrentCard(
                         row = visibleCurrent,
                         showSourcePosition = current.shuffleEnabled && visibleCurrent.index >= 0,
-                        onPlayPause = { PlaybackEngine.togglePlayPause() },
+                        onPlayPause = { PlaybackEngine.togglePlayPauseFromUi() },
                         onShowInChat = visibleCurrent.item.origin?.let { origin ->
                             {
                                 PlaybackEngine.requestShowInChat(origin)

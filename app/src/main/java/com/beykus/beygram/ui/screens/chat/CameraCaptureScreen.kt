@@ -21,6 +21,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -72,6 +73,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -80,6 +83,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -104,7 +108,6 @@ import com.beykus.beygram.security.AppLockManager
 import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
-import kotlin.math.abs
 import kotlin.math.exp
 import java.io.File
 
@@ -126,6 +129,7 @@ internal fun CameraCaptureScreen(
     val inheritedBackdrop = LocalGlassBackdrop.current
     var error by remember { mutableStateOf<String?>(null) }
     var settingsExpanded by remember { mutableStateOf(false) }
+    var bottomChromeTopPx by remember { mutableStateOf<Float?>(null) }
     var cameraGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
@@ -239,12 +243,22 @@ internal fun CameraCaptureScreen(
                 )
 
                 controller.focusIndicator?.let { indicator ->
-                    CameraFocusControls(indicator, controller.exposure, controller::adjustExposure)
+                    CameraFocusControls(
+                        indicator,
+                        cameraExposureForUi(
+                            controller.exposure,
+                            settingsExpanded,
+                            controller.recording || controller.startingRecording
+                        ),
+                        controller::adjustExposure,
+                        bottomChromeTopPx
+                    )
                 }
             }
             CameraChrome(
                 controller = controller,
                 settingsExpanded = settingsExpanded,
+                onBottomControlsTopChanged = { bottomChromeTopPx = it },
                 onSettingsExpandedChange = { settingsExpanded = it },
                 audioGranted = audioGranted,
                 error = error,
@@ -286,6 +300,7 @@ internal fun CameraPreviewCurtain(ready: Boolean, failed: Boolean, onRetry: () -
 private fun CameraChrome(
     controller: CameraCaptureController,
     settingsExpanded: Boolean,
+    onBottomControlsTopChanged: (Float) -> Unit,
     onSettingsExpandedChange: (Boolean) -> Unit,
     audioGranted: Boolean,
     error: String?,
@@ -317,12 +332,45 @@ private fun CameraChrome(
                 CameraSwitchControl(
                     enabled = controller.cameraSwitchEnabled,
                     recording = controller.cameraSwitchBlockedByRecording,
+                    front = controller.frontCamera,
                     onSwitch = controller::switchCamera
                 )
             }
         }
         Spacer(Modifier.weight(1f))
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        CameraChromeBottomLayout(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            onContentTopChanged = onBottomControlsTopChanged,
+            panel = if (!controller.recording && !controller.startingRecording) {
+                {
+                    AnimatedVisibility(visible = settingsExpanded) {
+                        Column {
+                            CameraQuickSettingsPanel(
+                                mode = controller.mode,
+                                photoModes = controller.photoModes,
+                                photoMode = controller.photoMode,
+                                timerSeconds = controller.timerSeconds,
+                                photoFlashModes = controller.photoFlashModes,
+                                photoFlash = controller.photoFlash,
+                                compactVideo = controller.compactVideo,
+                                boundVideoProfile = controller.boundVideoProfile,
+                                videoLimitSeconds = controller.videoLimitSeconds,
+                                estimatedVideoSeconds = controller.videoBudget?.estimatedSeconds,
+                                lenses = controller.lenses,
+                                selectedLens = controller.selectedLens,
+                                onSelectPhotoMode = controller::selectPhotoMode,
+                                onNextTimer = controller::nextTimer,
+                                onCyclePhotoFlash = controller::cyclePhotoFlash,
+                                onSelectCompactVideo = controller::selectCompactVideo,
+                                onSetVideoLimit = controller::setVideoLimit,
+                                onSelectLens = controller::selectLens
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                }
+            } else null
+        ) {
             if (controller.mode == CameraCaptureMode.Video && !audioGranted) {
                 Text(
                     stringResource(R.string.camera_permission_audio_missing),
@@ -350,31 +398,6 @@ private fun CameraChrome(
                 }
                 Spacer(Modifier.height(10.dp))
             }
-            if (!controller.recording && !controller.startingRecording) {
-                AnimatedVisibility(visible = settingsExpanded) {
-                    CameraQuickSettingsPanel(
-                        mode = controller.mode,
-                        photoModes = controller.photoModes,
-                        photoMode = controller.photoMode,
-                        timerSeconds = controller.timerSeconds,
-                        photoFlashModes = controller.photoFlashModes,
-                        photoFlash = controller.photoFlash,
-                        compactVideo = controller.compactVideo,
-                        boundVideoProfile = controller.boundVideoProfile,
-                        videoLimitSeconds = controller.videoLimitSeconds,
-                        estimatedVideoSeconds = controller.videoBudget?.estimatedSeconds,
-                        lenses = controller.lenses,
-                        selectedLens = controller.selectedLens,
-                        onSelectPhotoMode = controller::selectPhotoMode,
-                        onNextTimer = controller::nextTimer,
-                        onCyclePhotoFlash = controller::cyclePhotoFlash,
-                        onSelectCompactVideo = controller::selectCompactVideo,
-                        onSetVideoLimit = controller::setVideoLimit,
-                        onSelectLens = controller::selectLens
-                    )
-                }
-                if (settingsExpanded) Spacer(Modifier.height(8.dp))
-            }
             if (controller.mode == CameraCaptureMode.Photo && controller.photoBusy) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
@@ -393,27 +416,15 @@ private fun CameraChrome(
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            if (controller.ready && controller.zoomShortcuts.isNotEmpty()) {
-                val motion = rememberMotionSpec(MotionToken.MicroFeedback)
-                CameraZoomChips(controller.zoomShortcuts, controller.zoomRatio) { ratio ->
-                    controller.animateZoomTo(ratio, motion.animationSpec())
-                }
-                Spacer(Modifier.height(6.dp))
-            }
-            CameraShutter(controller)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                stringResource(R.string.recorder_zoom_value, controller.zoomRatio),
-                color = Color.White, fontSize = 12.sp,
-                modifier = Modifier.background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                    .pointerInput(controller) {
-                        val dragDistance = 180.dp.toPx()
-                        detectVerticalDragGestures { change, amount ->
-                            change.consume()
-                            controller.zoomBy(exp(-amount / dragDistance))
-                        }
-                    }.padding(horizontal = 8.dp, vertical = 6.dp)
+            val zoomMotion = rememberMotionSpec(MotionToken.MicroFeedback)
+            CameraZoomControls(
+                ratios = if (controller.ready) controller.zoomShortcuts else emptyList(),
+                current = controller.zoomRatio,
+                onZoomBy = controller::zoomBy,
+                onSelect = { ratio -> controller.animateZoomTo(ratio, zoomMotion.animationSpec()) },
             )
+            Spacer(Modifier.height(6.dp))
+            CameraShutter(controller)
             Spacer(Modifier.height(8.dp))
             error?.let { message ->
                 Row(
@@ -428,20 +439,54 @@ private fun CameraChrome(
     }
 }
 
+/**
+ * Keeps the shutter and mode actions anchored to the bottom while the expandable panel takes only
+ * the remaining height. On short or large-font viewports the panel scrolls instead of pushing the
+ * shutter past the safe area.
+ */
+@Composable
+internal fun CameraChromeBottomLayout(
+    modifier: Modifier = Modifier,
+    onContentTopChanged: (Float) -> Unit = {},
+    panel: (@Composable () -> Unit)?,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.Bottom,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (panel != null) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.BottomCenter) { panel() }
+        }
+        Column(
+            Modifier.fillMaxWidth()
+                .onGloballyPositioned { onContentTopChanged(it.positionInRoot().y) },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = content
+        )
+    }
+}
+
 @Composable
 internal fun CameraSwitchControl(
     enabled: Boolean,
     recording: Boolean,
+    front: Boolean,
     onSwitch: () -> Unit
 ) {
     val description = stringResource(
         if (recording) R.string.camera_switch_stop_recording else R.string.camera_switch_description
     )
+    val activeCamera = stringResource(
+        if (front) R.string.camera_switch_state_front else R.string.camera_switch_state_back
+    )
     CameraIconControl(
         Icons.Rounded.Cameraswitch,
         description,
         onSwitch,
-        enabled = enabled
+        enabled = enabled,
+        state = activeCamera
     )
 }
 
@@ -590,14 +635,18 @@ private fun CameraIconControl(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     onClick: () -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    state: String? = null
 ) {
     val shape = CircleShape
     Box(
         Modifier.size(48.dp).clip(shape)
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description },
+            .semantics {
+                contentDescription = description
+                if (state != null) stateDescription = state
+            },
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.45f))
@@ -671,12 +720,47 @@ internal fun CameraVideoProfileChips(
     }
 }
 
+/** The current zoom owns one readout; a matching selected preset already displays it. */
+@Composable
+internal fun CameraZoomControls(
+    ratios: List<Float>,
+    current: Float,
+    onZoomBy: (Float) -> Unit,
+    onSelect: (Float) -> Unit,
+) {
+    val currentLabel = stringResource(R.string.recorder_zoom_value, current)
+    val ratioLabels = ratios.map { stringResource(R.string.recorder_zoom_value, it) }
+    val zoomBy by rememberUpdatedState(onZoomBy)
+    Row(
+        Modifier.pointerInput(Unit) {
+            val dragDistance = 180.dp.toPx()
+            detectVerticalDragGestures { change, amount ->
+                change.consume()
+                zoomBy(exp(-amount / dragDistance))
+            }
+        },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (currentLabel !in ratioLabels) {
+            Text(
+                currentLabel,
+                color = Color.White, fontSize = 12.sp,
+                modifier = Modifier.background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
+        if (ratios.isNotEmpty()) CameraZoomChips(ratios, current, onSelect)
+    }
+}
+
 @Composable
 internal fun CameraZoomChips(ratios: List<Float>, current: Float, onSelect: (Float) -> Unit) {
+    val currentLabel = stringResource(R.string.recorder_zoom_value, current)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ratios.forEach { ratio ->
             val display = stringResource(R.string.recorder_zoom_value, ratio)
-            CameraValueChip(display, abs(current - ratio) < 0.025f, display) { onSelect(ratio) }
+            CameraValueChip(display, currentLabel == display, display) { onSelect(ratio) }
         }
     }
 }

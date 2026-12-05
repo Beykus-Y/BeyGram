@@ -8,7 +8,8 @@
     <string name="bg_speech_sizes">Загрузка %1$d МиБ · на устройстве %2$d МиБ</string>
     <string name="bg_speech_remove">Удалить модель</string>
     <string name="bg_speech_download">Загрузить модель</string>
-    <string name="bg_speech_network">Подключитесь к разрешённой сети и повторите загрузку.</string>
+    <string name="bg_speech_network">Нет подключения к интернету. Проверьте соединение и повторите загрузку.</string>
+    <string name="bg_speech_metered_network">Загрузка разрешена только в сетях без тарификации. Подключитесь к сети без тарификации, например к Wi-Fi.</string>
     <string name="bg_speech_storage">Недостаточно места или не удалось сохранить модель.</string>
     <string name="bg_speech_corrupt">Пакет повреждён или несовместим с движком.</string>
     <string name="bg_speech_download_error">Не удалось загрузить модель.</string>
@@ -21,6 +22,13 @@
     <string name="bg_speech_show">Развернуть</string>
     <string name="bg_speech_highlight">Подсветка слов при прослушивании</string>
     <string name="bg_speech_dictation">Диктовка</string>
+    <string name="bg_speech_listening">Слушаю…</string>
+    <string name="bg_speech_paused">Пауза</string>
+    <string name="bg_speech_preparing">Подготовка…</string>
+    <string name="bg_speech_finalizing">Завершаем…</string>
+    <string name="bg_speech_listening_hint">Говорите — текст появится здесь.</string>
+    <string name="bg_speech_voice_kept">Голосовая запись сохранена.</string>
+    <string name="bg_speech_cancel_dictation">Отменить диктовку</string>
     <string name="bg_speech_pause">Пауза</string>
     <string name="bg_speech_resume">Продолжить</string>
     <string name="bg_speech_finish">Завершить запись</string>
@@ -44,6 +52,7 @@
     <string name="bg_speech_ready_to_start">Нажмите, когда будете готовы начать диктовку.</string>
     <string name="bg_speech_start">Начать диктовку</string>
     <string name="bg_speech_downloading_model">Загрузка модели…</string>
+    <string name="bg_speech_downloading_input">Загрузка аудио…</string>
     <string name="bg_speech_preferences">Настройки распознавания</string>
     <string name="bg_speech_language_downloads">Языковые пакеты</string>
     <string name="bg_speech_downloaded_size">Скачано · %1$d МиБ</string>

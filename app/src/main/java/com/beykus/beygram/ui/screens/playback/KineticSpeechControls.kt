@@ -36,6 +36,7 @@ import com.beykus.beygram.domain.lyrics.SpeechLyricAlignment
 import com.beykus.beygram.domain.music.TrackIdentity
 import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
+import com.beykus.beygram.ui.speech.downloadFailureText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -129,11 +130,7 @@ internal fun rememberKineticSpeech(
                     SpeechError.ModelMissing -> null
                     SpeechError.LanguageUnavailable -> R.string.bg_speech_model_missing
                     SpeechError.Unsupported -> R.string.bg_speech_unsupported
-                    SpeechError.Network, SpeechError.MeteredNetwork -> R.string.bg_speech_network
-                    SpeechError.Storage -> R.string.bg_speech_storage
-                    SpeechError.Download -> R.string.bg_speech_download_error
-                    SpeechError.Integrity, SpeechError.ModelIncompatible -> R.string.bg_speech_corrupt
-                    else -> R.string.bg_speech_lyrics_error
+                    else -> failure.reason.downloadFailureText ?: R.string.bg_speech_lyrics_error
                 }
             } catch (_: Exception) {
                 state.status = R.string.bg_speech_lyrics_error
