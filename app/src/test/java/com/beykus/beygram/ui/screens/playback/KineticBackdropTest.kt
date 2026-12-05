@@ -33,4 +33,19 @@ class KineticBackdropTest {
         assertFalse(kineticBackdropAnimated(KineticMotionOptions(style = LyricsMotionStyle.Dynamic, powerSaver = true)))
         assertTrue(kineticBackdropAnimated(KineticMotionOptions(style = LyricsMotionStyle.Smooth)))
     }
+
+    @Test
+    fun coverPlaneUsesOnlyTheClearedPartOfARealLongLyricsGap() {
+        assertTrue(kineticSceneCoverRevealVisible(2_000, 1_000, 6_000, outgoingCleared = true))
+        assertFalse(kineticSceneCoverRevealVisible(1_849, 1_000, 6_000, outgoingCleared = true))
+        assertFalse(kineticSceneCoverRevealVisible(2_000, 1_000, 3_000, outgoingCleared = true))
+        assertFalse(kineticSceneCoverRevealVisible(2_000, 1_000, 6_000, outgoingCleared = false))
+        assertFalse(kineticSceneCoverRevealVisible(5_520, 1_000, 6_000, outgoingCleared = true))
+        assertFalse(kineticSceneCoverRevealVisible(2_000, 1_000, null, outgoingCleared = true))
+    }
+
+    @Test
+    fun visualSceneCoverIsOptInByDefault() {
+        assertFalse(LyricsStyleConfig().visualSceneCoverEnabled)
+    }
 }

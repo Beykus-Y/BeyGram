@@ -1200,6 +1200,7 @@
     <string name="bg_kinetic_standard">Paroles standard</string>
     <string name="bg_kinetic_camera">Caméra</string>
     <string name="bg_kinetic_music">Réaction à la musique</string>
+    <string name="bg_kinetic_visual_scene_cover">Pochette pendant les longues pauses</string>
     <string name="bg_kinetic_reduce_motion">Réduire les mouvements</string>
     <string name="bg_kinetic_power_saver">Économie d\&apos;énergie</string>
     <string name="bg_kinetic_diagnostics">Diagnostic BG Kinetic</string>
