@@ -277,6 +277,7 @@ private fun PlayerOverlay(
                     onOpenMusicSearch = onOpenMusicSearch,
                     onOpenMyMusic = onOpenMyMusic,
                     ambientAccent = cover.ambientAccent,
+                    kineticAmbientAccent = cover.ambientTarget,
                     ambientTrackKey = cover.ambientKey,
                     modifier = Modifier.weight(1f)
                 )

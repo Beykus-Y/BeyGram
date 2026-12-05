@@ -263,6 +263,7 @@ internal fun MusicPlayerContent(
     onOpenMyMusic: (() -> Unit)?,
     modifier: Modifier = Modifier,
     ambientAccent: Color = beyGramPalette().surface,
+    kineticAmbientAccent: Color = ambientAccent,
     ambientTrackKey: String? = null
 ) {
     val source = rememberPlaybackSourceLabel(
@@ -521,7 +522,7 @@ internal fun MusicPlayerContent(
                     player = player,
                     onBack = { onPanel(PlayerPanel.Player) },
                     modifier = Modifier.fillMaxSize(),
-                    ambientAccent = ambientAccent,
+                    ambientAccent = kineticAmbientAccent,
                     ambientTrackKey = ambientTrackKey
                 )
             }

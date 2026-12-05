@@ -132,9 +132,12 @@ internal fun coverInkOn(surface: Color, base: Color, text: Color, muted: Color):
 internal data class CoverTokens(
     val tokens: BeyGramTokens,
     val surface: Color,
+    /** Animated ambient tint used by the player chrome; it may still be leaving the previous track's colour. */
     val ambientAccent: Color = surface,
-    /** The visual key (track key) whose cover produced [ambientAccent], or null before anything resolved. */
-    val ambientKey: String? = null
+    /** The visual key (track key) whose cover produced [ambientAccent] and [ambientTarget]. */
+    val ambientKey: String? = null,
+    /** Unanimated target belonging to [ambientKey]; safe for surfaces that must not show another track's palette. */
+    val ambientTarget: Color = ambientAccent
 )
 
 /**
@@ -249,12 +252,13 @@ internal fun rememberCoverTokens(
     val ink = remember(surface, surfaceBase, target.text, target.muted) {
         coverInkOn(surface, surfaceBase, target.text, target.muted)
     }
-    return remember(tokens, surface, ambient, ink, resolved.key) {
+    return remember(tokens, surface, ambient, ink, resolved.key, ambientTarget) {
         CoverTokens(
             tokens = tokens.copy(bg = surface, surface = surface, text = ink.first, muted = ink.second),
             surface = surface,
             ambientAccent = ambient,
-            ambientKey = resolved.key
+            ambientKey = resolved.key,
+            ambientTarget = ambientTarget
         )
     }
 }
