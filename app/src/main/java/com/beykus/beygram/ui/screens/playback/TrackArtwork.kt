@@ -281,9 +281,9 @@ internal fun TrackArtwork(
         decoded.bitmap?.let { ArtworkPeek.put(displayKey, it, trackKey) }
     }
     // Record the ready cover of the request that owns this composition, so the next request can hold it.
-    if (image.source == displayKey && image.bitmap != null) state.held = image.bitmap
-    if (image.source == displayKey && image.bitmap != null) {
-        val readyBitmap = image.bitmap
+    val readyBitmap = image.bitmap
+    if (image.source == displayKey && readyBitmap != null) state.held = readyBitmap
+    if (image.source == displayKey && readyBitmap != null) {
         SideEffect { onArtworkReady?.invoke(displayKey, trackKey, readyBitmap) }
     }
     val visible = state.visible(image, displayKey, cached, holdPrevious)
