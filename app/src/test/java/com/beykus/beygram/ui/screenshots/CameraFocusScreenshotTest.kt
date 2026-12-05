@@ -37,6 +37,7 @@ import com.beykus.beygram.ui.screens.chat.CameraFocusControls
 import com.beykus.beygram.ui.screens.chat.CameraFocusIndicator
 import com.beykus.beygram.ui.screens.chat.CameraFocusStatus
 import com.beykus.beygram.ui.screens.chat.cameraExposureForUi
+import com.beykus.beygram.ui.screens.chat.cameraExposureRailHeightPx
 import com.beykus.beygram.ui.screens.chat.cameraExposureRailLeftPx
 import com.beykus.beygram.ui.screens.chat.cameraExposureVerticalBounds
 import com.beykus.beygram.ui.theme.BeyGramTheme
@@ -268,7 +269,7 @@ class CameraFocusScreenshotTest(
             ) {
                 val density = LocalDensity.current
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val tooHighChrome = with(density) { 150.dp.toPx() }
+                    val tooHighChrome = with(density) { 110.dp.toPx() }
                     Box(Modifier.size(240.dp, 220.dp)) {
                         CameraFocusControls(
                             CameraFocusIndicator(Offset(80f, 80f), 1L, CameraFocusStatus.Focused),
@@ -320,13 +321,34 @@ class CameraFocusScreenshotTest(
         )
         assertEquals(32f, bounds?.minTopPx)
         assertEquals(104f, bounds?.maxTopPx)
+        val compactHeight = cameraExposureRailHeightPx(
+            heightPx = 220f,
+            safeTopPx = 24f,
+            safeBottomPx = 30f,
+            bottomChromeTopPx = 180f,
+            preferredHeightPx = 148f,
+            minimumHeightPx = 104f,
+            edgeGapPx = 8f
+        )
+        assertEquals(140f, compactHeight)
+        val compactBounds = cameraExposureVerticalBounds(
+            heightPx = 220f,
+            safeTopPx = 24f,
+            safeBottomPx = 30f,
+            bottomChromeTopPx = 180f,
+            railHeightPx = requireNotNull(compactHeight),
+            edgeGapPx = 8f
+        )
+        assertEquals(32f, compactBounds?.minTopPx)
+        assertEquals(32f, compactBounds?.maxTopPx)
         assertNull(
-            cameraExposureVerticalBounds(
+            cameraExposureRailHeightPx(
                 heightPx = 220f,
                 safeTopPx = 24f,
                 safeBottomPx = 30f,
-                bottomChromeTopPx = 180f,
-                railHeightPx = 148f,
+                bottomChromeTopPx = 140f,
+                preferredHeightPx = 148f,
+                minimumHeightPx = 104f,
                 edgeGapPx = 8f
             )
         )
@@ -367,6 +389,96 @@ class CameraFocusScreenshotTest(
         fun cases(): List<Array<Any>> = DesignStyle.entries.flatMap { style ->
             listOf(false, true).flatMap { dark ->
                 listOf("light", "dark", "busy").map { scene -> arrayOf<Any>(style, dark, scene) }
+            }
+        }
+    }
+}
+
+/** Keeps the focus/EV surface available and legible in a short synthetic camera viewport. */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "en-rUS-w360dp-h360dp-xhdpi", application = Application::class)
+class CameraFocusCompactViewportScreenshotTest(
+    private val style: DesignStyle,
+    private val dark: Boolean,
+    private val sceneName: String
+) {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun exposureRailCompactsWithoutTouchOrChromeOverlap() {
+        compose.setContent {
+            BeyGramTheme(
+                darkTheme = dark,
+                tokens = if (dark) DarkTokens else LightTokens,
+                design = designFor(style, GlassQuality.Balanced)
+            ) {
+                val backdrop = rememberGlassBackdrop()
+                CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+                    BoxWithConstraints(Modifier.size(360.dp, 360.dp)) {
+                        val density = LocalDensity.current
+                        val bottomChromeTopPx = with(density) { 150.dp.toPx() }
+                        Box(Modifier.fillMaxSize().background(sceneBrush(sceneName)).glassBackdropSource(backdrop))
+                        CameraFocusControls(
+                            CameraFocusIndicator(
+                                Offset(with(density) { 180.dp.toPx() }, with(density) { 152.dp.toPx() }),
+                                1L,
+                                CameraFocusStatus.Focused
+                            ),
+                            CameraExposure(-3..3, 1),
+                            {},
+                            bottomChromeTopPx
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithContentDescription("Exposure").assertExists()
+        compose.onNodeWithContentDescription("Reset exposure").assertExists()
+        val density = compose.density
+        val railBounds = compose.onNodeWithTag("cameraExposureRailBounds").fetchSemanticsNode().boundsInRoot
+        val trackBounds = compose.onNodeWithContentDescription("Exposure").fetchSemanticsNode().boundsInRoot
+        val resetBounds = compose.onNodeWithContentDescription("Reset exposure").fetchSemanticsNode().boundsInRoot
+        val focusBounds = compose.onNodeWithContentDescription("Focus locked").fetchSemanticsNode().boundsInRoot
+        val preferredHeightPx = with(density) { 148.dp.toPx() }
+        val minimumHeightPx = with(density) { 104.dp.toPx() }
+        val bottomChromeTopPx = with(density) { 150.dp.toPx() }
+        val edgeGapPx = with(density) { 8.dp.toPx() }
+        assertTrue("short viewport uses a compact but usable EV rail", railBounds.height in minimumHeightPx..preferredHeightPx)
+        assertTrue("EV reset stays above the lower controls", resetBounds.bottom <= bottomChromeTopPx - edgeGapPx + 1f)
+        val minimumTouchTargetPx = with(density) { 48.dp.toPx() }
+        assertTrue("compact EV track retains a 48dp touch target", trackBounds.width >= minimumTouchTargetPx - 1f)
+        assertTrue("compact EV track retains a 48dp touch target", trackBounds.height >= minimumTouchTargetPx - 1f)
+        assertTrue("EV reset retains its 48dp touch target", resetBounds.width >= minimumTouchTargetPx - 1f)
+        assertTrue("EV reset retains its 48dp touch target", resetBounds.height >= minimumTouchTargetPx - 1f)
+        assertTrue(
+            "EV rail does not cover the focus indicator",
+            railBounds.right <= focusBounds.left || railBounds.left >= focusBounds.right ||
+                railBounds.bottom <= focusBounds.top || railBounds.top >= focusBounds.bottom
+        )
+
+        when {
+            System.getProperty("roborazzi.test.record") == "true" ->
+                compose.onRoot().captureRoboImage(goldenPath())
+            System.getProperty("roborazzi.test.compare") == "true" ->
+                compose.onRoot().captureRoboImage("build/outputs/roborazzi/${goldenPath().substringAfter("src/test/screenshots/")}")
+        }
+    }
+
+    private fun goldenPath() = "src/test/screenshots/camera_focus_compact_${style.name}_${if (dark) "dark" else "light"}_$sceneName.png"
+
+    private fun sceneBrush(scene: String) = when (scene) {
+        "light" -> Brush.verticalGradient(listOf(Color.White, Color(0xFFF2E8D8)))
+        else -> Brush.verticalGradient(listOf(Color(0xFF07080A), Color(0xFF222833)))
+    }
+
+    companion object {
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}_{1}_{2}")
+        fun cases(): List<Array<Any>> = DesignStyle.entries.flatMap { style ->
+            listOf(false, true).flatMap { dark ->
+                listOf("light", "dark").map { scene -> arrayOf<Any>(style, dark, scene) }
             }
         }
     }
