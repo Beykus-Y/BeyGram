@@ -272,13 +272,16 @@ internal fun LyricsPanel(
         )
     }
     val growingAudio = player.item.growing
+    val readyLocalAudio = player.item.hasReadyLocalCopy
+    // Report only the resolver's transfer state. Media3 buffering is not an audio download and must not turn this into
+    // a misleading wait message.
     val audioDownloading by produceState(
-        initialValue = growingAudio?.isDownloading?.invoke() == true,
-        key1 = growingAudio,
+        initialValue = !readyLocalAudio && growingAudio?.isDownloading?.invoke() == true,
+        key1 = growingAudio to readyLocalAudio,
     ) {
-        while (growingAudio != null && value) {
+        while (!readyLocalAudio && growingAudio != null && value) {
             delay(500)
-            value = growingAudio?.isDownloading?.invoke() == true
+            value = !readyLocalAudio && growingAudio?.isDownloading?.invoke() == true
         }
     }
 

@@ -83,4 +83,6 @@
     <string name="bg_speech_transcription_unavailable">Transkription ist nicht verfügbar</string>
     <string name="bg_speech_transcription_try_again">Prüfe Modell und lokale Audioverfügbarkeit.</string>
     <string name="bg_speech_open_settings">BG Speech-Einstellungen</string>
+    <string name="bg_speech_model_unavailable_title">Für diese Sprache ist kein Modell verfügbar</string>
+    <string name="bg_speech_model_unavailable_detail">Wähle in den BG Speech-Einstellungen ein verfügbares Modell oder eine Sprache.</string>
 </resources>

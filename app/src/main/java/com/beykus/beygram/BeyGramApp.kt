@@ -86,6 +86,7 @@ import com.beykus.beygram.data.music.provider.ProviderArtwork
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.ui.screens.playback.PlayerExpansionHost
+import com.beykus.beygram.ui.screens.playback.PlayerExpansion
 import com.beykus.beygram.ui.screens.playback.PlayerModalUnderlay
 import com.beykus.beygram.ui.screens.chat.openWithSystemHandler
 import com.beykus.beygram.deeplink.PendingTelegramDeepLink
@@ -2959,9 +2960,11 @@ internal fun BeyGramAppContent(
             routeName = AppRoute.MusicSettings.name
         },
         LocalOpenSpeechSettings provides {
+            PlayerExpansion.dismissImmediately()
             routeName = AppRoute.SpeechSettings.name
         },
         LocalOpenSpeechExperiments provides {
+            PlayerExpansion.dismissImmediately()
             routeName = AppRoute.Experiments.name
         },
         LocalRailCreateChat provides { routeName = AppRoute.NewChat.name },

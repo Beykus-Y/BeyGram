@@ -83,4 +83,6 @@
     <string name="bg_speech_transcription_unavailable">Расшифровка сейчас недоступна</string>
     <string name="bg_speech_transcription_try_again">Проверьте модель и доступность локального аудио.</string>
     <string name="bg_speech_open_settings">Настройки BG Speech</string>
+    <string name="bg_speech_model_unavailable_title">Модель для выбранного языка недоступна</string>
+    <string name="bg_speech_model_unavailable_detail">Выберите доступную модель или язык в настройках BG Speech.</string>
 </resources>

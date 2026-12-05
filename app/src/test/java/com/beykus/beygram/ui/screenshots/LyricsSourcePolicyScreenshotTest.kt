@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.domain.lyrics.LyricsAnalysisBlockReason
@@ -19,12 +20,14 @@ import com.beykus.beygram.domain.lyrics.LyricsExportBlockReason
 import com.beykus.beygram.domain.lyrics.LyricsAnalysisBlockReason.LocalAudioUnavailable
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.screens.playback.LyricsNoTextWithPolicy
+import com.beykus.beygram.ui.screens.playback.LocalLyricsSetupPrompt
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.DarkTokens
 import com.beykus.beygram.ui.theme.LightTokens
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.assertEquals
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -85,6 +88,28 @@ class LyricsSourcePolicyScreenshotTest(private val style: DesignStyle, private v
         compose.onNodeWithText("BG Lyrics will wait for the current download to finish. It will not start another download.").assertExists()
         compose.onNodeWithText("Transcribe on device").assertDoesNotExist()
         captureReviewFrame("download")
+    }
+
+    @Test
+    fun setupActionRunsItsNavigationCallback() {
+        var opened = 0
+        compose.setContent {
+            BeyGramTheme(
+                darkTheme = dark,
+                tokens = if (dark) DarkTokens else LightTokens,
+                design = designFor(style, GlassQuality.Balanced),
+            ) {
+                Surface(Modifier.fillMaxSize()) {
+                    LocalLyricsSetupPrompt(
+                        title = com.beykus.beygram.R.string.bg_speech_disabled_for_lyrics,
+                        detail = com.beykus.beygram.R.string.bg_speech_enable_for_lyrics,
+                        onOpenSettings = { opened++ },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("BG Speech settings").performClick()
+        assertEquals(1, opened)
     }
 
     private fun captureReviewFrame(suffix: String = "restricted") {

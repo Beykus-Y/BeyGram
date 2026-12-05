@@ -109,6 +109,9 @@ private fun LocalLyricsSpeechSetup(onOpenSettings: (() -> Unit)?, onOpenExperime
     val context = LocalContext.current
     val service = androidx.compose.runtime.remember(context) { SpeechService.get(context) }
     val settings by service.settings.settings.collectAsStateWithLifecycle()
+    val modelAvailable = service.models.models.any {
+        it.id == settings.language.modelId && settings.language.code in it.languages
+    }
     when {
         !settings.enabled -> LocalLyricsSetupPrompt(
             title = R.string.bg_speech_disabled_for_lyrics,
@@ -120,6 +123,11 @@ private fun LocalLyricsSpeechSetup(onOpenSettings: (() -> Unit)?, onOpenExperime
             detail = R.string.bg_speech_enable_generation,
             onOpenSettings = onOpenExperiments,
         )
+        !modelAvailable -> LocalLyricsSetupPrompt(
+            title = R.string.bg_speech_model_unavailable_title,
+            detail = R.string.bg_speech_model_unavailable_detail,
+            onOpenSettings = onOpenSettings,
+        )
         else -> LocalLyricsSetupPrompt(
             title = R.string.bg_speech_transcription_unavailable,
             detail = R.string.bg_speech_transcription_try_again,
@@ -129,7 +137,7 @@ private fun LocalLyricsSpeechSetup(onOpenSettings: (() -> Unit)?, onOpenExperime
 }
 
 @Composable
-private fun LocalLyricsSetupPrompt(title: Int, detail: Int, onOpenSettings: (() -> Unit)?) {
+internal fun LocalLyricsSetupPrompt(title: Int, detail: Int, onOpenSettings: (() -> Unit)?) {
     val palette = beyGramPalette()
     Surface(shape = styledShape(14.dp), color = palette.surface2, contentColor = palette.textPrimary) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
