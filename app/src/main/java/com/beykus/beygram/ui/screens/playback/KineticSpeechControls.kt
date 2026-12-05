@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -34,6 +35,7 @@ import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.SpeechLyricAlignment
 import com.beykus.beygram.domain.music.TrackIdentity
+import com.beykus.beygram.domain.lyrics.lyricsAudioUsePolicy
 import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.speech.downloadFailureText
@@ -67,12 +69,13 @@ internal fun rememberKineticSpeech(
     track: TrackIdentity,
     lyrics: LyricsLoadState,
     playing: Boolean,
+    hasLocalAudio: Boolean = !track.localFilePath.isNullOrBlank(),
 ): KineticSpeechActions? {
     val context = LocalContext.current
     val service = remember(context) { SpeechService.get(context) }
     val settings by service.settings.settings.collectAsStateWithLifecycle()
-    if (!settings.enabled || !track.privacy.allowsExternalMetadataLookup ||
-        track.privacy.isRestrictedCatalog || track.localFilePath == null || track.durationMs <= 0L
+    val usePolicy = lyricsAudioUsePolicy(track, hasLocalAudio = hasLocalAudio)
+    if (!settings.enabled || !usePolicy.canAnalyzeLocally || track.durationMs <= 0L
     ) return null
     val original = (lyrics as? LyricsLoadState.Ready)?.takeUnless { it.isUpgrading }?.document
     val missing = (lyrics as? LyricsLoadState.Unavailable)?.reason == LyricsUnavailableReasonV2.NoText
@@ -94,6 +97,14 @@ internal fun rememberKineticSpeech(
     }
     val language = settings.language
     val model = service.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
+    LaunchedEffect(state, model, missing, settings.generateLyrics) {
+        if (missing && settings.generateLyrics && model != null && state.missingModelSize == null &&
+            model.id !in service.models.installed()
+        ) {
+            state.missingModelSize = model.downloadMiB
+            state.generateAfterDownload = missing
+        }
+    }
 
     fun start(generate: Boolean, downloadModel: Boolean = false) {
         if (playing || state.running) return
@@ -130,6 +141,7 @@ internal fun rememberKineticSpeech(
                     SpeechError.ModelMissing -> null
                     SpeechError.LanguageUnavailable -> R.string.bg_speech_model_missing
                     SpeechError.Unsupported -> R.string.bg_speech_unsupported
+                    SpeechError.PolicyDenied -> R.string.bg_speech_lyrics_analysis_denied
                     else -> failure.reason.downloadFailureText ?: R.string.bg_speech_lyrics_error
                 }
             } catch (_: Exception) {
@@ -158,7 +170,7 @@ internal fun rememberKineticSpeech(
 internal fun KineticSpeechControls(actions: KineticSpeechActions) {
     val palette = beyGramPalette()
     val state = actions.state
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("kinetic_speech_controls")) {
         if (state.running) {
             if (state.downloading) {
                 Text(stringResource(R.string.bg_speech_downloading_model), color = palette.textSecondary, fontSize = 12.sp)
