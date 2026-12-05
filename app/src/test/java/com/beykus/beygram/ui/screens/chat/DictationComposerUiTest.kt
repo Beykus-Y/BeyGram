@@ -2,18 +2,35 @@ package com.beykus.beygram.ui.screens.chat
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
 import com.beykus.beygram.R
 import com.beykus.beygram.ui.theme.BeyGramTheme
+import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
+import com.beykus.beygram.ui.motion.MotionToken
+import com.beykus.beygram.ui.motion.rememberMotionSpec
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +49,7 @@ class DictationComposerUiTest {
     fun listeningShowsTheLiveTextAndExplicitControls() {
         var paused = false
         var canceled = false
+        var voiceSent = false
         rule.setContent {
             BeyGramTheme {
                 Box(Modifier.width(320.dp)) {
@@ -45,8 +63,7 @@ class DictationComposerUiTest {
                         onPause = { paused = true },
                         onResume = {},
                         onCancel = { canceled = true },
-                        onSendVoice = {},
-                        onInsertPartial = {},
+                        onSendVoice = { voiceSent = true },
                     )
                 }
             }
@@ -55,12 +72,68 @@ class DictationComposerUiTest {
         rule.onNodeWithText("0:03").assertExists()
         rule.onNodeWithText("Listening…").assertExists()
         rule.onNodeWithText("hello wor").assertExists()
+        rule.onNodeWithText("Send voice message").assertIsDisplayed().performClick()
         rule.onNodeWithContentDescription("Pause").performClick()
         rule.onNodeWithContentDescription("Cancel dictation").performClick()
         rule.runOnIdle {
             assertTrue(paused)
             assertTrue(canceled)
+            assertTrue(voiceSent)
         }
+    }
+
+    @Test
+    @Config(qualifiers = "de-rDE-w360dp-h780dp-xhdpi")
+    fun compactVoiceSendAndDictationEntryRemainDistinctAccessibleActionsInRtl() {
+        var sentVoice = false
+        var startedDictation = false
+        rule.setContent {
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides LayoutDirection.Rtl) {
+                BeyGramTheme {
+                    Column {
+                        DictationEntryAction(enabled = true) { startedDictation = true }
+                        Box(Modifier.width(220.dp)) {
+                            DictationLiveSurface(
+                                ui = DictationUiState(
+                                    phase = DictationPhase.Listening,
+                                    elapsedMs = 2_000,
+                                    stableText = "Hallo",
+                                    hasVoice = true,
+                                ),
+                                onPause = {},
+                                onResume = {},
+                                onCancel = {},
+                                onSendVoice = { sentVoice = true },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        rule.onNodeWithContentDescription("Nachricht diktieren. Text bleibt als Entwurf")
+            .assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+            .performClick()
+        rule.onNodeWithContentDescription("Sprachnachricht senden")
+            .assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+            .performClick()
+        rule.runOnIdle {
+            assertTrue(startedDictation)
+            assertTrue(sentVoice)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w360dp-h780dp-xhdpi")
+    fun russianDictationEntryKeepsItsDraftMeaningAndTouchTarget() {
+        rule.setContent {
+            BeyGramTheme {
+                DictationEntryAction(enabled = true) {}
+            }
+        }
+
+        rule.onNodeWithContentDescription("Надиктовать сообщение. Текст останется черновиком")
+            .assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
     }
 
     @Test
@@ -73,7 +146,6 @@ class DictationComposerUiTest {
                     onResume = {},
                     onCancel = {},
                     onSendVoice = {},
-                    onInsertPartial = {},
                 )
             }
         }
@@ -86,21 +158,24 @@ class DictationComposerUiTest {
     fun failureKeepsTheTextAndTheVoiceRecordingAvailable() {
         var inserted = false
         var voiceSent = false
+        val failure = DictationUiState(
+            phase = DictationPhase.Failed,
+            stableText = "hello",
+            failure = R.string.bg_speech_recognition_error,
+            hasVoice = true,
+        )
         rule.setContent {
             BeyGramTheme {
-                DictationLiveSurface(
-                    ui = DictationUiState(
-                        phase = DictationPhase.Failed,
-                        stableText = "hello",
-                        failure = R.string.bg_speech_recognition_error,
-                        hasVoice = true,
-                    ),
-                    onPause = {},
-                    onResume = {},
-                    onCancel = {},
-                    onSendVoice = { voiceSent = true },
-                    onInsertPartial = { inserted = true },
-                )
+                Column {
+                    DictationLiveSurface(
+                        ui = failure,
+                        onPause = {},
+                        onResume = {},
+                        onCancel = {},
+                        onSendVoice = { voiceSent = true },
+                    )
+                    DictationFinishControl({ failure }) { inserted = true }
+                }
             }
         }
         rule.onNodeWithText("Could not transcribe the recording.").assertExists()
@@ -123,7 +198,7 @@ class DictationComposerUiTest {
                 ) { finished = true }
             }
         }
-        rule.onNodeWithContentDescription("Finish recording").assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("Finish and keep text in draft").assertIsEnabled().performClick()
         rule.runOnIdle { assertTrue(finished) }
     }
 
@@ -134,6 +209,143 @@ class DictationComposerUiTest {
                 DictationFinishControl({ DictationUiState(phase = DictationPhase.Finalizing) }) {}
             }
         }
-        rule.onNodeWithContentDescription("Finish recording").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Finish and keep text in draft").assertIsNotEnabled()
     }
+
+    @Test
+    fun entryTransitionsInsideTheFieldAndCancelKeepsExistingDraft() {
+        val current = mutableStateOf(DictationUiState())
+        var draft = "Keep this typed draft"
+        var voiceSent = false
+        var fieldWithEntryHeight = 0
+        var fieldBaselineHeight = 0
+        rule.setContent {
+            BeyGramTheme {
+                Column(Modifier.width(320.dp)) {
+                    // Production-shaped comparison: the existing reply strip and one-line text field are mounted
+                    // identically; the dictation action lives beside the existing sticker action in the input row.
+                    FormattingTextField(
+                        value = draft,
+                        entities = emptyList(),
+                        onChange = { draft = it },
+                        onEntitiesChange = {},
+                        placeholder = "Message",
+                        locked = false,
+                        isError = false,
+                        modifier = Modifier.fillMaxWidth().onGloballyPositioned { fieldWithEntryHeight = it.size.height },
+                        header = {
+                            ComposerDictationTransition(
+                                ui = current.value,
+                                onPause = { current.value = current.value.copy(phase = DictationPhase.Paused) },
+                                onResume = { current.value = current.value.copy(phase = DictationPhase.Listening) },
+                                onCancel = { current.value = DictationUiState() },
+                                onSendVoice = { voiceSent = true },
+                            )
+                            ChatReplyHeaderStrip("Replying to Sam", "Original typed context", false, false) {}
+                        },
+                        trailingAction = {
+                            Row {
+                                DictationEntryAction(enabled = true) {
+                                    current.value = DictationUiState(phase = DictationPhase.Listening)
+                                }
+                                com.beykus.beygram.ui.screens.chat.StickerPanelEntryButton(false, true) {}
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FormattingTextField(
+                        value = draft,
+                        entities = emptyList(),
+                        onChange = { draft = it },
+                        onEntitiesChange = {},
+                        placeholder = "Message",
+                        locked = false,
+                        isError = false,
+                        modifier = Modifier.fillMaxWidth().onGloballyPositioned { fieldBaselineHeight = it.size.height },
+                        header = { ChatReplyHeaderStrip("Replying to Sam", "Original typed context", false, false) {} },
+                        trailingAction = { com.beykus.beygram.ui.screens.chat.StickerPanelEntryButton(false, true) {} },
+                    )
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        rule.onNodeWithTag("dictation_entry_action").assertIsDisplayed()
+        rule.runOnIdle { assertEquals("idle dictation must not add a header row", fieldBaselineHeight, fieldWithEntryHeight) }
+        rule.onNodeWithTag("dictation_entry_action").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Listening…").assertExists()
+        rule.onNodeWithContentDescription("Cancel dictation").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("dictation_entry_action").assertIsDisplayed()
+        rule.runOnIdle {
+            assertTrue(draft == "Keep this typed draft")
+            assertTrue("starting/canceling dictation must never send voice", !voiceSent)
+        }
+    }
+
+    @Test
+    fun activeSurfaceStaysVisibleUntilItsCollapseFinishes() {
+        val current = mutableStateOf(DictationUiState(phase = DictationPhase.Listening, stableText = "kept text"))
+        var voiceSent = false
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            BeyGramTheme {
+                Column(Modifier.width(320.dp)) {
+                    ComposerDictationTransition(
+                        ui = current.value,
+                        onPause = {},
+                        onResume = {},
+                        onCancel = { current.value = DictationUiState() },
+                        onSendVoice = { voiceSent = true },
+                    )
+                    ChatReplyHeaderStrip("Replying to Sam", "Original typed context", false, false) {}
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.onNodeWithText("Listening…").assertIsDisplayed()
+        rule.runOnIdle { current.value = DictationUiState() }
+        rule.mainClock.advanceTimeBy(16)
+        rule.waitForIdle()
+        rule.onNodeWithText("Listening…").assertExists()
+        rule.onNodeWithText("Send voice message").performClick()
+        rule.runOnIdle { assertTrue("outgoing controls cannot send twice", !voiceSent) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.onNodeWithText("Listening…").assertDoesNotExist()
+    }
+
+    @Test
+    fun motionOffStartsAndCollapsesWithoutAnimation() {
+        val current = mutableStateOf(DictationUiState())
+        var instant = false
+        rule.setContent {
+            BeyGramTheme {
+                CompositionLocalProvider(LocalSystemReducedMotion provides true) {
+                    MotionExpandInstantProbe { instant = it }
+                    ComposerDictationTransition(
+                        ui = current.value,
+                        onPause = {},
+                        onResume = {},
+                        onCancel = {},
+                        onSendVoice = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.runOnIdle { assertTrue("Motion Off resolves the actual composer transition as instant", instant) }
+        rule.runOnIdle { current.value = DictationUiState(phase = DictationPhase.Listening) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Listening…").assertIsDisplayed()
+        rule.runOnIdle { current.value = DictationUiState() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Listening…").assertDoesNotExist()
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun MotionExpandInstantProbe(onRead: (Boolean) -> Unit) {
+    val instant = rememberMotionSpec(MotionToken.MediaExpand).isInstant
+    androidx.compose.runtime.SideEffect { onRead(instant) }
 }
