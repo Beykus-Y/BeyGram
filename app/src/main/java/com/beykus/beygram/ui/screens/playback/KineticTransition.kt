@@ -253,3 +253,17 @@ internal fun kineticGapAlpha(positionMs: Long, endMs: Long, nextStartMs: Long?):
 /** After a real pause the old phrase must not be brought back as a transition. */
 internal fun kineticGapSuppressesTransition(gapMs: Long): Boolean =
     gapMs > KINETIC_GAP_HOLD_MS
+
+/** Reveal decorative artwork only after the real lyric gap is long and the outgoing words have fully cleared. */
+internal fun kineticSceneCoverRevealVisible(
+    positionMs: Long,
+    previousEndMs: Long,
+    nextStartMs: Long?,
+    outgoingCleared: Boolean,
+): Boolean {
+    val next = nextStartMs ?: return false
+    val gap = next - previousEndMs
+    if (!outgoingCleared || gap <= KINETIC_GAP_LONG_MS) return false
+    val outgoingFadeEnd = previousEndMs + KINETIC_GAP_HOLD_MS / 2L + KINETIC_GAP_FADE_MS
+    return positionMs >= outgoingFadeEnd && positionMs + KINETIC_ENTRY_LEAD_MS < next
+}

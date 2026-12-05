@@ -87,6 +87,13 @@ internal object ArtworkPeek {
     }
 }
 
+/** Returns only a bitmap already displayed for both this exact request and playback occurrence. Never decodes or fetches. */
+internal fun cachedArtworkForRequestAndTrack(requestKey: String?, trackKey: String?): Bitmap? {
+    if (requestKey.isNullOrBlank() || requestKey == "|" || trackKey.isNullOrBlank()) return null
+    val requestBitmap = ArtworkPeek.get(requestKey) ?: return null
+    return requestBitmap.takeIf { ArtworkPeek.getTrack(trackKey) === it }
+}
+
 /** Both sources belong to the key: a miss for the cover alone must not hide an audio file that arrives later. */
 internal fun artworkCacheKey(artFile: File?, audioFile: File?): String? {
     if (artFile == null && audioFile == null) return null
@@ -254,7 +261,8 @@ internal fun TrackArtwork(
     border: Color? = null,
     trackKey: String? = null,
     holdPrevious: Boolean = false,
-    visualScope: Any? = null
+    visualScope: Any? = null,
+    onArtworkReady: ((requestKey: String, trackKey: String?, bitmap: Bitmap) -> Unit)? = null,
 ) {
     val displayKey = artworkRequestKey(artworkPath, audioPath)
     val state = remember(visualScope) { TrackArtworkState() }
@@ -273,7 +281,11 @@ internal fun TrackArtwork(
         decoded.bitmap?.let { ArtworkPeek.put(displayKey, it, trackKey) }
     }
     // Record the ready cover of the request that owns this composition, so the next request can hold it.
-    if (image.source == displayKey && image.bitmap != null) state.held = image.bitmap
+    val readyBitmap = image.bitmap
+    if (image.source == displayKey && readyBitmap != null) state.held = readyBitmap
+    if (image.source == displayKey && readyBitmap != null) {
+        SideEffect { onArtworkReady?.invoke(displayKey, trackKey, readyBitmap) }
+    }
     val visible = state.visible(image, displayKey, cached, holdPrevious)
     val mediaMotion = rememberMotionSpec(MotionToken.MediaExpand)
     val shape = RoundedCornerShape(cornerRadius)
