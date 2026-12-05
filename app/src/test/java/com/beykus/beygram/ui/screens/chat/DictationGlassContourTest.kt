@@ -4,6 +4,7 @@ import android.app.Application
 import com.beykus.beygram.data.speech.SpeechPcm
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,6 +43,43 @@ class DictationGlassContourTest {
         assertEquals(false, dictationContourSupportsRuntimeShader(32))
         assertEquals(true, dictationContourSupportsRuntimeShader(33))
         assertEquals(true, dictationContourSupportsRuntimeShader(34))
+    }
+
+    @Test fun drawFailureQuarantinesShaderButKeepsCanvasFallbackOnEveryReentry() {
+        var fallbackDraws = 0
+        var shaderTouches = 0
+        var diagnostics = 0
+        var diagnosticMessage = ""
+        val gate = DictationContourShaderGate { error ->
+            diagnostics++
+            diagnosticMessage = error.message.orEmpty()
+        }
+
+        repeat(5) {
+            drawDictationContourFrame(
+                gate = gate,
+                drawCanvasRim = { fallbackDraws++ },
+                drawShader = {
+                    shaderTouches++
+                    throw IllegalStateException("simulated renderer draw failure")
+                },
+            )
+        }
+
+        assertEquals(5, fallbackDraws)
+        assertEquals("only the first failed draw may touch the bad shader", 1, shaderTouches)
+        assertEquals("draw failure is diagnosed once per composable lifetime", 1, diagnostics)
+        assertEquals("simulated renderer draw failure", diagnosticMessage)
+        assertFalse(gate.isEnabled)
+    }
+
+    @Test fun motionOffDoesNotCreateShaderOrTrackIncomingPcmLevel() {
+        assertTrue(dictationContourShouldCreateShader(apiLevel = 33, motionOff = false))
+        assertFalse(dictationContourShouldCreateShader(apiLevel = 33, motionOff = true))
+        assertFalse(dictationContourShouldCreateShader(apiLevel = 32, motionOff = false))
+        assertEquals(0f, dictationContourSignalTarget(DictationPhase.Listening, 0.07f, motionOff = true), 0f)
+        assertEquals(0f, dictationContourSignalTarget(DictationPhase.Listening, 0.70f, motionOff = true), 0f)
+        assertEquals(0f, dictationContourSignalTarget(DictationPhase.Paused, 0.70f, motionOff = false), 0f)
     }
 
     private fun assertNotNullAndReturn(shader: android.graphics.RuntimeShader?): android.graphics.RuntimeShader {

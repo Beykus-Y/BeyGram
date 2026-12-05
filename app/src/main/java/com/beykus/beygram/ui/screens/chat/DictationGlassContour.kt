@@ -5,8 +5,11 @@ import android.os.Build
 import android.util.Log
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -25,6 +28,7 @@ import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.motion.LocalMotionSettings
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "DictationGlassContour"
 
@@ -68,67 +72,124 @@ internal fun rememberDictationGlassContour(
 
     val motion = rememberMotionSpec(MotionToken.MicroFeedback)
     val motionOff = motion.isInstant || !LocalMotionSettings.current.enabled || LocalSystemReducedMotion.current
-    val signalTarget = if (phase == DictationPhase.Listening) level.coerceIn(0f, 1f) else 0f
-    val easedSignal by animateFloatAsState(
-        targetValue = signalTarget,
-        animationSpec = motion.animationSpec(),
-        label = "dictation_glass_pcm_glow",
-    )
-    val shader = remember { createDictationContourShader() }
+    val signalTarget = dictationContourSignalTarget(phase, level, motionOff)
+    val easedSignal = if (motionOff) {
+        0f
+    } else {
+        val animated by animateFloatAsState(
+            targetValue = signalTarget,
+            animationSpec = motion.animationSpec(),
+            label = "dictation_glass_pcm_glow",
+        )
+        animated
+    }
+    var shader by remember { mutableStateOf<RuntimeShader?>(null) }
+    var shaderCreationAttempted by remember { mutableStateOf(false) }
+    if (!shaderCreationAttempted && dictationContourShouldCreateShader(Build.VERSION.SDK_INT, motionOff)) {
+        // Compile once after composition, and do not even create an AGSL object while motion is disabled.
+        SideEffect {
+            shader = createDictationContourShader()
+            shaderCreationAttempted = true
+        }
+    }
     val shaderBrush = remember(shader) { shader?.let(::ShaderBrush) }
+    val shaderGate = remember {
+        DictationContourShaderGate { error ->
+            Log.w(TAG, "Dictation rim shader failed during draw; using static Canvas rim", error)
+        }
+    }
     val baseColor = palette.accent
     val highlightColor = androidx.compose.ui.graphics.lerp(baseColor, Color.White, 0.62f)
     val energy = dictationContourEnergy(easedSignal, motionOff)
 
-    return Modifier.drawWithCache {
-        val inset = 1.dp.toPx()
-        val strokeWidth = 1.4.dp.toPx()
-        val drawSize = Size((size.width - inset * 2).coerceAtLeast(1f), (size.height - inset * 2).coerceAtLeast(1f))
-        val drawCorner = (corner.toPx() - inset).coerceAtLeast(0f)
-        val fallback = Brush.sweepGradient(
-            listOf(baseColor.copy(alpha = 0.50f), highlightColor.copy(alpha = 0.92f), baseColor.copy(alpha = 0.42f)),
-            center = Offset(size.width / 2f, size.height / 2f),
-        )
-        onDrawWithContent {
-            drawContent()
-            val position = Offset(inset, inset)
-            val radius = CornerRadius(drawCorner, drawCorner)
-            // The Canvas stroke is the stable glass rim, and also guarantees a visible fallback on devices that do
-            // not support RuntimeShader. AGSL contributes the narrow signal-driven specular glint above it.
-            drawRoundRect(
-                brush = fallback,
-                topLeft = position,
-                size = drawSize,
-                cornerRadius = radius,
-                alpha = (0.30f + energy * 0.42f).coerceIn(0.30f, 0.72f),
-                style = Stroke(strokeWidth),
+    return remember(shader, shaderBrush, shaderGate, baseColor, highlightColor, energy, motionOff, corner) {
+        Modifier.drawWithCache {
+            val inset = 1.dp.toPx()
+            val strokeWidth = 1.4.dp.toPx()
+            val drawSize = Size((size.width - inset * 2).coerceAtLeast(1f), (size.height - inset * 2).coerceAtLeast(1f))
+            val drawCorner = (corner.toPx() - inset).coerceAtLeast(0f)
+            val fallback = Brush.sweepGradient(
+                listOf(baseColor.copy(alpha = 0.50f), highlightColor.copy(alpha = 0.92f), baseColor.copy(alpha = 0.42f)),
+                center = Offset(size.width / 2f, size.height / 2f),
             )
-            if (shader != null && shaderBrush != null) {
-                try {
-                    shader.setFloatUniform("uResolution", drawSize.width, drawSize.height)
-                    shader.setFloatUniform("uRadius", drawCorner)
-                    shader.setFloatUniform("uEnergy", energy)
-                    shader.setFloatUniform("uAccent", baseColor.red, baseColor.green, baseColor.blue, baseColor.alpha)
-                    shader.setFloatUniform(
-                        "uHighlight", highlightColor.red, highlightColor.green, highlightColor.blue, highlightColor.alpha,
-                    )
-                    drawRoundRect(
-                        brush = shaderBrush,
-                        topLeft = position,
-                        size = drawSize,
-                        cornerRadius = radius,
-                    )
-                } catch (error: RuntimeException) {
-                    Log.w(TAG, "Dictation rim shader failed during draw; using static Canvas rim", error)
-                    // The Canvas stroke above already supplies the safe static fallback.
-                }
+            onDrawWithContent {
+                drawContent()
+                val position = Offset(inset, inset)
+                val radius = CornerRadius(drawCorner, drawCorner)
+                val activeShader = shader
+                val activeBrush = shaderBrush
+                // Always paint the static Canvas rim first. It remains available after shader construction or draw failure.
+                drawDictationContourFrame(
+                    gate = shaderGate,
+                    drawCanvasRim = {
+                        drawRoundRect(
+                            brush = fallback,
+                            topLeft = position,
+                            size = drawSize,
+                            cornerRadius = radius,
+                            alpha = (0.30f + energy * 0.42f).coerceIn(0.30f, 0.72f),
+                            style = Stroke(strokeWidth),
+                        )
+                    },
+                    drawShader = if (!motionOff && activeShader != null && activeBrush != null) {
+                        {
+                            activeShader.setFloatUniform("uResolution", drawSize.width, drawSize.height)
+                            activeShader.setFloatUniform("uRadius", drawCorner)
+                            activeShader.setFloatUniform("uEnergy", energy)
+                            activeShader.setFloatUniform("uAccent", baseColor.red, baseColor.green, baseColor.blue, baseColor.alpha)
+                            activeShader.setFloatUniform(
+                                "uHighlight", highlightColor.red, highlightColor.green, highlightColor.blue, highlightColor.alpha,
+                            )
+                            drawRoundRect(
+                                brush = activeBrush,
+                                topLeft = position,
+                                size = drawSize,
+                                cornerRadius = radius,
+                            )
+                        }
+                    } else null,
+                )
             }
         }
     }
 }
 
+/** Remembers a draw-time shader failure for this composable lifetime and reports it only once. */
+internal class DictationContourShaderGate(
+    private val onFailure: (RuntimeException) -> Unit,
+) {
+    private val failed = AtomicBoolean(false)
+
+    val isEnabled: Boolean get() = !failed.get()
+
+    fun draw(block: () -> Unit) {
+        if (!isEnabled) return
+        try {
+            block()
+        } catch (error: RuntimeException) {
+            if (failed.compareAndSet(false, true)) onFailure(error)
+        }
+    }
+}
+
+/** Canvas is intentionally drawn first on every frame, even after a shader has been quarantined. */
+internal fun drawDictationContourFrame(
+    gate: DictationContourShaderGate,
+    drawCanvasRim: () -> Unit,
+    drawShader: (() -> Unit)?,
+) {
+    drawCanvasRim()
+    drawShader?.let(gate::draw)
+}
+
+internal fun dictationContourSignalTarget(phase: DictationPhase, level: Float, motionOff: Boolean): Float =
+    if (motionOff || phase != DictationPhase.Listening) 0f else level.coerceIn(0f, 1f)
+
 internal fun dictationContourEnergy(level: Float, motionOff: Boolean): Float =
     if (motionOff) 0f else level.coerceIn(0f, 1f)
+
+internal fun dictationContourShouldCreateShader(apiLevel: Int, motionOff: Boolean): Boolean =
+    dictationContourSupportsRuntimeShader(apiLevel) && !motionOff
 
 internal fun createDictationContourShader(): RuntimeShader? {
     if (!dictationContourSupportsRuntimeShader(Build.VERSION.SDK_INT)) return null
