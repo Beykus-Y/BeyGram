@@ -39,23 +39,23 @@ class LyricsAudioDownloadStateTest {
 
         first.downloading.set(true)
         compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onNodeWithText("Resolver downloading").fetchSemanticsNodes().isNotEmpty()
+            isDisplayed("Resolver downloading")
         }
         first.downloading.set(false)
         compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onNodeWithText("No transfer").fetchSemanticsNodes().isNotEmpty()
+            isDisplayed("No transfer")
         }
 
         item = playbackItem("acct-b", "tg|second", second.source())
         compose.onNodeWithText("No transfer").assertIsDisplayed()
         second.downloading.set(true)
         compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onNodeWithText("Resolver downloading").fetchSemanticsNodes().isNotEmpty()
+            isDisplayed("Resolver downloading")
         }
         second.downloading.set(false)
         second.complete.set(true)
         compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onNodeWithText("No transfer").fetchSemanticsNodes().isNotEmpty()
+            isDisplayed("No transfer")
         }
 
         item = playbackItem("acct-b", "local|ready", source = null)
@@ -72,6 +72,9 @@ class LyricsAudioDownloadStateTest {
         fileId = key.hashCode(),
         growing = source,
     )
+
+    private fun isDisplayed(text: String): Boolean =
+        runCatching { compose.onNodeWithText(text).assertIsDisplayed() }.isSuccess
 
     private class ResolverTransfer {
         val downloading = AtomicBoolean(false)
