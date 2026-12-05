@@ -36,6 +36,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -181,6 +182,45 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
             assertEquals("мир", fragment.text)
             assertEquals(7, fragment.position)
             assertTrue(fragment.entities.isEmpty())
+        }
+    }
+
+    @Test fun customEmojiSelectionCopiesOriginalUtf16Text() {
+        val family = "👨‍👩‍👧‍👦"
+        val source = "before $family after"
+        val emojiStart = source.indexOf(family)
+        val customEmoji = MessageTextEntity(emojiStart, family.length, TextStyleKind.CustomEmoji, "42")
+        val message = textMessage(source, listOf(customEmoji))
+
+        open(privateChat(), message)
+        selectAllText(source)
+        compose.onNodeWithText(copyTextLabel).performClick()
+        compose.runOnIdle { assertEquals(source, copied) }
+        editor.assertDoesNotExist()
+    }
+
+    @Test fun customEmojiSelectionQuotesOriginalUtf16TextAndEntity() {
+        val family = "👨‍👩‍👧‍👦"
+        val source = "before $family after"
+        val emojiStart = source.indexOf(family)
+        val customEmoji = MessageTextEntity(emojiStart, family.length, TextStyleKind.CustomEmoji, "42")
+        val message = textMessage(source, listOf(customEmoji))
+
+        open(privateChat(), message)
+        selectAllText(source)
+        compose.onNodeWithText(quoteLabel).performClick()
+        compose.runOnIdle {
+            val fragment = requireNotNull(quote)
+            assertEquals(source, fragment.text)
+            assertEquals(0, fragment.position)
+            assertEquals(listOf(customEmoji), fragment.entities)
+        }
+        editor.assertDoesNotExist()
+    }
+
+    private fun selectAllText(source: String) {
+        editor.performSemanticsAction(SemanticsActions.SetSelection) { setSelection ->
+            assertTrue(setSelection(0, source.length, true))
         }
     }
 
