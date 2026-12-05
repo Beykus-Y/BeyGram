@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -78,7 +78,7 @@ class BgKineticTransitionScreenshotTest {
         advancePlaybackTo(position, 3_100)
         waitForCanvasText("Первый кадр")
         assertCanvasText("Первый кадр")
-        compose.onAllNodesWithText("Второй кадр").assertDoesNotExist()
+        compose.onAllNodesWithText("Второй кадр").assertCountEquals(0)
         capture("bg_kinetic_gap_hold.png")
         advancePlaybackTo(position, 3_300)
         waitForCanvasText("Второй кадр")
