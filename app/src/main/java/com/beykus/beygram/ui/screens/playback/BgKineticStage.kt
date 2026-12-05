@@ -2,16 +2,21 @@
 
 import android.os.Trace
 import android.util.Log
+import android.graphics.Bitmap
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,13 +32,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -47,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.lyrics.LyricsDocument
@@ -93,6 +102,9 @@ internal fun BgKineticStage(
     beatSignal: KineticBeatSignal? = null,
     ambientAccent: Color? = null,
     ambientTrackKey: String? = null,
+    visualSceneCoverEnabled: Boolean = false,
+    artworkBitmap: Bitmap? = null,
+    artworkIdentity: String? = null,
 ) {
     val phrases = remember(document) { KineticPhraseTimeline(document) }
     val earlyEntryEnabled = kineticMotionActive(motion) && !motion.powerSaver
@@ -147,6 +159,10 @@ internal fun BgKineticStage(
     val backdropBrush = remember(trackKey, palette.surface, backdropWash) {
         kineticBackdropBrush(palette.surface, backdropWash)
     }
+    val sceneArtwork = artworkBitmap?.takeIf {
+        visualSceneCoverEnabled && artworkIdentity == trackKey
+    }
+    val sceneArtworkImage = remember(sceneArtwork) { sceneArtwork?.asImageBitmap() }
     BoxWithConstraints(
         // Draw the wash behind the padded text layer: it fills the whole scene without moving any content.
         modifier.fillMaxSize()
@@ -305,6 +321,26 @@ internal fun BgKineticStage(
                     (gapEnd == null || kineticGapAlpha(position.value, gapEnd, gapNextStart) > 0.01f)
             }
         }
+        val sceneCoverReveal by remember(sceneArtworkImage, current, showGap, gapEnd, gapNextStart, position) {
+            derivedStateOf {
+                sceneArtworkImage != null && current == null && !showGap && gapEnd != null &&
+                    kineticSceneCoverRevealVisible(
+                        positionMs = position.value,
+                        previousEndMs = gapEnd,
+                        nextStartMs = gapNextStart,
+                        outgoingCleared = true,
+                    )
+            }
+        }
+        val sceneCoverAlpha by animateFloatAsState(
+            targetValue = if (sceneCoverReveal) 1f else 0f,
+            animationSpec = if (sceneCoverReveal && kineticBackdropAnimated(motion)) {
+                tween(KINETIC_BACKDROP_FADE_MS)
+            } else {
+                snap()
+            },
+            label = "kineticSceneCover",
+        )
         SideEffect {
             when {
                 current != null -> {
@@ -635,6 +671,21 @@ internal fun BgKineticStage(
                 style = style,
                 color = palette.textPrimary,
                 modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (sceneArtworkImage != null && sceneCoverAlpha > 0.001f) {
+            val coverShape = RoundedCornerShape(18.dp)
+            Image(
+                bitmap = sceneArtworkImage,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(112.dp)
+                    .clip(coverShape)
+                    .border(1.dp, palette.surface.copy(alpha = 0.76f), coverShape)
+                    .graphicsLayer { alpha = sceneCoverAlpha }
+                    .testTag("bg-kinetic-visual-scene-cover"),
             )
         }
     }

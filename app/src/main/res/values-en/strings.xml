@@ -1181,6 +1181,7 @@
     <string name="bg_kinetic_standard">Standard lyrics</string>
     <string name="bg_kinetic_camera">Camera</string>
     <string name="bg_kinetic_music">Music response</string>
+    <string name="bg_kinetic_visual_scene_cover">Cover during long pauses</string>
     <string name="bg_kinetic_reduce_motion">Reduce motion</string>
     <string name="bg_kinetic_power_saver">Power saver</string>
     <string name="bg_kinetic_diagnostics">BG Kinetic diagnostics</string>

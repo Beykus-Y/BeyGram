@@ -285,6 +285,9 @@ internal fun LyricsPanel(
     val styleConfig = rememberLyricsStyleConfig()
     val isYandexTrack = player.item.key.startsWith(YANDEX_TRACK_KEY_PREFIX)
     val trackId = remember(player.item.key) { player.item.key.removePrefix(YANDEX_TRACK_KEY_PREFIX) }
+    val providerCover = rememberProviderCover(ProviderTracks.byKey(player.item.key)?.coverUrl)
+    val artworkPath = player.item.artworkPath?.takeIf { it.isNotBlank() } ?: providerCover
+    val audioPath = player.item.path.takeIf { it.isNotBlank() }
     var retryNonce by remember(player.item.key) { mutableIntStateOf(0) }
     val sheetTrackScope = remember(player.item.accountId, player.item.key, player.item.occurrenceId) {
         LyricsSheetTrackScope(player.item.accountId, player.item.key, player.item.occurrenceId)
@@ -347,6 +350,27 @@ internal fun LyricsPanel(
         style = styleConfig.motion,
         reducedMotion = styleConfig.kinetic.reducedMotion || reducedMotion,
     )
+    val visualSceneArtworkRequest = artworkRequestKey(artworkPath, audioPath)
+    var loadedVisualSceneArtwork by remember(visualSceneArtworkRequest, player.item.occurrenceId) {
+        mutableStateOf(
+            cachedArtworkForRequestAndTrack(visualSceneArtworkRequest, player.item.occurrenceId),
+        )
+    }
+    val visualSceneArtwork = if (styleConfig.kineticAvailable && styleConfig.kineticSelected &&
+        styleConfig.visualSceneCoverEnabled
+    ) {
+        loadedVisualSceneArtwork
+            ?: cachedArtworkForRequestAndTrack(visualSceneArtworkRequest, player.item.occurrenceId)
+    } else {
+        null
+    }
+    val onVisualSceneArtworkReady: (String, String?, android.graphics.Bitmap) -> Unit = { requestKey, trackKey, bitmap ->
+        if (requestKey == visualSceneArtworkRequest && trackKey == player.item.occurrenceId &&
+            cachedArtworkForRequestAndTrack(requestKey, trackKey) === bitmap
+        ) {
+            loadedVisualSceneArtwork = bitmap
+        }
+    }
     val speechLyrics = if (fetchLyrics == null) {
         rememberKineticSpeech(
             trackIdentity,
@@ -371,6 +395,8 @@ internal fun LyricsPanel(
     Column(modifier.fillMaxSize()) {
         LyricsHeader(
             player = player,
+            providerCover = providerCover,
+            onArtworkReady = onVisualSceneArtworkReady,
             onBack = onBack,
             onOpenStyle = {
                 styleSheetRequest = BoundLyricsStyleSheet(sheetTrackScope, null)
@@ -413,6 +439,8 @@ internal fun LyricsPanel(
                     style = styleConfig,
                     ambientAccent = ambientAccent,
                     ambientTrackKey = ambientTrackKey,
+                    visualSceneArtwork = visualSceneArtwork,
+                    visualSceneArtworkIdentity = player.item.key,
                     onSeekToMs = seekHandler,
                     onLongPressLine = { lineText ->
                         styleSheetRequest = BoundLyricsStyleSheet(sheetTrackScope, lineText)
@@ -482,6 +510,8 @@ internal fun LyricsPanel(
 @Composable
 private fun LyricsHeader(
     player: MusicPlayerUi,
+    providerCover: String?,
+    onArtworkReady: (String, String?, android.graphics.Bitmap) -> Unit,
     onBack: () -> Unit,
     onOpenStyle: () -> Unit,
     backFocus: FocusRequester
@@ -489,7 +519,6 @@ private fun LyricsHeader(
     val palette = beyGramPalette()
     val haptic = LocalHapticFeedback.current
     val swipeThresholdPx = with(LocalDensity.current) { 64.dp.toPx() }
-    val providerCover = rememberProviderCover(ProviderTracks.byKey(player.item.key)?.coverUrl)
     val title = player.item.musicTitle().ifBlank { stringResource(R.string.media_kind_audio) }
     val artist = player.item.musicArtist()
 
@@ -553,7 +582,8 @@ private fun LyricsHeader(
                 border = palette.divider.copy(alpha = 0.5f),
                 holdPrevious = true,
                 trackKey = player.item.occurrenceId,
-                visualScope = player.item.origin?.accountId ?: "local"
+                visualScope = player.item.origin?.accountId ?: "local",
+                onArtworkReady = onArtworkReady,
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -734,6 +764,8 @@ private fun LyricsContentV2(
     localPolicyNotice: LyricsAudioUsePolicy? = null,
     noTextSpeech: KineticSpeechActions? = null,
     audioDownloading: Boolean = false,
+    visualSceneArtwork: android.graphics.Bitmap? = null,
+    visualSceneArtworkIdentity: String? = null,
     onOpenSpeechSettings: (() -> Unit)? = null,
     onOpenSpeechExperiments: (() -> Unit)? = null,
     onRetry: () -> Unit,
@@ -822,6 +854,9 @@ private fun LyricsContentV2(
                     beatSignal = beat,
                     ambientAccent = ambientAccent,
                     ambientTrackKey = ambientTrackKey,
+                    visualSceneCoverEnabled = style.visualSceneCoverEnabled,
+                    artworkBitmap = visualSceneArtwork,
+                    artworkIdentity = visualSceneArtworkIdentity,
                 )
             } else {
                 ReadyLyricsV2(
@@ -1642,6 +1677,12 @@ private fun LyricsStyleSheet(
                     }
                     LyricsStyleChip(stringResource(R.string.bg_kinetic_power_saver), options.powerSaver) {
                         onUpdate { it.copy(kinetic = options.copy(powerSaver = !options.powerSaver)) }
+                    }
+                    LyricsStyleChip(
+                        stringResource(R.string.bg_kinetic_visual_scene_cover),
+                        config.visualSceneCoverEnabled,
+                    ) {
+                        onUpdate { it.copy(visualSceneCoverEnabled = !it.visualSceneCoverEnabled) }
                     }
                     if (BuildConfig.DEBUG) {
                         LyricsStyleChip(stringResource(R.string.bg_kinetic_diagnostics), options.diagnostics) {
