@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -53,7 +52,6 @@ import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import kotlinx.coroutines.delay
@@ -61,7 +59,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -445,7 +442,7 @@ internal fun MessageContextPopover(
         Box(
             Modifier
                 .fillMaxSize()
-                .onGloballyPositioned { rootBounds = it.boundsInWindow() }
+                .onGloballyPositioned { rootBounds = it.mediaScreenBounds() }
                 .pointerInput(closing) {
                     if (closing) {
                         awaitPointerEventScope {
@@ -456,24 +453,13 @@ internal fun MessageContextPopover(
                         }
                     }
                 }
-                .drawBehind {
-                    val root = rootBounds ?: Rect(0f, 0f, size.width, size.height)
-                    val scrim = computeMessageContextScrimBounds(root, composerBounds)
-                    val top = (scrim.top - root.top).coerceIn(0f, size.height)
-                    val bottom = (scrim.bottom - root.top).coerceIn(top, size.height)
-                    drawRect(
-                        color = Color.Black.copy(alpha = (if (showForeground) 0.62f else 0.28f) * progress),
-                        size = Size(size.width, bottom - top),
-                        topLeft = Offset(0f, top)
-                    )
-                }
         ) {
-            Box(
-                Modifier.fillMaxSize().clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = dismiss
-                )
+            MessageContextBackdrop(
+                rootBounds = rootBounds,
+                composerBounds = composerBounds,
+                progress = progress,
+                showForeground = showForeground,
+                onDismiss = dismiss
             )
             if (scene != null && foreground != null) {
                 val root = rootBounds ?: Rect.Zero

@@ -944,9 +944,9 @@ fun ChatScreen(
     val bubbleCoordinates = remember(chat.id) { HashMap<Long, LayoutCoordinates>() }
     // Screen rectangle of a media bubble or album. A detached layout cannot be measured, so it reads as missing.
     fun mediaOrigin(id: Long): Rect? = mediaCoordinates[id]?.mediaScreenBounds()
-    // Window rectangle of a single bubble. Album members have no bubble entry: they use the album's screen rectangle,
-    // as their menu anchor always has.
-    fun bubbleRect(id: Long): Rect? = bubbleCoordinates[id]?.takeIf { it.isAttached }?.boundsInWindow() ?: mediaOrigin(id)
+    // Screen rectangle of a single bubble. Popup and chat content live in separate windows, so keep the
+    // anchor in the same screen coordinate space as the popup root and composer bounds.
+    fun bubbleRect(id: Long): Rect? = bubbleCoordinates[id]?.takeIf { it.isAttached }?.mediaScreenBounds() ?: mediaOrigin(id)
     var actionAnchorBounds by remember(chat.id) { mutableStateOf<Rect?>(null) }
     val actionMessage = actionsId?.let { id -> messages.firstOrNull { it.id == id } }
     // An album's reactions sit on one of its messages, so the picker and the chips act on that message.
@@ -1535,7 +1535,10 @@ fun ChatScreen(
     val keyboardOpen by remember(imeInsets, imeDensity) { derivedStateOf { imeInsets.getBottom(imeDensity) > 0 } }
     val compactChrome = windowLayout.heightCompact
     val overflowPopoverHost = remember { com.beykus.beygram.ui.components.SameWindowPopoverHost() }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { composerLaunch.overlayBounds = it.boundsInWindow() }) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned {
+        composerLaunch.overlayBounds = it.boundsInWindow()
+        composerLaunch.contextViewportBounds = it.mediaScreenBounds()
+    }) {
     // Only the status bar needs a separate fill. At the bottom the timeline and actual composer
     // surfaces draw edge-to-edge; the bottom controls reserve the safe inset themselves.
     val systemBarDensity = LocalDensity.current
@@ -1666,7 +1669,7 @@ fun ChatScreen(
                 isRead = actionMessage.isOutgoing && actionMessage.id <= history.lastReadOutboxMessageId,
                 senderHeader = senderHeaderByKey["message:${actionMessage.id}"] == true,
                 anchorBounds = actionAnchorBounds,
-                paneBounds = composerLaunch.overlayBounds,
+                paneBounds = composerLaunch.contextViewportBounds,
                 composerBounds = composerLaunch.composerBounds,
                 quoteMaxLength = limits.quote,
                 observeFile = observeFile,

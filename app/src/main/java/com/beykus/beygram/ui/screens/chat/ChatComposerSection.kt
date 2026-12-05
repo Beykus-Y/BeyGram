@@ -371,7 +371,7 @@ internal fun ChatComposerSection(
         }
     )
     if (showBottomComposer && canPostHere) ChatScreenColumn(Modifier.fillMaxWidth().onGloballyPositioned {
-        composerLaunch.composerBounds = it.boundsInWindow()
+        composerLaunch.composerBounds = it.mediaScreenBounds()
     }.then(
         // Signature keeps the composer on the canvas behind one hairline; the field itself is the only filled plane.
         if (chatGlass || floatingComposer) Modifier

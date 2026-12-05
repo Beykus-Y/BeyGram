@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.chat
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageContactInfo
@@ -13,6 +14,7 @@ import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.TextStyleKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -123,6 +125,23 @@ class MessageContextScenePlacementTest {
         assertTrue(scrim.intersect(composer).isEmpty)
     }
 
+    @Test fun popupAndActivityWindowBoundsAreComparedInScreenCoordinates() {
+        val popupWindowOrigin = Offset(10f, 24f)
+        val activityWindowOrigin = Offset(32f, 48f)
+        val popupRootOnScreen = Rect(0f, 0f, 400f, 800f).translate(popupWindowOrigin)
+        val paneOnScreen = Rect(0f, 0f, 400f, 800f).translate(activityWindowOrigin)
+        val composerOnScreen = Rect(0f, 620f, 400f, 800f).translate(activityWindowOrigin)
+
+        val viewport = computeMessageContextViewport(popupRootOnScreen, paneOnScreen, composerOnScreen)
+        assertEquals(Rect(32f, 48f, 410f, 668f), viewport)
+        assertEquals(Rect(10f, 24f, 410f, 668f), computeMessageContextScrimBounds(popupRootOnScreen, composerOnScreen))
+
+        // Accidentally passing the activity-local rect directly would cut the popup at y=620 instead of y=668.
+        val mixedCoordinates = computeMessageContextViewport(popupRootOnScreen, paneOnScreen, Rect(0f, 620f, 400f, 800f))
+        assertEquals(620f, mixedCoordinates.bottom, 0f)
+        assertNotEquals(viewport, mixedCoordinates)
+    }
+
     @Test fun hiddenComposerLeavesTheExistingPaneViewportAndVisibleRowsUntouched() {
         val window = Rect(0f, 0f, 400f, 800f)
         val chatPane = Rect(0f, 48f, 400f, 752f)
@@ -158,6 +177,7 @@ class MessageContextScenePlacementTest {
     @Test fun changingComposerHeightRecomputesSceneAndTransitionBoundsWithoutStaleOverlap() {
         val window = Rect(0f, 0f, 400f, 800f)
         val anchor = Rect(90f, 640f, 290f, 670f)
+        val unaffectedTimelineRow = Rect(12f, 540f, 388f, 600f)
         val composerTopsDuringResize = listOf(660f, 675f, 700f, 724f)
 
         composerTopsDuringResize.forEach { composerTop ->
@@ -168,6 +188,7 @@ class MessageContextScenePlacementTest {
             )
             assertTrue("reaction clears composer at top=$composerTop", requireNotNull(scene.reactionBounds).bottom <= composerTop)
             assertTrue("menu clears composer at top=$composerTop", scene.menu.y + requireNotNull(scene.menu.maxHeightPx) <= composerTop)
+            assertEquals("timeline row is not repositioned at top=$composerTop", unaffectedTimelineRow, unaffectedTimelineRow.intersect(window))
 
             listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { progress ->
                 val frame = computeMessageContextTransitionBounds(anchor, scene.messageBounds, viewport, progress)

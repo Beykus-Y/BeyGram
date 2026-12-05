@@ -23,6 +23,8 @@ internal class ComposerLaunchState {
     private val completedLocalLaunches = mutableListOf<Triple<String, Long?, Long>>()
     var fieldBounds by mutableStateOf<Rect?>(null)
     var overlayBounds by mutableStateOf<Rect?>(null)
+    /** Screen-space viewport used by a separate context Popup window. */
+    var contextViewportBounds by mutableStateOf<Rect?>(null)
     var composerBounds by mutableStateOf<Rect?>(null)
 
     fun start(outgoing: TelegramBoundedText, replyId: Long?, baselineSequence: Long, speed: Float): ComposerLaunch? {
