@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.test.hasTestTag
@@ -39,7 +40,15 @@ class BgKineticVisualSceneCoverTest {
 
     @Test
     fun matchingArtworkAppearsOnlyInTheRealLongGapOn320DpViewport() {
-        show(compose, enabled = true, artworkIdentity = TRACK_KEY)
+        val position = mutableLongStateOf(1_200)
+        val enabled = mutableStateOf(true)
+        val artworkIdentity = mutableStateOf(TRACK_KEY)
+        show(compose, position, enabled, artworkIdentity)
+
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("bg-kinetic-canvas")).fetchSemanticsNodes().isNotEmpty()
+        }
+        position.longValue = PAUSE_POSITION_MS
 
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasTestTag(COVER_TAG)).fetchSemanticsNodes().isNotEmpty()
@@ -53,31 +62,28 @@ class BgKineticVisualSceneCoverTest {
 
     @Test
     fun toggleOffOrStaleTrackIdentityNeverShowsTheCachedImage() {
-        show(compose, enabled = false, artworkIdentity = TRACK_KEY)
-        compose.onNodeWithTag(COVER_TAG).assertDoesNotExist()
+        val position = mutableLongStateOf(1_200)
+        val enabled = mutableStateOf(false)
+        val artworkIdentity = mutableStateOf(TRACK_KEY)
+        show(compose, position, enabled, artworkIdentity)
 
-        compose.setContent {
-            BeyGramTheme {
-                Surface(Modifier.fillMaxSize()) {
-                    Box {
-                        BgKineticStage(
-                            trackKey = TRACK_KEY,
-                            document = longPauseDocument(),
-                            position = mutableLongStateOf(PAUSE_POSITION_MS),
-                            textSize = LyricsTextSize.Normal,
-                            motion = KineticMotionOptions(style = LyricsMotionStyle.Calm),
-                            visualSceneCoverEnabled = true,
-                            artworkBitmap = fixtureArtwork(),
-                            artworkIdentity = "old-track",
-                        )
-                    }
-                }
-            }
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("bg-kinetic-canvas")).fetchSemanticsNodes().isNotEmpty()
         }
+        position.longValue = PAUSE_POSITION_MS
+        compose.onNodeWithTag(COVER_TAG).assertDoesNotExist()
+        enabled.value = true
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(COVER_TAG)).fetchSemanticsNodes().isNotEmpty() }
+        artworkIdentity.value = "old-track"
         compose.onNodeWithTag(COVER_TAG).assertDoesNotExist()
     }
 
-    private fun show(rule: ComposeContentTestRule, enabled: Boolean, artworkIdentity: String) {
+    private fun show(
+        rule: ComposeContentTestRule,
+        position: androidx.compose.runtime.MutableLongState,
+        enabled: androidx.compose.runtime.MutableState<Boolean>,
+        artworkIdentity: androidx.compose.runtime.MutableState<String>,
+    ) {
         rule.setContent {
             BeyGramTheme {
                 Surface(Modifier.fillMaxSize()) {
@@ -85,13 +91,13 @@ class BgKineticVisualSceneCoverTest {
                         BgKineticStage(
                             trackKey = TRACK_KEY,
                             document = longPauseDocument(),
-                            position = mutableLongStateOf(PAUSE_POSITION_MS),
+                            position = position,
                             textSize = LyricsTextSize.Normal,
                             // Calm uses a snap so this bounded render check is deterministic.
                             motion = KineticMotionOptions(style = LyricsMotionStyle.Calm),
-                            visualSceneCoverEnabled = enabled,
+                            visualSceneCoverEnabled = enabled.value,
                             artworkBitmap = fixtureArtwork(),
-                            artworkIdentity = artworkIdentity,
+                            artworkIdentity = artworkIdentity.value,
                         )
                     }
                 }
