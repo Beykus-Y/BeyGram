@@ -275,6 +275,7 @@ import com.beykus.beygram.ui.screens.share.ShareTargetScreen
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.beykus.beygram.ui.screens.playback.MusicPlayerLauncher
+import com.beykus.beygram.ui.screens.playback.PlayerPanel
 import com.beykus.beygram.ui.screens.playback.NowPlayingBar
 import com.beykus.beygram.ui.screens.playback.EqualizerScreen
 import com.beykus.beygram.ui.screens.playback.MusicSearchScreen
@@ -1856,9 +1857,9 @@ internal fun BeyGramAppContent(
         )
         speechSettingsOpenedFromLyrics = false
         if (destination.reopenPlayer && route.name == destination.routeName) {
-            // The player was collapsed to expose settings; reopen its unchanged current track after the host route returns.
+            // The overlay's panel state was disposed with the overlay; restore Lyrics explicitly with the unchanged track.
             delay(350L)
-            MusicPlayerLauncher.open()
+            MusicPlayerLauncher.open(PlayerPanel.Lyrics)
         }
     }
     LaunchedEffect(authState, route) {
