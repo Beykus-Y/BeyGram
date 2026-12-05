@@ -177,6 +177,9 @@ internal fun CameraFocusControls(
         val viewportWidthPx = with(density) { width.toPx() }
         val ringWidthPx = with(density) { ringSize.toPx() }
         val railWidthPx = with(density) { railWidth.toPx() }
+        val viewportHeightPx = with(density) { height.toPx() }
+        val safeTopPx = with(density) { safeTop.toPx() }
+        val safeBottomPx = with(density) { safeBottom.toPx() }
         val safeLeftPx = WindowInsets.safeDrawing.getLeft(density, layoutDirection).toFloat()
         val safeRightPx = WindowInsets.safeDrawing.getRight(density, layoutDirection).toFloat()
         val horizontalLeftPx = cameraExposureRailLeftPx(
@@ -185,15 +188,13 @@ internal fun CameraFocusControls(
         )
         val edgeGapPx = with(density) { 8.dp.toPx() }
         val railHeightPx = cameraExposureRailHeightPx(
-            height.toPx(), safeTop.toPx(), safeBottom.toPx(), bottomChromeTopPx,
+            viewportHeightPx, safeTopPx, safeBottomPx, bottomChromeTopPx,
             preferredRailHeightPx, minimumRailHeightPx, edgeGapPx
         )
-        val verticalBounds = with(density) {
-            railHeightPx?.let { railHeight ->
-                cameraExposureVerticalBounds(
-                    height.toPx(), safeTop.toPx(), safeBottom.toPx(), bottomChromeTopPx, railHeight, edgeGapPx
-                )
-            }
+        val verticalBounds = railHeightPx?.let { railHeight ->
+            cameraExposureVerticalBounds(
+                viewportHeightPx, safeTopPx, safeBottomPx, bottomChromeTopPx, railHeight, edgeGapPx
+            )
         }
         val canShowExposure = exposure != null && exposure.range.first < exposure.range.last &&
             width >= railWidth && railHeightPx != null && verticalBounds != null && horizontalLeftPx != null
