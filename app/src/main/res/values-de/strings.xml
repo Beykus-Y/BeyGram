@@ -1174,6 +1174,7 @@
     <string name="bg_kinetic_standard">Standardansicht</string>
     <string name="bg_kinetic_camera">Kamera</string>
     <string name="bg_kinetic_music">Musikreaktion</string>
+    <string name="bg_kinetic_visual_scene_cover">Cover in langen Pausen</string>
     <string name="bg_kinetic_reduce_motion">Bewegung reduzieren</string>
     <string name="bg_kinetic_power_saver">Energiesparmodus</string>
     <string name="bg_kinetic_diagnostics">BG Kinetic-Diagnose</string>
