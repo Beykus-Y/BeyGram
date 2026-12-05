@@ -14,3 +14,17 @@ internal fun LayoutCoordinates.mediaScreenBounds(): Rect? {
     if (corners.any { !it.isSpecified }) return null
     return Rect(corners.minOf { it.x }, corners.minOf { it.y }, corners.maxOf { it.x }, corners.maxOf { it.y })
 }
+
+/**
+ * Full measured screen rectangle of a timeline bubble for the lifted context scene.
+ *
+ * [androidx.compose.ui.layout.boundsInWindow] clips by default, so a row at the top or bottom edge of
+ * the history reports only the slice that is still visible through the timeline. Handing that slice
+ * to the scene makes the lifted copy exactly that short: a square video note receives a smaller
+ * height, its circular mask is flattened, and the framing inside the circle shifts. The scene sizes
+ * the copy to its anchor, so this anchor must be the unclipped measurement; placing the whole copy
+ * inside the scene viewport is a separate step that already happens in
+ * [computeMessageContextTransitionBounds]. Window-space rectangles stay with callers that animate
+ * inside the chat window, such as the composer launch.
+ */
+internal fun LayoutCoordinates.messageContextAnchorBounds(): Rect? = mediaScreenBounds()
