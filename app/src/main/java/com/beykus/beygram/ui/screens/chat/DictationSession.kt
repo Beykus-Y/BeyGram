@@ -466,7 +466,7 @@ internal class DictationSession(
 }
 
 /** Peak level of one PCM block, scaled for a compact composer meter. */
-private fun pcmLevel(pcm: SpeechPcm): Float {
+internal fun pcmLevel(pcm: SpeechPcm): Float {
     if (pcm.count <= 0) return 0f
     var peak = 0f
     for (index in 0 until pcm.count) {
