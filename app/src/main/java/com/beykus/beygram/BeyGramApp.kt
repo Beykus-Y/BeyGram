@@ -110,6 +110,7 @@ import com.beykus.beygram.navigation.AppRoute
 import com.beykus.beygram.navigation.appRouteFromStored
 import com.beykus.beygram.navigation.equalizerBackRouteName
 import com.beykus.beygram.navigation.equalizerEntryReturnRouteName
+import com.beykus.beygram.navigation.lyricsSetupReturnDestination
 import com.beykus.beygram.navigation.accountRouteCanRender
 import com.beykus.beygram.navigation.MainTab
 import com.beykus.beygram.navigation.MainTabPreferences
@@ -274,6 +275,7 @@ import com.beykus.beygram.ui.screens.share.ShareTargetScreen
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.beykus.beygram.ui.screens.playback.MusicPlayerLauncher
+import com.beykus.beygram.ui.screens.playback.PlayerPanel
 import com.beykus.beygram.ui.screens.playback.NowPlayingBar
 import com.beykus.beygram.ui.screens.playback.EqualizerScreen
 import com.beykus.beygram.ui.screens.playback.MusicSearchScreen
@@ -561,6 +563,8 @@ internal fun BeyGramAppContent(
 
     // ---- Локальный UI-state --------------------------------------------------
     var routeName by rememberSaveable { mutableStateOf(AppRoute.Start.name) }
+    var speechSettingsReturnRouteName by rememberSaveable { mutableStateOf(AppRoute.Settings.name) }
+    var speechSettingsOpenedFromLyrics by rememberSaveable { mutableStateOf(false) }
     // Equalizer always exits to Settings in its own back handler; remember where it was opened, so both that handler
     // and the toolbar return to the chat/profile/settings that actually opened it.
     var equalizerReturnRouteName by rememberSaveable { mutableStateOf(AppRoute.Settings.name) }
@@ -1843,6 +1847,21 @@ internal fun BeyGramAppContent(
         delay(350L)
         MusicPlayerLauncher.open()
     }
+    LaunchedEffect(route) {
+        if (route == AppRoute.SpeechSettings || !speechSettingsOpenedFromLyrics) return@LaunchedEffect
+        val destination = lyricsSetupReturnDestination(
+            openedFromPlayer = speechSettingsOpenedFromLyrics,
+            returnRouteName = speechSettingsReturnRouteName,
+            settingsRouteName = AppRoute.Settings.name,
+            speechSettingsRouteName = AppRoute.SpeechSettings.name,
+        )
+        speechSettingsOpenedFromLyrics = false
+        if (destination.reopenPlayer && route.name == destination.routeName) {
+            // The overlay's panel state was disposed with the overlay; restore Lyrics explicitly with the unchanged track.
+            delay(350L)
+            MusicPlayerLauncher.open(PlayerPanel.Lyrics)
+        }
+    }
     LaunchedEffect(authState, route) {
         val currentRoute = route
         when (authState) {
@@ -1900,7 +1919,15 @@ internal fun BeyGramAppContent(
     BackHandler(enabled = route == AppRoute.MusicCollection) { closeMusicCollection() }
     BackHandler(enabled = route == AppRoute.MusicPlaylist) { routeName = musicPlaylistReturnRouteName }
     BackHandler(enabled = route == AppRoute.MusicSettings) { routeName = musicSettingsReturnRouteName }
-    BackHandler(enabled = route == AppRoute.AutoDownloadSettings || route == AppRoute.SpeechSettings) { routeName = AppRoute.Settings.name }
+    BackHandler(enabled = route == AppRoute.AutoDownloadSettings) { routeName = AppRoute.Settings.name }
+    BackHandler(enabled = route == AppRoute.SpeechSettings) {
+        routeName = lyricsSetupReturnDestination(
+            openedFromPlayer = speechSettingsOpenedFromLyrics,
+            returnRouteName = speechSettingsReturnRouteName,
+            settingsRouteName = AppRoute.Settings.name,
+            speechSettingsRouteName = AppRoute.SpeechSettings.name,
+        ).routeName
+    }
     BackHandler(enabled = route == AppRoute.Language || route == AppRoute.Sessions) { routeName = AppRoute.Settings.name }
     BackHandler(enabled = route == AppRoute.AppLock) { routeName = AppRoute.Settings.name }
     BackHandler(enabled = route == AppRoute.NewChat) { routeName = AppRoute.Chats.name }
@@ -2960,6 +2987,8 @@ internal fun BeyGramAppContent(
             routeName = AppRoute.MusicSettings.name
         },
         LocalOpenSpeechSettings provides {
+            speechSettingsReturnRouteName = routeName
+            speechSettingsOpenedFromLyrics = true
             PlayerExpansion.dismissImmediately()
             routeName = AppRoute.SpeechSettings.name
         },
@@ -3882,7 +3911,14 @@ GlobalSearchScreen(
                             accountId = selectedAccountId,
                             onBack = { routeName = AppRoute.Settings.name }
                         )
-                        AppRoute.SpeechSettings -> SpeechSettingsScreen(onBack = { routeName = AppRoute.Settings.name })
+                        AppRoute.SpeechSettings -> SpeechSettingsScreen(onBack = {
+                            routeName = lyricsSetupReturnDestination(
+                                openedFromPlayer = speechSettingsOpenedFromLyrics,
+                                returnRouteName = speechSettingsReturnRouteName,
+                                settingsRouteName = AppRoute.Settings.name,
+                                speechSettingsRouteName = AppRoute.SpeechSettings.name,
+                            ).routeName
+                        })
                         AppRoute.Experiments -> ExperimentsScreen(
                             videoSettings = recordingSettings,
                             onBack = { routeName = AppRoute.Settings.name },
