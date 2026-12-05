@@ -2,8 +2,6 @@ package com.beykus.beygram.ui.screens.chat
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -41,8 +40,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,26 +74,48 @@ import com.beykus.beygram.ui.motion.rememberMotionSpec
 import kotlinx.coroutines.flow.collect
 
 /**
- * One stateful affordance inside the message field: the idle speech-to-text prompt expands into the live composer dock
- * in the same header slot. Ordinary voice/video recording keeps its existing press/drag path and recorder.
+ * The live dictation dock expands from the 48 dp input action slot into the message field above its text/reply content.
+ * Ordinary voice/video recording keeps its existing press/drag path and recorder.
  */
 @Composable
 internal fun ComposerDictationTransition(
     ui: DictationUiState,
-    enabled: Boolean,
-    onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onCancel: () -> Unit,
     onSendVoice: () -> Unit,
 ) {
     val motion = rememberMotionSpec(MotionToken.MediaExpand)
-    AnimatedContent(
-        targetState = ui.isActive,
-        transitionSpec = {
-            if (motion.isInstant) {
-                EnterTransition.None togetherWith ExitTransition.None
-            } else {
+    val lastActiveUi = remember { mutableStateOf(ui) }
+    val currentUi = rememberUpdatedState(ui)
+    val currentOnPause = rememberUpdatedState(onPause)
+    val currentOnResume = rememberUpdatedState(onResume)
+    val currentOnCancel = rememberUpdatedState(onCancel)
+    val currentOnSendVoice = rememberUpdatedState(onSendVoice)
+    val pauseIfActive = { if (currentUi.value.isActive) currentOnPause.value() }
+    val resumeIfActive = { if (currentUi.value.isActive) currentOnResume.value() }
+    val cancelIfActive = { if (currentUi.value.isActive) currentOnCancel.value() }
+    val sendVoiceIfActive = { if (currentUi.value.isActive) currentOnSendVoice.value() }
+    val stableSnapshot = ui.copy(level = 0f)
+    val stablePrevious = lastActiveUi.value.copy(level = 0f)
+    SideEffect {
+        // Ignore PCM-only level changes: retaining the last semantic state is enough to draw the exit animation.
+        if (ui.isActive && stableSnapshot != stablePrevious) lastActiveUi.value = ui
+    }
+
+    if (motion.isInstant) {
+        if (ui.isActive) DictationLiveSurface(
+            ui = ui,
+            interactive = true,
+            onPause = pauseIfActive,
+            onResume = resumeIfActive,
+            onCancel = cancelIfActive,
+            onSendVoice = sendVoiceIfActive,
+        )
+    } else {
+        AnimatedContent(
+            targetState = ui.isActive,
+            transitionSpec = {
                 (fadeIn(motion.animationSpec()) + expandVertically(
                     animationSpec = motion.animationSpec(),
                     expandFrom = Alignment.Top,
@@ -99,58 +123,51 @@ internal fun ComposerDictationTransition(
                     animationSpec = motion.animationSpec(),
                     shrinkTowards = Alignment.Top,
                 ))
+            },
+            label = "composer_dictation_transition",
+        ) { active ->
+            if (active) {
+                // AnimatedContent retains this outgoing branch after the session itself becomes Idle.
+                // Render its last active state until the collapse completes instead of returning a blank slot.
+                DictationLiveSurface(
+                    ui = currentUi.value.takeIf { it.isActive } ?: lastActiveUi.value,
+                    interactive = currentUi.value.isActive,
+                    onPause = pauseIfActive,
+                    onResume = resumeIfActive,
+                    onCancel = cancelIfActive,
+                    onSendVoice = sendVoiceIfActive,
+                )
+            } else {
+                Spacer(Modifier.fillMaxWidth().height(0.dp))
             }
-        },
-        label = "composer_dictation_transition",
-    ) { active ->
-        if (active) {
-            DictationLiveSurface(
-                ui = ui,
-                onPause = onPause,
-                onResume = onResume,
-                onCancel = onCancel,
-                onSendVoice = onSendVoice,
-            )
-        } else {
-            DictationEntrySurface(enabled = enabled, onClick = onStart)
         }
     }
 }
 
-/** The idle entry is part of the field surface, not a second toolbar microphone. */
+/** Compact 48 dp dictation action in the existing recorder/input action geometry (no idle header row). */
 @Composable
-private fun DictationEntrySurface(enabled: Boolean, onClick: () -> Unit) {
+internal fun DictationEntryAction(enabled: Boolean, onClick: () -> Unit) {
     val palette = beyGramPalette()
-    val design = LocalDesignSystem.current
     val title = stringResource(R.string.bg_speech_entry_title)
     val hint = stringResource(R.string.bg_speech_entry_hint)
-    Row(
-        Modifier.fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .testTag("dictation_entry_surface")
+    Box(
+        Modifier.size(48.dp)
+            .clip(CircleShape)
+            .background(if (enabled) palette.accentSoft else palette.surface2)
+            .testTag("dictation_entry_action")
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = "$title. $hint"
                 if (!enabled) disabled()
-            }
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = design.spacing.md, vertical = design.spacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(design.spacing.sm),
+            },
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.size(32.dp).clip(CircleShape).background(palette.accentSoft),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.KeyboardVoice, null, tint = palette.accentInk, modifier = Modifier.size(18.dp))
-        }
-        Text(
-            title,
-            color = palette.textPrimary,
-            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+        Icon(
+            Icons.Rounded.KeyboardVoice,
+            contentDescription = null,
+            tint = if (enabled) palette.accentInk else palette.disabled,
+            modifier = Modifier.size(ComposerIconSize),
         )
     }
 }
@@ -163,6 +180,7 @@ private fun DictationEntrySurface(enabled: Boolean, onClick: () -> Unit) {
 internal fun DictationLiveSurface(
     ui: DictationUiState,
     modifier: Modifier = Modifier,
+    interactive: Boolean = true,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onCancel: () -> Unit,
@@ -265,7 +283,7 @@ internal fun DictationLiveSurface(
                 if (minimal && ui.phase == DictationPhase.Failed) {
                     // The trailing text action is the single Insert text choice; keep voice recovery available here.
                     if (ui.hasVoice) {
-                        TextButton(onClick = onSendVoice, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
+                        TextButton(onClick = onSendVoice, enabled = interactive, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
                             Text(stringResource(R.string.bg_speech_send_voice), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -276,12 +294,14 @@ internal fun DictationLiveSurface(
                                 icon = Icons.Rounded.Pause,
                                 label = stringResource(R.string.bg_speech_pause),
                                 tag = "dictation_pause",
+                                enabled = interactive,
                                 onClick = onPause,
                             )
                             ui.canResume -> DictationIconButton(
                                 icon = Icons.Rounded.PlayArrow,
                                 label = stringResource(R.string.bg_speech_resume),
                                 tag = "dictation_resume",
+                                enabled = interactive,
                                 onClick = onResume,
                             )
                         }
@@ -289,6 +309,7 @@ internal fun DictationLiveSurface(
                     if (ui.canSendVoice && ui.phase != DictationPhase.Failed && spaciousControls) {
                         TextButton(
                             onClick = onSendVoice,
+                            enabled = interactive,
                             modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp).testTag("dictation_send_voice"),
                         ) {
                             Text(
@@ -305,6 +326,7 @@ internal fun DictationLiveSurface(
                                     icon = Icons.Rounded.Mic,
                                     label = stringResource(R.string.bg_speech_send_voice),
                                     tag = "dictation_send_voice",
+                                    enabled = interactive,
                                     onClick = onSendVoice,
                                 )
                             }
@@ -316,6 +338,7 @@ internal fun DictationLiveSurface(
                     label = stringResource(R.string.bg_speech_cancel_dictation),
                     tag = "dictation_cancel",
                     tint = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
+                    enabled = interactive,
                     onClick = onCancel,
                 )
             }
@@ -336,7 +359,7 @@ internal fun DictationLiveSurface(
                     horizontalArrangement = Arrangement.spacedBy(design.spacing.xs),
                 ) {
                     if (ui.hasVoice) {
-                        TextButton(onClick = onSendVoice, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
+                        TextButton(onClick = onSendVoice, enabled = interactive, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
                             Text(
                                 stringResource(R.string.bg_speech_send_voice),
                                 maxLines = if (compact) 1 else 2,
@@ -403,10 +426,12 @@ private fun DictationIconButton(
     tag: String,
     onClick: () -> Unit,
     tint: androidx.compose.ui.graphics.Color? = null,
+    enabled: Boolean = true,
 ) {
     val palette = beyGramPalette()
     IconButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.size(48.dp).testTag(tag),
     ) {
         Icon(

@@ -320,8 +320,6 @@ internal fun ChatComposerSection(
         if (dictation.start != null) {
             ComposerDictationTransition(
                 ui = dictationState.value,
-                enabled = !sending && !inlineSending && !attachments.active,
-                onStart = dictation.start,
                 onPause = dictation.pause,
                 onResume = dictation.resume,
                 onCancel = dictation.cancel,
@@ -466,24 +464,32 @@ internal fun ChatComposerSection(
             embedded = embeddedAttachments,
             trailingAction = if (!editing && !dictationActive && !attachments.active) {
                 {
-                    StickerPanelEntryButton(
-                        open = stickerPanelOpen,
-                        enabled = !busy && !attachments.active,
-                        onClick = {
-                            if (stickerPanelOpen) {
-                                setStickerPanelOpen(false)
-                                onReplyFocusRequest()
-                            } else if (!busy && !attachments.active) {
-                                attachments.menuOpen = false
-                                val keyboardHeight = imeInsets.getBottom(imeDensity)
-                                if (keyboardHeight > 0) {
-                                    val replacementHeight = chatKeyboardReplacementHeight(keyboardHeight, bottomSystemInsets.getBottom(imeDensity))
-                                    setStickerPanelKeyboardHeight(with(imeDensity) { replacementHeight.toDp().value })
-                                }
-                                setStickerPanelOpen(true)
-                            }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        dictation.start?.let { startDictation ->
+                            DictationEntryAction(
+                                enabled = !busy && !attachments.active,
+                                onClick = startDictation,
+                            )
                         }
-                    )
+                        StickerPanelEntryButton(
+                            open = stickerPanelOpen,
+                            enabled = !busy && !attachments.active,
+                            onClick = {
+                                if (stickerPanelOpen) {
+                                    setStickerPanelOpen(false)
+                                    onReplyFocusRequest()
+                                } else if (!busy && !attachments.active) {
+                                    attachments.menuOpen = false
+                                    val keyboardHeight = imeInsets.getBottom(imeDensity)
+                                    if (keyboardHeight > 0) {
+                                        val replacementHeight = chatKeyboardReplacementHeight(keyboardHeight, bottomSystemInsets.getBottom(imeDensity))
+                                        setStickerPanelKeyboardHeight(with(imeDensity) { replacementHeight.toDp().value })
+                                    }
+                                    setStickerPanelOpen(true)
+                                }
+                            }
+                        )
+                    }
                 }
             } else null)
         }
