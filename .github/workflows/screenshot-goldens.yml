@@ -113,13 +113,22 @@ jobs:
               mkdir -p "$BEYGRAM_PROFILE_CAPTURE_DIR"
               test_pattern='*ProfileSceneUiCapture'
               ;;
+            capture-screenshots)
+              test_pattern='com.beykus.beygram.ui.screenshots.*'
+              extra_test_pattern='com.beykus.beygram.*MusicTab*RoutesUiTest'
+              ;;
             *)
               unset BEYGRAM_STEALTH_CAPTURE_DIR BEYGRAM_PROFILE_CAPTURE_DIR
               test_pattern='com.beykus.beygram.ui.screenshots.*'
               ;;
           esac
-          scripts/gradle-test-retry.sh app/build/test-results/testDevDebugUnitTest \
-            :app:testDevDebugUnitTest -Pscreenshots=record --tests "$test_pattern"
+          if [ -n "${extra_test_pattern:-}" ]; then
+            scripts/gradle-test-retry.sh app/build/test-results/testDevDebugUnitTest \
+              :app:testDevDebugUnitTest -Pscreenshots=record --tests "$test_pattern" --tests "$extra_test_pattern"
+          else
+            scripts/gradle-test-retry.sh app/build/test-results/testDevDebugUnitTest \
+              :app:testDevDebugUnitTest -Pscreenshots=record --tests "$test_pattern"
+          fi
 
       - name: Upload PNGs for review
         if: github.event.label.name != 'record-screenshots'
