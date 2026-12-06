@@ -1,41 +1,44 @@
 package com.beykus.beygram.data.media.camera.note.gpu
 
 import java.util.concurrent.CountDownLatch
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Admission follows the session's physical release latch, not result cancellation or stop calls.
- * No Android camera is involved, so each ordering below is deterministic.
+ * The fence only ever stores that [CountDownLatch], never the session. No Android camera is
+ * involved, so each ordering below is deterministic.
  */
 class GpuTakeAdmissionFenceTest {
     @Test
     fun confirmedReleaseAdmitsTheNextTakeImmediately() {
         val fence = GpuTakeAdmissionFence()
-        val first = TakeRelease()
+        val first = CountDownLatch(1)
 
         assertTrue(fence.track(first))
         assertTrue(fence.hasUnreleasedCleanup())
 
-        first.releaseResources()
+        first.countDown()
 
         assertFalse("a confirmed physical release opens admission", fence.hasUnreleasedCleanup())
-        assertTrue(fence.track(TakeRelease()))
+        assertTrue(fence.track(CountDownLatch(1)))
     }
 
     @Test
     fun cancelledResultAloneDoesNotReleaseAdmission() {
         val fence = GpuTakeAdmissionFence()
-        val take = TakeRelease()
-        assertTrue(fence.track(take))
+        val release = CountDownLatch(1)
+        assertTrue(fence.track(release))
 
-        // Cancelling the result is a separate event from physical cleanup.
-        take.resultCancelled = true
+        // Cancelling/discarding a result never touches the physical release latch.
         assertTrue("a cancelled result must not open admission", fence.hasUnreleasedCleanup())
         assertTrue(fence.hasUnreleasedCleanup())
 
-        take.releaseResources()
+        release.countDown()
 
         assertFalse("only the physical release opens admission", fence.hasUnreleasedCleanup())
     }
@@ -43,13 +46,12 @@ class GpuTakeAdmissionFenceTest {
     @Test
     fun failedTakeOpensOnlyAfterItsResourcesAreReallyReleased() {
         val fence = GpuTakeAdmissionFence()
-        val take = TakeRelease()
-        assertTrue(fence.track(take))
+        val release = CountDownLatch(1)
+        assertTrue(fence.track(release))
 
-        take.failed = true
         assertTrue("a failed take may still own CameraX resources", fence.hasUnreleasedCleanup())
 
-        take.releaseResources()
+        release.countDown()
 
         assertFalse(fence.hasUnreleasedCleanup())
     }
@@ -59,7 +61,7 @@ class GpuTakeAdmissionFenceTest {
         val fence = GpuTakeAdmissionFence()
         val alreadyReleased = CountDownLatch(1).apply { countDown() }
 
-        assertTrue(fence.track(TakeRelease(alreadyReleased)))
+        assertTrue(fence.track(alreadyReleased))
 
         assertFalse("a latch that reached zero before stop() is already confirmed", fence.hasUnreleasedCleanup())
     }
@@ -67,14 +69,14 @@ class GpuTakeAdmissionFenceTest {
     @Test
     fun unreleasedTakeCannotBeOverwrittenByANewerTake() {
         val fence = GpuTakeAdmissionFence()
-        val old = TakeRelease()
-        val newer = TakeRelease(CountDownLatch(1).apply { countDown() })
+        val old = CountDownLatch(1)
+        val newer = CountDownLatch(1).apply { countDown() }
 
         assertTrue(fence.track(old))
         assertFalse("a stale unreleased take keeps ownership", fence.track(newer))
         assertTrue("a newer released take cannot clear the old owner", fence.hasUnreleasedCleanup())
 
-        old.releaseResources()
+        old.countDown()
 
         assertFalse(fence.hasUnreleasedCleanup())
         assertTrue(fence.track(newer))
@@ -83,25 +85,35 @@ class GpuTakeAdmissionFenceTest {
     @Test
     fun neverSignalledCleanupKeepsRefusingWithoutBlockingOrOverwriting() {
         val fence = GpuTakeAdmissionFence()
-        val stuck = TakeRelease()
+        val stuck = CountDownLatch(1)
         assertTrue(fence.track(stuck))
 
         repeat(100) {
             assertTrue("admission stays closed while the signal is missing", fence.hasUnreleasedCleanup())
         }
-        assertFalse(fence.track(TakeRelease()))
+        assertFalse(fence.track(CountDownLatch(1)))
 
-        stuck.releaseResources()
+        stuck.countDown()
         assertFalse(fence.hasUnreleasedCleanup())
     }
 
-    private class TakeRelease(
-        private val released: CountDownLatch = CountDownLatch(1),
-        var resultCancelled: Boolean = false,
-        var failed: Boolean = false
-    ) : GpuTakeAdmissionFence.CleanupRelease {
-        override fun isReleased(): Boolean = released.count == 0L
+    /**
+     * Structural check by type and field rather than a flaky GC probe: the fence can only keep a
+     * plain JDK latch (which has no back-reference to the session), and it drops that latch once
+     * the release is observed.
+     */
+    @Test
+    fun releasedLatchIsDroppedOnReadAndNoSessionIsRetained() {
+        val fence = GpuTakeAdmissionFence()
+        val release = CountDownLatch(1)
+        assertTrue(fence.track(release))
 
-        fun releaseResources() = released.countDown()
+        val tracked = GpuTakeAdmissionFence::class.java.getDeclaredField("tracked").apply { isAccessible = true }
+        assertEquals("the fence retains only the JDK release latch", CountDownLatch::class.java, tracked.type)
+        assertSame(release, tracked.get(fence))
+
+        release.countDown()
+        assertFalse(fence.hasUnreleasedCleanup())
+        assertNull("a released latch is dropped as soon as admission observes it", tracked.get(fence))
     }
 }

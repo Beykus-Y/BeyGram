@@ -60,7 +60,8 @@ internal class GpuVideoNoteBackendFactory(
         val session = GpuVideoNoteCaptureSession(appContext, lifecycleOwner, registration, request.output, camera, MAX_CAPTURE_MS)
         // Refuse to start another GPU take while the previous one has not proven that CameraX, GL
         // and codec resources are gone. The process-wide camera lease also stays held in that case.
-        if (!gpuTakeAdmissionFence.track(session)) {
+        // The fence keeps the session's release latch only, never the session itself.
+        if (!gpuTakeAdmissionFence.track(session.resourcesReleased)) {
             session.close()
             throw IllegalStateException("A previous GPU take has not released its camera resources")
         }
@@ -125,8 +126,7 @@ private class GpuVideoNoteCaptureSession(
     private val output: File,
     private val facing: Int,
     private val maxDurationMs: Long
-) : VideoNoteBackendSession, GpuVideoNotePreviewOutput, GpuCaptureTimingSource,
-    GpuTakeAdmissionFence.CleanupRelease {
+) : VideoNoteBackendSession, GpuVideoNotePreviewOutput, GpuCaptureTimingSource {
     override val kind = VideoNoteBackendKind.GpuSinglePass
     private val stopRequested = AtomicBoolean()
     private val cancelled = AtomicBoolean()
@@ -139,12 +139,14 @@ private class GpuVideoNoteCaptureSession(
     private var terminal = false
     private val captureTaskStarted = AtomicBoolean()
     private val preparationTaskStarted = AtomicBoolean()
-    private val resourcesReleased = CountDownLatch(1)
+    /**
+     * Physical cleanup proof exposed to [GpuTakeAdmissionFence], which retains only this latch (a
+     * plain [CountDownLatch]) and never the session. It counts down after the camera/preflight
+     * lease close is attempted and never counts back up.
+     */
+    val resourcesReleased = CountDownLatch(1)
     @Volatile private var completedCaptureTiming: GpuCaptureTiming? = null
     override val captureTiming: GpuCaptureTiming? get() = completedCaptureTiming
-
-    /** Physical cleanup proof used by [GpuTakeAdmissionFence]; this latch only counts down. */
-    override fun isReleased(): Boolean = resourcesReleased.count == 0L
 
     fun prepareCamera() {
         val ready = worker.submit {
