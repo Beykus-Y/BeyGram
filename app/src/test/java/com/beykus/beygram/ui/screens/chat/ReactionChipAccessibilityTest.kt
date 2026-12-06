@@ -85,4 +85,32 @@ class ReactionChipAccessibilityTest {
         compose.onNodeWithContentDescription(description)
             .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
     }
+
+    @Test
+    fun passiveContextCopyKeepsReactionReadableWithoutAdvertisingDeadActions() {
+        val reaction = MessageReaction(emoji = "👍", count = 3, isChosen = true)
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val description = app.getString(R.string.chat_reaction_description, reaction.emoji, reaction.count)
+        val emoji = MutableStateFlow<CustomEmoji?>(null)
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            BeyGramTheme(design = designFor(DesignStyle.Default)) {
+                MessageReactionChips(
+                    reactions = listOf(reaction),
+                    observeCustomEmoji = { emoji },
+                    observeFile = { MutableStateFlow(MediaFileState(it)) },
+                    downloadFile = {},
+                    onToggle = { actions += "toggle" },
+                    onViewParticipants = { actions += "participants" },
+                    interactive = false
+                )
+            }
+        }
+
+        val chip = compose.onNodeWithContentDescription(description)
+        chip.assertIsSelected()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
+        compose.runOnIdle { assertEquals(emptyList<String>(), actions) }
+    }
 }

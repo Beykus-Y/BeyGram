@@ -375,7 +375,8 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                             onViewParticipants = onViewReactionParticipants
                                 ?.takeIf { message.canViewReactionParticipants && message.selfDestruct == null }
                                 ?.let { open -> { option -> open(message.id, option) } },
-                            modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp)
+                            modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
+                            interactive = !contextScenePassive
                         )
                     }
                 },

@@ -110,13 +110,14 @@ internal fun MessageReactionChips(
     reactions: List<MessageReaction>, observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit, onToggle: (ReactionOption) -> Unit, modifier: Modifier = Modifier,
     onViewParticipants: ((ReactionOption) -> Unit)? = null,
-    motionMessageId: Long? = null
+    motionMessageId: Long? = null,
+    interactive: Boolean = true
 ) {
     if (reactions.isEmpty()) return
     FlowRow(modifier.widthIn(max = 292.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         reactions.forEach { reaction ->
             key(reaction.option) {
-                ReactionChip(reaction, observeCustomEmoji, observeFile, downloadFile, onToggle, onViewParticipants, motionMessageId)
+                ReactionChip(reaction, observeCustomEmoji, observeFile, downloadFile, onToggle, onViewParticipants, motionMessageId, interactive)
             }
         }
     }
@@ -127,7 +128,8 @@ private fun ReactionChip(
     reaction: MessageReaction, observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit, onToggle: (ReactionOption) -> Unit,
     onViewParticipants: ((ReactionOption) -> Unit)?,
-    motionMessageId: Long?
+    motionMessageId: Long?,
+    interactive: Boolean
 ) {
     val palette = beyGramPalette()
     val shape = RoundedCornerShape(50)
@@ -144,7 +146,7 @@ private fun ReactionChip(
         reaction.customEmojiId == 0L -> stringResource(R.string.chat_reaction_description, reaction.emoji, reaction.count)
         else -> stringResource(R.string.chat_reaction_custom_description, reaction.count)
     }
-    val participants = onViewParticipants?.takeUnless { reaction.isPaid }
+    val participants = onViewParticipants?.takeUnless { reaction.isPaid || !interactive }
     val flight = LocalReactionFlight.current
     val target = motionMessageId?.let { ReactionFlightTarget(it, reaction.option.identity()) }
     val motion = rememberMotionSpec(MotionToken.MicroFeedback)
@@ -168,12 +170,12 @@ private fun ReactionChip(
     Box(
         Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
             .semantics { contentDescription = description; selected = reaction.isChosen }
-            .combinedClickable(
+            .then(if (interactive) Modifier.combinedClickable(
                 role = Role.Button,
                 onClick = { onToggle(reaction.option) },
                 onLongClickLabel = if (participants != null) stringResource(R.string.chat_reaction_participants) else null,
                 onLongClick = participants?.let { open -> { open(reaction.option) } }
-            ),
+            ) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         Row(
