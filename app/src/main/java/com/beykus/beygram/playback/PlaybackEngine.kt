@@ -134,6 +134,12 @@ internal fun growingAudioSource(
     return GrowingPlaybackSource(
         totalSize = state.size,
         readablePrefix = { observeFile(fileId).value.downloadedPrefixBytes },
+        downloadProgress = {
+            observeFile(fileId).value.let { file ->
+                if (file.size <= 0L || file.downloadOffset != 0L || file.downloadedBytes !in 0L..file.size) null
+                else (file.downloadedBytes.toDouble() / file.size.toDouble()).toFloat()
+            }
+        },
         isComplete = { observeFile(fileId).value.localPath != null },
         completedPath = { observeFile(fileId).value.localPath },
         isDownloading = { observeFile(fileId).value.isDownloading },

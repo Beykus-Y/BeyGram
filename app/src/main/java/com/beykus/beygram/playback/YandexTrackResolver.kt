@@ -69,6 +69,11 @@ internal class YandexDownload {
         val growing = GrowingPlaybackSource(
             totalSize = total,
             readablePrefix = { written.get() },
+            downloadProgress = {
+                val size = total
+                val bytes = written.get()
+                if (size <= 0L || bytes !in 0L..size) null else (bytes.toDouble() / size.toDouble()).toFloat()
+            },
             isComplete = { finished && !failed },
             completedPath = { if (finished && !failed) file.absolutePath else null },
             isDownloading = { !finished && !failed },

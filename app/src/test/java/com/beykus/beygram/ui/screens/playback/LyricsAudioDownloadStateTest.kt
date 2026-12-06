@@ -13,11 +13,13 @@ import com.beykus.beygram.playback.GrowingPlaybackSource
 import com.beykus.beygram.playback.PlaybackItem
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -29,60 +31,97 @@ class LyricsAudioDownloadStateTest {
     fun observesTransferStartingStoppingAndTrackChangesWithoutBufferingInput() {
         val first = ResolverTransfer()
         val second = ResolverTransfer()
-        var item by mutableStateOf(playbackItem("acct-a", "tg|first", first.source()))
+        val firstPath = partialAudioFile()
+        val secondPath = partialAudioFile()
+        var item by mutableStateOf(
+            playbackItem("acct-a", "tg|same", first.source(), firstPath.absolutePath, occurrenceId = "occurrence-1")
+        )
 
         compose.setContent {
-            val downloading by rememberLyricsAudioDownloadState(item)
-            Text(if (downloading) "Resolver downloading" else "No transfer")
+            val status by rememberLyricsAudioDownloadState(item)
+            Text(when {
+                !status.downloading -> "No transfer"
+                status.progressFraction == null -> "Unknown progress"
+                else -> "Download ${(status.progressFraction * 100).toInt()}%"
+            })
         }
+        assertTrue("a partial progressive file exists while its transfer is active", item.hasReadyLocalCopy)
         compose.onNodeWithText("No transfer").assertIsDisplayed()
 
+        first.bytes.set(250L)
         first.downloading.set(true)
         compose.waitUntil(timeoutMillis = 5_000) {
-            isDisplayed("Resolver downloading")
+            isDisplayed("Download 25%")
         }
-        first.downloading.set(false)
+        first.bytes.set(500L)
         compose.waitUntil(timeoutMillis = 5_000) {
-            isDisplayed("No transfer")
+            isDisplayed("Download 50%")
         }
 
-        item = playbackItem("acct-b", "tg|second", second.source())
+        item = playbackItem("acct-a", "tg|same", second.source(), secondPath.absolutePath, occurrenceId = "occurrence-2")
         compose.onNodeWithText("No transfer").assertIsDisplayed()
+        second.bytes.set(400L)
         second.downloading.set(true)
         compose.waitUntil(timeoutMillis = 5_000) {
-            isDisplayed("Resolver downloading")
+            isDisplayed("Download 20%")
         }
-        second.downloading.set(false)
+        first.bytes.set(900L)
+        compose.waitUntil(timeoutMillis = 2_000) {
+            isDisplayed("Download 20%")
+        }
+        second.bytes.set(1_000L)
         second.complete.set(true)
         compose.waitUntil(timeoutMillis = 5_000) {
             isDisplayed("No transfer")
         }
 
+        val unknown = ResolverTransfer(totalSize = -1L).also { it.downloading.set(true) }
+        item = playbackItem("acct-c", "tg|unknown-size", unknown.source(), partialAudioFile().absolutePath)
+        compose.onNodeWithText("Unknown progress").assertIsDisplayed()
         item = playbackItem("acct-b", "local|ready", source = null)
         compose.onNodeWithText("No transfer").assertIsDisplayed()
     }
 
-    private fun playbackItem(accountId: String, key: String, source: GrowingPlaybackSource?) = PlaybackItem(
+    private fun playbackItem(
+        accountId: String,
+        key: String,
+        source: GrowingPlaybackSource?,
+        path: String = "",
+        occurrenceId: String = key,
+    ) = PlaybackItem(
         key = key,
         kind = MediaKind.Audio,
-        path = "",
+        path = path,
         title = "Synthetic track",
         durationSeconds = 30,
         accountId = accountId,
         fileId = key.hashCode(),
+        occurrenceId = occurrenceId,
         growing = source,
     )
 
     private fun isDisplayed(text: String): Boolean =
         runCatching { compose.onNodeWithText(text).assertIsDisplayed() }.isSuccess
 
-    private class ResolverTransfer {
+    private fun partialAudioFile(): java.io.File = java.io.File.createTempFile("lyrics-audio", ".part").apply {
+        writeBytes(ByteArray(8))
+        deleteOnExit()
+    }
+
+    private class ResolverTransfer(private val totalSize: Long = 2_000L) {
         val downloading = AtomicBoolean(false)
         val complete = AtomicBoolean(false)
+        val bytes = AtomicLong(0L)
 
         fun source() = GrowingPlaybackSource(
-            totalSize = 1_000L,
-            readablePrefix = { 0L },
+            totalSize = totalSize,
+            readablePrefix = { bytes.get() },
+            downloadProgress = {
+                val total = totalSize
+                val downloaded = bytes.get()
+                if (total <= 0L || downloaded !in 0L..total) null
+                else (downloaded.toDouble() / total.toDouble()).toFloat()
+            },
             isComplete = { complete.get() },
             completedPath = { null },
             isDownloading = { downloading.get() },

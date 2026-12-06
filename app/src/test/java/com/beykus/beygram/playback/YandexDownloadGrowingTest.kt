@@ -32,6 +32,7 @@ class YandexDownloadGrowingTest {
         assertTrue(copy.growing.isDownloading())
         assertFalse(copy.growing.isComplete())
         assertEquals(YANDEX_PLAY_START_BYTES, copy.growing.readablePrefix())
+        assertEquals(YANDEX_PLAY_START_BYTES.toFloat() / 9_000_000L, copy.growing.downloadProgress!!.invoke()!!, 0.0001f)
     }
 
     @Test
@@ -52,7 +53,9 @@ class YandexDownloadGrowingTest {
         val download = YandexDownload()
         download.start(file, total = -1L)
         download.advance(YANDEX_PLAY_START_BYTES)
-        assertFalse(requireNotNull(download.growingCopy()).growing.advertiseLength)
+        val growing = requireNotNull(download.growingCopy()).growing
+        assertFalse(growing.advertiseLength)
+        assertNull("unknown response length cannot produce a percentage", growing.downloadProgress!!.invoke())
     }
 
     @Test

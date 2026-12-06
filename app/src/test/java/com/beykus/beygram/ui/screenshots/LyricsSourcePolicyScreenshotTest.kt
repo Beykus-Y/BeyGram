@@ -20,6 +20,7 @@ import com.beykus.beygram.domain.lyrics.LyricsExportBlockReason
 import com.beykus.beygram.domain.lyrics.LyricsAnalysisBlockReason.LocalAudioUnavailable
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.screens.playback.LyricsNoTextWithPolicy
+import com.beykus.beygram.ui.screens.playback.LyricsAudioDownloadStatus
 import com.beykus.beygram.ui.screens.playback.LocalLyricsSetupPrompt
 import com.beykus.beygram.ui.screens.playback.KineticSpeechActions
 import com.beykus.beygram.ui.screens.playback.KineticSpeechControls
@@ -82,13 +83,17 @@ class LyricsSourcePolicyScreenshotTest(private val style: DesignStyle, private v
             ) {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
-                        LyricsNoTextWithPolicy(policy = policy, audioDownloading = true)
+                        LyricsNoTextWithPolicy(
+                            policy = policy,
+                            audioDownload = LyricsAudioDownloadStatus(downloading = true, progressFraction = 0.4f),
+                        )
                     }
                 }
             }
         }
         compose.onNodeWithText("Audio is downloading").assertExists()
-        compose.onNodeWithText("BG Lyrics will wait for the current download to finish. It will not start another download.").assertExists()
+        compose.onNodeWithText("Downloading · 40%").assertExists()
+        compose.onNodeWithText("This is the current audio transfer; this screen does not start a separate download.").assertExists()
         compose.onNodeWithText("Transcribe on device").assertDoesNotExist()
         captureReviewFrame("download")
     }
