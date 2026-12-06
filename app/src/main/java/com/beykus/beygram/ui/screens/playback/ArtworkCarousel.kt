@@ -1,6 +1,10 @@
 package com.beykus.beygram.ui.screens.playback
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
 import com.beykus.beygram.playback.PlaybackItem
 import kotlin.math.abs
 
@@ -37,6 +41,41 @@ internal data class PendingSwipeCommit(
 /** Compare a single coherent engine or UI snapshot, not the track key or a neighbour. */
 internal fun PendingSwipeCommit.matchesOccurrence(occurrenceId: String?, queueIndex: Int): Boolean =
     occurrenceId == incomingItem.occurrenceId && queueIndex == targetIndex
+
+/**
+ * Once the engine has confirmed this commit, its cover belongs to the handoff until the UI catches up.
+ * A cancelled/rejected commit that the engine never reached does not block a new drag.
+ */
+internal fun canStartArtworkDrag(pending: PendingSwipeCommit?, occurrenceId: String?, queueIndex: Int): Boolean =
+    pending?.matchesOccurrence(occurrenceId, queueIndex) != true
+
+/** Claims each gesture once, so a drag that began before acknowledgement cannot commit on a later move or up. */
+internal suspend fun PointerInputScope.detectArtworkCarouselDrags(
+    canStart: () -> Boolean,
+    onDragStart: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
+    onHorizontalDrag: (PointerInputChange, Float) -> Unit,
+) {
+    var ownsDrag = false
+    detectHorizontalDragGestures(
+        onDragStart = { position ->
+            ownsDrag = canStart()
+            if (ownsDrag) onDragStart(position)
+        },
+        onDragEnd = {
+            if (ownsDrag) onDragEnd()
+            ownsDrag = false
+        },
+        onDragCancel = {
+            if (ownsDrag) onDragCancel()
+            ownsDrag = false
+        },
+        onHorizontalDrag = { change, amount ->
+            if (ownsDrag) onHorizontalDrag(change, amount)
+        },
+    )
+}
 
 /** What the artwork carousel draws in one frame. */
 internal enum class CarouselFrameMode {
