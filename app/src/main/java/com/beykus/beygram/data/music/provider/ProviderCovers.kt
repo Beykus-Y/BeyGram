@@ -210,7 +210,7 @@ object ProviderCovers {
     private fun migrateLegacyFile(directory: File, urlKey: String): File? {
         val legacy = File(directory, urlKey)
         if (!legacy.isFile || legacy.length() <= 0) return null
-        val target = File(directory, contentFileName(urlKey, sha256(legacy)))
+        val target = File(directory, "$urlKey-${sha256(legacy)}")
         if (target.isFile && target.length() > 0) {
             legacy.delete()
             return target
