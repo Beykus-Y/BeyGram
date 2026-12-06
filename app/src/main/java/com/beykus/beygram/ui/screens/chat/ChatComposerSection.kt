@@ -532,6 +532,7 @@ internal fun ChatComposerSection(
             onActiveAction = if (dictationActive) dictation.sendVoice else null,
             idleActionLabel = if (dictation.start != null) stringResource(R.string.bg_speech_entry_title) else null,
             onIdleAction = dictation.start,
+            idleDictationAvailable = dictation.start != null,
             onTap = {
                 if (dictation.ui.value.isActive) dictation.sendVoice()
                 else if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice)

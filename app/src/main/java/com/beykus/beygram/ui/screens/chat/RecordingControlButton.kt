@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -67,6 +68,7 @@ internal fun RecordingControlButton(
     onActiveAction: (() -> Unit)? = null,
     idleActionLabel: String? = null,
     onIdleAction: (() -> Unit)? = null,
+    idleDictationAvailable: Boolean = false,
 ) {
     val palette = beyGramPalette()
     // Material 3 draws the idle voice control as a filled tonal circle, apart from the grey field beside it.
@@ -202,13 +204,29 @@ internal fun RecordingControlButton(
                     },
                     CircleShape, embedded = active || canceling, compactControl = true
                 )
-                Icon(if (mode == ComposerRecordingMode.Voice) Icons.Rounded.Mic else Icons.Rounded.Videocam,
-                    contentDescription = null,
-                    tint = when {
-                        active || canceling -> palette.onAccent
-                        tonal -> palette.accentInk
-                        else -> palette.textSecondary
-                    }, modifier = Modifier.size(ComposerIconSize).testTag("recording_control_glyph"))
+                Box(Modifier.size(ComposerIconSize)) {
+                    Icon(
+                        if (mode == ComposerRecordingMode.Voice) Icons.Rounded.Mic else Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = when {
+                            active || canceling -> palette.onAccent
+                            tonal -> palette.accentInk
+                            else -> palette.textSecondary
+                        },
+                        modifier = Modifier.align(Alignment.Center).size(ComposerIconSize)
+                            .testTag("recording_control_glyph"),
+                    )
+                    if (!active && mode == ComposerRecordingMode.Voice && idleDictationAvailable) {
+                        Icon(
+                            Icons.Rounded.Subtitles,
+                            contentDescription = null,
+                            tint = if (tonal) palette.accentInk else palette.textPrimary,
+                            modifier = Modifier.align(Alignment.BottomEnd).size(12.dp)
+                                .background(palette.surface2, CircleShape)
+                                .testTag("dictation_recorder_hint"),
+                        )
+                    }
+                }
             }
         }
     }
