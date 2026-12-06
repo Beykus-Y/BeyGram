@@ -64,6 +64,13 @@ internal data class KineticSpeechActions(
     val generateAnother: (() -> Unit)?,
 )
 
+internal fun canOfferKineticSpeechAction(
+    speechEnabled: Boolean,
+    analysisAllowed: Boolean,
+    durationMs: Long,
+    hasCompatibleModel: Boolean,
+): Boolean = speechEnabled && analysisAllowed && durationMs > 0L && hasCompatibleModel
+
 @Composable
 internal fun rememberKineticSpeech(
     track: TrackIdentity,
@@ -75,7 +82,14 @@ internal fun rememberKineticSpeech(
     val service = remember(context) { SpeechService.get(context) }
     val settings by service.settings.settings.collectAsStateWithLifecycle()
     val usePolicy = lyricsAudioUsePolicy(track, hasLocalAudio = hasLocalAudio)
-    if (!settings.enabled || !usePolicy.canAnalyzeLocally || track.durationMs <= 0L
+    val language = settings.language
+    val model = service.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
+    if (!canOfferKineticSpeechAction(
+            speechEnabled = settings.enabled,
+            analysisAllowed = usePolicy.canAnalyzeLocally,
+            durationMs = track.durationMs,
+            hasCompatibleModel = model != null,
+        )
     ) return null
     val original = (lyrics as? LyricsLoadState.Ready)?.takeUnless { it.isUpgrading }?.document
     val missing = (lyrics as? LyricsLoadState.Unavailable)?.reason == LyricsUnavailableReasonV2.NoText
@@ -95,8 +109,6 @@ internal fun rememberKineticSpeech(
     LaunchedEffect(state, playing) {
         if (playing) state.job?.cancel()
     }
-    val language = settings.language
-    val model = service.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
     LaunchedEffect(state, model, missing, settings.generateLyrics) {
         if (missing && settings.generateLyrics && model != null && state.missingModelSize == null &&
             model.id !in service.models.installed()
