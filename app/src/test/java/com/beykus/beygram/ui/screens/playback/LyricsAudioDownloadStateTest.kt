@@ -39,10 +39,11 @@ class LyricsAudioDownloadStateTest {
 
         compose.setContent {
             val status by rememberLyricsAudioDownloadState(item)
+            val progressFraction = status.progressFraction
             Text(when {
                 !status.downloading -> "No transfer"
-                status.progressFraction == null -> "Unknown progress"
-                else -> "Download ${(status.progressFraction * 100).toInt()}%"
+                progressFraction == null -> "Unknown progress"
+                else -> "Download ${(progressFraction * 100).toInt()}%"
             })
         }
         assertTrue("a partial progressive file exists while its transfer is active", item.hasReadyLocalCopy)
