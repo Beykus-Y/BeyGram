@@ -32,6 +32,7 @@
     <string name="camera_timer_off_value">aus</string>
     <string name="camera_timer_seconds_value">%1$d s</string>
     <string name="camera_timer_cancel">Zum Abbrechen tippen</string>
+    <string name="camera_timer_countdown_description">Noch %1$d s. Zum Abbrechen tippen</string>
 
     <string name="camera_flash_on">Blitz einschalten</string>
     <string name="camera_flash_off">Blitz ausschalten</string>
@@ -48,6 +49,8 @@
     <string name="camera_permission_audio_missing">Ohne Mikrofonzugriff wird das Video ohne Ton aufgenommen.</string>
     <string name="camera_permission_action">Erlauben</string>
     <string name="camera_permission_denied">Kamerazugriff wurde nicht erlaubt</string>
+    <string name="camera_permission_settings_hint">Erlaube den Kamerazugriff in den Einstellungen der BeyGram-App.</string>
+    <string name="camera_permission_settings_action">Einstellungen öffnen</string>
 
     <string name="camera_error_open">Kamera konnte nicht geöffnet werden</string>
     <string name="camera_error_capture">Foto konnte nicht aufgenommen werden</string>

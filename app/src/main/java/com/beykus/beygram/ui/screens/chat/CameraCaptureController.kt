@@ -227,6 +227,12 @@ internal class CameraCaptureController(
     }
 
     fun start() {
+        // A permission that was granted after the provider was already cached must still bind.
+        val cameraProvider = provider
+        if (cameraProvider != null) {
+            previewView.post { if (!closing && !disposed && provider === cameraProvider) bindCurrentMode() }
+            return
+        }
         providerStartup.start()
     }
 
