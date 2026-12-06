@@ -31,7 +31,7 @@ class LyricsAudioDownloadStateTest {
 
     @Test
     fun observesTransferStartingStoppingAndTrackChangesWithoutBufferingInput() {
-        val first = ResolverTransfer()
+        val first = ResolverTransfer(totalSize = 1_000L)
         val second = ResolverTransfer()
         val firstPath = partialAudioFile()
         val secondPath = partialAudioFile()
