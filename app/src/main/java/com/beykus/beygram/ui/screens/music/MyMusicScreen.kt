@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -106,6 +107,8 @@ internal fun MyMusicScreen(
     onProviderSignIn: () -> Unit = {},
     onOpenCollection: ((String) -> Unit)? = null,
     onOpenSettings: () -> Unit = {},
+    /** The app tab dock owns the system bottom inset when Music is enabled as a root tab. */
+    miniPlayerBottomInset: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -161,8 +164,15 @@ internal fun MyMusicScreen(
         bottomBar = {
             Column {
                 PreviewNowBar()
-                Box(Modifier.padding(bottom = if (design.usesGlassPanels) 10.dp else 0.dp)) {
-                    NowPlayingBar(bottomInset = true, floatingDock = design.usesGlassPanels)
+                Box(
+                    Modifier.fillMaxWidth()
+                        .padding(bottom = if (design.usesGlassPanels) 10.dp else 0.dp)
+                        .testTag(if (miniPlayerBottomInset) MusicPlayerLocalInsetTag else MusicPlayerMainDockInsetTag)
+                ) {
+                    NowPlayingBar(
+                        bottomInset = miniPlayerBottomInset,
+                        floatingDock = design.usesGlassPanels,
+                    )
                 }
             }
         },
@@ -218,6 +228,9 @@ internal fun MyMusicScreen(
         onDismiss = { creating = false },
     )
 }
+
+internal const val MusicPlayerLocalInsetTag = "music-player-local-navigation-inset"
+internal const val MusicPlayerMainDockInsetTag = "music-player-main-dock-owns-inset"
 
 /**
  * Pure UI shell shared by production [MyMusicScreen] and Roborazzi screenshot tests.
