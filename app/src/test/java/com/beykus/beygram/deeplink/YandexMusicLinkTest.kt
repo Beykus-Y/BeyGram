@@ -57,9 +57,28 @@ class YandexMusicLinkTest {
 
     @Test fun `forms the native open does not handle stay null, so they open in the browser`() {
         assertNull(yandexMusicTarget("https://music.yandex.ru/playlists/not-a-uuid"))
-        assertNull(yandexMusicTarget("https://music.yandex.ru/users/music-blog/playlists/1250"))
-        assertNull(yandexMusicTarget("https://music.yandex.ru/artist/123"))
         assertNull(yandexMusicTarget("https://music.yandex.ru/"))
+        assertNull(yandexMusicTarget("https://music.yandex.ru/users/music-blog/playlists/not-a-number"))
+        assertNull(yandexMusicTarget("https://music.yandex.ru/artist/abc"))
+    }
+
+    @Test fun `artist links open the artist page`() {
+        assertEquals(YandexMusicTarget.Artist("123"), yandexMusicTarget("https://music.yandex.ru/artist/123"))
+        assertEquals(
+            YandexMusicTarget.Artist("456"),
+            yandexMusicTarget("music.yandex.ru/artist/456/?utm_source=desktop&utm_medium=copy_link")
+        )
+    }
+
+    @Test fun `login-form playlist links open by owner and kind`() {
+        assertEquals(
+            YandexMusicTarget.PlaylistByOwner("music-blog", "1250"),
+            yandexMusicTarget("https://music.yandex.ru/users/music-blog/playlists/1250")
+        )
+        assertEquals(
+            YandexMusicTarget.PlaylistByOwner("123456", "3"),
+            yandexMusicTarget("https://music.yandex.ru/users/123456/playlists/3?utm_source=copy_link")
+        )
     }
 
     @Test fun `ids must be numbers and the path must have exactly the known shape`() {
@@ -76,7 +95,7 @@ class YandexMusicLinkTest {
         assertEquals(MessageEntityLink.YandexMusic(url, YandexMusicTarget.Track("140731042", "37293134")), link)
     }
 
-    @Test fun `a playlist link becomes a native link entity, a login-form playlist stays an ordinary link`() {
+    @Test fun `a playlist link becomes a native link entity, and so does a login-form playlist`() {
         val url = "https://music.yandex.ru/playlists/39a8f319-4740-d4ed-9629-b6a38b01a1dc?utm_source=desktop&utm_medium=copy_link"
         assertEquals(
             MessageEntityLink.YandexMusic(url, YandexMusicTarget.Playlist("39a8f319-4740-d4ed-9629-b6a38b01a1dc")),
@@ -84,7 +103,7 @@ class YandexMusicLinkTest {
         )
         val login = "https://music.yandex.ru/users/music-blog/playlists/1250"
         assertEquals(
-            MessageEntityLink.ExternalUrl(login),
+            MessageEntityLink.YandexMusic(login, YandexMusicTarget.PlaylistByOwner("music-blog", "1250")),
             messageEntityLink(MessageTextEntity(0, login.length, TextStyleKind.Url, ""), login)
         )
     }

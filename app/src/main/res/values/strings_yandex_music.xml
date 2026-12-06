@@ -125,4 +125,10 @@
     <string name="yandex_track_info_empty">Дополнительные сведения отсутствуют.</string>
     <string name="yandex_track_info_error">Не удалось загрузить сведения о треке.</string>
     <string name="yandex_settings_child_mode">Детский режим (фильтр explicit)</string>
+    <string name="yandex_search_section_tracks">Треки</string>
+    <string name="yandex_artist_familiar">Знакомые треки</string>
+    <string name="yandex_artist_singles">Синглы</string>
+    <string name="yandex_artist_compilations">Сборники</string>
+    <string name="yandex_album_related">Связанные релизы</string>
+    <string name="yandex_track_info_similar">Похожие треки</string>
 </resources>
