@@ -83,6 +83,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -991,6 +992,8 @@ private fun Context.openAppSettings() {
         .onFailure { Log.w("BGCamera", "camera_permission_settings_unavailable") }
 }
 
+internal const val CameraRecordedPreviewTag = "cameraRecordedPreview"
+
 /** A glass overlay samples only the camera frame, never a layer that contains the overlay itself. */
 @Composable
 internal fun CameraPreviewLayers(
@@ -1002,7 +1005,9 @@ internal fun CameraPreviewLayers(
     Box(modifier) {
         Box(
             Modifier.matchParentSize().then(
-                if (backdrop != null) Modifier.glassBackdropSource(backdrop) else Modifier
+                if (backdrop != null) {
+                    Modifier.glassBackdropSource(backdrop).testTag(CameraRecordedPreviewTag)
+                } else Modifier
             ),
             content = cameraFrame
         )
