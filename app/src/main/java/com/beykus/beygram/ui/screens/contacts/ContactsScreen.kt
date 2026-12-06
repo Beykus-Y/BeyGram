@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +72,7 @@ import com.beykus.beygram.domain.model.ContactPreview
 import com.beykus.beygram.domain.model.ForumTopic
 import com.beykus.beygram.domain.repository.TelegramRepository
 import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.ui.accessibility.accessibleDescription
 import com.beykus.beygram.ui.components.BeyGramDialog
 import com.beykus.beygram.ui.components.BeyGramPopover
 import com.beykus.beygram.ui.components.BeyGramPopoverItem
@@ -346,7 +348,7 @@ internal fun contactAlphabetGroup(title: String): String =
     title.trim().firstOrNull()?.takeIf { it.isLetter() }?.uppercaseChar()?.toString() ?: CONTACT_SYMBOL_GROUP
 
 @Composable
-private fun ContactRow(
+internal fun ContactRow(
     contact: ContactPreview,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit,
@@ -360,6 +362,7 @@ private fun ContactRow(
 ) {
     val palette = beyGramPalette()
     val contextLabel = stringResource(R.string.feature_more_actions)
+    val title = contact.title.ifBlank { stringResource(R.string.user_name_unknown) }
     var menuOpen by remember { mutableStateOf(false) }
     // Signature draws the row as the same rounded inset tile as a chat row; other styles keep the full-width row.
     val main = LocalDesignSystem.current.mainScreen
@@ -369,10 +372,12 @@ private fun ContactRow(
             .combinedClickable(
                 enabled = enabled,
                 onClick = onClick,
-                onLongClickLabel = stringResource(R.string.feature_more_actions),
+                onLongClickLabel = contextLabel,
                 onLongClick = { menuOpen = true }
             )
-            .semantics {
+            // The row is one TalkBack stop: name, visible secondary line and the row's own actions.
+            .semantics(mergeDescendants = true) {
+                contentDescription = accessibleDescription(title, contact.subtitle)
                 customActions = listOf(
                     CustomAccessibilityAction(contextLabel) {
                         if (enabled) {
@@ -388,7 +393,7 @@ private fun ContactRow(
         TelegramAvatar(contact.initials, Color(contact.avatarColorArgb), 48.dp, contact.photo, observeFile, downloadFile)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Text(contact.title.ifBlank { stringResource(R.string.user_name_unknown) }, color = palette.textPrimary, fontSize = 16.sp, fontWeight = listRowTitleWeight, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = listRowTitleWeight, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(contact.subtitle, color = palette.textSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         // The row itself owns the long-press and TalkBack actions; no repeated overflow icon on every contact.
