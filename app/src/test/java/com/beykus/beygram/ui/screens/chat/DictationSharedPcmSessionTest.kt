@@ -9,6 +9,7 @@ import com.beykus.beygram.data.speech.SpeechService
 import com.beykus.beygram.data.speech.VOICE_NOTE_MIME_TYPE
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.OutgoingMedia
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -62,6 +63,8 @@ class DictationSharedPcmSessionTest {
     fun releasingTheHoldDuringPreparationStartsCapturePausedUntilExplicitResume() = runBlocking {
         val job = SupervisorJob()
         val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val preparationStarted = CompletableDeferred<Unit>()
+        val releasePreparation = CompletableDeferred<Unit>()
         var captureCount = 0
         var startedWhilePaused = false
         var resumed = false
@@ -73,20 +76,30 @@ class DictationSharedPcmSessionTest {
             raw.writeBytes(byteArrayOf(1, 2))
             while (!finished()) delay(5)
             4_800
+        }, prepareDirectory = { cacheDirectory ->
+            preparationStarted.complete(Unit)
+            releasePreparation.await()
+            java.nio.file.Files.createTempDirectory(cacheDirectory.toPath(), "dictation-test-").toFile()
         })
 
         session.startVoiceNote()
-        assertEquals(DictationPhase.Preparing, session.ui.value.phase)
-        session.pause()
-        awaitPhase(session, DictationPhase.Paused)
-        withTimeout(2_000) { while (captureCount == 0) delay(5) }
-        assertTrue("release during preparation is remembered before mic read", startedWhilePaused)
-        assertEquals(false, resumed)
-        session.resume()
-        withTimeout(2_000) { while (!resumed) delay(5) }
-        assertEquals(1, captureCount)
-        session.cancel()
-        job.cancel()
+        try {
+            withTimeout(2_000) { preparationStarted.await() }
+            assertEquals(DictationPhase.Preparing, session.ui.value.phase)
+            session.pause()
+            releasePreparation.complete(Unit)
+            awaitPhase(session, DictationPhase.Paused)
+            withTimeout(2_000) { while (captureCount == 0) delay(5) }
+            assertTrue("release during preparation is remembered before mic read", startedWhilePaused)
+            assertEquals(false, resumed)
+            session.resume()
+            withTimeout(2_000) { while (!resumed) delay(5) }
+            assertEquals(1, captureCount)
+        } finally {
+            releasePreparation.complete(Unit)
+            session.dispose()
+            job.cancel()
+        }
     }
 
     @Test
@@ -173,6 +186,11 @@ class DictationSharedPcmSessionTest {
         encode: suspend (File, File) -> Unit = { _, target -> target.writeBytes(byteArrayOf(1)) },
         onText: (String) -> Unit = {},
         onVoice: (OutgoingMedia) -> Unit = {},
+        prepareDirectory: suspend (File) -> File = { cacheDirectory ->
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                java.nio.file.Files.createTempDirectory(cacheDirectory.toPath(), "dictation-test-").toFile()
+            }
+        },
     ) = DictationSession(
         context = context,
         scope = scope,
@@ -184,6 +202,7 @@ class DictationSharedPcmSessionTest {
         onVoice = onVoice,
         captureAudio = capture,
         encodeAudio = encode,
+        prepareCaptureDirectory = prepareDirectory,
     )
 
     private suspend fun awaitPhase(session: DictationSession, phase: DictationPhase) {
