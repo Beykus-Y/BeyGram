@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -104,6 +105,7 @@ internal fun AppearanceWallpapersPage(
         }
     }
     val tokens = resolveTokens(draft, systemDark)
+    val previewDescription = stringResource(R.string.appearance_preview_open_description)
 
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
@@ -121,6 +123,7 @@ internal fun AppearanceWallpapersPage(
             Modifier.fillMaxWidth().clip(AppearanceDimens.cardShape)
                 .border(1.dp, palette.divider, AppearanceDimens.cardShape)
                 .clickable(role = Role.Button, onClick = onOpenPreview)
+                .semantics { contentDescription = previewDescription }
         ) {
             AppearanceChatPreview(
                 config = draft,
@@ -129,7 +132,7 @@ internal fun AppearanceWallpapersPage(
                 replayKey = 0,
                 systemDark = systemDark,
                 showComposer = false,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().clearAndSetSemantics {}
             )
         }
 

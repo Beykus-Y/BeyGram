@@ -51,6 +51,7 @@ import com.beykus.beygram.domain.model.CallHistoryPage
 import com.beykus.beygram.domain.model.CallRecord
 import com.beykus.beygram.domain.model.CallStatus
 import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.components.BeyGramPalette
 import com.beykus.beygram.ui.components.TelegramAvatar
 import com.beykus.beygram.ui.components.beyGramPalette
@@ -89,22 +90,24 @@ fun CallsScreen(
     val state: CallsScreenState = viewModel(key = "calls:$accountId")
     val calls = state.calls
     val nextOffset = state.nextOffset
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember(accountId) { mutableStateOf(true) }
+    var failure by remember(accountId) { mutableStateOf<CallHistoryLoadFailure?>(null) }
 
     fun load(offset: String) {
         scope.launch {
             loading = true
-            error = null
+            failure = null
             loadCalls(offset)
                 .onSuccess { page ->
                     if (offset.isEmpty()) state.replaceFirstPage(page) else state.appendPage(page)
                 }
-                .onFailure { error = it.userMessage(context, R.string.calls_load_failed) }
+                .onFailure {
+                    failure = CallHistoryLoadFailure(offset, it.userMessage(context, R.string.calls_load_failed))
+                }
             loading = false
         }
     }
-    LaunchedEffect(Unit) { load("") }
+    LaunchedEffect(accountId) { load("") }
 
     // The same screen and group surfaces as Settings: the glass style gets its glow, the others the plain screen colour.
     MainTabLayout(
@@ -121,15 +124,19 @@ fun CallsScreen(
             LinearProgressIndicator(Modifier.fillMaxWidth(), color = palette.accent)
         }
         val topInset = if (loading) 0.dp else headerInset
+        val currentFailure = failure
         when {
             calls.isEmpty() && loading -> Spacer(Modifier.weight(1f))
-            calls.isEmpty() && error != null -> Column(
+            calls.isEmpty() && currentFailure != null -> Column(
                 Modifier.weight(1f).fillMaxWidth().padding(top = topInset).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(error.orEmpty(), color = palette.danger, textAlign = TextAlign.Center)
-                TextButton(onClick = { load("") }) { Text(stringResource(R.string.common_retry)) }
+                Text(
+                    currentFailure.message, modifier = Modifier.errorAnnouncement(),
+                    color = palette.danger, textAlign = TextAlign.Center
+                )
+                TextButton(onClick = { load(currentFailure.offset) }) { Text(stringResource(R.string.common_retry)) }
             }
             calls.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = topInset).padding(24.dp), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.calls_empty), color = palette.textSecondary)
@@ -144,19 +151,30 @@ fun CallsScreen(
                         CallRow(call, observeFile, downloadFile)
                         StyledListDivider()
                     }
-                    if (nextOffset.isNotEmpty()) item {
+                    if (currentFailure != null) {
+                        item {
+                            Text(
+                                currentFailure.message,
+                                color = palette.danger,
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).errorAnnouncement()
+                            )
+                            TextButton(onClick = { load(currentFailure.offset) }, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.common_retry))
+                            }
+                        }
+                    } else if (nextOffset.isNotEmpty()) item {
                         TextButton(onClick = { load(nextOffset) }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
                             Text(if (loading) stringResource(R.string.calls_loading) else stringResource(R.string.calls_show_more))
                         }
-                    }
-                    error?.let { message ->
-                        item { Text(message, color = palette.danger, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
                     }
                 }
             }
         }
     }
 }
+
+private data class CallHistoryLoadFailure(val offset: String, val message: String)
 
 @Composable
 private fun CallRow(call: CallRecord, observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit) {
