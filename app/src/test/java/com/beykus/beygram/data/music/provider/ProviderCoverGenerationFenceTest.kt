@@ -224,6 +224,56 @@ class ProviderCoverGenerationFenceTest {
         assertTrue(files.single().isFile)
     }
 
+    @Test
+    fun trimRemovingResolvedFileMakesNextLookupRedownload() = runBlocking {
+        val context = cacheContext()
+        val opens = AtomicInteger()
+        val runtime = runtime(openConnection = { url -> opens.incrementAndGet(); FakeConnection(url, 200) })
+        ProviderCovers.clearForTest(context, runtime)
+
+        val first = ProviderCovers.fileForTest(context, URL_TEXT, runtime)!!
+        assertEquals(first.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
+
+        ProviderCovers.trim(cacheDirectory(context), maxBytes = 0L)
+        assertFalse("trim removes the least recently used cover", first.exists())
+
+        val again = ProviderCovers.fileForTest(context, URL_TEXT, runtime)!!
+        assertTrue(again.isFile)
+        assertEquals(again.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
+        assertEquals("a stale resolved path must be fetched again, not returned", 2, opens.get())
+    }
+
+    @Test
+    fun cacheLookupWaitsForPublishTrim() = runBlocking {
+        val context = cacheContext()
+        val seedRuntime = runtime(openConnection = { url -> FakeConnection(url, 200) })
+        ProviderCovers.clearForTest(context, seedRuntime)
+        val other = ProviderCovers.fileForTest(context, OTHER_URL, seedRuntime)!!
+
+        val trimReached = CountDownLatch(1)
+        val releaseTrim = CountDownLatch(1)
+        val hitReached = CountDownLatch(1)
+        val publishing = runtime(
+            onBeforeTrim = {
+                trimReached.countDown()
+                check(releaseTrim.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            },
+            openConnection = { url -> FakeConnection(url, 200) },
+        )
+        val hitRuntime = runtime(onBeforeCacheHitRemember = { hitReached.countDown() })
+
+        val download = async(Dispatchers.IO) { ProviderCovers.fileForTest(context, URL_TEXT, publishing) }
+        await(trimReached)
+        val hit = async(Dispatchers.IO) { ProviderCovers.fileForTest(context, OTHER_URL, hitRuntime) }
+        assertFalse("cache lookup must wait for publication and trim", hitReached.await(200, TimeUnit.MILLISECONDS))
+        assertFalse(hit.isCompleted)
+
+        releaseTrim.countDown()
+        assertTrue(download.await()?.isFile == true)
+        assertEquals(other.absolutePath, hit.await()?.absolutePath)
+        assertTrue(hitReached.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+    }
+
     private suspend fun assertFailedRenameCleansAttemptPart(renamePartial: (File, File) -> Boolean) {
         val context = cacheContext()
         var partial: File? = null
@@ -249,6 +299,7 @@ class ProviderCoverGenerationFenceTest {
         renamePartial: (File, File) -> Boolean = { partial, target -> partial.renameTo(target) },
         onBeforeCacheHitRemember: (() -> Unit)? = null,
         onAfterRenameBeforeRemember: (() -> Unit)? = null,
+        onBeforeTrim: (() -> Unit)? = null,
         onPartialCreated: ((File) -> Unit)? = null,
         onBeforeClear: (() -> Unit)? = null,
     ) = ProviderCoverRuntime(
@@ -258,6 +309,7 @@ class ProviderCoverGenerationFenceTest {
         renamePartial = renamePartial,
         onBeforeCacheHitRemember = onBeforeCacheHitRemember,
         onAfterRenameBeforeRemember = onAfterRenameBeforeRemember,
+        onBeforeTrim = onBeforeTrim,
         onPartialCreated = onPartialCreated,
         onBeforeClear = onBeforeClear,
     )
@@ -301,6 +353,7 @@ class ProviderCoverGenerationFenceTest {
 
     private companion object {
         const val URL_TEXT = "https://covers.example.test/album/200x200"
+        const val OTHER_URL = "https://covers.example.test/album/other/200x200"
         const val TEST_TIMEOUT_SECONDS = 3L
         const val CLEAR_LOCK_ASSERT_TIMEOUT_MS = 500L
     }
