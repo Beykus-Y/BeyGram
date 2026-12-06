@@ -23,8 +23,10 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.unit.dp
@@ -177,25 +179,65 @@ class MessageContextFallbackReactionTest {
             )
         }
 
+        val app = RuntimeEnvironment.getApplication()
+        val description = app.getString(R.string.chat_reaction_description, "👍", 7)
+        // B4 test-only diagnostics: the source row must already carry the chosen reaction, so a later miss can only
+        // come from the popup copy or from the matcher scope around it.
+        val sourceReaction = hasContentDescription(description) and hasAnyAncestor(hasTestTag("message-bubble:1"))
+        val sourceReactionCount = compose.onAllNodes(sourceReaction, useUnmergedTree = true)
+            .fetchSemanticsNodes(false).size
+        println("B4 fallback reaction: source footer reactions before open = $sourceReactionCount")
+
         compose.onNode(hasTestTag("message-bubble:1"), useUnmergedTree = true).performTouchInput { longClick() }
         compose.mainClock.advanceTimeBy(1_000L)
         compose.runOnIdle { assertTrue(opened) }
 
-        val app = RuntimeEnvironment.getApplication()
-        val description = app.getString(R.string.chat_reaction_description, "👍", 7)
         val popupBubble = hasTestTag("message-bubble:1") and hasAnyAncestor(isPopup())
         val footerReaction = hasContentDescription(description) and hasAnyAncestor(popupBubble)
 
-        compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
-        compose.onNode(footerReaction, useUnmergedTree = true).assertIsSelected()
-        compose.onNode(footerReaction, useUnmergedTree = true).assertIsNotDisplayed()
+        println(popupReactionDiagnostics(description, sourceReactionCount))
+        try {
+            compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
+            compose.onNode(footerReaction, useUnmergedTree = true).assertIsSelected()
+            compose.onNode(footerReaction, useUnmergedTree = true).assertIsNotDisplayed()
 
-        val scrollableBubble = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
-            hasAnyAncestor(isPopup()) and hasAnyDescendant(hasTestTag("message-bubble:1"))
-        compose.onNode(scrollableBubble, useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> assertTrue(scroll(0f, 50_000f)) }
+            val scrollableBubble = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
+                hasAnyAncestor(isPopup()) and hasAnyDescendant(hasTestTag("message-bubble:1"))
+            compose.onNode(scrollableBubble, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> assertTrue(scroll(0f, 50_000f)) }
 
-        compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
-        compose.onNode(footerReaction, useUnmergedTree = true).assertIsSelected().assertIsDisplayed()
+            compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
+            compose.onNode(footerReaction, useUnmergedTree = true).assertIsSelected().assertIsDisplayed()
+        } catch (error: AssertionError) {
+            // Keep the assertion failure, but attach the merged/unmerged roots, tags and bounds so the CI report
+            // says whether the popup drew the reaction at all or the lookup used the wrong scope.
+            throw AssertionError(error.message + "\n" + popupReactionDiagnostics(description, sourceReactionCount), error)
+        }
     }
+
+    private fun popupReactionDiagnostics(description: String, sourceReactionCount: Int): String = buildString {
+        appendLine("B4 popup reaction diagnostics (source reactions before open = $sourceReactionCount)")
+        appendLine(
+            "counts: roots merged=${countOf(isRoot(), false)} unmerged=${countOf(isRoot(), true)}, " +
+                "popups=${countOf(isPopup(), true)}, " +
+                "message-bubble:1=${countOf(hasTestTag("message-bubble:1"), true)}, " +
+                "expected-description=${countOf(hasContentDescription(description), true)}"
+        )
+        appendLine("merged roots:")
+        appendLine(treeOf(isRoot(), false))
+        appendLine("unmerged roots:")
+        appendLine(treeOf(isRoot(), true))
+        appendLine("unmerged message-bubble:1 subtrees:")
+        appendLine(treeOf(hasTestTag("message-bubble:1"), true))
+        appendLine("unmerged nodes with the expected reaction description:")
+        appendLine(treeOf(hasContentDescription(description), true))
+    }
+
+    private fun countOf(matcher: SemanticsMatcher, unmerged: Boolean): Int = runCatching {
+        compose.onAllNodes(matcher, useUnmergedTree = unmerged).fetchSemanticsNodes(false).size
+    }.getOrElse { -1 }
+
+    private fun treeOf(matcher: SemanticsMatcher, unmerged: Boolean): String = runCatching {
+        compose.onAllNodes(matcher, useUnmergedTree = unmerged).printToString(Int.MAX_VALUE)
+    }.getOrElse { "unavailable: ${it::class.java.simpleName}: ${it.message}" }
 }
