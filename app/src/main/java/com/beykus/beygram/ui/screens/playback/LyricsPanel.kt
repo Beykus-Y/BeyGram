@@ -162,31 +162,43 @@ internal data class BoundLyricsStyleSheet(
     val selectedLine: String?,
 )
 
+internal data class LyricsAudioDownloadStatus(
+    val downloading: Boolean = false,
+    /** Null is deliberately indeterminate: the source cannot confirm a complete-file byte count. */
+    val progressFraction: Float? = null,
+)
+
 @Composable
-internal fun rememberLyricsAudioDownloadState(item: PlaybackItem): State<Boolean> {
+internal fun rememberLyricsAudioDownloadState(item: PlaybackItem): State<LyricsAudioDownloadStatus> {
     val source = item.growing
-    val hasReadyLocalCopy = item.hasReadyLocalCopy
-    val initiallyDownloading = !hasReadyLocalCopy && source?.let {
-        !runCatching { it.isComplete() }.getOrDefault(false) && runCatching { it.isDownloading() }.getOrDefault(false)
-    } == true
+    fun snapshot(): Pair<Boolean, LyricsAudioDownloadStatus> {
+        if (source == null) return false to LyricsAudioDownloadStatus()
+        val complete = runCatching { source.isComplete() }.getOrDefault(false)
+        if (complete) return true to LyricsAudioDownloadStatus()
+        val downloading = runCatching { source.isDownloading() }.getOrDefault(false)
+        if (!downloading) return false to LyricsAudioDownloadStatus()
+        val progress = runCatching { source.downloadProgress?.invoke() }.getOrNull()
+            ?.takeIf { it.isFinite() && it in 0f..1f }
+        return false to LyricsAudioDownloadStatus(downloading = true, progressFraction = progress)
+    }
+    val initial = snapshot().second
     return produceState(
-        initialValue = initiallyDownloading,
+        initialValue = initial,
         item.accountId,
         item.key,
         item.occurrenceId,
         item.fileId,
         source,
-        hasReadyLocalCopy,
     ) {
-        if (source == null || hasReadyLocalCopy) {
-            value = false
+        if (source == null) {
+            value = LyricsAudioDownloadStatus()
             return@produceState
         }
-        // GrowingPlaybackSource exposes the resolver's transfer/complete state, not Media3 buffering. Poll only while
-        // this LyricsPanel is composed; this also observes a transfer that starts after the panel first appears.
+        // A progressive file already exists on disk, so hasReadyLocalCopy is true even before its transfer completes.
+        // Read the current source directly and leave the effect keyed to the occurrence to cancel stale observations.
         while (true) {
-            val complete = hasReadyLocalCopy || runCatching { source.isComplete() }.getOrDefault(false)
-            value = !complete && runCatching { source.isDownloading() }.getOrDefault(false)
+            val (complete, status) = snapshot()
+            value = status
             if (complete) break
             delay(500)
         }
@@ -326,7 +338,7 @@ internal fun LyricsPanel(
         )
     }
     val currentCanExportLine by rememberUpdatedState(audioUsePolicy.canExportDisplayedLyrics)
-    val audioDownloading by rememberLyricsAudioDownloadState(player.item)
+    val audioDownload by rememberLyricsAudioDownloadState(player.item)
 
     val legacyState: YandexLyricsState? = if (fetchLyrics != null) {
         rememberLyricsState(trackId = player.item.key, retryNonce = retryNonce, fetch = fetchLyrics)
@@ -453,7 +465,7 @@ internal fun LyricsPanel(
                             (v2State as LyricsLoadState.Unavailable).reason == LyricsUnavailableReasonV2.NoText
                     },
                     noTextSpeech = speechLyrics,
-                    audioDownloading = audioDownloading,
+                    audioDownload = audioDownload,
                     onOpenSpeechSettings = LocalOpenSpeechSettings.current,
                     onOpenSpeechExperiments = LocalOpenSpeechExperiments.current,
                     onRetry = {
@@ -763,7 +775,7 @@ private fun LyricsContentV2(
     onEnableExternal: () -> Unit,
     localPolicyNotice: LyricsAudioUsePolicy? = null,
     noTextSpeech: KineticSpeechActions? = null,
-    audioDownloading: Boolean = false,
+    audioDownload: LyricsAudioDownloadStatus = LyricsAudioDownloadStatus(),
     visualSceneArtwork: android.graphics.Bitmap? = null,
     visualSceneArtworkIdentity: String? = null,
     onOpenSpeechSettings: (() -> Unit)? = null,
@@ -781,7 +793,7 @@ private fun LyricsContentV2(
                 LyricsNoTextWithPolicy(
                     policy = localPolicyNotice,
                     actions = noTextSpeech,
-                    audioDownloading = audioDownloading,
+                    audioDownload = audioDownload,
                     onOpenSpeechSettings = onOpenSpeechSettings,
                     onOpenSpeechExperiments = onOpenSpeechExperiments,
                 )
