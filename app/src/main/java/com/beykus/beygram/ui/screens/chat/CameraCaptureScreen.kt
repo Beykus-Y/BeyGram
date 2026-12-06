@@ -2,7 +2,12 @@ package com.beykus.beygram.ui.screens.chat
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.util.Log
 import android.view.View
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
@@ -97,7 +102,9 @@ import com.beykus.beygram.ui.design.rememberGlassBackdrop
 import com.beykus.beygram.ui.design.glassBackdropSource
 import com.beykus.beygram.ui.design.styledShape
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.beykus.beygram.R
 import com.beykus.beygram.data.media.CameraCaptureMode
@@ -136,6 +143,8 @@ internal fun CameraCaptureScreen(
     var audioGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     }
+    var cameraPermissionSettingsRequired by remember { mutableStateOf(false) }
+    val activity = remember(context) { context.findActivity() }
     val cameraPreviewDescription = stringResource(R.string.camera_preview_description)
     val currentPhoto by rememberUpdatedState(onPhoto)
     val currentVideo by rememberUpdatedState(onVideo)
@@ -152,6 +161,10 @@ internal fun CameraCaptureScreen(
     val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         AppLockManager.get(context).clearExpectedExternalActivity()
         cameraGranted = granted
+        cameraPermissionSettingsRequired = cameraPermissionNeedsSettings(
+            granted = granted,
+            showRationale = activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+        )
         error = if (granted) null else context.getString(R.string.camera_permission_denied)
     }
     val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -159,7 +172,23 @@ internal fun CameraCaptureScreen(
         audioGranted = granted
     }
     LaunchedEffect(Unit) {
-        if (!cameraGranted) { AppLockManager.get(context).expectExternalActivity(); cameraPermissionLauncher.launch(Manifest.permission.CAMERA) }
+        if (!cameraGranted) {
+            AppLockManager.get(context).expectExternalActivity()
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+    // Returning from the system permission dialog or app settings is the only reliable signal that
+    // access was granted or revoked while this screen stayed composed.
+    LifecycleResumeEffect(controller) {
+        val wasGranted = cameraGranted
+        val cameraNowGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        cameraGranted = cameraNowGranted
+        audioGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (cameraNowGranted) {
+            cameraPermissionSettingsRequired = false
+            if (!wasGranted) error = null
+        }
+        onPauseOrDispose { }
     }
     LaunchedEffect(cameraGranted, controller) {
         if (cameraGranted) controller.start()
@@ -270,7 +299,9 @@ internal fun CameraCaptureScreen(
         } else {
             CameraPermissionPanel(
                 error = error,
+                settingsRequired = cameraPermissionSettingsRequired,
                 onRequest = { AppLockManager.get(context).expectExternalActivity(); cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                onOpenSettings = { context.openAppSettings() },
                 onClose = onClose
             )
         }
@@ -668,9 +699,11 @@ internal fun CameraVideoStorageEstimate(estimatedSeconds: Int?, requestedSeconds
 internal fun cameraVideoStorageEstimateForeground(colorScheme: ColorScheme): Color = colorScheme.onSurface
 
 @Composable
-private fun CameraPermissionPanel(
+internal fun CameraPermissionPanel(
     error: String?,
+    settingsRequired: Boolean,
     onRequest: () -> Unit,
+    onOpenSettings: () -> Unit,
     onClose: () -> Unit
 ) {
     Column(
@@ -680,13 +713,20 @@ private fun CameraPermissionPanel(
     ) {
         Text(stringResource(R.string.camera_permission_title), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
-        Text(stringResource(R.string.camera_permission_message), color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, textAlign = TextAlign.Center)
+        Text(
+            stringResource(if (settingsRequired) R.string.camera_permission_settings_hint else R.string.camera_permission_message),
+            color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, textAlign = TextAlign.Center
+        )
         error?.let {
             Spacer(Modifier.height(8.dp))
             Text(it, color = Color(0xFFFFB4B4), fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.errorAnnouncement())
         }
         Spacer(Modifier.height(20.dp))
-        Button(onClick = onRequest, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(stringResource(R.string.camera_permission_action)) }
+        if (settingsRequired) {
+            Button(onClick = onOpenSettings, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(stringResource(R.string.camera_permission_settings_action)) }
+        } else {
+            Button(onClick = onRequest, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(stringResource(R.string.camera_permission_action)) }
+        }
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = onClose, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(stringResource(R.string.common_close), color = Color.White) }
     }
@@ -907,4 +947,26 @@ private fun CameraValueChip(text: String, selected: Boolean, description: String
     ) {
         Text(text, color = foreground, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
     }
+}
+
+/**
+ * After a permission request, a missing rationale means Android will answer without showing a
+ * dialog, so the screen must offer app settings instead of a button that silently does nothing.
+ */
+internal fun cameraPermissionNeedsSettings(granted: Boolean, showRationale: Boolean): Boolean =
+    !granted && !showRationale
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun Context.openAppSettings() {
+    AppLockManager.get(this).expectExternalActivity()
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+        .setData(Uri.parse("package:$packageName"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { startActivity(intent) }
+        .onFailure { Log.w("BGCamera", "camera_permission_settings_unavailable") }
 }

@@ -48,6 +48,8 @@
     <string name="camera_permission_audio_missing">Ohne Mikrofonzugriff wird das Video ohne Ton aufgenommen.</string>
     <string name="camera_permission_action">Erlauben</string>
     <string name="camera_permission_denied">Kamerazugriff wurde nicht erlaubt</string>
+    <string name="camera_permission_settings_hint">Erlaube den Kamerazugriff in den Einstellungen der BeyGram-App.</string>
+    <string name="camera_permission_settings_action">Einstellungen öffnen</string>
 
     <string name="camera_error_open">Kamera konnte nicht geöffnet werden</string>
     <string name="camera_error_capture">Foto konnte nicht aufgenommen werden</string>

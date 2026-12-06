@@ -43,6 +43,8 @@
     <string name="camera_permission_audio_missing">Sin acceso al micrófono, el video se grabará sin sonido.</string>
     <string name="camera_permission_action">Permitir</string>
     <string name="camera_permission_denied">No se concedió acceso a la cámara</string>
+    <string name="camera_permission_settings_hint">Permite el acceso a la cámara en los ajustes de la aplicación BeyGram.</string>
+    <string name="camera_permission_settings_action">Abrir ajustes</string>
     <string name="camera_error_open">No se pudo abrir la cámara</string>
     <string name="camera_error_capture">No se pudo tomar la foto</string>
     <string name="camera_error_record">No se pudo grabar el video</string>
