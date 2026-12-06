@@ -10,6 +10,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -224,6 +225,106 @@ class ProviderCoverGenerationFenceTest {
         assertTrue(files.single().isFile)
     }
 
+    @Test
+    fun trimRemovingResolvedFileMakesNextLookupRedownload() = runBlocking {
+        val context = cacheContext()
+        val opens = AtomicInteger()
+        val runtime = runtime(openConnection = { url -> opens.incrementAndGet(); FakeConnection(url, 200) })
+        ProviderCovers.clearForTest(context, runtime)
+
+        val first = ProviderCovers.fileForTest(context, URL_TEXT, runtime)!!
+        assertEquals(first.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
+
+        ProviderCovers.trim(cacheDirectory(context), maxBytes = 0L)
+        assertFalse("trim removes the least recently used cover", first.exists())
+
+        val again = ProviderCovers.fileForTest(context, URL_TEXT, runtime)!!
+        assertTrue(again.isFile)
+        assertEquals(again.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
+        assertEquals("a stale resolved path must be fetched again, not returned", 2, opens.get())
+    }
+
+    @Test
+    fun cacheLookupWaitsForPublishTrim() = runBlocking {
+        val context = cacheContext()
+        val seedRuntime = runtime(openConnection = { url -> FakeConnection(url, 200) })
+        ProviderCovers.clearForTest(context, seedRuntime)
+        val other = ProviderCovers.fileForTest(context, OTHER_URL, seedRuntime)!!
+
+        val trimReached = CountDownLatch(1)
+        val releaseTrim = CountDownLatch(1)
+        val hitReached = CountDownLatch(1)
+        val publishing = runtime(
+            onBeforeTrim = {
+                trimReached.countDown()
+                check(releaseTrim.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            },
+            openConnection = { url -> FakeConnection(url, 200) },
+        )
+        val hitRuntime = runtime(onBeforeCacheHitRemember = { hitReached.countDown() })
+
+        val download = async(Dispatchers.IO) { ProviderCovers.fileForTest(context, URL_TEXT, publishing) }
+        await(trimReached)
+        val hit = async(Dispatchers.IO) { ProviderCovers.fileForTest(context, OTHER_URL, hitRuntime) }
+        assertFalse("cache lookup must wait for publication and trim", hitReached.await(200, TimeUnit.MILLISECONDS))
+        assertFalse(hit.isCompleted)
+
+        releaseTrim.countDown()
+        assertTrue(download.await()?.isFile == true)
+        assertEquals(other.absolutePath, hit.await()?.absolutePath)
+        assertTrue(hitReached.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun legacyUrlOnlyCoverMigratesToContentIdentityWithoutDownload() = runBlocking {
+        val context = cacheContext()
+        val runtime = runtime(openConnection = { error("migration must not download") })
+        ProviderCovers.clearForTest(context, runtime)
+        val bytes = "legacy cover".toByteArray()
+        val urlKey = sha1(URL_TEXT)
+        val legacy = File(cacheDirectory(context).apply { mkdirs() }, urlKey).apply { writeBytes(bytes) }
+        assertTrue(legacy.isFile)
+
+        val migrated = ProviderCovers.fileForTest(context, URL_TEXT, runtime)!!
+
+        assertEquals(ProviderCovers.contentFileName(urlKey, bytes), migrated.name)
+        assertFalse("the legacy file is renamed, not duplicated", legacy.exists())
+        assertEquals(migrated.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
+    }
+
+    @Test
+    fun downloadAndLegacyMigrationUseTheSameRawContentDigest() = runBlocking {
+        val context = cacheContext()
+        // Larger than the streaming buffer so a filename cannot accidentally describe just one chunk.
+        val bytes = ByteArray(20_000) { (it % 251).toByte() }
+        val urlKey = sha1(URL_TEXT)
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val runtime = runtime(openConnection = { url -> FakeConnection(url, 200, bytes = bytes) })
+        ProviderCovers.clearForTest(context, runtime)
+        val downloaded = ProviderCovers.fileForTest(context, URL_TEXT, runtime)!!
+        assertEquals("$urlKey-$digest", downloaded.name)
+
+        ProviderCovers.clearForTest(context, runtime)
+        val directory = cacheDirectory(context).apply { mkdirs() }
+        val legacy = File(directory, urlKey).apply { writeBytes(bytes) }
+        val replacement = bytes.copyOf().apply { this[lastIndex] = 0xff.toByte() }
+        val replacementRuntime = runtime(openConnection = { url -> FakeConnection(url, 200, bytes = replacement) })
+        val migrated = ProviderCovers.fileForTest(
+            context, URL_TEXT, runtime(openConnection = { error("legacy file must not download") })
+        )!!
+
+        assertEquals(downloaded.name, migrated.name)
+        assertFalse(legacy.exists())
+        assertTrue(migrated.delete())
+        val replaced = ProviderCovers.fileForTest(context, URL_TEXT, replacementRuntime)!!
+        assertEquals(ProviderCovers.contentFileName(urlKey, replacement), replaced.name)
+        assertTrue(replaced.name != migrated.name)
+        assertEquals(replaced.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
+    }
+
+    private fun sha1(value: String): String =
+        MessageDigest.getInstance("SHA-1").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
     private suspend fun assertFailedRenameCleansAttemptPart(renamePartial: (File, File) -> Boolean) {
         val context = cacheContext()
         var partial: File? = null
@@ -249,6 +350,7 @@ class ProviderCoverGenerationFenceTest {
         renamePartial: (File, File) -> Boolean = { partial, target -> partial.renameTo(target) },
         onBeforeCacheHitRemember: (() -> Unit)? = null,
         onAfterRenameBeforeRemember: (() -> Unit)? = null,
+        onBeforeTrim: (() -> Unit)? = null,
         onPartialCreated: ((File) -> Unit)? = null,
         onBeforeClear: (() -> Unit)? = null,
     ) = ProviderCoverRuntime(
@@ -258,6 +360,7 @@ class ProviderCoverGenerationFenceTest {
         renamePartial = renamePartial,
         onBeforeCacheHitRemember = onBeforeCacheHitRemember,
         onAfterRenameBeforeRemember = onAfterRenameBeforeRemember,
+        onBeforeTrim = onBeforeTrim,
         onPartialCreated = onPartialCreated,
         onBeforeClear = onBeforeClear,
     )
@@ -301,6 +404,7 @@ class ProviderCoverGenerationFenceTest {
 
     private companion object {
         const val URL_TEXT = "https://covers.example.test/album/200x200"
+        const val OTHER_URL = "https://covers.example.test/album/other/200x200"
         const val TEST_TIMEOUT_SECONDS = 3L
         const val CLEAR_LOCK_ASSERT_TIMEOUT_MS = 500L
     }
