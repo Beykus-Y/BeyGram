@@ -65,6 +65,8 @@ internal fun RecordingControlButton(
     onActiveClick: (() -> Unit)? = null,
     activeActionLabel: String? = null,
     onActiveAction: (() -> Unit)? = null,
+    idleActionLabel: String? = null,
+    onIdleAction: (() -> Unit)? = null,
 ) {
     val palette = beyGramPalette()
     // Material 3 draws the idle voice control as a filled tonal circle, apart from the grey field beside it.
@@ -81,6 +83,7 @@ internal fun RecordingControlButton(
     val activeClick by rememberUpdatedState(onActiveClick)
     val activeAction by rememberUpdatedState(onActiveAction)
     val currentActiveEnabled by rememberUpdatedState(activeEnabled)
+    val idleAction by rememberUpdatedState(onIdleAction)
     val cancelDistance = with(LocalDensity.current) { 92.dp.toPx() }
     val lockDistance = with(LocalDensity.current) { 72.dp.toPx() }
     val longPressTimeout = LocalViewConfiguration.current.longPressTimeoutMillis
@@ -114,9 +117,15 @@ internal fun RecordingControlButton(
                         if (activeActionLabel != null) activeAction?.invoke() else release(false)
                         true
                     }
-                ) else listOf(
-                    CustomAccessibilityAction(modeLabel) { tap(); true }
-                )
+                ) else buildList {
+                    add(CustomAccessibilityAction(modeLabel) { tap(); true })
+                    if (idleActionLabel != null && idleAction != null) {
+                        add(CustomAccessibilityAction(idleActionLabel) {
+                            idleAction?.invoke()
+                            true
+                        })
+                    }
+                }
             }
         }.pointerInput(enabled, longPressTimeout) {
             if (!enabled) return@pointerInput

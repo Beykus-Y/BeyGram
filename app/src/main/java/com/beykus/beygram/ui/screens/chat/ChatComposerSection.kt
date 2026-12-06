@@ -327,15 +327,7 @@ internal fun ChatComposerSection(
     })
     val editing = editMessage != null
     val busy = sending || inlineSending || editBusy || attachments.sending || textQueueWriting
-    val dictationEntry = dictation.start?.takeIf {
-        !dictationActive && !busy && !editing && !attachments.active && !hidingComposerForLaunch
-    }
-    val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({
-        ChatComposerFieldHeader(
-            replyContent = replyHeader,
-            onStartDictation = dictationEntry,
-        )
-    })
+    val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({ replyHeader?.invoke() })
     val fieldText = if (editing) editText else draft
     val fieldEntities = if (editing) editEntities else draftEntities
     // While the send request is in flight, Composer Launch owns the visual copy. The draft stays in state and is
@@ -538,6 +530,8 @@ internal fun ChatComposerSection(
             onActiveClick = if (dictationActive) dictation.sendVoice else null,
             activeActionLabel = if (dictationActive) stringResource(R.string.bg_speech_send_voice) else null,
             onActiveAction = if (dictationActive) dictation.sendVoice else null,
+            idleActionLabel = if (dictation.start != null) stringResource(R.string.bg_speech_entry_title) else null,
+            onIdleAction = dictation.start,
             onTap = {
                 if (dictation.ui.value.isActive) dictation.sendVoice()
                 else if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice)
@@ -676,26 +670,6 @@ internal fun ChatComposerSection(
         )
     }
     if (!showBottomComposer) Spacer(Modifier.fillMaxWidth().chatBottomInsets(WindowInsets.safeDrawing))
-}
-
-/**
- * Keep the explicit dictation entry in the composer's existing field header, beside the reply preview when present.
- * A null start callback means the current chat/composer state does not allow capture, so no empty header is added.
- */
-@Composable
-internal fun ChatComposerFieldHeader(
-    replyContent: (@Composable () -> Unit)?,
-    onStartDictation: (() -> Unit)?,
-) {
-    if (replyContent == null && onStartDictation == null) return
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (replyContent != null) {
-            Box(Modifier.weight(1f)) { replyContent() }
-        } else {
-            Spacer(Modifier.weight(1f))
-        }
-        onStartDictation?.let { start -> DictationEntryAction(enabled = true, onClick = start) }
-    }
 }
 
 @Composable
