@@ -35,6 +35,8 @@ internal fun messagePlaybackOrigin(chatId: Long?, messageId: Long, accountId: St
 data class GrowingPlaybackSource(
     val totalSize: Long,
     val readablePrefix: () -> Long,
+    /** Confirmed fraction of the full file transferred, or null when the source cannot confirm it. */
+    val downloadProgress: (() -> Float?)? = null,
     val isComplete: () -> Boolean,
     /** Final local path once TDLib completes; may differ from the growing path. */
     val completedPath: () -> String?,
