@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import com.beykus.beygram.ui.components.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +73,9 @@ fun LoginPasswordScreen(
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Password,
                 imeAction = ImeAction.Done
+            ),
+            keyboardActions = KeyboardActions(
+                onDone = { if (canSubmit) onSubmit(password) }
             ),
             isError = errorMessage != null,
             supportingText = if (errorMessage != null) {
