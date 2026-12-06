@@ -460,10 +460,6 @@ object PlaybackEngine {
     private var foreground = false
     /** MainActivity's top-resumed signal; lifecycle RESUMED alone also occurs in multi-window. */
     private var topResumedActivity = false
-    /** Mirrors the public playback service this engine started; a denied play cleans up only its own start. */
-    private var playbackServiceRunning = false
-    /** A newer play request invalidates a service cleanup left over from an older denied one. */
-    private var playRequestGeneration = 0L
     /** Changing this token invalidates an asynchronously delivered ENDED from the previous source. */
     private var transitionToken = 0L
     private var activeAccountId: String? = null
@@ -878,25 +874,10 @@ object PlaybackEngine {
                 // Повтор доигравшего файла снимает отметку конца сразу, чтобы возврат музыки не сработал до первого события плеера.
                 _state.update { it.copy(ended = false, failed = false, intentPlaying = true) }
                 val needsService = _state.value.item?.systemPrivate != true
-                if (!needsService) {
-                    if (requestPrimaryFocus()) super.play()
-                    prefetchNext()
-                    return
-                }
-                if (startAfterFocus || canRequestFocusAsTopApp()) {
-                    if (requestPrimaryFocus()) {
-                        startPlaybackService()
-                        super.play()
-                    }
-                } else {
-                    val service = startPlaybackServiceForPlay()
-                    if (requestPrimaryFocus()) {
-                        // The early start may have been refused from the background; try again now that focus is held.
-                        if (!service.started) startPlaybackService()
-                        super.play()
-                    } else {
-                        stopServiceForDeniedPlay(service)
-                    }
+                if (!startAfterFocus && needsService) startPlaybackService()
+                if (requestPrimaryFocus()) {
+                    if (startAfterFocus && needsService) startPlaybackService()
+                    super.play()
                 }
                 prefetchNext()
             }
@@ -1486,10 +1467,19 @@ object PlaybackEngine {
         }
         pendingStartFraction = if (startPositionMs == null) startFraction.coerceIn(0f, 1f) else 0f
         if (item.systemPrivate) {
-            // Keep private playback on the established path and never expose it through a public service.
+            // Keep private playback on the established path; the top-app focus ordering only applies
+            // to public playback, whose foreground service must follow a successful focus request.
             playPrimary(target)
-        } else {
-            playPublic(target)
+        } else if (canRequestFocusAsTopApp()) {
+            if (requestPrimaryFocus()) {
+                startPlaybackService()
+                target.play()
+            }
+        } else if (requestPrimaryFocus()) {
+            // Keep the accepted non-top ordering without starting a service for a denied request.
+            // An existing media service may make a background focus request eligible on Android 15.
+            target.play()
+            startPlaybackService()
         }
         startProgress()
         prefetchNext()
@@ -1552,8 +1542,14 @@ object PlaybackEngine {
             // Preserve the legacy private-media ordering and avoid exposing it through a public service.
             playPrimary(target)
             stopPlaybackService()
-        } else {
-            playPublic(target)
+        } else if (canRequestFocusAsTopApp()) {
+            if (requestPrimaryFocus()) {
+                startPlaybackService()
+                target.play()
+            }
+        } else if (requestPrimaryFocus()) {
+            target.play()
+            startPlaybackService()
         }
         startProgress()
     }
@@ -1848,12 +1844,8 @@ object PlaybackEngine {
         applySpeed(target, completed)
         target.prepare()
         if (resume) {
-            if (completed.systemPrivate) {
-                playPrimary(target)
-                stopPlaybackService()
-            } else {
-                playPublic(target)
-            }
+            playPrimary(target)
+            if (completed.systemPrivate) stopPlaybackService() else startPlaybackService()
             startProgress()
         } else {
             target.pause()
@@ -1928,12 +1920,8 @@ object PlaybackEngine {
             deferredSeek = DeferredGrowingSeek(item.key, requestedStart, resume = play)
             startDeferredSeekWatcher()
         } else if (play) {
-            if (item.systemPrivate) {
-                playPrimary(target)
-                stopPlaybackService()
-            } else {
-                playPublic(target)
-            }
+            playPrimary(target)
+            if (item.systemPrivate) stopPlaybackService() else startPlaybackService()
             startProgress()
         } else {
             target.pause()
@@ -2009,7 +1997,7 @@ object PlaybackEngine {
         // This is an explicit resume request, not a toggle. A voice note that is still buffering already has
         // intentPlaying=true; calling togglePlayPause() here would pause it instead of letting it continue.
         _state.update { it.copy(failed = false, intentPlaying = true) }
-        // target.play() owns the service lifecycle for this request, including cleanup after a denied focus.
+        if (_state.value.item?.systemPrivate != true) startPlaybackService()
         target.play()
         prefetchNext()
     }
@@ -2067,7 +2055,7 @@ object PlaybackEngine {
         ) {
             target.playWithFocusBeforeService()
         } else {
-            // target.play() owns the service lifecycle for this request, including cleanup after a denied focus.
+            if (item?.systemPrivate != true) startPlaybackService()
             target.play()
         }
     }
@@ -2305,30 +2293,6 @@ object PlaybackEngine {
 
     private fun playPrimary(target: ExoPlayer) {
         if (requestPrimaryFocus()) target.play()
-    }
-
-    /**
-     * Plays a public item with the service lifecycle tied to this request. On the top app the service follows a granted
-     * focus, so a denial never starts it. Outside that case the service is started first because Android may require an
-     * already running foreground service to grant focus; a denial then removes only the start this request owns and
-     * leaves an existing paused/playing queue and its MediaSession/notification alone.
-     */
-    private fun playPublic(target: ExoPlayer) {
-        if (canRequestFocusAsTopApp()) {
-            if (requestPrimaryFocus()) {
-                startPlaybackService()
-                target.play()
-            }
-            return
-        }
-        val service = startPlaybackServiceForPlay()
-        if (requestPrimaryFocus()) {
-            // The early start may have been refused from the background; try again now that focus is held.
-            if (!service.started) startPlaybackService()
-            target.play()
-        } else {
-            stopServiceForDeniedPlay(service)
-        }
     }
 
     private fun releasePrimaryFocus() {
@@ -3549,7 +3513,8 @@ object PlaybackEngine {
         _state.update { it.copy(intentPlaying = wasPlaying).withTimelineNavigation(target) }
         if (wasPlaying) {
             if (target.playbackState == Player.STATE_IDLE) target.prepare()
-            if (state.item?.systemPrivate == true) playPrimary(target) else playPublic(target)
+            if (state.item?.systemPrivate != true) startPlaybackService()
+            playPrimary(target)
             startProgress()
         }
         loadNextQueuePage()
@@ -3595,7 +3560,8 @@ object PlaybackEngine {
         _state.update { it.copy(ended = false, failed = false, intentPlaying = true) }
         target.seekTo(index, 0L)
         if (target.playbackState == Player.STATE_IDLE || target.playbackState == Player.STATE_ENDED) target.prepare()
-        playPublic(target)
+        playPrimary(target)
+        startPlaybackService()
         startProgress()
         prefetchNext()
         loadNextQueuePage()
@@ -3640,7 +3606,8 @@ object PlaybackEngine {
             target.seekTo(0L)
             if (resume) {
                 if (target.playbackState == Player.STATE_IDLE) target.prepare()
-                if (state.item?.systemPrivate == true) playPrimary(target) else playPublic(target)
+                if (state.item?.systemPrivate != true) startPlaybackService()
+                playPrimary(target)
                 startProgress()
             }
             _state.update {
@@ -3684,7 +3651,8 @@ object PlaybackEngine {
         _state.update { it.copy(intentPlaying = wasPlaying).withTimelineNavigation(target) }
         if (wasPlaying) {
             if (target.playbackState == Player.STATE_IDLE) target.prepare()
-            if (state.item?.systemPrivate == true) playPrimary(target) else playPublic(target)
+            if (state.item?.systemPrivate != true) startPlaybackService()
+            playPrimary(target)
             startProgress()
         }
     }
@@ -3910,7 +3878,8 @@ object PlaybackEngine {
             if (ended) {
                 target.seekTo(base.size, 0L)
                 if (target.playbackState == Player.STATE_IDLE || target.playbackState == Player.STATE_ENDED) target.prepare()
-                playPublic(target)
+                playPrimary(target)
+                startPlaybackService()
                 startProgress()
             }
             return true
@@ -4116,26 +4085,6 @@ object PlaybackEngine {
         _showInChat.tryEmit(origin)
     }
 
-    /** Result of starting the service for one play request. [owned] means this request created it. */
-    private data class PlaybackServiceStart(val started: Boolean, val owned: Boolean, val generation: Long)
-
-    /**
-     * Starts the service for an explicit play request and remembers whether this request is the one that created it.
-     * A service that was already running belongs to the paused/playing queue and must survive a denied focus.
-     */
-    private fun startPlaybackServiceForPlay(): PlaybackServiceStart {
-        val generation = ++playRequestGeneration
-        val owned = !playbackServiceRunning
-        // A running service already owns the paused/playing session; restarting it would blur that ownership.
-        val started = if (owned) startPlaybackService() else true
-        return PlaybackServiceStart(started = started, owned = started && owned, generation = generation)
-    }
-
-    /** Removes only a service that this denied request started and no newer request has taken over. */
-    private fun stopServiceForDeniedPlay(service: PlaybackServiceStart) {
-        if (service.owned && service.generation == playRequestGeneration) stopPlaybackService()
-    }
-
     /** Сервис нужен для уведомления и экрана блокировки. Фоновый запуск может не пройти, тогда звук всё равно играет. */
     private fun startPlaybackService(): Boolean {
         val context = appContext ?: return false
@@ -4144,7 +4093,6 @@ object PlaybackEngine {
         val intent = Intent(context, PlaybackService::class.java)
         try {
             context.startService(intent)
-            playbackServiceRunning = true
             return true
         } catch (error: Exception) {
             // Android 8+ refuses a plain start from the background. While audio plays the service may still be
@@ -4153,7 +4101,6 @@ object PlaybackEngine {
             val eligible = canRecoverPlaybackService(snapshot, native, exo?.isPlaying == true)
             val recovery = if (eligible) runCatching { ContextCompat.startForegroundService(context, intent) } else null
             val recovered = recovery?.isSuccess == true
-            if (recovered) playbackServiceRunning = true
             Log.w("PlaybackService", "start_failed renderer=${if (native) "bgmix" else "exo"} " +
                 "error=${error.javaClass.simpleName} recovery=${recovery?.exceptionOrNull()?.javaClass?.simpleName ?: if (recovered) "accepted" else "not_attempted"}")
             recordAppEvent(
@@ -4173,7 +4120,6 @@ object PlaybackEngine {
 
     /** Explicit stop must remove the foreground notification instead of leaving a phantom session. */
     private fun stopPlaybackService() {
-        playbackServiceRunning = false
         val context = appContext ?: return
         runCatching { context.stopService(Intent(context, PlaybackService::class.java)) }
     }
@@ -4553,8 +4499,6 @@ object PlaybackEngine {
         val generation: Long,
         /** True for an explicit Play/Next: the page must start the new track, not just extend the timeline. */
         val manual: Boolean,
-        /** True when this explicit action started the service; a denied focus may remove that own start. */
-        val serviceOwned: Boolean = false,
     )
 
     @Volatile
@@ -4573,17 +4517,9 @@ object PlaybackEngine {
         queuePageNetworkJob?.cancel()
         queuePageNetworkJob = null
         endlessWaitingForRecovery = true
-        val service = if (startServiceIfNeeded && _state.value.item?.systemPrivate != true) {
-            startPlaybackServiceForPlay()
-        } else {
-            null
-        }
-        endlessRecovery = EndlessRecovery(
-            generation = queuePageGeneration,
-            manual = true,
-            serviceOwned = service?.owned == true,
-        )
+        endlessRecovery = EndlessRecovery(generation = queuePageGeneration, manual = true)
         _state.update { it.copy(failed = false, ended = false, intentPlaying = true, isBuffering = true) }
+        if (startServiceIfNeeded && _state.value.item?.systemPrivate != true) startPlaybackService()
         loadNextQueuePage()
     }
 
@@ -4661,16 +4597,9 @@ object PlaybackEngine {
                     if (target.playbackState == Player.STATE_IDLE || target.playbackState == Player.STATE_ENDED) target.prepare()
                     // Android 12+ refuses a background foreground-service start. Audio must never begin without the
                     // notification and its controls: the new page stays queued and the listener resumes it in the app.
-                    val service = startPlaybackServiceForPlay()
-                    if (service.started) {
-                        if (requestPrimaryFocus()) {
-                            target.play()
-                            startProgress()
-                        } else {
-                            // An explicit Play/Next may have started the service before this page arrived.
-                            val denied = if (recovery?.serviceOwned == true) service.copy(owned = true) else service
-                            stopServiceForDeniedPlay(denied)
-                        }
+                    if (startPlaybackService()) {
+                        playPrimary(target)
+                        startProgress()
                     } else {
                         _state.update { it.copy(ended = true, isBuffering = false, intentPlaying = true) }
                     }
@@ -4852,7 +4781,8 @@ object PlaybackEngine {
         }
         _state.update { it.copy(intentPlaying = resume).withTimelineNavigation(targetPlayer) }
         if (resume) {
-            playPublic(targetPlayer)
+            if (!current.systemPrivate) startPlaybackService()
+            playPrimary(targetPlayer)
             startProgress()
         }
         loadNextQueuePage()
