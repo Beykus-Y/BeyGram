@@ -10,6 +10,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -273,6 +274,26 @@ class ProviderCoverGenerationFenceTest {
         assertEquals(other.absolutePath, hit.await()?.absolutePath)
         assertTrue(hitReached.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
     }
+
+    @Test
+    fun legacyUrlOnlyCoverMigratesToContentIdentityWithoutDownload() = runBlocking {
+        val context = cacheContext()
+        val runtime = runtime(openConnection = { error("migration must not download") })
+        ProviderCovers.clearForTest(context, runtime)
+        val bytes = "legacy cover".toByteArray()
+        val urlKey = sha1(URL_TEXT)
+        val legacy = File(cacheDirectory(context).apply { mkdirs() }, urlKey).apply { writeBytes(bytes) }
+        assertTrue(legacy.isFile)
+
+        val migrated = ProviderCovers.fileForTest(context, URL_TEXT, runtime)!!
+
+        assertEquals(ProviderCovers.contentFileName(urlKey, bytes), migrated.name)
+        assertFalse("the legacy file is renamed, not duplicated", legacy.exists())
+        assertEquals(migrated.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
+    }
+
+    private fun sha1(value: String): String =
+        MessageDigest.getInstance("SHA-1").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
     private suspend fun assertFailedRenameCleansAttemptPart(renamePartial: (File, File) -> Boolean) {
         val context = cacheContext()

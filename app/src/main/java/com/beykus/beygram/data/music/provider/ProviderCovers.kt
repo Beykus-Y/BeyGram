@@ -321,7 +321,9 @@ object ProviderCovers {
     /** Replacing the bytes of one address must not leave an older version that later lookup could return. */
     private fun removeSuperseded(directory: File, urlKey: String, keep: File) {
         directory.listFiles()?.forEach { file ->
-            if (file != keep && file.isFile && file.name.startsWith("$urlKey-") && CONTENT_FILE_NAME.matches(file.name)) {
+            if (file.absolutePath != keep.absolutePath && file.isFile &&
+                file.name.startsWith("$urlKey-") && CONTENT_FILE_NAME.matches(file.name)
+            ) {
                 file.delete()
             }
         }
