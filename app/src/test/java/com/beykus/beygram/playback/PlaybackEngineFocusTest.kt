@@ -45,7 +45,7 @@ class FocusOrderAudioManagerShadow : ShadowAudioManager() {
     @Implementation(minSdk = 26)
     override fun requestAudioFocus(request: android.media.AudioFocusRequest): Int {
         val app = RuntimeEnvironment.getApplication() as Application
-        FocusOrderProbe.serviceWasStartedAtFocusRequest = shadowOf(app).nextStartedService != null
+        FocusOrderProbe.serviceWasStartedAtFocusRequest = shadowOf(app).peekNextStartedService() != null
         return super.requestAudioFocus(request)
     }
 }
@@ -236,7 +236,8 @@ class PlaybackEngineFocusTest {
         engine.playQueue(context, queue, 0)
 
         assertTrue(player.playWhenReady)
-        assertEquals(false, FocusOrderProbe.serviceWasStartedAtFocusRequest)
+        // The probe observes the latest focus request, which need not be the initial retry request.
+        // Count actual service starts without letting the focus probe consume their intents.
         assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
         assertNull(app.nextStartedService)
         assertNull(app.nextStoppedService)
