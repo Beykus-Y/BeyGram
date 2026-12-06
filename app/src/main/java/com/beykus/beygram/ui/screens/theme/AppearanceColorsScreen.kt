@@ -37,6 +37,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -230,14 +233,16 @@ private fun AppearancePaletteSample(
     AppearanceThemeScope(draft, systemDark) {
         val palette = beyGramPalette()
         val metrics = LocalBubbleMetrics.current
+        val previewDescription = stringResource(R.string.appearance_preview_open_description)
         Box(
             Modifier.fillMaxWidth().heightIn(min = 112.dp).clip(RoundedCornerShape(18.dp))
                 .background(palette.screen)
                 .clickable(role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = previewDescription }
         ) {
             ChatWallpaperLayer(draft.wallpaper, modifier = Modifier.matchParentSize())
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().clearAndSetSemantics {}.padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
