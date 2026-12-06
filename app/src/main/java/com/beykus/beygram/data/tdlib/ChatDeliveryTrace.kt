@@ -20,7 +20,14 @@ internal class ChatDeliveryTraceRecorder(
     }
 
     private data class Key(val accountId: String, val chatId: Long, val messageId: Long)
-    private data class Pending(val updateName: String, val updateCookie: Int, val rowName: String, val rowCookie: Int, val published: Boolean = false)
+    private data class Pending(
+        val updateName: String,
+        val updateCookie: Int,
+        val rowName: String,
+        val rowCookie: Int,
+        val published: Boolean = false,
+        val composed: Boolean = false
+    )
 
     private val lock = Any()
     private val pending = LinkedHashMap<Key, Pending>()
@@ -56,6 +63,10 @@ internal class ChatDeliveryTraceRecorder(
             sink.end(value.rowName, value.rowCookie)
             pending.remove(key)
             trackingCount = pending.size
+        } else if (value.composed) {
+            sink.end(value.rowName, value.rowCookie)
+            pending.remove(key)
+            trackingCount = pending.size
         } else {
             pending[key] = value.copy(published = true)
         }
@@ -64,7 +75,10 @@ internal class ChatDeliveryTraceRecorder(
     fun rowComposed(accountId: String, chatId: Long, messageId: Long) = synchronized(lock) {
         val key = Key(accountId, chatId, messageId)
         val value = pending[key] ?: return@synchronized
-        if (!value.published) return@synchronized
+        if (!value.published) {
+            pending[key] = value.copy(composed = true)
+            return@synchronized
+        }
         sink.end(value.rowName, value.rowCookie)
         pending.remove(key)
         trackingCount = pending.size

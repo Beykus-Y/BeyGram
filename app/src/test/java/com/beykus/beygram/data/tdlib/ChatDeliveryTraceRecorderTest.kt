@@ -45,6 +45,22 @@ class ChatDeliveryTraceRecorderTest {
         assertEquals(2, sink.events.count { it.startsWith("end:Chat P0 incoming TDLib-to-row-compose:") })
     }
 
+    @Test fun rowCompositionRacingAheadOfStateCallbackStillClosesTheRowSpan() {
+        val sink = RecordingSink()
+        val trace = ChatDeliveryTraceRecorder(sink)
+        trace.updateReceived("account", 4L, 12L, "incoming")
+
+        // Compose may observe the StateFlow emission on another dispatcher before the repository
+        // records the return value from put(). Keep the first composition as evidence until then.
+        trace.rowComposed("account", 4L, 12L)
+        assertEquals(0, sink.events.count { it.startsWith("end:Chat P0 incoming TDLib-to-row-compose:") })
+        trace.statePublished("account", 4L, 12L, applied = true)
+
+        assertEquals(1, sink.events.count { it.startsWith("end:Chat P0 incoming TDLib-to-history:") })
+        assertEquals(1, sink.events.count { it.startsWith("end:Chat P0 incoming TDLib-to-row-compose:") })
+        assertFalse(trace.hasPending)
+    }
+
     @Test fun capacityEvictionClosesOldSpansBeforeKeepingTheNewestUpdate() {
         val sink = RecordingSink()
         val trace = ChatDeliveryTraceRecorder(sink, maxPending = 1)
