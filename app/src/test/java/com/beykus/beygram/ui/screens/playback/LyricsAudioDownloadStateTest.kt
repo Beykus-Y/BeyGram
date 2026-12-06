@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.material3.Text
+import kotlinx.coroutines.test.StandardTestDispatcher
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.playback.GrowingPlaybackSource
 import com.beykus.beygram.playback.PlaybackItem
@@ -25,7 +26,8 @@ import java.util.concurrent.atomic.AtomicLong
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi", application = Application::class)
 class LyricsAudioDownloadStateTest {
-    @get:Rule val compose = createComposeRule()
+    private val effectDispatcher = StandardTestDispatcher()
+    @get:Rule val compose = createComposeRule(effectContext = effectDispatcher)
 
     @Test
     fun observesTransferStartingStoppingAndTrackChangesWithoutBufferingInput() {
@@ -51,12 +53,12 @@ class LyricsAudioDownloadStateTest {
 
         first.bytes.set(250L)
         first.downloading.set(true)
-        compose.mainClock.advanceTimeBy(500L)
+        advanceTransferPoll()
         compose.waitUntil(timeoutMillis = 5_000) {
             isDisplayed("Download 25%")
         }
         first.bytes.set(500L)
-        compose.mainClock.advanceTimeBy(500L)
+        advanceTransferPoll()
         compose.waitUntil(timeoutMillis = 5_000) {
             isDisplayed("Download 50%")
         }
@@ -65,18 +67,18 @@ class LyricsAudioDownloadStateTest {
         compose.onNodeWithText("No transfer").assertIsDisplayed()
         second.bytes.set(400L)
         second.downloading.set(true)
-        compose.mainClock.advanceTimeBy(500L)
+        advanceTransferPoll()
         compose.waitUntil(timeoutMillis = 5_000) {
             isDisplayed("Download 20%")
         }
         first.bytes.set(900L)
-        compose.mainClock.advanceTimeBy(500L)
+        advanceTransferPoll()
         compose.waitUntil(timeoutMillis = 2_000) {
             isDisplayed("Download 20%")
         }
         second.bytes.set(1_000L)
         second.complete.set(true)
-        compose.mainClock.advanceTimeBy(500L)
+        advanceTransferPoll()
         compose.waitUntil(timeoutMillis = 5_000) {
             isDisplayed("No transfer")
         }
@@ -108,6 +110,11 @@ class LyricsAudioDownloadStateTest {
 
     private fun isDisplayed(text: String): Boolean =
         runCatching { compose.onNodeWithText(text).assertIsDisplayed() }.isSuccess
+
+    private fun advanceTransferPoll() {
+        effectDispatcher.scheduler.advanceTimeBy(500L)
+        effectDispatcher.scheduler.runCurrent()
+    }
 
     private fun partialAudioFile(): java.io.File = java.io.File.createTempFile("lyrics-audio", ".part").apply {
         writeBytes(ByteArray(8))
