@@ -211,7 +211,7 @@ class PlaybackEngineFocusTest {
 
     @Test
     @Config(shadows = [FocusOrderAudioManagerShadow::class])
-    fun deniedNonTopNewQueueDoesNotStartServiceAndGrantedRetryStartsOnce() = withRestoredMusic { context, player ->
+    fun deniedNonTopNewQueueDoesNotStartServiceAndGrantedFreshPlayStartsOnce() = withRestoredMusic { context, player ->
         val audio = shadowOf(context.getSystemService(AudioManager::class.java))
         val app = shadowOf(context)
         assertTrue(field("foreground").getBoolean(engine))
@@ -232,12 +232,13 @@ class PlaybackEngineFocusTest {
         assertNull(app.nextStartedService)
         assertNull(app.nextStoppedService)
 
+        // Re-selecting the same item calls togglePlayPause instead of the fresh startQueue path.
+        // Pick a different item so both halves exercise the scope of this fix.
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-        engine.playQueue(context, queue, 0)
+        engine.playQueue(context, queue, 1)
 
         assertTrue(player.playWhenReady)
-        // The probe observes the latest focus request, which need not be the initial retry request.
-        // Count actual service starts without letting the focus probe consume their intents.
+        assertEquals(queue[1].key, engine.state.value.item?.key)
         assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
         assertNull(app.nextStartedService)
         assertNull(app.nextStoppedService)
