@@ -264,7 +264,7 @@ class DictationComposerUiTest {
         rule.onNodeWithTag("empty_composer_row").assertHeightIsEqualTo(48.dp)
         val recorder = rule.onNodeWithContentDescription("Start hands-free voice recording")
         recorder.assertIsDisplayed().performCustomAccessibilityActionWithLabel("Speak a message")
-        rule.onNodeWithTag("dictation_recorder_hint").assertIsDisplayed()
+        rule.onNodeWithTag("dictation_recorder_hint", useUnmergedTree = true).assertIsDisplayed()
         rule.runOnIdle {
             assertEquals("The explicit action starts text dictation only", 1, dictated)
             assertEquals("The explicit action does not also start a voice recording", 0, accessibleVoiceStarts)
