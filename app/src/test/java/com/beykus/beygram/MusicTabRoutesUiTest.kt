@@ -29,6 +29,7 @@ import com.beykus.beygram.data.vpn.VpnBackend
 import com.beykus.beygram.domain.UiText
 import com.beykus.beygram.domain.model.AuthState
 import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.repository.TelegramRepository
 import com.beykus.beygram.navigation.MainTabPreferences
 import com.beykus.beygram.navigation.TabVisibility
@@ -38,18 +39,27 @@ import com.beykus.beygram.ui.screens.music.MusicPlayerLocalInsetTag
 import com.beykus.beygram.ui.screens.music.MusicPlayerMainDockInsetTag
 import com.beykus.beygram.notifications.NotificationRuntime
 import com.beykus.beygram.ui.theme.BeyGramTheme
+import com.beykus.beygram.playback.PlaybackEngine
+import com.beykus.beygram.playback.PlaybackItem
+import com.beykus.beygram.playback.PlaybackState
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 abstract class MusicTabRouteCases {
     @get:Rule val compose = createComposeRule()
     private val app = ApplicationProvider.getApplicationContext<BeyGramApplication>()
+    private val playbackState = PlaybackEngine::class.java.getDeclaredField("_state").apply { isAccessible = true }
+        .get(PlaybackEngine) as MutableStateFlow<PlaybackState>
+    private var previousPlaybackState: PlaybackState? = null
     private val stealth = StealthSettingsStore(object : StealthStorage {
         override fun entries(): Map<String, *> = emptyMap<String, Any>()
         override fun replace(values: Map<String, Any>): Boolean = true
@@ -59,6 +69,29 @@ abstract class MusicTabRouteCases {
     private fun tab(label: String) = compose.onNode(hasText(label) and
         SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
 
+    @Before
+    fun seedSyntheticMiniPlayer() {
+        previousPlaybackState = playbackState.value
+        val track = PlaybackItem(
+            key = "synthetic-music-tab-track",
+            kind = MediaKind.Audio,
+            path = "",
+            title = "Synthetic music title",
+            trackTitle = "Synthetic music title",
+            performer = "Synthetic artist",
+            album = "Synthetic album",
+            durationSeconds = 181,
+            accountId = "synthetic-route-test",
+        )
+        playbackState.value = PlaybackState(item = track, queue = listOf(track), queueIndex = 0)
+    }
+
+    @After
+    fun restorePlaybackState() {
+        previousPlaybackState?.let { playbackState.value = it }
+        previousPlaybackState = null
+    }
+
     @Test fun chatsMusicBackReturnsToChats() {
         showApp(musicEnabled = true)
         tab(app.getString(R.string.tabs_chats)).performClick()
@@ -67,6 +100,8 @@ abstract class MusicTabRouteCases {
         compose.waitForIdle()
         tab(app.getString(R.string.settings_music_title)).assertIsSelected()
         assertMusicNavigationOwnership()
+        compose.onNodeWithText("Synthetic music title").assertIsDisplayed()
+        compose.onNodeWithText("Synthetic artist").assertIsDisplayed()
         pressBack()
         tab(app.getString(R.string.tabs_chats)).assertIsSelected()
         compose.onNodeWithText(chat.title).assertIsDisplayed()
@@ -105,6 +140,8 @@ abstract class MusicTabRouteCases {
         tab(app.getString(R.string.settings_music_title)).performClick()
         tab(app.getString(R.string.settings_music_title)).assertIsSelected()
         assertMusicNavigationOwnership()
+        compose.onNodeWithText("Synthetic music title").assertIsDisplayed()
+        compose.onNodeWithText("Synthetic artist").assertIsDisplayed()
         if (javaClass.simpleName == "MusicTabPhoneRoutesUiTest" &&
             (System.getProperty("roborazzi.test.record") == "true" ||
             System.getProperty("roborazzi.test.compare") == "true"
@@ -157,9 +194,11 @@ abstract class MusicTabRouteCases {
 }
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = BeyGramApplication::class, qualifiers = "en-rUS-w360dp-h720dp-xhdpi")
 class MusicTabPhoneRoutesUiTest : MusicTabRouteCases()
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = BeyGramApplication::class, qualifiers = "en-rUS-w1000dp-h800dp-xhdpi")
 class MusicTabWideRoutesUiTest : MusicTabRouteCases()
