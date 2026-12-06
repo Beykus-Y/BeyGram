@@ -1,6 +1,7 @@
 package com.beykus.beygram.playback
 
 import java.io.File
+import java.net.HttpURLConnection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,6 +10,17 @@ import org.junit.Test
 
 class YandexDownloadGrowingTest {
     private val file = File("/cache/music-yandex/copy.mp3")
+
+    @Test
+    fun onlyAFullResponseProvidesTheProgressDenominator() {
+        assertEquals(9_000_000L, requireNotNull(yandexFullResponseSize(HttpURLConnection.HTTP_OK, 9_000_000L)))
+        assertNull(
+            "partial response Content-Length is only the range body size",
+            yandexFullResponseSize(HttpURLConnection.HTTP_PARTIAL, 500_000L),
+        )
+        assertNull("missing response length stays unknown", yandexFullResponseSize(HttpURLConnection.HTTP_OK, -1L))
+        assertNull("empty response has no usable denominator", yandexFullResponseSize(HttpURLConnection.HTTP_OK, 0L))
+    }
 
     @Test
     fun noReaderBeforeTheStartBytesAreOnDisk() {
