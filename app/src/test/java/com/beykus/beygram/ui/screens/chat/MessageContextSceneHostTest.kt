@@ -21,8 +21,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -344,6 +346,22 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         editor.assertDoesNotExist()
         compose.onNodeWithText(quoteLabel).assertDoesNotExist()
         compose.onNodeWithText(replyLabel).assertIsDisplayed()
+    }
+
+    @Test fun passiveContextReactionStaysReadableWithoutADeadButtonAction() {
+        val reaction = com.beykus.beygram.domain.model.MessageReaction("👍", 3, isChosen = true)
+        val message = textMessage().copy(reactions = listOf(reaction))
+        open(privateChat(), message)
+        val description = RuntimeEnvironment.getApplication().getString(
+            R.string.chat_reaction_description, reaction.emoji, reaction.count
+        )
+        compose.onNode(
+            hasContentDescription(description) and hasAnyAncestor(isPopup()),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+            .assertIsSelected()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
     }
 
     @Test fun reactionCatalogSearchAndCollapseKeepTheMessageInTheSameScene() {
