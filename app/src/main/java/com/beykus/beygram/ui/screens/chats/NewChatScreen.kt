@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +78,7 @@ import com.beykus.beygram.domain.model.GroupCreationState
 import com.beykus.beygram.domain.model.InviteJoinOutcome
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.SecretChatEligibility
+import com.beykus.beygram.ui.accessibility.accessibleDescription
 import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.components.BeyGramDialog
 import com.beykus.beygram.ui.components.Button
@@ -821,20 +823,23 @@ private fun NewChatContactRow(
     onClick: () -> Unit
 ) {
     val palette = beyGramPalette()
+    val title = contact.title.ifBlank { stringResource(R.string.user_name_unknown) }
     val tap = if (selected == null) {
         Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     } else {
         Modifier.toggleable(value = selected, enabled = enabled, role = Role.Checkbox, onValueChange = { onClick() })
     }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).then(tap).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).then(tap)
+            .semantics(mergeDescendants = true) { contentDescription = accessibleDescription(title, contact.subtitle) }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TelegramAvatar(contact.initials, Color(contact.avatarColorArgb), 40.dp, contact.photo, observeFile, downloadFile)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                contact.title.ifBlank { stringResource(R.string.user_name_unknown) },
+                title,
                 color = palette.textPrimary,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,

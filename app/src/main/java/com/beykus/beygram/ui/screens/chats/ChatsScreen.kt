@@ -1898,7 +1898,9 @@ internal fun ChatListItem(chat: ChatPreview, observeFile: (Int) -> StateFlow<Med
     observeForumTopic: ((Long, Long) -> StateFlow<ForumTopicBrief?>)? = null,
     observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?> = { MutableStateFlow<CustomEmoji?>(null) },
     /** Opens the topic that a forum row names; null leaves the topic line as plain text. */
-    onTopicClick: (() -> Unit)? = null) {
+    onTopicClick: (() -> Unit)? = null,
+    /** Actions the row offers to TalkBack in addition to opening the chat, such as its swipe actions. */
+    rowActions: List<CustomAccessibilityAction> = emptyList()) {
     val palette = beyGramPalette()
     val listDensity = LocalChatListDensity.current
     val design = LocalDesignSystem.current
@@ -1945,9 +1947,13 @@ internal fun ChatListItem(chat: ChatPreview, observeFile: (Int) -> StateFlow<Med
                 // TalkBack announces which conversation is already open in the right pane.
                 if (highlighted) selected = true
                 // The merged row has no separate stop for the topic line, so TalkBack gets opening it as an action.
-                if (topicTap != null && openTopicLabel != null) {
-                    customActions = listOf(CustomAccessibilityAction(openTopicLabel) { topicTap(); true })
+                val actions = buildList {
+                    if (topicTap != null && openTopicLabel != null) {
+                        add(CustomAccessibilityAction(openTopicLabel) { topicTap(); true })
+                    }
+                    addAll(rowActions)
                 }
+                if (actions.isNotEmpty()) customActions = actions
             }
             .padding(horizontal = (20.dp - main.rowInset).coerceAtLeast(0.dp), vertical = rowPadding),
         verticalAlignment = Alignment.CenterVertically
