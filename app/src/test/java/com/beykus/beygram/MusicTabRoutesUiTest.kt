@@ -12,6 +12,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.testTag
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.pressBack
 import com.beykus.beygram.data.appearance.AppearanceConfig
@@ -39,6 +44,12 @@ import com.beykus.beygram.ui.screens.music.MusicPlayerLocalInsetTag
 import com.beykus.beygram.ui.screens.music.MusicPlayerMainDockInsetTag
 import com.beykus.beygram.notifications.NotificationRuntime
 import com.beykus.beygram.ui.theme.BeyGramTheme
+import com.beykus.beygram.ui.theme.resolveTokens
+import com.beykus.beygram.ui.design.LocalDesignSystem
+import com.beykus.beygram.ui.theme.LocalBeyGramDarkTheme
+import com.beykus.beygram.ui.design.rememberDesign
+import com.beykus.beygram.ui.design.LocalGlassBackdrop
+import com.beykus.beygram.ui.design.rememberGlassBackdrop
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.playback.PlaybackState
@@ -137,6 +148,7 @@ abstract class MusicTabRouteCases {
 
     private fun captureMusicDock(appearance: AppearanceConfig, suffix: String) {
         showApp(musicEnabled = true, appearance = appearance)
+        compose.onNodeWithTag("applied-theme-${appearance.designStyle.name}-${appearance.mode.isDark(systemDark = false)}").assertExists()
         tab(app.getString(R.string.settings_music_title)).performClick()
         compose.waitForIdle()
         tab(app.getString(R.string.settings_music_title)).assertIsSelected()
@@ -177,18 +189,34 @@ abstract class MusicTabRouteCases {
         val vpn = VpnBackend.getInstance(app, repository.connectionState, app.applicationScope,
             repository::setMihomoProxyEnabled, repository::isMihomoProxyEnabled)
         compose.setContent {
-            BeyGramTheme {
-                BeyGramAppContent(
-                    legacyRepository = repository,
-                    tdLibReadiness = TdLibReadiness(false, unavailable, unavailable),
-                    appearance = appearance, onAppearanceChange = {},
-                    notificationRuntime = NotificationRuntime.get(app), vpnBackend = vpn,
-                    recordingSettings = VideoMessageSettingsStore(app), lastSeenSettings = LastSeenSettingsStore(app),
-                    notificationRequest = null, onNotificationHandled = {}, incomingShare = null, onIncomingShareHandled = {},
-                    pendingDeepLink = null, onDeepLinkBound = { _, _ -> }, onDeepLinkHandled = {},
-                    onSecureScreenChange = {}, locked = false,
-                    stealthStoreForRepository = { if (it === repository) stealth else null }
-                )
+            val systemDark = false // The test qualifiers are explicitly light; requested modes are resolved as in MainActivity.
+            val design = rememberDesign(appearance)
+            val appliedDark = appearance.mode.isDark(systemDark)
+            val glassBackdrop = rememberGlassBackdrop()
+            BeyGramTheme(
+                darkTheme = appliedDark,
+                tokens = resolveTokens(appearance, systemDark),
+                design = design,
+                messageTextSizeSp = appearance.messageTextSizeSp,
+                messageLineSpacing = appearance.messageLineSpacing,
+            ) {
+                // MainActivity resolves persisted appearance before entering BeyGramAppContent and provides the
+                // matching theme/design locals. Mirror that production boundary here rather than testing Default light.
+                CompositionLocalProvider(LocalGlassBackdrop provides glassBackdrop) {
+                    Box(Modifier.fillMaxSize().testTag("applied-theme-${LocalDesignSystem.current.style.name}-${LocalBeyGramDarkTheme.current}")) {
+                        BeyGramAppContent(
+                            legacyRepository = repository,
+                            tdLibReadiness = TdLibReadiness(false, unavailable, unavailable),
+                            appearance = appearance, onAppearanceChange = {},
+                            notificationRuntime = NotificationRuntime.get(app), vpnBackend = vpn,
+                            recordingSettings = VideoMessageSettingsStore(app), lastSeenSettings = LastSeenSettingsStore(app),
+                            notificationRequest = null, onNotificationHandled = {}, incomingShare = null, onIncomingShareHandled = {},
+                            pendingDeepLink = null, onDeepLinkBound = { _, _ -> }, onDeepLinkHandled = {},
+                            onSecureScreenChange = {}, locked = false,
+                            stealthStoreForRepository = { if (it === repository) stealth else null }
+                        )
+                    }
+                }
             }
         }
     }
