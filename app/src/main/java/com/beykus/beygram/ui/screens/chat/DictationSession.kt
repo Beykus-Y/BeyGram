@@ -528,5 +528,7 @@ internal fun insertDictationText(text: String, selection: TextRange, recognized:
         append(phrase)
         if (trailing) append(' ')
     }
-    return insertAtSelection(text, TextRange(start, end), insert)
+    // The cursor replacement is known even when the recognized text shares a prefix with the selected text.
+    // Preserve that exact range so entity adjustment does not mistake an identical prefix for untouched input.
+    return insertAtSelection(text, TextRange(start, end), insert).copy(replaced = TextRange(start, end))
 }
