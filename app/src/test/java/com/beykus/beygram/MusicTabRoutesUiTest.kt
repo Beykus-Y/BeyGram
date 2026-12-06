@@ -33,6 +33,7 @@ import com.beykus.beygram.domain.repository.TelegramRepository
 import com.beykus.beygram.navigation.MainTabPreferences
 import com.beykus.beygram.navigation.TabVisibility
 import com.beykus.beygram.ui.components.MainTabDockTag
+import com.beykus.beygram.ui.components.MainTabRailTag
 import com.beykus.beygram.ui.screens.music.MusicPlayerLocalInsetTag
 import com.beykus.beygram.ui.screens.music.MusicPlayerMainDockInsetTag
 import com.beykus.beygram.notifications.NotificationRuntime
@@ -65,9 +66,7 @@ abstract class MusicTabRouteCases {
         tab(app.getString(R.string.settings_music_title)).performClick()
         compose.waitForIdle()
         tab(app.getString(R.string.settings_music_title)).assertIsSelected()
-        assertEquals(1, compose.onAllNodesWithTag(MainTabDockTag).fetchSemanticsNodes().size)
-        compose.onNodeWithTag(MusicPlayerMainDockInsetTag, useUnmergedTree = true).assertExists()
-        compose.onNodeWithTag(MusicPlayerLocalInsetTag, useUnmergedTree = true).assertDoesNotExist()
+        assertMusicNavigationOwnership()
         pressBack()
         tab(app.getString(R.string.tabs_chats)).assertIsSelected()
         compose.onNodeWithText(chat.title).assertIsDisplayed()
@@ -105,15 +104,28 @@ abstract class MusicTabRouteCases {
         showApp(musicEnabled = true, appearance = appearance)
         tab(app.getString(R.string.settings_music_title)).performClick()
         tab(app.getString(R.string.settings_music_title)).assertIsSelected()
-        assertEquals(1, compose.onAllNodesWithTag(MainTabDockTag).fetchSemanticsNodes().size)
-        compose.onNodeWithTag(MusicPlayerMainDockInsetTag, useUnmergedTree = true).assertExists()
-        compose.onNodeWithTag(MusicPlayerLocalInsetTag, useUnmergedTree = true).assertDoesNotExist()
-        if (System.getProperty("roborazzi.test.record") == "true" ||
+        assertMusicNavigationOwnership()
+        if (javaClass.simpleName == "MusicTabPhoneRoutesUiTest" &&
+            (System.getProperty("roborazzi.test.record") == "true" ||
             System.getProperty("roborazzi.test.compare") == "true"
+            )
         ) {
             compose.onRoot().captureRoboImage(
                 "build/outputs/roborazzi/review/music-dock-${javaClass.simpleName}-$suffix.png"
             )
+        }
+    }
+
+    private fun assertMusicNavigationOwnership() {
+        val wide = javaClass.simpleName == "MusicTabWideRoutesUiTest"
+        if (wide) {
+            compose.onNodeWithTag(MainTabRailTag, useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag(MusicPlayerLocalInsetTag, useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag(MusicPlayerMainDockInsetTag, useUnmergedTree = true).assertDoesNotExist()
+        } else {
+            assertEquals(1, compose.onAllNodesWithTag(MainTabDockTag).fetchSemanticsNodes().size)
+            compose.onNodeWithTag(MusicPlayerMainDockInsetTag, useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag(MusicPlayerLocalInsetTag, useUnmergedTree = true).assertDoesNotExist()
         }
     }
 
