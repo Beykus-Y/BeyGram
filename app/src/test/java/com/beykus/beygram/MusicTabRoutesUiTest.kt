@@ -138,6 +138,7 @@ abstract class MusicTabRouteCases {
     private fun captureMusicDock(appearance: AppearanceConfig, suffix: String) {
         showApp(musicEnabled = true, appearance = appearance)
         tab(app.getString(R.string.settings_music_title)).performClick()
+        compose.waitForIdle()
         tab(app.getString(R.string.settings_music_title)).assertIsSelected()
         assertMusicNavigationOwnership()
         compose.onNodeWithText("Synthetic music title").assertIsDisplayed()
