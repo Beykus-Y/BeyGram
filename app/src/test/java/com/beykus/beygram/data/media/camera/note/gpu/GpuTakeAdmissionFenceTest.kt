@@ -1,5 +1,6 @@
 package com.beykus.beygram.data.media.camera.note.gpu
 
+import com.beykus.beygram.data.media.camera.CameraUseArbiter
 import java.util.concurrent.CountDownLatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,6 +15,67 @@ import org.junit.Test
  * involved, so each ordering below is deterministic.
  */
 class GpuTakeAdmissionFenceTest {
+    @Test
+    fun throwingCameraCloseDoesNotOpenFenceOrReleaseArbiterLease() {
+        val fence = GpuTakeAdmissionFence()
+        val signal = GpuResourceReleaseSignal()
+        val arbiter = CameraUseArbiter()
+        val lease = checkNotNull(arbiter.tryAcquire())
+        assertTrue(fence.track(signal.latch))
+        lease.retainUntilClean {
+            check(!fence.hasUnreleasedCleanup()) { "GPU camera cleanup is still pending" }
+        }
+
+        var closeAttempts = 0
+        try {
+            signal.closeAndConfirm {
+                closeAttempts++
+                error("synthetic CameraX close failure")
+            }
+            throw AssertionError("failed close must propagate")
+        } catch (_: IllegalStateException) {
+            // Expected: the camera still may be owned.
+        }
+        assertEquals(1L, signal.latch.count)
+        assertTrue(fence.hasUnreleasedCleanup())
+        assertNull("arbiter retains camera admission after failed close", arbiter.tryAcquire())
+
+        signal.closeAndConfirm { closeAttempts++ }
+        assertEquals("an ambiguous close is attempted once", 1, closeAttempts)
+        assertEquals(1L, signal.latch.count)
+    }
+
+    @Test
+    fun successfulCloseConfirmsOnceAndReleasesTheArbiterLease() {
+        val fence = GpuTakeAdmissionFence()
+        val signal = GpuResourceReleaseSignal()
+        val arbiter = CameraUseArbiter()
+        val lease = checkNotNull(arbiter.tryAcquire())
+        assertTrue(fence.track(signal.latch))
+        lease.retainUntilClean { check(!fence.hasUnreleasedCleanup()) }
+
+        var closeAttempts = 0
+        signal.closeAndConfirm { closeAttempts++ }
+        signal.closeAndConfirm { closeAttempts++ }
+
+        assertEquals(1, closeAttempts)
+        assertFalse(fence.hasUnreleasedCleanup())
+        val nextLease = checkNotNull(arbiter.tryAcquire())
+        nextLease.release()
+    }
+
+    @Test
+    fun noOwnershipPathDoesNotKeepAdmissionClosed() {
+        val fence = GpuTakeAdmissionFence()
+        val signal = GpuResourceReleaseSignal()
+        val arbiter = CameraUseArbiter()
+
+        signal.confirmNoResources()
+        assertTrue(fence.track(signal.latch))
+        assertFalse(fence.hasUnreleasedCleanup())
+        checkNotNull(arbiter.tryAcquire()).release()
+    }
+
     @Test
     fun confirmedReleaseAdmitsTheNextTakeImmediately() {
         val fence = GpuTakeAdmissionFence()

@@ -7,7 +7,8 @@ import java.util.concurrent.CountDownLatch
  *
  * A take owns camera admission until its CameraX/GL/codec/muxer cleanup is proven complete. The
  * capture session proves that with a monotonic `CountDownLatch` that counts down only after the
- * camera/preflight lease close is attempted. This fence therefore retains that latch — a plain JDK
+ * owned close returns successfully, or when it never acquired resources. This fence retains that
+ * latch — a plain JDK
  * object — instead of the session, its lifecycle owner or a lambda capturing them:
  *
  *  - cancelling or discarding a result never changes the latch and therefore never opens admission;
@@ -20,15 +21,15 @@ import java.util.concurrent.CountDownLatch
  *
  * A timeout never opens admission: only the latch reaching zero does.
  *
- * While the latch is open the holder must keep the process-wide camera lease. The next
- * acquisition then retries and proceeds only after the physical release.
+ * While the latch is open the holder keeps the process-wide camera lease. A cleanup failure with
+ * unknown ownership stays fail-closed until process recovery; admission is never opened by time.
  */
 internal class GpuTakeAdmissionFence {
     private val lock = Any()
     private var tracked: CountDownLatch? = null
 
     /**
-     * Registers [release] as the latch that proves the new take's physical cleanup. Returns false
+     * Registers [release] as the latch that proves the new take's cleanup. Returns false
      * when an earlier take has not released yet, so an unreleased take can never be overwritten by
      * a newer one. Only the latch is stored; the fence never keeps the capture session alive.
      */
