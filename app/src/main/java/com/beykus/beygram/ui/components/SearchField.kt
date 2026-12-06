@@ -32,7 +32,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.hintText
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,9 +74,9 @@ internal fun SearchField(
         cursorBrush = SolidColor(palette.accent),
         modifier = Modifier.fillMaxWidth().heightIn(min = minHeight).searchFieldSurface()
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            // The placeholder is only painted by the decoration box. As editable-text guidance it is the field's hint,
-            // so TalkBack announces it without replacing the text the field already holds.
-            .semantics { hintText = placeholder }
+            // BasicTextField draws the placeholder in its decoration box, which is outside the text-field semantics.
+            // Expose it as the stable field label; hintText is unavailable in the Compose version used by this project.
+            .semantics { contentDescription = placeholder }
             .padding(horizontal = 16.dp),
         decorationBox = { inner ->
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -37,16 +37,16 @@ class SearchFieldAccessibilityTest {
 
         val field = compose.onNode(hasSetTextAction())
         assertEquals(
-            "Search chats",
-            field.fetchSemanticsNode().config[SemanticsProperties.HintText]
+            listOf("Search chats"),
+            field.fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
         )
 
         field.performTextInput("bey")
 
-        // The hint stays guidance; it does not replace the typed text for TalkBack.
+        // The accessible label stays stable while the editable text changes.
         assertEquals(
-            "Search chats",
-            compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.HintText]
+            listOf("Search chats"),
+            compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
         )
     }
 }
