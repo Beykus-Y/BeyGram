@@ -12,9 +12,14 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.playback.GrowingPlaybackSource
 import com.beykus.beygram.playback.PlaybackItem
+import com.beykus.beygram.domain.lyrics.LyricsAnalysisBlockReason
+import com.beykus.beygram.domain.lyrics.lyricsAudioUsePolicy
+import com.beykus.beygram.domain.music.TrackIdentity
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -88,6 +93,29 @@ class LyricsAudioDownloadStateTest {
         compose.onNodeWithText("Unknown progress").assertIsDisplayed()
         item = playbackItem("acct-b", "local|ready", source = null)
         compose.onNodeWithText("No transfer").assertIsDisplayed()
+    }
+
+    @Test
+    fun incompleteGrowingPlaybackFileIsNotAvailableForLyricsAnalysis() {
+        val partial = partialAudioFile()
+        val growing = ResolverTransfer().source()
+        val item = playbackItem("acct-a", "tg|growing", growing, partial.absolutePath)
+        val identity = TrackIdentity.fromPlaybackItem(item, protectedChat = false)
+
+        // Playback can read this prefix, but TrackIdentity intentionally exposes no complete local path.
+        assertTrue(item.hasReadyLocalCopy)
+        assertEquals(null, identity.localFilePath)
+        val hasCompletedAudio = hasCompletedLocalLyricsAudio(item, identity)
+        assertFalse(hasCompletedAudio)
+        assertEquals(
+            LyricsAnalysisBlockReason.LocalAudioUnavailable,
+            lyricsAudioUsePolicy(identity, hasLocalAudio = hasCompletedAudio).analysisBlock,
+        )
+
+        val completeItem = item.copy(growing = null)
+        val completeIdentity = TrackIdentity.fromPlaybackItem(completeItem, protectedChat = false)
+        assertTrue(hasCompletedLocalLyricsAudio(completeItem, completeIdentity))
+        assertEquals(null, lyricsAudioUsePolicy(completeIdentity, hasLocalAudio = true).analysisBlock)
     }
 
     private fun playbackItem(

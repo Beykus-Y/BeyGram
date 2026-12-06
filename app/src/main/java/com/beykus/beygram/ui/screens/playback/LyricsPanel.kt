@@ -168,6 +168,10 @@ internal data class LyricsAudioDownloadStatus(
     val progressFraction: Float? = null,
 )
 
+/** A growing playback prefix is enough to play, but not a complete file that BG Speech may analyze. */
+internal fun hasCompletedLocalLyricsAudio(item: PlaybackItem, identity: TrackIdentity): Boolean =
+    identity.localFilePath != null && item.hasReadyLocalCopy
+
 @Composable
 internal fun rememberLyricsAudioDownloadState(item: PlaybackItem): State<LyricsAudioDownloadStatus> {
     val source = item.growing
@@ -334,7 +338,7 @@ internal fun LyricsPanel(
     val audioUsePolicy = remember(trackIdentity) {
         lyricsAudioUsePolicy(
             track = trackIdentity,
-            hasLocalAudio = player.item.hasReadyLocalCopy,
+            hasLocalAudio = hasCompletedLocalLyricsAudio(player.item, trackIdentity),
         )
     }
     val currentCanExportLine by rememberUpdatedState(audioUsePolicy.canExportDisplayedLyrics)
@@ -388,7 +392,7 @@ internal fun LyricsPanel(
             trackIdentity,
             v2State,
             player.intentPlaying,
-            hasLocalAudio = player.item.hasReadyLocalCopy,
+            hasLocalAudio = hasCompletedLocalLyricsAudio(player.item, trackIdentity),
         )
     } else null
     val speechDocument = speechLyrics?.state?.let { state -> state.document.takeUnless { state.showOriginal } }
