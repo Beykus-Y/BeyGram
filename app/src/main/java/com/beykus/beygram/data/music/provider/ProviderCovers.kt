@@ -195,7 +195,11 @@ object ProviderCovers {
     internal fun artworkCacheIdentity(file: File): String? =
         file.name.takeIf { file.parentFile?.name == DIRECTORY && CONTENT_FILE_NAME.matches(it) }
 
-    internal fun contentFileName(urlKey: String, bytes: ByteArray): String = "$urlKey-${sha256(bytes)}"
+    internal fun contentFileName(urlKey: String, bytes: ByteArray): String =
+        contentFileNameFromDigest(urlKey, MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    private fun contentFileNameFromDigest(urlKey: String, digest: ByteArray): String =
+        "$urlKey-${digest.toHex()}"
 
     private fun isUsableCover(file: File, urlKey: String): Boolean =
         file.isFile && file.length() > 0 && file.name.startsWith("$urlKey-") && CONTENT_FILE_NAME.matches(file.name)
@@ -210,7 +214,7 @@ object ProviderCovers {
     private fun migrateLegacyFile(directory: File, urlKey: String): File? {
         val legacy = File(directory, urlKey)
         if (!legacy.isFile || legacy.length() <= 0) return null
-        val target = File(directory, "$urlKey-${sha256(legacy)}")
+        val target = File(directory, contentFileNameFromDigest(urlKey, sha256(legacy)))
         if (target.isFile && target.length() > 0) {
             legacy.delete()
             return target
@@ -275,7 +279,7 @@ object ProviderCovers {
             }
             if (written == 0L) throw IOException("empty cover")
             val sourcePartial = attemptFile
-            val target = File(dir, contentFileName(urlKey, digest.digest()))
+            val target = File(dir, contentFileNameFromDigest(urlKey, digest.digest()))
             var result: File? = null
             val published = generationFence.runIfCurrent(requestGeneration) {
                 val accepted = if (target.isFile && target.length() > 0) {
@@ -344,9 +348,7 @@ object ProviderCovers {
     private fun hash(url: String): String =
         MessageDigest.getInstance("SHA-1").digest(url.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
-    private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
-
-    private fun sha256(file: File): String {
+    private fun sha256(file: File): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().buffered().use { input ->
             val buffer = ByteArray(16 * 1024)
@@ -356,7 +358,7 @@ object ProviderCovers {
                 digest.update(buffer, 0, read)
             }
         }
-        return digest.digest().toHex()
+        return digest.digest()
     }
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }

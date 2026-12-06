@@ -292,6 +292,36 @@ class ProviderCoverGenerationFenceTest {
         assertEquals(migrated.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
     }
 
+    @Test
+    fun downloadAndLegacyMigrationUseTheSameRawContentDigest() = runBlocking {
+        val context = cacheContext()
+        // Larger than the streaming buffer so a filename cannot accidentally describe just one chunk.
+        val bytes = ByteArray(20_000) { (it % 251).toByte() }
+        val urlKey = sha1(URL_TEXT)
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val runtime = runtime(openConnection = { url -> FakeConnection(url, 200, bytes = bytes) })
+        ProviderCovers.clearForTest(context, runtime)
+        val downloaded = ProviderCovers.fileForTest(context, URL_TEXT, runtime)!!
+        assertEquals("$urlKey-$digest", downloaded.name)
+
+        ProviderCovers.clearForTest(context, runtime)
+        val directory = cacheDirectory(context).apply { mkdirs() }
+        val legacy = File(directory, urlKey).apply { writeBytes(bytes) }
+        val replacement = bytes.copyOf().apply { this[lastIndex] = 0xff.toByte() }
+        val replacementRuntime = runtime(openConnection = { url -> FakeConnection(url, 200, bytes = replacement) })
+        val migrated = ProviderCovers.fileForTest(
+            context, URL_TEXT, runtime(openConnection = { error("legacy file must not download") })
+        )!!
+
+        assertEquals(downloaded.name, migrated.name)
+        assertFalse(legacy.exists())
+        assertTrue(migrated.delete())
+        val replaced = ProviderCovers.fileForTest(context, URL_TEXT, replacementRuntime)!!
+        assertEquals(ProviderCovers.contentFileName(urlKey, replacement), replaced.name)
+        assertTrue(replaced.name != migrated.name)
+        assertEquals(replaced.absolutePath, ProviderCovers.cachedPath(URL_TEXT))
+    }
+
     private fun sha1(value: String): String =
         MessageDigest.getInstance("SHA-1").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
