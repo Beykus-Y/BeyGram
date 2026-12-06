@@ -93,7 +93,7 @@ class LyricsSourcePolicyScreenshotTest(private val style: DesignStyle, private v
         }
         compose.onNodeWithText("Audio is downloading").assertExists()
         compose.onNodeWithText("Downloading · 40%").assertExists()
-        compose.onNodeWithText("This is the current audio transfer; this screen does not start a separate download.").assertExists()
+        compose.onNodeWithText("This is the current track's transfer. This screen does not start a separate download.").assertExists()
         compose.onNodeWithText("Transcribe on device").assertDoesNotExist()
         captureReviewFrame("download")
     }

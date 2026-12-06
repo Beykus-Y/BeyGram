@@ -51,10 +51,12 @@ class LyricsAudioDownloadStateTest {
 
         first.bytes.set(250L)
         first.downloading.set(true)
+        compose.mainClock.advanceTimeBy(500L)
         compose.waitUntil(timeoutMillis = 5_000) {
             isDisplayed("Download 25%")
         }
         first.bytes.set(500L)
+        compose.mainClock.advanceTimeBy(500L)
         compose.waitUntil(timeoutMillis = 5_000) {
             isDisplayed("Download 50%")
         }
@@ -63,15 +65,18 @@ class LyricsAudioDownloadStateTest {
         compose.onNodeWithText("No transfer").assertIsDisplayed()
         second.bytes.set(400L)
         second.downloading.set(true)
+        compose.mainClock.advanceTimeBy(500L)
         compose.waitUntil(timeoutMillis = 5_000) {
             isDisplayed("Download 20%")
         }
         first.bytes.set(900L)
+        compose.mainClock.advanceTimeBy(500L)
         compose.waitUntil(timeoutMillis = 2_000) {
             isDisplayed("Download 20%")
         }
         second.bytes.set(1_000L)
         second.complete.set(true)
+        compose.mainClock.advanceTimeBy(500L)
         compose.waitUntil(timeoutMillis = 5_000) {
             isDisplayed("No transfer")
         }
