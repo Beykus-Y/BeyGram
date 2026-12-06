@@ -327,6 +327,9 @@ internal fun ChatComposerSection(
     })
     val editing = editMessage != null
     val busy = sending || inlineSending || editBusy || attachments.sending || textQueueWriting
+    val dictationAction = dictation.start?.takeIf {
+        !dictationActive && !busy && !editing && !attachments.active && !hidingComposerForLaunch
+    }
     val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({ replyHeader?.invoke() })
     val fieldText = if (editing) editText else draft
     val fieldEntities = if (editing) editEntities else draftEntities
@@ -530,9 +533,9 @@ internal fun ChatComposerSection(
             onActiveClick = if (dictationActive) dictation.sendVoice else null,
             activeActionLabel = if (dictationActive) stringResource(R.string.bg_speech_send_voice) else null,
             onActiveAction = if (dictationActive) dictation.sendVoice else null,
-            idleActionLabel = if (dictation.start != null) stringResource(R.string.bg_speech_entry_title) else null,
-            onIdleAction = dictation.start,
-            idleDictationAvailable = dictation.start != null,
+            idleActionLabel = if (dictationAction != null) stringResource(R.string.bg_speech_entry_title) else null,
+            onIdleAction = dictationAction,
+            idleDictationAvailable = dictationAction != null,
             onTap = {
                 if (dictation.ui.value.isActive) dictation.sendVoice()
                 else if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice)
