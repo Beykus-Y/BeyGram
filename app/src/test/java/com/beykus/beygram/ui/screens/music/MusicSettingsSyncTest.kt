@@ -46,6 +46,7 @@ class MusicSettingsSyncTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        context.getSharedPreferences("bgmix_settings", Context.MODE_PRIVATE).edit().clear().commit()
         BgMixSettingsStore.resetForTests()
         BgBeatSettingsStore.getInstance(context).setEnabled(true)
         TrackTransitionSettings.resetForTests()
@@ -91,8 +92,17 @@ class MusicSettingsSyncTest {
             }
         }
 
-        // Toggle BG Mix off from Playback sub-page
+        // Hybrid remains the default; turn it off independently of BG Mix.
         compose.onNodeWithText(context.getString(R.string.music_settings_card_playback_title)).performClick()
+        assertTrue(BgMixSettingsStore.providerTempoEnabled.value)
+        compose.onNodeWithText(context.getString(R.string.settings_bgmix_provider_tempo_title)).performClick()
+        assertFalse(BgMixSettingsStore.providerTempoEnabled.value)
+        assertTrue(BgMixSettingsStore.enabled.value)
+        BgMixSettingsStore.resetForTests()
+        BgMixSettingsStore.load(context)
+        assertFalse(BgMixSettingsStore.providerTempoEnabled.value)
+
+        // Toggle BG Mix off from Playback sub-page
         compose.onNodeWithText(context.getString(R.string.settings_bgmix_title)).performClick()
         assertFalse(BgMixSettingsStore.enabled.value)
 

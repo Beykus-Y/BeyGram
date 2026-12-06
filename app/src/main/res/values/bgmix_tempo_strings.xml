@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_bgmix_provider_tempo_title">Подсказки темпа в BG Mix</string>
+    <string name="settings_bgmix_provider_tempo_desc">Использовать уже полученный темп как подсказку. Если выключить, для треков, добавленных в BG Mix после этого, темп будет определяться только на устройстве.</string>
+</resources>
