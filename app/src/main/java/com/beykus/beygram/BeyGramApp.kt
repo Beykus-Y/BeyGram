@@ -3639,6 +3639,7 @@ GlobalSearchScreen(
                             providerFirst = musicSearchProviderFirst
                         )
                         AppRoute.MyMusic -> {
+                            val musicTabVisible = tabVisibility.isVisible(MainTab.Music)
                             val content: @Composable () -> Unit = {
                                 MyMusicScreen(
                                     accountId = selectedAccountId,
@@ -3664,10 +3665,11 @@ GlobalSearchScreen(
                                     onOpenSettings = {
                                         musicSettingsReturnRouteName = AppRoute.MyMusic.name
                                         routeName = AppRoute.MusicSettings.name
-                                    }
+                                    },
+                                    miniPlayerBottomInset = !musicTabVisible
                                 )
                             }
-                            if (tabVisibility.isVisible(MainTab.Music)) {
+                            if (musicTabVisible) {
                                 MainTabsScaffold(
                                     "${selectedAccountId}:${MainTab.Music.route.name}", MainTab.Music,
                                     tabVisibility, selectTab, tabStateHolder, player = { _, _ -> }
