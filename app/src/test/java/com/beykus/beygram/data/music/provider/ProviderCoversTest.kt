@@ -33,7 +33,7 @@ class ProviderCoversTest {
 
     @Test fun contentNameIsStableForSameBytesAndChangesForReplacementBytes() {
         val urlKey = "a".repeat(40)
-        val bytes = "same cover bytes".toByteArray()
+        val bytes = "old cover bytes".toByteArray()
         val replacement = "new cover bytes".toByteArray()
         assertEquals(bytes.size, replacement.size)
 
