@@ -58,6 +58,13 @@ internal class GpuVideoNoteBackendFactory(
         check(parent.mkdirs() || parent.isDirectory) { "Cannot create private GPU recording directory" }
         val registration = checkNotNull(lifecycleRegistration) { "GPU lifecycle registration is required" }
         val session = GpuVideoNoteCaptureSession(appContext, lifecycleOwner, registration, request.output, camera, MAX_CAPTURE_MS)
+        // Refuse to start another GPU take while the previous one has not proven that CameraX, GL
+        // and codec resources are gone. The process-wide camera lease also stays held in that case.
+        // The fence keeps the session's release latch only, never the session itself.
+        if (!gpuTakeAdmissionFence.track(session.resourcesReleased)) {
+            session.close()
+            throw IllegalStateException("A previous GPU take has not released its camera resources")
+        }
         try {
             registration.attach(session)
             // Keep CameraX and its GL context on the session's capture worker. The dispatcher
@@ -131,37 +138,54 @@ private class GpuVideoNoteCaptureSession(
     private var previewAttached = false
     private var terminal = false
     private val captureTaskStarted = AtomicBoolean()
-    private val preparationTaskStarted = AtomicBoolean()
-    private val resourcesReleased = CountDownLatch(1)
+    /** Guarded by this session's monitor together with [preparation]. */
+    private var preparationTaskStarted = false
+    /** The fence retains only this plain JDK latch, never the capture session. */
+    private val resourceRelease = GpuResourceReleaseSignal()
+    val resourcesReleased: CountDownLatch get() = resourceRelease.latch
     @Volatile private var completedCaptureTiming: GpuCaptureTiming? = null
     override val captureTiming: GpuCaptureTiming? get() = completedCaptureTiming
 
     fun prepareCamera() {
-        val ready = worker.submit {
-            preparationTaskStarted.set(true)
-            var retained = false
-            try {
-                val lease = GpuVideoNoteWriter.preflightCamera(context, lifecycleOwner, facing)
-                val closeLease = synchronized(this) {
-                    preparation = null
-                    if (terminal) true else {
-                        preparedCamera = lease
-                        retained = true
-                        false
+        // Publish the Future while holding the same monitor the worker must acquire before
+        // entering preflight. close()/cancel() can therefore never observe a started task
+        // with a null preparation handle.
+        val ready = GpuPreparationTaskPublisher.submit(
+            executor = worker,
+            monitor = this,
+            beforeSubmit = { check(!terminal) { "GPU note session was cancelled during preparation" } },
+            task = {
+                val mayPrepare = synchronized(this) {
+                    if (terminal) false else {
+                        preparationTaskStarted = true
+                        true
                     }
                 }
-                if (closeLease) lease.close()
-            } finally {
-                if (!retained) resourcesReleased.countDown()
-            }
-        }
-        synchronized(this) {
-            if (terminal) {
-                ready.cancel(true)
-                throw IllegalStateException("GPU note session was cancelled during preparation")
-            }
-            preparation = ready
-        }
+                if (!mayPrepare) {
+                    resourceRelease.confirmNoResources()
+                    return@submit
+                }
+                try {
+                    val lease = GpuVideoNoteWriter.preflightCamera(
+                        context, lifecycleOwner, facing,
+                        onNoResources = resourceRelease::confirmNoResources
+                    )
+                    val closeLease = synchronized(this) {
+                        if (terminal) true else {
+                            preparedCamera = lease
+                            false
+                        }
+                    }
+                    if (closeLease) resourceRelease.closeAndConfirm { lease.close() }
+                } finally {
+                    // For a successful preparation the lease is now stored in preparedCamera;
+                    // for a terminal one it was closed above. Exceptions leave the release
+                    // latch fail-closed, even though this completed Future can be discarded.
+                    synchronized(this) { preparation = null }
+                }
+            },
+            publish = { preparation = it }
+        )
         try {
             ready.get(PREFLIGHT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             synchronized(this) {
@@ -169,14 +193,18 @@ private class GpuVideoNoteCaptureSession(
                 check(!terminal && preparedCamera != null) { "GPU note session was cancelled during preparation" }
             }
         } catch (failure: Exception) {
-            val lease = synchronized(this) {
+            val (lease, preparationHadStarted) = synchronized(this) {
                 preparation = null
                 terminal = true
-                preparedCamera.also { preparedCamera = null }
+                preparedCamera.also { preparedCamera = null } to preparationTaskStarted
             }
             ready.cancel(true)
+            if (!preparationHadStarted) resourceRelease.confirmNoResources()
             if (lease != null) {
-                runCatching { worker.submit { try { lease.close() } finally { resourcesReleased.countDown() } }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+                runCatching {
+                    worker.submit { resourceRelease.closeAndConfirm { lease.close() } }
+                        .get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                }
             }
             if (!runCatching { resourcesReleased.await(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.getOrDefault(false)) {
                 lifecycleRegistration.release(this)
@@ -204,14 +232,13 @@ private class GpuVideoNoteCaptureSession(
                 try {
                     completedCaptureTiming = GpuVideoNoteWriter.recordPrepared(output, camera, maxDurationMs,
                         cancelled = { cancelled.get() }, stopRequested = { stopRequested.get() })
-                    camera.close()
+                    resourceRelease.closeAndConfirm { camera.close() }
                     runBlocking { VideoNoteProcessor(context).inspectGpuOutput(output) }
                 } catch (failure: Exception) {
                     output.delete()
                     throw failure
                 } finally {
-                    try { camera.close() }
-                    finally { resourcesReleased.countDown() }
+                    resourceRelease.closeAndConfirm { camera.close() }
                 }
             }
         }
@@ -271,7 +298,7 @@ private class GpuVideoNoteCaptureSession(
 
     override fun stop(): VideoNoteCaptureResult {
         check(Looper.myLooper() != Looper.getMainLooper()) { "GPU finalize must run off the main thread" }
-        val (running, lease) = synchronized(this) {
+        val (activeTake, preparationState) = synchronized(this) {
             check(!terminal) { "GPU note session is already terminal" }
             stopRequested.set(true)
             val activeCapture = capture
@@ -280,13 +307,27 @@ private class GpuVideoNoteCaptureSession(
                 cancelled.set(true)
                 val pendingLease = preparedCamera
                 preparedCamera = null
-                null to pendingLease
-            } else activeCapture to null
+                (null to pendingLease) to (preparation to preparationTaskStarted)
+            } else (activeCapture to null) to (null to false)
         }
+        val (running, lease) = activeTake
+        val (pendingPreparation, preparationHadStarted) = preparationState
         if (running == null) {
-            if (lease != null) runCatching { worker.submit { try { lease.close() } finally { resourcesReleased.countDown() } }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
-            else resourcesReleased.countDown()
             output.delete()
+            if (lease != null) {
+                runCatching {
+                    worker.submit { resourceRelease.closeAndConfirm { lease.close() } }
+                        .get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                }
+            } else if (preparationHadStarted) {
+                pendingPreparation?.cancel(true)
+            } else {
+                resourceRelease.confirmNoResources()
+            }
+            if (!runCatching { resourcesReleased.await(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.getOrDefault(false)) {
+                worker.shutdownNow()
+                throw GpuResourceReleaseTimeoutException()
+            }
             lifecycleRegistration.release(this)
             worker.shutdownNow()
             error("GPU note was stopped before capture started")
@@ -325,19 +366,24 @@ private class GpuVideoNoteCaptureSession(
             stopRequested.set(true)
             val pendingLease = preparedCamera
             preparedCamera = null
-            capture to pendingLease
+            Triple(capture, pendingLease, preparation to preparationTaskStarted)
         }
         if (state == null) {
             if (!resourcesReleased.await(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) throw GpuResourceReleaseTimeoutException()
             output.delete()
             return
         }
-        val (running, lease) = state
+        val (running, lease, preparationState) = state
+        val (pendingPreparation, preparationHadStarted) = preparationState
         if (lease != null) {
-            runCatching { worker.submit { try { lease.close() } finally { resourcesReleased.countDown() } }.get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            runCatching {
+                worker.submit { resourceRelease.closeAndConfirm { lease.close() } }
+                    .get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }
         }
         if (running != null) runCatching { running.get(FINALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
-        else if (lease == null) resourcesReleased.countDown()
+        else if (lease == null && preparationHadStarted) pendingPreparation?.cancel(true)
+        else if (lease == null) resourceRelease.confirmNoResources()
         if (!runCatching { resourcesReleased.await(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.getOrDefault(false)) {
             throw GpuResourceReleaseTimeoutException()
         }
@@ -352,7 +398,9 @@ private class GpuVideoNoteCaptureSession(
             terminal = true
             cancelled.set(true)
             stopRequested.set(true)
-            val wasPreparing = preparation != null && preparationTaskStarted.get()
+            // A completed/cleared Future does not prove that a started preflight released its
+            // CameraX resources; only the release signal or a never-started task does.
+            val wasPreparing = preparationTaskStarted
             preparation?.cancel(true)
             preparation = null
             val lease = preparedCamera
@@ -360,7 +408,7 @@ private class GpuVideoNoteCaptureSession(
             val running = capture
             if (lease != null && running == null) {
                 worker.execute {
-                    try { lease.close() } finally { resourcesReleased.countDown(); worker.shutdown() }
+                    try { resourceRelease.closeAndConfirm { lease.close() } } finally { worker.shutdown() }
                 }
                 worker.shutdown()
             } else {
@@ -372,7 +420,7 @@ private class GpuVideoNoteCaptureSession(
                     // check and finally-close the already-transferred camera lease.
                     worker.shutdown()
                 }
-                if (running == null && lease == null && !wasPreparing) resourcesReleased.countDown()
+                if (running == null && lease == null && !wasPreparing) resourceRelease.confirmNoResources()
             }
         }
         output.delete()

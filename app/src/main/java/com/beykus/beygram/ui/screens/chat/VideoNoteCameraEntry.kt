@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import com.beykus.beygram.data.media.camera.CameraUseArbiter
 import com.beykus.beygram.data.media.camera.cameraUseArbiter
+import com.beykus.beygram.data.media.camera.note.gpu.gpuTakeAdmissionFence
 
 /** External arbitration for the existing recorder, including its asynchronous Finalize. */
 internal object VideoNoteCameraEntry {
@@ -12,6 +13,9 @@ internal object VideoNoteCameraEntry {
     private var lease: CameraUseArbiter.Lease? = null
 
     fun press(recorder: VideoNoteRecorder): Boolean {
+        // A timed-out GPU finalize may have dropped the take while its worker still owns CameraX.
+        // Refuse before starting either backend instead of binding a camera over those resources.
+        if (gpuTakeAdmissionFence.hasUnreleasedCleanup()) return false
         if (currentRecorder === recorder) return true
         val acquired = cameraUseArbiter.tryAcquire() ?: return false
         currentRecorder = recorder
@@ -43,6 +47,17 @@ internal object VideoNoteCameraEntry {
         val acquired = lease
         currentRecorder = null
         lease = null
-        acquired?.release()
+        if (acquired == null) return
+        if (gpuTakeAdmissionFence.hasUnreleasedCleanup()) {
+            // Keep process-wide admission instead of handing the camera to a new take. The next
+            // acquisition retries this check; it proceeds only after the real release latch opens.
+            acquired.retainUntilClean {
+                check(!gpuTakeAdmissionFence.hasUnreleasedCleanup()) {
+                    "GPU video-note resources are still releasing"
+                }
+            }
+        } else {
+            acquired.release()
+        }
     }
 }
