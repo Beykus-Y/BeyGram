@@ -75,7 +75,7 @@
     <string name="bg_speech_lyrics_protected_export">La copie du texte est indisponible dans un chat protégé.</string>
     <string name="bg_speech_lyrics_analysis_denied">Les règles de la source ou les réglages de confidentialité bloquent l’analyse.</string>
     <string name="bg_speech_audio_download_in_progress">Téléchargement audio en cours</string>
-    <string name="bg_speech_audio_current_download_detail">Il s'agit du téléchargement en cours de ce titre. Cet écran n'en lance pas un autre.</string>
+    <string name="bg_speech_audio_current_download_detail">Il s\'agit du téléchargement en cours de ce titre. Cet écran n\'en lance pas un autre.</string>
     <string name="bg_speech_disabled_for_lyrics">BG Speech est désactivé</string>
     <string name="bg_speech_enable_for_lyrics">Activez BG Speech dans les réglages pour transcrire localement.</string>
     <string name="bg_speech_generation_disabled">La transcription locale est désactivée</string>
