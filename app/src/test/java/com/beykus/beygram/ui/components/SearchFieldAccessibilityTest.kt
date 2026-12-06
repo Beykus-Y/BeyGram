@@ -5,12 +5,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTextInput
 import com.beykus.beygram.ui.theme.BeyGramTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,12 +35,18 @@ class SearchFieldAccessibilityTest {
             }
         }
 
-        compose.onNodeWithContentDescription("Search chats")
-            .assertExists()
-            .assert(hasSetTextAction())
-            .performTextInput("bey")
+        val field = compose.onNode(hasSetTextAction())
+        assertEquals(
+            "Search chats",
+            field.fetchSemanticsNode().config[SemanticsProperties.HintText]
+        )
 
-        // The same labelled node remains the editable field after typing.
-        compose.onNodeWithContentDescription("Search chats").assert(hasSetTextAction())
+        field.performTextInput("bey")
+
+        // The hint stays guidance; it does not replace the typed text for TalkBack.
+        assertEquals(
+            "Search chats",
+            compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.HintText]
+        )
     }
 }
