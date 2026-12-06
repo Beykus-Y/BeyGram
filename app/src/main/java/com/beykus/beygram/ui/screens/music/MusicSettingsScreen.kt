@@ -134,6 +134,7 @@ internal fun MusicSettingsScreen(
     remember(context) { BgMixSettingsStore.load(context) }
     remember(context) { TrackTransitionSettings.load(context) }
     val bgMixEnabled by BgMixSettingsStore.enabled.collectAsStateWithLifecycle()
+    val bgMixProviderTempoEnabled by BgMixSettingsStore.providerTempoEnabled.collectAsStateWithLifecycle()
     val bgBeatStore = remember(context) { BgBeatSettingsStore.getInstance(context) }
     val bgBeatEnabled by bgBeatStore.enabled.collectAsStateWithLifecycle()
     val crossfade by TrackTransitionSettings.crossfade.collectAsStateWithLifecycle()
@@ -223,11 +224,13 @@ internal fun MusicSettingsScreen(
                 )
                 MusicSettingsSection.Playback -> MusicPlaybackSettingsPage(
                     bgMixEnabled = bgMixEnabled,
+                    bgMixProviderTempoEnabled = bgMixProviderTempoEnabled,
                     bgBeatEnabled = bgBeatEnabled,
                     skipSilence = skipSilence,
                     crossfade = crossfade,
                     crossfadeSeconds = crossfadeSeconds,
                     onBgMixChange = { BgMixSettingsStore.setEnabled(context, it) },
+                    onBgMixProviderTempoChange = { BgMixSettingsStore.setProviderTempoEnabled(context, it) },
                     onBgBeatChange = { bgBeatStore.setEnabled(it) },
                     onSkipSilenceChange = { TrackTransitionSettings.setSkipSilence(context, it) },
                     onCrossfadeChange = { TrackTransitionSettings.setCrossfade(context, it) },
@@ -446,11 +449,13 @@ private fun MusicTechCard(
 @Composable
 private fun MusicPlaybackSettingsPage(
     bgMixEnabled: Boolean,
+    bgMixProviderTempoEnabled: Boolean,
     bgBeatEnabled: Boolean,
     skipSilence: Boolean,
     crossfade: Boolean,
     crossfadeSeconds: Int,
     onBgMixChange: (Boolean) -> Unit,
+    onBgMixProviderTempoChange: (Boolean) -> Unit,
     onBgBeatChange: (Boolean) -> Unit,
     onSkipSilenceChange: (Boolean) -> Unit,
     onCrossfadeChange: (Boolean) -> Unit,
@@ -472,6 +477,16 @@ private fun MusicPlaybackSettingsPage(
                 checked = bgMixEnabled,
                 onCheckedChange = onBgMixChange,
             )
+            if (bgMixEnabled) {
+                SettingsRowDivider()
+                SettingsToggle(
+                    icon = Icons.Rounded.GraphicEq,
+                    title = stringResource(R.string.settings_bgmix_provider_tempo_title),
+                    subtitle = stringResource(R.string.settings_bgmix_provider_tempo_desc),
+                    checked = bgMixProviderTempoEnabled,
+                    onCheckedChange = onBgMixProviderTempoChange,
+                )
+            }
             SettingsRowDivider()
             SettingsToggle(
                 icon = Icons.Rounded.GraphicEq,

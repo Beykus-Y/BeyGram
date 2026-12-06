@@ -3,6 +3,7 @@ package com.beykus.beygram.playback
 import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.media.bgmix.BgMixAudible
 import com.beykus.beygram.media.bgmix.BgMixPlayer
+import com.beykus.beygram.media.bgmix.BgMixSettingsStore
 import com.beykus.beygram.media.bgmix.BgMixStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -101,7 +102,7 @@ internal class BgMixQueueDriver(private val cacheDir: File) {
      * local beat grid, phase and confidence and falls back to the full search when the narrow window is not confident.
      */
     private fun bpmOf(item: PlaybackItem): Double? =
-        ProviderTracks.tempoPriorByKey(item.key)
+        resolveBgMixTempoPrior(item.key, BgMixSettingsStore.providerTempoEnabled.value, ProviderTracks::tempoPriorByKey)
 
     /**
      * Gives every queue item with [key] the cover [path], in the active session and in the staged one. The engine copies
@@ -514,3 +515,10 @@ internal fun bgMixAwaitsNextPage(
     repeat: PlaybackRepeatMode,
     pageInFlight: Boolean
 ): Boolean = finished && pendingIndex == null && endless && repeat == PlaybackRepeatMode.Off && pageInFlight
+
+/** A null prior selects the native analyzer's full local search. No provider lookup in Local mode. */
+internal fun resolveBgMixTempoPrior(
+    key: String,
+    providerTempoEnabled: Boolean,
+    cachedPrior: (String) -> Double?,
+): Double? = if (providerTempoEnabled) cachedPrior(key) else null

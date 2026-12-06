@@ -50,7 +50,12 @@ internal object GpuVideoNoteWriter {
     }
 
     /** Camera bind + masked first-frame proof happens before the backend dispatcher selects GPU. */
-    fun preflightCamera(context: Context, lifecycleOwner: LifecycleOwner, facing: Int): GpuCameraPreflightResult.Ready {
+    fun preflightCamera(
+        context: Context,
+        lifecycleOwner: LifecycleOwner,
+        facing: Int,
+        onNoResources: () -> Unit = {}
+    ): GpuCameraPreflightResult.Ready {
         val clock = object : GpuPreflightClock {
             override fun elapsedRealtimeMs(): Long = SystemClock.elapsedRealtime()
             override fun pause(durationMs: Long) { Thread.sleep(durationMs) }
@@ -59,8 +64,14 @@ internal object GpuVideoNoteWriter {
             GpuCameraVideoPreflightSource(context, lifecycleOwner, facing)
         }) {
             is GpuCameraPreflightResult.Ready -> return result
-            is GpuCameraPreflightResult.LegacyFallback -> error(result.reason)
-            is GpuCameraPreflightResult.Cancelled -> throw CancellationException(result.reason)
+            is GpuCameraPreflightResult.LegacyFallback -> {
+                onNoResources()
+                error(result.reason)
+            }
+            is GpuCameraPreflightResult.Cancelled -> {
+                onNoResources()
+                throw CancellationException(result.reason)
+            }
         }
     }
 
