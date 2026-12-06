@@ -70,8 +70,25 @@ class ChatTimelineViewportRegressionTest {
         }
         compose.waitUntil(timeoutMillis = 5_000) { listState?.layoutInfo?.totalItemsCount == 80 }
         compose.runOnIdle { scrollTo?.invoke(76) }
-        compose.waitUntil(timeoutMillis = 5_000) {
-            listState?.firstVisibleItemIndex == 76 && pageRequests.value == 1
+        // Reverse layout and viewport size can make the first visible index differ from the requested index.
+        // Wait for the production paging effect, then assert its actual visible-range predicate.
+        compose.waitUntil(timeoutMillis = 5_000) { pageRequests.value > 0 }
+        compose.runOnIdle {
+            val state = requireNotNull(listState)
+            val lastVisible = state.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1
+            assertTrue("paging should be requested away from the newest edge", state.firstVisibleItemIndex > 0)
+            assertTrue(
+                "the visible range must satisfy the production older-page threshold",
+                shouldAutoLoadOlderMessages(
+                    lastVisibleItemIndex = lastVisible,
+                    loadedItemCount = rows.value.size,
+                    hasOlderMessages = history.value.hasOlderMessages,
+                    isLoading = history.value.isLoading,
+                    hasError = history.value.error != null,
+                    openingSettled = position.readBoundaryChecked
+                )
+            )
+            assertEquals("one stable visible range should request one older page", 1, pageRequests.value)
         }
 
         // The load-older request is made at the old edge while the user is away from bottom.
@@ -147,8 +164,8 @@ class ChatTimelineViewportRegressionTest {
             history.value = history.value.copy(messages = rows.value.flatMap { it.messages })
         }
         compose.waitUntil(timeoutMillis = 5_000) {
-            listState?.firstVisibleItemIndex == 0 && rows.value.first().key == "message:201" &&
-                listState?.layoutInfo?.visibleItemsInfo?.firstOrNull()?.key == "message:201"
+            listState?.firstVisibleItemIndex == 0 &&
+                listState?.layoutInfo?.visibleItemsInfo?.any { it.index == 0 && it.key == "message:201" } == true
         }
     }
 
