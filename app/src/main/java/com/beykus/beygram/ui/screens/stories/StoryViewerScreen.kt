@@ -320,7 +320,7 @@ fun StoryViewerScreen(
         (media?.thumbnailFileId ?: media?.fileId)?.let(repository::observeFile) ?: emptyFile
     }.collectAsStateWithLifecycle()
 
-    var paused by remember(current?.storyId) { mutableStateOf(false) }
+    val playbackPause = remember(posterChatId, current?.storyId) { StoryPlaybackPause() }
     var progress by remember(current?.storyId) { mutableFloatStateOf(0f) }
     var progressRestart by remember(current?.storyId) { mutableIntStateOf(0) }
     var advancePendingStoryId by remember(posterChatId) { mutableIntStateOf(0) }
@@ -391,7 +391,7 @@ fun StoryViewerScreen(
         }
     }
 
-    val storyActive = detail != null && loadError == null && mediaReady && resumed && !paused && !dialogOpen
+    val storyActive = detail != null && loadError == null && mediaReady && resumed && !playbackPause.isPaused && !dialogOpen
     val canPlay = storyActive && (media?.kind != StoryMediaKind.Video || videoPlaying)
     val duration = storyDurationMillis(detail)
     val latestStories by rememberUpdatedState(stories)
@@ -582,11 +582,7 @@ fun StoryViewerScreen(
         Box(
             Modifier.fillMaxSize().pointerInput(current?.storyId) {
                 detectTapGestures(
-                    onPress = {
-                        paused = true
-                        tryAwaitRelease()
-                        paused = false
-                    },
+                    onPress = { playbackPause.holdUntilReleased { tryAwaitRelease() } },
                     onLongPress = {},
                     onTap = { offset ->
                         if (storyTapTarget(offset.x, size.width) == StoryTapTarget.Previous) {
@@ -697,10 +693,10 @@ fun StoryViewerScreen(
                 ) {
                     Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.stories_previous), tint = Color.White)
                 }
-                IconButton(onClick = { paused = !paused }, modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = playbackPause::toggleManual, modifier = Modifier.size(48.dp)) {
                     Icon(
-                        if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                        stringResource(if (paused) R.string.stories_resume else R.string.stories_pause),
+                        if (playbackPause.manuallyPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                        stringResource(if (playbackPause.manuallyPaused) R.string.stories_resume else R.string.stories_pause),
                         tint = Color.White
                     )
                 }
