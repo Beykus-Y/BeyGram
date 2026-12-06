@@ -25,6 +25,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -98,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.ui.design.GlassPanel
+import com.beykus.beygram.ui.design.GlassBackdrop
 import com.beykus.beygram.ui.design.LocalGlassBackdrop
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.recordsGlassBackdrop
@@ -238,10 +240,9 @@ internal fun CameraCaptureScreen(
             val focusCenter = stringResource(R.string.camera_focus_center)
             val zoomIn = stringResource(R.string.camera_zoom_in)
             val zoomOut = stringResource(R.string.camera_zoom_out)
-            Box(
-                Modifier.fillMaxSize()
-                    .then(cameraBackdrop?.let { Modifier.glassBackdropSource(it) } ?: Modifier)
-                    .pointerInput(controller) {
+            CameraPreviewLayers(
+                backdrop = cameraBackdrop,
+                modifier = Modifier.fillMaxSize().pointerInput(controller) {
                     detectTransformGestures { _, _, zoom, _ -> controller.zoomBy(zoom) }
                 }.pointerInput(controller) {
                     detectTapGestures(onTap = controller::focusAt)
@@ -256,12 +257,14 @@ internal fun CameraCaptureScreen(
                         CustomAccessibilityAction(zoomIn) { controller.zoomBy(1.5f); true },
                         CustomAccessibilityAction(zoomOut) { controller.zoomBy(1f / 1.5f); true }
                     )
+                },
+                cameraFrame = {
+                    val preview = controller.previewView
+                    key(preview) {
+                        AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+                    }
                 }
             ) {
-                val preview = controller.previewView
-                key(preview) {
-                    AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
-                }
                 if (screenFlash != null) {
                     AndroidView(factory = { screenFlash }, modifier = Modifier.fillMaxSize())
                 }
@@ -986,4 +989,23 @@ private fun Context.openAppSettings() {
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { startActivity(intent) }
         .onFailure { Log.w("BGCamera", "camera_permission_settings_unavailable") }
+}
+
+/** A glass overlay samples only the camera frame, never a layer that contains the overlay itself. */
+@Composable
+internal fun CameraPreviewLayers(
+    backdrop: GlassBackdrop?,
+    modifier: Modifier = Modifier,
+    cameraFrame: @Composable BoxScope.() -> Unit,
+    overlays: @Composable BoxScope.() -> Unit
+) {
+    Box(modifier) {
+        Box(
+            Modifier.matchParentSize().then(
+                if (backdrop != null) Modifier.glassBackdropSource(backdrop) else Modifier
+            ),
+            content = cameraFrame
+        )
+        overlays()
+    }
 }
