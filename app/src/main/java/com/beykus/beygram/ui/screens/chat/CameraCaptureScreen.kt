@@ -84,9 +84,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -734,13 +737,27 @@ internal fun CameraPermissionPanel(
 
 @Composable
 private fun CountdownOverlay(controller: CameraCaptureController) {
+    CameraCountdownOverlay(controller.countdown, onCancel = controller::shutter)
+}
+
+/** The whole overlay cancels the timer; TalkBack hears the live count and the action. */
+@Composable
+internal fun CameraCountdownOverlay(countdown: Int, onCancel: () -> Unit) {
+    val description = stringResource(R.string.camera_timer_countdown_description, countdown)
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
-            .clickable(role = Role.Button, onClick = { controller.shutter() }),
+            .clickable(role = Role.Button, onClick = onCancel)
+            .semantics(mergeDescendants = true) {
+                contentDescription = description
+                liveRegion = LiveRegionMode.Polite
+            },
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(controller.countdown.toString(), color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.Bold)
+        Column(
+            Modifier.clearAndSetSemantics { },
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(countdown.toString(), color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.Bold)
             Text(stringResource(R.string.camera_timer_cancel), color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp)
         }
     }

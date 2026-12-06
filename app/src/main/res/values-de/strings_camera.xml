@@ -32,6 +32,7 @@
     <string name="camera_timer_off_value">aus</string>
     <string name="camera_timer_seconds_value">%1$d s</string>
     <string name="camera_timer_cancel">Zum Abbrechen tippen</string>
+    <string name="camera_timer_countdown_description">Noch %1$d s. Zum Abbrechen tippen</string>
 
     <string name="camera_flash_on">Blitz einschalten</string>
     <string name="camera_flash_off">Blitz ausschalten</string>

@@ -32,6 +32,7 @@
     <string name="camera_timer_off_value">désactivé</string>
     <string name="camera_timer_seconds_value">%1$d s</string>
     <string name="camera_timer_cancel">Appuyez pour annuler</string>
+    <string name="camera_timer_countdown_description">Encore %1$d s. Appuyez pour annuler</string>
 
     <string name="camera_flash_on">Activer le flash</string>
     <string name="camera_flash_off">Désactiver le flash</string>
