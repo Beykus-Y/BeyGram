@@ -289,6 +289,7 @@ import com.beykus.beygram.ui.screens.music.ProviderMusicHosts
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderAlbum
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderArtist
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderPlaylist
+import com.beykus.beygram.ui.screens.music.LocalOpenProviderSearch
 import com.beykus.beygram.ui.screens.music.LocalOpenMusicSettings
 import com.beykus.beygram.ui.screens.music.MusicSettingsScreen
 import com.beykus.beygram.ui.screens.music.MyMusicScreen
@@ -1339,13 +1340,27 @@ internal fun BeyGramAppContent(
                                 }
                             }
                             is YandexMusicTarget.Playlist -> {
-                                // Opens the playlist in the app when the account owns or follows it; any other gives the browser.
+                                // Opens the playlist in the app when the service can resolve it; any other gives the browser.
                                 val result = MusicProviders.yandex(context)?.playlistByUuid(music.uuid)
                                 if (selectedAccountId != sourceAccountId) return@launch
                                 val playlist = when (val loaded = result) {
                                     is ProviderResult.Success -> loaded.value
                                     else -> null
                                 }
+                                val host = ProviderMusicHosts.yandex()
+                                if (playlist != null && host != null) openMusicCollection(host.playlistRef(playlist))
+                                else openWithSystemHandler(context, target.url)
+                            }
+                            is YandexMusicTarget.Artist -> {
+                                val host = ProviderMusicHosts.yandex()
+                                if (host != null) openMusicCollection(host.artistRef(music.artistId))
+                                else openWithSystemHandler(context, target.url)
+                            }
+                            is YandexMusicTarget.PlaylistByOwner -> {
+                                // A login-form playlist opens in the app when the service resolves it; otherwise the browser.
+                                val result = MusicProviders.yandex(context)?.playlistByOwner(music.owner, music.kind)
+                                if (selectedAccountId != sourceAccountId) return@launch
+                                val playlist = (result as? ProviderResult.Success)?.value
                                 val host = ProviderMusicHosts.yandex()
                                 if (playlist != null && host != null) openMusicCollection(host.playlistRef(playlist))
                                 else openWithSystemHandler(context, target.url)
@@ -2981,6 +2996,9 @@ internal fun BeyGramAppContent(
         },
         LocalOpenProviderPlaylist provides { playlist: ProviderPlaylist ->
             ProviderMusicHosts.yandex()?.let { host -> openMusicCollection(host.playlistRef(playlist)) }
+        },
+        LocalOpenProviderSearch provides { query: String, typeWire: String ->
+            ProviderMusicHosts.yandex()?.let { host -> openMusicCollection(host.searchRef(query, typeWire)) }
         },
         LocalOpenMusicSettings provides {
             musicSettingsReturnRouteName = routeName

@@ -340,9 +340,21 @@ internal class YandexMusicProvider(
     suspend fun searchAll(query: String, trackLimit: Int, sectionLimit: Int): ProviderResult<YandexSearchAll> =
         withSession { s -> api.searchAll(s.accessToken, s.uid, query, trackLimit, sectionLimit) }
 
-    /** An artist's studio albums, newest first (DEV). Read-only; the account comes from the session. */
-    suspend fun artistAlbums(artistId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
-        withSession { s -> api.artistAlbums(s.accessToken, artistId, limit) }
+    /** An artist's discography list, newest first (DEV). [path] selects studio/compilation/all. Read-only. */
+    suspend fun artistAlbums(artistId: String, limit: Int, path: String = "direct-albums"): ProviderResult<List<ProviderAlbum>> =
+        withSession { s -> api.artistAlbums(s.accessToken, artistId, limit, path) }
+
+    /** One page of a single-type search for the category list (DEV). Read-only; the account comes from the session. */
+    suspend fun searchCategory(query: String, type: YandexSearchType, page: Int, limit: Int): ProviderResult<YandexSearchPage> =
+        withSession { s -> api.searchPage(s.accessToken, s.uid, query, type, page, limit) }
+
+    /** Tracks of this artist the account already knows (DEV). Read-only; the account comes from the session. */
+    suspend fun artistFamiliar(artistId: String, limit: Int): ProviderResult<List<ProviderTrack>> =
+        withSession { s -> api.artistFamiliar(s.accessToken, artistId, limit) }
+
+    /** Tracks similar to [trackId] (DEV). Read-only; the account comes from the session. */
+    suspend fun similarTracks(trackId: String, limit: Int): ProviderResult<List<ProviderTrack>> =
+        withSession { s -> api.similarTracks(s.accessToken, trackId, limit) }
 
     /** A landing page skeleton (DEV): its title and blocks. Read-only; the account comes from the session. */
     suspend fun landingSkeleton(landingId: String, limit: Int): ProviderResult<YandexLandingSkeleton> =
@@ -531,11 +543,15 @@ internal class YandexMusicProvider(
         withSession { s -> api.likedPlaylists(s.accessToken, s.uid) }
 
     /**
-     * Looks the playlist up among the playlists the service lists for the account: its own, then the ones it follows.
-     * The uuid the service reports must equal the link's, so no other playlist opens by mistake.
+     * Looks the playlist up by its web uuid. A direct `GET /playlist/{uuid}` opens any public playlist, including ones
+     * the account neither owns nor follows. When that refuses (or for the `lk.` form), it falls back to the playlists
+     * the service lists for the account: its own, then the ones it follows. The uuid the service reports must equal the
+     * link's, so no other playlist opens by mistake.
      */
     override suspend fun playlistByUuid(uuid: String): ProviderResult<ProviderPlaylist> {
         val wanted = uuid.trim().lowercase()
+        val direct = withSession { s -> api.playlistByUuid(s.accessToken, s.uid, wanted) }
+        if (direct is ProviderResult.Success) return direct
         val own = playlists()
         if (own is ProviderResult.Success) {
             own.value.firstOrNull { it.hasUuid(wanted) }?.let { return ProviderResult.Success(it) }
@@ -546,6 +562,13 @@ internal class YandexMusicProvider(
         }
         return ProviderResult.Failure(MusicProviderFailure.NotFound)
     }
+
+    /**
+     * A playlist by its owner's login and kind, the form web share links use (DEV). Read-only. A refusal is returned as
+     * a failure so the caller can open the link in the browser instead.
+     */
+    override suspend fun playlistByOwner(owner: String, kind: String): ProviderResult<ProviderPlaylist> =
+        withSession { s -> api.playlistByOwner(s.accessToken, s.uid, owner, kind) }
 
     private fun ProviderPlaylist.hasUuid(wanted: String): Boolean = uuid?.trim()?.lowercase() == wanted
 

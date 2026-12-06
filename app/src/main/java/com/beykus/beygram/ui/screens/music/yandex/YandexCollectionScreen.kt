@@ -40,6 +40,7 @@ import com.beykus.beygram.ui.components.BeyGramPopoverItem
 import com.beykus.beygram.R
 import com.beykus.beygram.data.music.provider.MusicProvider
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
+import com.beykus.beygram.data.music.provider.ProviderAlbum
 import com.beykus.beygram.data.music.provider.ProviderArtwork
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
@@ -183,6 +184,8 @@ internal fun YandexCollectionScreen(
     }
     var tracks by remember(ref) { mutableStateOf<List<ProviderTrack>>(emptyList()) }
     var discStarts by remember(ref) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
+    // Other versions/releases of this album the service lists; empty for playlists and the liked list.
+    var relatedReleases by remember(ref) { mutableStateOf<List<ProviderAlbum>>(emptyList()) }
     var loading by remember(ref) { mutableStateOf(true) }
     var failure by remember(ref) { mutableStateOf<MusicProviderFailure?>(null) }
     // The liked list: every id at once, the tracks a page at a time.
@@ -232,6 +235,7 @@ internal fun YandexCollectionScreen(
         retireStaleLikedPreload(provider, null)
         loading = true
         failure = null
+        relatedReleases = emptyList()
         val result: ProviderResult<List<ProviderTrack>> = withContext(Dispatchers.IO) {
             when (ref) {
                 YandexCollectionRef.Liked -> {
@@ -271,6 +275,7 @@ internal fun YandexCollectionScreen(
                             } else {
                                 discStarts = emptyMap()
                             }
+                            relatedReleases = d.relatedReleases
                             ProviderResult.Success(d.tracks)
                         }
                     }
@@ -595,6 +600,12 @@ internal fun YandexCollectionScreen(
                         )
                     }
                 }
+            }
+            if (relatedReleases.isNotEmpty()) {
+                item(key = "related-heading") {
+                    MusicGroupHeading(title = stringResource(R.string.yandex_album_related))
+                }
+                item(key = "related") { ArtistAlbumCarousel(relatedReleases, onOpenCollection) }
             }
             if (pageLoading) item(key = "page-loading") { MusicLoadingRow() }
             if (pageFailed) item(key = "page-failure") {

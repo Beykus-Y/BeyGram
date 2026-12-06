@@ -42,10 +42,18 @@ import com.beykus.beygram.ui.screens.playback.TrackArtwork
 
 /** Artists of a search as a horizontal carousel of round avatars (DEV). Tapping one opens its page when [onOpenArtist] is set. */
 @Composable
-internal fun YandexSearchArtistsRow(artists: List<YandexSearchArtist>, onOpenArtist: ((String) -> Unit)?) {
+internal fun YandexSearchArtistsRow(
+    artists: List<YandexSearchArtist>,
+    onOpenArtist: ((String) -> Unit)?,
+    onShowAll: (() -> Unit)? = null,
+) {
     if (artists.isEmpty()) return
     Column(Modifier.fillMaxWidth()) {
-        MusicGroupHeading(title = stringResource(R.string.yandex_search_section_artists))
+        MusicGroupHeading(
+            title = stringResource(R.string.yandex_search_section_artists),
+            actionLabel = if (onShowAll != null) stringResource(R.string.music_show_all) else null,
+            onAction = { onShowAll?.invoke() },
+        )
         LazyRow(
             contentPadding = PaddingValues(horizontal = MusicScreenGutter),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -63,10 +71,18 @@ internal fun YandexSearchArtistsRow(artists: List<YandexSearchArtist>, onOpenArt
 
 /** Albums of a search as a horizontal carousel of cover cards (DEV). Tapping one opens the album. */
 @Composable
-internal fun YandexSearchAlbumsRow(albums: List<ProviderAlbum>, onOpenAlbum: ((String) -> Unit)?) {
+internal fun YandexSearchAlbumsRow(
+    albums: List<ProviderAlbum>,
+    onOpenAlbum: ((String) -> Unit)?,
+    onShowAll: (() -> Unit)? = null,
+) {
     if (albums.isEmpty()) return
     Column(Modifier.fillMaxWidth()) {
-        MusicGroupHeading(title = stringResource(R.string.yandex_search_section_albums))
+        MusicGroupHeading(
+            title = stringResource(R.string.yandex_search_section_albums),
+            actionLabel = if (onShowAll != null) stringResource(R.string.music_show_all) else null,
+            onAction = { onShowAll?.invoke() },
+        )
         LazyRow(
             contentPadding = PaddingValues(horizontal = MusicScreenGutter),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -89,10 +105,18 @@ internal fun YandexSearchAlbumsRow(albums: List<ProviderAlbum>, onOpenAlbum: ((S
 
 /** Playlists of a search as a horizontal carousel of cover cards (DEV). Tapping one opens the playlist. */
 @Composable
-internal fun YandexSearchPlaylistsRow(playlists: List<ProviderPlaylist>, onOpenPlaylist: ((ProviderPlaylist) -> Unit)?) {
+internal fun YandexSearchPlaylistsRow(
+    playlists: List<ProviderPlaylist>,
+    onOpenPlaylist: ((ProviderPlaylist) -> Unit)?,
+    onShowAll: (() -> Unit)? = null,
+) {
     if (playlists.isEmpty()) return
     Column(Modifier.fillMaxWidth()) {
-        MusicGroupHeading(title = stringResource(R.string.yandex_search_section_playlists))
+        MusicGroupHeading(
+            title = stringResource(R.string.yandex_search_section_playlists),
+            actionLabel = if (onShowAll != null) stringResource(R.string.music_show_all) else null,
+            onAction = { onShowAll?.invoke() },
+        )
         LazyRow(
             contentPadding = PaddingValues(horizontal = MusicScreenGutter),
             horizontalArrangement = Arrangement.spacedBy(12.dp)

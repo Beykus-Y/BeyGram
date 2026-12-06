@@ -71,6 +71,7 @@ import com.beykus.beygram.data.music.provider.ProviderAlbum
 import com.beykus.beygram.data.music.provider.ProviderArtwork
 import com.beykus.beygram.playback.PlaybackLaunchContext
 import com.beykus.beygram.data.music.provider.ProviderResult
+import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.yandex.YandexArtistPage
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.shareYandexSubscriptionDiagnostics
@@ -110,6 +111,9 @@ private const val ARTIST_LIMIT = 20
 private val ARTIST_LAUNCH = PlaybackLaunchContext(page = "artist", card = "track")
 private const val ALBUM_LIMIT = 200
 
+/** The familiar tracks shown on the artist page. */
+private const val FAMILIAR_LIMIT = 30
+
 /** The popular tracks shown before «Show all». */
 private const val POPULAR_PREVIEW = 5
 
@@ -135,8 +139,10 @@ internal fun YandexArtistScreen(
     var page by remember(artistId) { mutableStateOf<YandexArtistPage?>(null) }
     var failure by remember(artistId) { mutableStateOf<MusicProviderFailure?>(null) }
     var diagnosticsError by remember(artistId) { mutableStateOf<String?>(null) }
-    // The full studio list, once it loads; the page's popular slice of albums stays when it does not.
-    var fullAlbums by remember(artistId) { mutableStateOf<List<ProviderAlbum>?>(null) }
+    // The full discography (studio + compilations), once it loads; the page's popular slices stay when it does not.
+    var discography by remember(artistId) { mutableStateOf<List<ProviderAlbum>?>(null) }
+    // Tracks of this artist the account already knows; empty when the service reports none.
+    var familiar by remember(artistId) { mutableStateOf<List<ProviderTrack>>(emptyList()) }
     var showAllPopular by remember(artistId) { mutableStateOf(false) }
     var bioExpanded by remember(artistId) { mutableStateOf(false) }
 
@@ -151,11 +157,16 @@ internal fun YandexArtistScreen(
         loading = true
         failure = null
         diagnosticsError = null
-        fullAlbums = null
+        discography = null
+        familiar = emptyList()
         when (val result = withContext(Dispatchers.IO) { yandex.artistPage(artistId, ARTIST_LIMIT) }) {
             is ProviderResult.Success -> {
                 page = result.value
-                fullAlbums = (withContext(Dispatchers.IO) { yandex.artistAlbums(artistId, ALBUM_LIMIT) } as? ProviderResult.Success)?.value
+                // Both discography lists are read so singles and compilations can be told apart by their release type.
+                val direct = (withContext(Dispatchers.IO) { yandex.artistAlbums(artistId, ALBUM_LIMIT, "direct-albums") } as? ProviderResult.Success)?.value.orEmpty()
+                val also = (withContext(Dispatchers.IO) { yandex.artistAlbums(artistId, ALBUM_LIMIT, "also-albums") } as? ProviderResult.Success)?.value.orEmpty()
+                discography = (direct + also).distinctBy { it.id }.takeIf { it.isNotEmpty() }
+                familiar = (withContext(Dispatchers.IO) { yandex.artistFamiliar(artistId, FAMILIAR_LIMIT) } as? ProviderResult.Success)?.value.orEmpty()
             }
             is ProviderResult.Failure -> {
                 page = null
@@ -167,7 +178,12 @@ internal fun YandexArtistScreen(
 
     val current = page
     val failed = failure
-    val albums = fullAlbums ?: current?.albums.orEmpty()
+    // The whole discography when it loaded, else the page's popular slices. Grouped by the release type the service reports.
+    val allAlbums = discography
+        ?: ((current?.albums.orEmpty()) + (current?.alsoAlbums.orEmpty())).distinctBy { it.id }
+    val singles = allAlbums.filter { it.type == "single" }
+    val compilations = allAlbums.filter { it.type == "compilation" }
+    val albums = allAlbums.filter { it.type != "single" && it.type != "compilation" }
     val devWrites = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
     var artistLikedHere by remember(artistId) { mutableStateOf(false) }
     var artistDislikedHere by remember(artistId) { mutableStateOf(false) }
@@ -320,6 +336,25 @@ internal fun YandexArtistScreen(
                             }
                         }
                     }
+                    if (familiar.isNotEmpty()) {
+                        item(key = "familiar-heading") {
+                            MusicEditorialSectionHeader(title = stringResource(R.string.yandex_artist_familiar), count = familiar.size)
+                        }
+                        item(key = "familiar") {
+                            MusicCardColumn {
+                                familiar.forEachIndexed { index, track ->
+                                    ProviderTrackRow(
+                                        track = track,
+                                        onClick = if (track.isAvailable) {
+                                            { ProviderArtwork.playTracks(context, familiar, index, ARTIST_LAUNCH) }
+                                        } else {
+                                            null
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                     val bio = current.bio
                     if (bio != null) {
                         item(key = "about") {
@@ -345,49 +380,19 @@ internal fun YandexArtistScreen(
                         item(key = "albums-heading") {
                             MusicEditorialSectionHeader(title = stringResource(R.string.yandex_artist_albums), count = albums.size)
                         }
-                        item(key = "albums") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = MusicScreenGutter),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                items(albums.distinctBy { it.id }, key = { "album-${it.id}" }) { album ->
-                                    Box(Modifier.width(144.dp)) {
-                                        val trackLine = album.trackCount.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.music_track_count, it, it) }
-                                        MusicCoverCard(
-                                            title = album.title,
-                                            subtitle = album.year?.toString() ?: trackLine,
-                                            onClick = { onOpenCollection(YandexCollectionRef.album(album.id)) },
-                                        ) { modifier ->
-                                            ArtistCover(album.coverUrl, modifier)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        item(key = "albums") { ArtistAlbumCarousel(albums, onOpenCollection) }
                     }
-                    if (current.alsoAlbums.isNotEmpty()) {
-                        item(key = "also-albums-heading") {
-                            MusicEditorialSectionHeader(title = stringResource(R.string.yandex_artist_also_albums), count = current.alsoAlbums.size)
+                    if (singles.isNotEmpty()) {
+                        item(key = "singles-heading") {
+                            MusicEditorialSectionHeader(title = stringResource(R.string.yandex_artist_singles), count = singles.size)
                         }
-                        item(key = "also-albums") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = MusicScreenGutter),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                items(current.alsoAlbums.distinctBy { it.id }, key = { "also-album-${it.id}" }) { album ->
-                                    Box(Modifier.width(144.dp)) {
-                                        val trackLine = album.trackCount.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.music_track_count, it, it) }
-                                        MusicCoverCard(
-                                            title = album.title,
-                                            subtitle = album.year?.toString() ?: trackLine,
-                                            onClick = { onOpenCollection(YandexCollectionRef.album(album.id)) },
-                                        ) { modifier ->
-                                            ArtistCover(album.coverUrl, modifier)
-                                        }
-                                    }
-                                }
-                            }
+                        item(key = "singles") { ArtistAlbumCarousel(singles, onOpenCollection) }
+                    }
+                    if (compilations.isNotEmpty()) {
+                        item(key = "compilations-heading") {
+                            MusicEditorialSectionHeader(title = stringResource(R.string.yandex_artist_compilations), count = compilations.size)
                         }
+                        item(key = "compilations") { ArtistAlbumCarousel(compilations, onOpenCollection) }
                     }
                     if (current.playlists.isNotEmpty()) {
                         item(key = "playlists-heading") {
@@ -424,13 +429,15 @@ internal fun YandexArtistScreen(
                                 items(current.similarArtists.distinctBy { it.id }, key = { "artist-${it.id}" }) { similar ->
                                     SimilarArtistChip(
                                         name = similar.name,
+                                        coverUrl = similar.coverUrl,
                                         onClick = { onOpenCollection(YandexArtistRef.artist(similar.id)) },
                                     )
                                 }
                             }
                         }
                     }
-                    if (current.popularTracks.isEmpty() && albums.isEmpty() && current.similarArtists.isEmpty() &&
+                    if (current.popularTracks.isEmpty() && familiar.isEmpty() && albums.isEmpty() &&
+                        singles.isEmpty() && compilations.isEmpty() && current.similarArtists.isEmpty() &&
                         current.listeners == null && current.bio == null
                     ) {
                         item(key = "empty") { MusicEmptyText(stringResource(R.string.yandex_artist_empty)) }
@@ -458,9 +465,9 @@ private fun ArtistCover(url: String?, modifier: Modifier) {
     )
 }
 
-/** A similar artist: no photo in the data, so an initial on the accent tile, and the name under it. */
+/** A similar artist: a round photo when the service gives one, else an initial on the accent tile, and the name under it. */
 @Composable
-private fun SimilarArtistChip(name: String, onClick: () -> Unit) {
+private fun SimilarArtistChip(name: String, coverUrl: String?, onClick: () -> Unit) {
     val palette = beyGramPalette()
     Column(
         Modifier.width(88.dp)
@@ -469,16 +476,28 @@ private fun SimilarArtistChip(name: String, onClick: () -> Unit) {
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            Modifier.size(72.dp).clip(CircleShape).background(palette.accentSoft),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                name.trim().take(1).uppercase(),
-                color = palette.accentInk,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.SemiBold,
+        if (coverUrl != null) {
+            TrackArtwork(
+                artworkPath = rememberProviderCover(coverUrl),
+                audioPath = null,
+                modifier = Modifier.size(72.dp),
+                background = palette.accentSoft,
+                tint = palette.accentInk,
+                symbolSize = 28.dp,
+                cornerRadius = 36.dp,
             )
+        } else {
+            Box(
+                Modifier.size(72.dp).clip(CircleShape).background(palette.accentSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    name.trim().take(1).uppercase(),
+                    color = palette.accentInk,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -489,6 +508,28 @@ private fun SimilarArtistChip(name: String, onClick: () -> Unit) {
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** One discography carousel (albums, singles or compilations): cover cards that open the album screen. */
+@Composable
+internal fun ArtistAlbumCarousel(albums: List<ProviderAlbum>, onOpenCollection: (String) -> Unit) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = MusicScreenGutter),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(albums.distinctBy { it.id }, key = { "album-${it.id}" }) { album ->
+            Box(Modifier.width(144.dp)) {
+                val trackLine = album.trackCount.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.music_track_count, it, it) }
+                MusicCoverCard(
+                    title = album.title,
+                    subtitle = album.year?.toString() ?: trackLine,
+                    onClick = { onOpenCollection(YandexCollectionRef.album(album.id)) },
+                ) { modifier ->
+                    ArtistCover(album.coverUrl, modifier)
+                }
+            }
+        }
     }
 }
 
