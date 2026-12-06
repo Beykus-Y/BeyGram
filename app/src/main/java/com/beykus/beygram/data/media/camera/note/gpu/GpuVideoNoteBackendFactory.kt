@@ -58,6 +58,12 @@ internal class GpuVideoNoteBackendFactory(
         check(parent.mkdirs() || parent.isDirectory) { "Cannot create private GPU recording directory" }
         val registration = checkNotNull(lifecycleRegistration) { "GPU lifecycle registration is required" }
         val session = GpuVideoNoteCaptureSession(appContext, lifecycleOwner, registration, request.output, camera, MAX_CAPTURE_MS)
+        // Refuse to start another GPU take while the previous one has not proven that CameraX, GL
+        // and codec resources are gone. The process-wide camera lease also stays held in that case.
+        if (!gpuTakeAdmissionFence.track(session)) {
+            session.close()
+            throw IllegalStateException("A previous GPU take has not released its camera resources")
+        }
         try {
             registration.attach(session)
             // Keep CameraX and its GL context on the session's capture worker. The dispatcher
@@ -119,7 +125,8 @@ private class GpuVideoNoteCaptureSession(
     private val output: File,
     private val facing: Int,
     private val maxDurationMs: Long
-) : VideoNoteBackendSession, GpuVideoNotePreviewOutput, GpuCaptureTimingSource {
+) : VideoNoteBackendSession, GpuVideoNotePreviewOutput, GpuCaptureTimingSource,
+    GpuTakeAdmissionFence.CleanupRelease {
     override val kind = VideoNoteBackendKind.GpuSinglePass
     private val stopRequested = AtomicBoolean()
     private val cancelled = AtomicBoolean()
@@ -135,6 +142,9 @@ private class GpuVideoNoteCaptureSession(
     private val resourcesReleased = CountDownLatch(1)
     @Volatile private var completedCaptureTiming: GpuCaptureTiming? = null
     override val captureTiming: GpuCaptureTiming? get() = completedCaptureTiming
+
+    /** Physical cleanup proof used by [GpuTakeAdmissionFence]; this latch only counts down. */
+    override fun isReleased(): Boolean = resourcesReleased.count == 0L
 
     fun prepareCamera() {
         val ready = worker.submit {

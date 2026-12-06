@@ -1,62 +1,107 @@
 package com.beykus.beygram.data.media.camera.note.gpu
 
+import java.util.concurrent.CountDownLatch
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Timeout/release ordering at the GPU-take admission seam; no Android camera involved. */
+/**
+ * Admission follows the session's physical release latch, not result cancellation or stop calls.
+ * No Android camera is involved, so each ordering below is deterministic.
+ */
 class GpuTakeAdmissionFenceTest {
     @Test
-    fun confirmedCleanupAllowsTheNextTakeImmediately() {
+    fun confirmedReleaseAdmitsTheNextTakeImmediately() {
         val fence = GpuTakeAdmissionFence()
-        val first = checkNotNull(fence.tryAcquire())
+        val first = TakeRelease()
 
-        assertTrue(fence.release(first, cleanupConfirmed = true))
-        assertFalse(fence.isBlocked())
-        assertNotNull(fence.tryAcquire())
+        assertTrue(fence.track(first))
+        assertTrue(fence.hasUnreleasedCleanup())
+
+        first.releaseResources()
+
+        assertFalse("a confirmed physical release opens admission", fence.hasUnreleasedCleanup())
+        assertTrue(fence.track(TakeRelease()))
     }
 
     @Test
-    fun unconfirmedCleanupRefusesTheSecondGpuTakeUntilItsReleaseSignal() {
+    fun cancelledResultAloneDoesNotReleaseAdmission() {
         val fence = GpuTakeAdmissionFence()
-        val first = checkNotNull(fence.tryAcquire())
+        val take = TakeRelease()
+        assertTrue(fence.track(take))
 
-        assertFalse(fence.release(first, cleanupConfirmed = false))
-        assertTrue(fence.isBlocked())
-        assertNull("a second GPU take must not receive the lease after a cleanup timeout", fence.tryAcquire())
-        assertNull("repeated attempts must stay refused", fence.tryAcquire())
+        // Cancelling the result is a separate event from physical cleanup.
+        take.resultCancelled = true
+        assertTrue("a cancelled result must not open admission", fence.hasUnreleasedCleanup())
+        assertTrue(fence.hasUnreleasedCleanup())
 
-        assertTrue(fence.confirmCleanup(first))
-        assertFalse(fence.isBlocked())
-        assertNotNull("admission opens only after the release signal", fence.tryAcquire())
+        take.releaseResources()
+
+        assertFalse("only the physical release opens admission", fence.hasUnreleasedCleanup())
     }
 
     @Test
-    fun cancelledResultCannotReleaseAdmissionAndReleaseHappensOnce() {
+    fun failedTakeOpensOnlyAfterItsResourcesAreReallyReleased() {
         val fence = GpuTakeAdmissionFence()
-        val first = checkNotNull(fence.tryAcquire())
+        val take = TakeRelease()
+        assertTrue(fence.track(take))
 
-        assertFalse(fence.release(first, cleanupConfirmed = false))
-        assertFalse("the same take cannot confirm twice", fence.confirmCleanup(first))
-        assertTrue(fence.isBlocked())
-        assertFalse("a duplicate release cannot open admission", fence.release(first, cleanupConfirmed = true))
-        assertNull(fence.tryAcquire())
+        take.failed = true
+        assertTrue("a failed take may still own CameraX resources", fence.hasUnreleasedCleanup())
 
-        assertTrue(fence.confirmCleanup(first))
-        assertFalse("the delayed cleanup signal is consumed exactly once", fence.confirmCleanup(first))
-        assertNotNull(fence.tryAcquire())
+        take.releaseResources()
+
+        assertFalse(fence.hasUnreleasedCleanup())
     }
 
     @Test
-    fun staleTakeCannotConfirmAnotherTakeCleanup() {
+    fun releaseBeforeTheTerminalCheckIsRemembered() {
         val fence = GpuTakeAdmissionFence()
-        val first = checkNotNull(fence.tryAcquire())
-        assertFalse(fence.release(first, cleanupConfirmed = false))
+        val alreadyReleased = CountDownLatch(1).apply { countDown() }
 
-        assertFalse(fence.confirmCleanup(GpuTakeAdmissionFence.Take(-1L)))
-        assertTrue(fence.isBlocked())
-        assertNull(fence.tryAcquire())
+        assertTrue(fence.track(TakeRelease(alreadyReleased)))
+
+        assertFalse("a latch that reached zero before stop() is already confirmed", fence.hasUnreleasedCleanup())
+    }
+
+    @Test
+    fun unreleasedTakeCannotBeOverwrittenByANewerTake() {
+        val fence = GpuTakeAdmissionFence()
+        val old = TakeRelease()
+        val newer = TakeRelease(CountDownLatch(1).apply { countDown() })
+
+        assertTrue(fence.track(old))
+        assertFalse("a stale unreleased take keeps ownership", fence.track(newer))
+        assertTrue("a newer released take cannot clear the old owner", fence.hasUnreleasedCleanup())
+
+        old.releaseResources()
+
+        assertFalse(fence.hasUnreleasedCleanup())
+        assertTrue(fence.track(newer))
+    }
+
+    @Test
+    fun neverSignalledCleanupKeepsRefusingWithoutBlockingOrOverwriting() {
+        val fence = GpuTakeAdmissionFence()
+        val stuck = TakeRelease()
+        assertTrue(fence.track(stuck))
+
+        repeat(100) {
+            assertTrue("admission stays closed while the signal is missing", fence.hasUnreleasedCleanup())
+        }
+        assertFalse(fence.track(TakeRelease()))
+
+        stuck.releaseResources()
+        assertFalse(fence.hasUnreleasedCleanup())
+    }
+
+    private class TakeRelease(
+        private val released: CountDownLatch = CountDownLatch(1),
+        var resultCancelled: Boolean = false,
+        var failed: Boolean = false
+    ) : GpuTakeAdmissionFence.CleanupRelease {
+        override fun isReleased(): Boolean = released.count == 0L
+
+        fun releaseResources() = released.countDown()
     }
 }

@@ -3,49 +3,48 @@ package com.beykus.beygram.data.media.camera.note.gpu
 /**
  * JVM-only admission policy for the experimental GPU video-note path.
  *
- * A take owns camera admission until its CameraX/GL/codec cleanup is proven complete. When a
- * timeout leaves cleanup unconfirmed, admission stays closed instead of being released together
- * with the UI take. The deferred cleanup then opens admission exactly once, through
- * [confirmCleanup]. This is deliberately independent of Android so the timeout/release ordering
- * can be tested without a camera or a wall-clock wait.
+ * A take owns camera admission until its CameraX/GL/codec/muxer cleanup is proven complete. The
+ * capture session already exposes that proof as a monotonic release latch, so this fence tracks
+ * the most recent take and reads the latch instead of listening for cancellation events:
+ *
+ *  - cancelling or discarding a result never changes the latch and therefore never opens admission;
+ *  - a release that completes before `stop()` returns is observed as already released;
+ *  - a release that completes after a timeout is observed by the next admission attempt;
+ *  - a take whose cleanup never completes keeps admission closed, but every check stays
+ *    non-blocking so callers fail fast instead of waiting forever.
+ *
+ * While the latch is open the holder must keep the process-wide camera lease. The next
+ * acquisition then retries and proceeds only after the physical release.
  */
 internal class GpuTakeAdmissionFence {
-    internal class Take internal constructor(val id: Long)
+    /** Non-blocking view of one take's physical cleanup. Implemented by the capture session. */
+    internal fun interface CleanupRelease {
+        fun isReleased(): Boolean
+    }
 
     private val lock = Any()
-    private var active: Take? = null
-    private var pendingCleanup: Take? = null
-    private var nextId = 1L
-
-    /** Returns an admission token, or null while another take or an unconfirmed cleanup owns it. */
-    fun tryAcquire(): Take? = synchronized(lock) {
-        if (active != null || pendingCleanup != null) return null
-        Take(nextId++).also { active = it }
-    }
+    private var tracked: CleanupRelease? = null
 
     /**
-     * Ends [take]. A confirmed cleanup reopens admission immediately. An unconfirmed cleanup keeps
-     * admission closed and records the one take that may later confirm it. Duplicate or stale
-     * releases are ignored, so one take cannot release admission twice.
+     * Registers [cleanup] as the take that owns admission. Returns false when an earlier take has
+     * not released yet, so an unreleased take can never be overwritten by a newer one.
      */
-    fun release(take: Take, cleanupConfirmed: Boolean): Boolean = synchronized(lock) {
-        if (active !== take) return false
-        active = null
-        if (cleanupConfirmed) {
-            true
-        } else {
-            pendingCleanup = take
-            false
-        }
-    }
-
-    /** The deferred cleanup has finished; reopen admission exactly once for its owning take. */
-    fun confirmCleanup(take: Take): Boolean = synchronized(lock) {
-        if (pendingCleanup !== take) return false
-        pendingCleanup = null
+    fun track(cleanup: CleanupRelease): Boolean = synchronized(lock) {
+        val previous = tracked
+        if (previous != null && !previous.isReleased()) return false
+        tracked = cleanup
         true
     }
 
-    /** True while a timeout left cleanup unconfirmed and a competing take must be refused. */
-    fun isBlocked(): Boolean = synchronized(lock) { pendingCleanup != null }
+    /** True while the latest tracked take has not proven physical resource release. */
+    fun hasUnreleasedCleanup(): Boolean = synchronized(lock) {
+        val cleanup = tracked ?: return false
+        !cleanup.isReleased()
+    }
 }
+
+/**
+ * Process-wide fence for the experimental GPU backend. Only the opted-in GPU path tracks takes;
+ * the legacy CameraX Recorder→Media3 path never consults or mutates it.
+ */
+internal val gpuTakeAdmissionFence = GpuTakeAdmissionFence()
