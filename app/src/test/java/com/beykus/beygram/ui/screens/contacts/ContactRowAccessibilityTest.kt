@@ -1,7 +1,7 @@
 package com.beykus.beygram.ui.screens.contacts
 
 import android.app.Application
-import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import com.beykus.beygram.R
@@ -56,7 +56,7 @@ class ContactRowAccessibilityTest {
         }
 
         val node = compose.onNodeWithContentDescription("Анна Петрова, @anya").fetchSemanticsNode()
-        val actions = node.config[SemanticsProperties.CustomActions]
+        val actions = node.config[SemanticsActions.CustomActions]
         assertTrue(actions.any { it.label == moreActions })
     }
 }

@@ -2,10 +2,9 @@ package com.beykus.beygram.ui.screens.archive
 
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -68,9 +67,9 @@ class ArchiveScreenAccessibilityTest {
         }
         compose.waitForIdle()
 
-        val actions = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.CustomActions))
+        val actions = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
             .fetchSemanticsNodes()
-            .flatMap { it.config[SemanticsProperties.CustomActions] }
+            .flatMap { it.config[SemanticsActions.CustomActions] }
 
         assertTrue("unarchive must be reachable without dragging", actions.any { it.label == unarchiveLabel })
         assertTrue("mark read must be reachable without dragging", actions.any { it.label == readLabel })
