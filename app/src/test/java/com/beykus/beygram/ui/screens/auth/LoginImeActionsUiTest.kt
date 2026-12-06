@@ -38,9 +38,11 @@ class LoginImeActionsUiTest {
             }
         }
 
-        compose.onNode(hasSetTextAction()).performTextClearance().performTextInput("8 999 123-45-67")
-        compose.onNode(hasSetTextAction()).performImeAction()
-        compose.runOnIdle { assertEquals(listOf("+89991234567"), submitted) }
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextClearance()
+        field.performTextInput("+7 999 123-45-67")
+        field.performImeAction()
+        compose.runOnIdle { assertEquals(listOf("+79991234567"), submitted) }
     }
 
     @Test
@@ -61,8 +63,10 @@ class LoginImeActionsUiTest {
             }
         }
 
-        compose.onNode(hasSetTextAction()).performTextClearance().performTextInput("123")
-        compose.onNode(hasSetTextAction()).performImeAction()
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextClearance()
+        field.performTextInput("123")
+        field.performImeAction()
         compose.runOnIdle { assertEquals(emptyList<String>(), submitted) }
     }
 
