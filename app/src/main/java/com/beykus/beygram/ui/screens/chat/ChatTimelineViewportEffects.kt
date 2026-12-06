@@ -7,6 +7,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import com.beykus.beygram.data.tdlib.ChatDeliveryTrace
 import com.beykus.beygram.domain.model.ChatHistory
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.repository.ConversationRepository
@@ -62,6 +63,11 @@ internal fun ChatTimelineOpeningEffects(
     bottomThresholdPx: Int,
     listScrollInstant: State<Boolean>
 ) {
+    if (ChatDeliveryTrace.debugBuild) LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .collect { (index, offset) -> ChatDeliveryTrace.scrollPosition(index, offset) }
+    }
     // Появление кружка в ленте прокручивает к низу, как и исходящее сообщение.
     LaunchedEffect(listState, scrollPosition, pendingRecording) {
         if (pendingRecording != null) listState.scrollToItemRespectingMotion(0, motionInstant = listScrollInstant)
@@ -72,8 +78,18 @@ internal fun ChatTimelineOpeningEffects(
         if (scrollPosition.anchorRestored || items.isEmpty()) return@LaunchedEffect
         val unreadOpening = !scrollPosition.readBoundaryChecked && unreadCount > 0
         val anchor = scrollPosition.anchor
-        if (focusMessageId != 0L || scrollPosition.focusClaimed || hasPendingJump() || unreadOpening ||
-            anchor == null || !anchor.isFresh(System.currentTimeMillis())) {
+        val pendingJump = hasPendingJump()
+        val anchorExpired = anchor != null && !anchor.isFresh(System.currentTimeMillis())
+        if (focusMessageId != 0L || scrollPosition.focusClaimed || pendingJump || unreadOpening ||
+            anchor == null || anchorExpired) {
+            val decision = when {
+                focusMessageId != 0L || scrollPosition.focusClaimed -> "restore_skipped_focus"
+                pendingJump -> "restore_skipped_jump"
+                unreadOpening -> "restore_skipped_unread"
+                anchorExpired -> "restore_skipped_expired"
+                else -> "restore_skipped_no_anchor"
+            }
+            ChatDeliveryTrace.anchorDecision(decision, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
             scrollPosition.anchorRestored = true
             return@LaunchedEffect
         }
@@ -81,9 +97,17 @@ internal fun ChatTimelineOpeningEffects(
         val found = items.any { item ->
             item.key == anchor.key || (anchor.messageId != 0L && item.messages.any { it.id == anchor.messageId })
         }
-        if (!found && history.isLoading) return@LaunchedEffect
+        if (!found && history.isLoading) {
+            ChatDeliveryTrace.anchorDecision("restore_waiting_for_history", listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+            return@LaunchedEffect
+        }
         val index = resolveAnchorIndex(items, anchor)
         if (index == null) listState.scrollToItem(0) else listState.scrollToItem(index, anchor.offset)
+        ChatDeliveryTrace.anchorDecision(
+            if (index == null) "restore_fallback_bottom" else "restore_applied",
+            index ?: 0,
+            if (index == null) 0 else anchor.offset
+        )
         scrollPosition.anchorRestored = true
     }
     LaunchedEffect(listState, scrollPosition, newest?.id) {
@@ -107,6 +131,11 @@ internal fun ChatTimelineOpeningEffects(
             (previousKey != null && firstOffset <= bottomThresholdPx && items.getOrNull(firstIndex)?.key == previousKey)
         val follow = newest != null && shouldFollowNewest(
             wasAtBottom, listState.isScrollInProgress, newest.isOutgoing, localSend, history.hasNewerMessages
+        )
+        ChatDeliveryTrace.anchorDecision(
+            if (follow) "newest_follow" else "newest_stay",
+            firstIndex,
+            firstOffset
         )
         if (follow) {
             listState.scrollToItemRespectingMotion(0, motionInstant = listScrollInstant)

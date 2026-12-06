@@ -3242,7 +3242,10 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                 noteWaveOfferSent(update.message)
                 cleanupSentUploads(update.message)
                 if (update.message.schedulingState == null) {
-                    messageHistory.put(update.message.toChatMessage(), update.oldMessageId)
+                    val message = update.message
+                    ChatDeliveryTrace.updateReceived(accountId, message.chatId, message.id, "outgoing confirmed")
+                    val applied = messageHistory.put(message.toChatMessage(), update.oldMessageId)
+                    ChatDeliveryTrace.statePublished(accountId, message.chatId, message.id, applied)
                     putForumMessage(update.message, update.oldMessageId)
                     conversationActions.hydrateReply(update.message)
                     if (chatMemory.keeps(update.message.chatId)) {
@@ -3266,7 +3269,10 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                     attrs = mapOf("content" to update.message.content.javaClass.simpleName, "error_code" to (sendError?.code ?: 0).toString())
                 )
                 if (update.message.schedulingState == null) {
-                    messageHistory.put(update.message.toChatMessage(), update.oldMessageId)
+                    val message = update.message
+                    ChatDeliveryTrace.updateReceived(accountId, message.chatId, message.id, "outgoing failed")
+                    val applied = messageHistory.put(message.toChatMessage(), update.oldMessageId)
+                    ChatDeliveryTrace.statePublished(accountId, message.chatId, message.id, applied)
                     putForumMessage(update.message, update.oldMessageId)
                 }
                 conversationEffects.uploadFinished(update.message.chatId, update.oldMessageId)
@@ -3987,7 +3993,10 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
     private fun handleNewMessage(message: TdApi.Message) {
         // TDLib keeps scheduled messages in a separate queue; only delivered messages belong to the chat history.
         if (message.schedulingState == null) {
-            messageHistory.put(message.toChatMessage())
+            val direction = if (message.isOutgoing) "outgoing pending" else "incoming"
+            ChatDeliveryTrace.updateReceived(accountId, message.chatId, message.id, direction)
+            val applied = messageHistory.put(message.toChatMessage())
+            ChatDeliveryTrace.statePublished(accountId, message.chatId, message.id, applied)
             putForumMessage(message)
             conversationActions.hydrateReply(message)
             // Our own sends are stored when TDLib confirms them, not while they are still pending.

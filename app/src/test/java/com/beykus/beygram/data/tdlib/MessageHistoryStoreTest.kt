@@ -101,7 +101,7 @@ class MessageHistoryStoreTest {
     @Test fun incomingMessageDoesNotJoinAJumpWindow() {
         val store = MessageHistoryStore()
         store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
-        store.put(message(60L, 60L))
+        assertFalse(store.put(message(60L, 60L)))
         assertEquals(listOf(50L), store.observe(1L).value.messages.map { it.id })
     }
 

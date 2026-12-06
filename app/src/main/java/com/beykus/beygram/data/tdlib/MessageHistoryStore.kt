@@ -91,12 +91,12 @@ internal class MessageHistoryStore(private val maxCachedChats: Int = 16, maxStat
         states.removeIfIdleLocked(chatId)
     }
 
-    fun put(message: ChatMessage, replaces: Long? = null) = synchronized(lock) {
+    fun put(message: ChatMessage, replaces: Long? = null): Boolean = synchronized(lock) {
         markChanged(message.chatId, message.id)
         if (replaces != null && replaces != message.id) retire(message.chatId, listOf(replaces))
         val state = flow(message.chatId)
         // A jump window does not reach the newest messages, so an incoming message would leave a gap; it shows once they load.
-        if (state.value.hasNewerMessages && replaces == null && message.sendState == MessageSendState.Sent && state.value.messages.none { it.id == message.id }) return@synchronized
+        if (state.value.hasNewerMessages && replaces == null && message.sendState == MessageSendState.Sent && state.value.messages.none { it.id == message.id }) return@synchronized false
         val history = state.value
         val replacedWasVisible = replaces != null && history.messages.any { it.id == replaces }
         val inserted = history.messages.none { it.id == message.id }
@@ -114,6 +114,7 @@ internal class MessageHistoryStore(private val maxCachedChats: Int = 16, maxStat
             outsideWindowMessages = history.outsideWindowMessages.map { if (it.id == message.id) message else it }
         )
         keepCached(message.chatId)
+        true
     }
 
     /** Replaces the loaded messages with a window around a jumped-to message; unsent messages stay and loads in flight are dropped. */

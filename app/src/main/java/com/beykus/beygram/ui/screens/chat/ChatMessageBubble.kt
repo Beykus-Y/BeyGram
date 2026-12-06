@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
+import com.beykus.beygram.data.tdlib.ChatDeliveryTrace
 import com.beykus.beygram.deeplink.MessageEntityLink
 import com.beykus.beygram.domain.model.*
 import com.beykus.beygram.playback.PlaybackItem
@@ -164,6 +165,10 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
         }
     }
     val mediaFlightModifier = composerMediaLaunchModifier(composerMediaLaunch, onComposerMediaLaunchFinished)
+    val traceAccountId = LocalPlaybackAccountId.current
+    if (ChatDeliveryTrace.debugBuild) SideEffect {
+        if (!contextScenePassive) ChatDeliveryTrace.rowComposed(traceAccountId, message.chatId, message.id)
+    }
     val quickReaction = if (loadQuickReactions != null && !selectionMode && message.sendState == MessageSendState.Sent) {
         rememberBubbleQuickReaction(message, loadQuickReactions, onQuickReaction ?: onReaction)
     } else null
