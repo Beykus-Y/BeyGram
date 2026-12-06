@@ -75,7 +75,7 @@
     <string name="bg_speech_lyrics_protected_export">Копирование текста недоступно в защищённом чате.</string>
     <string name="bg_speech_lyrics_analysis_denied">Анализ запрещён правилами источника или настройками приватности.</string>
     <string name="bg_speech_audio_download_in_progress">Загрузка аудио</string>
-    <string name="bg_speech_audio_wait_for_download">BG Lyrics подождёт завершения уже начатой загрузки. Новую загрузку не запускает.</string>
+    <string name="bg_speech_audio_current_download_detail">Показан ход текущей загрузки этого трека. Этот экран не запускает отдельную загрузку.</string>
     <string name="bg_speech_disabled_for_lyrics">BG Speech выключен</string>
     <string name="bg_speech_enable_for_lyrics">Включите BG Speech в настройках, чтобы запускать локальную расшифровку.</string>
     <string name="bg_speech_generation_disabled">Локальная расшифровка выключена</string>

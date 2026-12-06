@@ -870,6 +870,10 @@ internal class VideoNoteRecorder(
             timer = null
             gpuStartJob?.cancel()
             val current = gpuTake
+            current?.discard = true
+            // Once stop owns terminal cleanup, do not race it with a second cancel/delete path.
+            // The finalizer will observe discard and suppress delivery before releasing its file.
+            if (!shouldStartGpuDisposeCleanup(current?.gpuFinalizationStarted == true)) return
             val selection = current?.gpuSelection
             if (selection != null) {
                 gpuPreviewFinalizing = true
@@ -982,7 +986,7 @@ internal class VideoNoteRecorder(
             return
         }
         gpuPreviewFinalizing = true
-        scope.launch {
+        scope.launchGpuVideoNoteTerminalFinalizer {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     if (cancel) {
@@ -1002,7 +1006,8 @@ internal class VideoNoteRecorder(
             withContext(Dispatchers.Main.immediate) {
                 timer?.cancel()
                 timer = null
-                if (take === current) take = null
+                val stillCurrent = take === current
+                if (stillCurrent) take = null
                 current.gpuSelection = null
                 gpuStartJob = null
                 gpuPreviewFinalizing = false
@@ -1014,7 +1019,11 @@ internal class VideoNoteRecorder(
                 onCoexistence(null)
                 outcome.fold(
                     onSuccess = { result ->
-                        if (cancel || result == null) {
+                        if (result == null || !shouldDeliverGpuVideoNoteResult(
+                                cancelRequested = cancel,
+                                discarded = current.discard,
+                                stillCurrent = stillCurrent
+                            )) {
                             finishGpuDiagnostic(current, cancelled = true, failed = false)
                             current.file.parentFile?.deleteRecursively()
                         } else {
@@ -1031,10 +1040,13 @@ internal class VideoNoteRecorder(
                         }
                     },
                     onFailure = { failure ->
-                        finishGpuDiagnostic(current, cancelled = false, failed = true)
+                        val discarded = cancel || current.discard || !stillCurrent
+                        finishGpuDiagnostic(current, cancelled = discarded, failed = !discarded)
                         current.file.parentFile?.deleteRecursively()
-                        recordRecordingFailure("gpu_capture", failure as? Exception ?: RuntimeException(failure))
-                        onError(context.getString(R.string.recorder_save_failed))
+                        if (!discarded) {
+                            recordRecordingFailure("gpu_capture", failure as? Exception ?: RuntimeException(failure))
+                            onError(context.getString(R.string.recorder_save_failed))
+                        }
                     }
                 )
             }
@@ -1400,6 +1412,18 @@ internal fun videoNoteLightMode(front: Boolean, hasFlashUnit: Boolean): VideoNot
  * Отправка разрешена только после явного [stopRequested]: внеплановый Finalize без команды пользователя
  * не должен превращаться в отправку, даже если CameraX не сообщил об ошибке.
  */
+internal fun CoroutineScope.launchGpuVideoNoteTerminalFinalizer(
+    block: suspend CoroutineScope.() -> Unit
+): Job = launch(NonCancellable, block = block)
+
+internal fun shouldStartGpuDisposeCleanup(finalizationStarted: Boolean): Boolean = !finalizationStarted
+
+internal fun shouldDeliverGpuVideoNoteResult(
+    cancelRequested: Boolean,
+    discarded: Boolean,
+    stillCurrent: Boolean
+): Boolean = !cancelRequested && !discarded && stillCurrent
+
 internal fun videoTakeOutcome(error: Int, discard: Boolean, durationSeconds: Int, stopRequested: Boolean): VideoTakeOutcome = when {
     error != 0 -> VideoTakeOutcome.SaveFailed
     !stopRequested -> VideoTakeOutcome.SaveFailed

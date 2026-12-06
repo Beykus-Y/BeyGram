@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
@@ -71,7 +72,7 @@ internal fun LocalLyricsPolicyNotice(
 internal fun LyricsNoTextWithPolicy(
     policy: LyricsAudioUsePolicy,
     actions: KineticSpeechActions? = null,
-    audioDownloading: Boolean = false,
+    audioDownload: LyricsAudioDownloadStatus = LyricsAudioDownloadStatus(),
     onOpenSpeechSettings: (() -> Unit)? = null,
     onOpenSpeechExperiments: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -88,18 +89,38 @@ internal fun LyricsNoTextWithPolicy(
             lineHeight = 22.sp,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
-        if (!(policy.canAnalyzeLocally && actions != null)) {
+        if (audioDownload.downloading) {
             Spacer(Modifier.height(12.dp))
+            LocalLyricsDownloadStatus(audioDownload)
+        }
+        if (!(policy.canAnalyzeLocally && actions != null)) {
             when {
-                policy.analysisBlock == LyricsAnalysisBlockReason.LocalAudioUnavailable && audioDownloading -> {
-                    LocalLyricsStatus(
-                        title = R.string.bg_speech_audio_download_in_progress,
-                        detail = R.string.bg_speech_audio_wait_for_download,
-                    )
+                policy.analysisBlock == LyricsAnalysisBlockReason.LocalAudioUnavailable && audioDownload.downloading -> Unit
+                else -> {
+                    Spacer(Modifier.height(12.dp))
+                    if (policy.analysisBlock != null) LocalLyricsPolicyNotice(policy = policy, modifier = Modifier.fillMaxWidth())
+                    else LocalLyricsSpeechSetup(onOpenSpeechSettings, onOpenSpeechExperiments)
                 }
-                policy.analysisBlock != null -> LocalLyricsPolicyNotice(policy = policy, modifier = Modifier.fillMaxWidth())
-                else -> LocalLyricsSpeechSetup(onOpenSpeechSettings, onOpenSpeechExperiments)
             }
+        }
+    }
+}
+
+@Composable
+private fun LocalLyricsDownloadStatus(status: LyricsAudioDownloadStatus) {
+    val progress = status.progressFraction
+    val palette = beyGramPalette()
+    Surface(shape = styledShape(14.dp), color = palette.surface2, contentColor = palette.textPrimary) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text(stringResource(R.string.bg_speech_audio_download_in_progress), color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            progress?.let {
+                Text(stringResource(R.string.bg_speech_download_percent, (it * 100).toInt()), color = palette.textSecondary, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(4.dp))
+            Text(stringResource(R.string.bg_speech_audio_current_download_detail), color = palette.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
         }
     }
 }
@@ -148,18 +169,6 @@ internal fun LocalLyricsSetupPrompt(title: Int, detail: Int, onOpenSettings: (()
                 Spacer(Modifier.height(6.dp))
                 TextButton(onClick = onOpenSettings) { Text(stringResource(R.string.bg_speech_open_settings)) }
             }
-        }
-    }
-}
-
-@Composable
-private fun LocalLyricsStatus(title: Int, detail: Int) {
-    val palette = beyGramPalette()
-    Surface(shape = styledShape(14.dp), color = palette.surface2, contentColor = palette.textPrimary) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text(stringResource(title), color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            Text(stringResource(detail), color = palette.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
         }
     }
 }
