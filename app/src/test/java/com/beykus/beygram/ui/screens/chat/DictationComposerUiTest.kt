@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performTouchInput
@@ -218,6 +219,7 @@ class DictationComposerUiTest {
         rule.onNodeWithContentDescription("Finish and keep text in draft").assertIsNotEnabled()
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test
     fun idleRecorderExposesDictationAsAnExplicitAccessibilityActionWithoutChangingItsPrimaryAction() {
         var dictated = 0
