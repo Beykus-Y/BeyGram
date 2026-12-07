@@ -25,7 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.keyIsDefined
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsSelected
@@ -91,7 +91,7 @@ class CameraQuickSettingsLayoutTest {
             gestureInset = 24.dp,
         )
         assertChromeFits()
-        compose.onAllNodes(keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
         compose.onNodeWithContentDescription("Compact").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("Compact").assertIsSelected()
         compose.onNodeWithText("60 min").performScrollTo().assertIsDisplayed().performClick()
