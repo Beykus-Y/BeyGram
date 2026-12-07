@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -12,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,8 +27,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso.pressBack
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
@@ -91,6 +96,7 @@ class MessageContextNarrowFallbackReactionTest {
             var foregroundVisible by remember { mutableStateOf(false) }
             var anchor by remember { mutableStateOf<Rect?>(null) }
             var paneBounds by remember { mutableStateOf<Rect?>(null) }
+            val timelineState = rememberLazyListState()
             val composerBounds = paneBounds?.let { bounds ->
                 with(density) { Rect(bounds.left, bounds.top + 360.dp.toPx(), bounds.right, bounds.bottom) }
             }
@@ -105,7 +111,7 @@ class MessageContextNarrowFallbackReactionTest {
                         }
                     }
                 ) {
-                    LazyColumn(Modifier.fillMaxSize()) {
+                    LazyColumn(Modifier.fillMaxSize().testTag("timeline"), state = timelineState) {
                         item {
                             MessageBubble(
                                 message = message,
@@ -148,7 +154,7 @@ class MessageContextNarrowFallbackReactionTest {
                                 chosenReactions = setOf(reaction.option),
                                 canPin = false,
                                 isPinned = false,
-                                onClose = { openedState = false },
+                                onClose = { opened = false; openedState = false },
                                 onRetry = {},
                                 onReply = {},
                                 onCopy = {},
@@ -202,11 +208,22 @@ class MessageContextNarrowFallbackReactionTest {
         compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
         compose.onNode(footerReaction, useUnmergedTree = true)
             .assertIsSelected()
-            .assertIsDisplayed()
 
         compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
         val copyDescription = RuntimeEnvironment.getApplication().getString(R.string.message_action_copy_text)
         compose.onNode(hasContentDescription(copyDescription) and hasAnyAncestor(isPopup()), useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // This footer lies below the deliberately short history viewport. It remains in the outer timeline row,
+        // not an inner bubble scroller; dismiss the modal menu and reach it through normal chat scrolling.
+        pressBack()
+        compose.waitForIdle()
+        compose.onNodeWithTag("timeline").performSemanticsAction(SemanticsActions.ScrollBy) { scroll ->
+            scroll(0f, 4_000f)
+        }
+        compose.waitForIdle()
+        compose.onNode(footerReaction, useUnmergedTree = true)
+            .assertIsSelected()
             .assertIsDisplayed()
     }
 }

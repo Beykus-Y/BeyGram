@@ -78,6 +78,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import androidx.test.espresso.Espresso.pressBack
 import com.github.takahirom.roborazzi.captureRoboImage
 
 /**
@@ -148,18 +149,23 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
 
     @Test
     @Config(qualifiers = "en-rUS-w320dp-h780dp-xhdpi")
-    fun overheightSelectedBubbleKeepsItsTimelineGeometryInsteadOfShrinkingIntoAnInnerScroller() {
+    fun anchoredSelectedBubbleKeepsItsNaturalGeometryWithoutInnerScrollingAndDismisses() {
         val text = List(5) { "Selected text wraps on a narrow display" }
             .joinToString("\n")
         open(privateChat(), textMessage(text), fontScale = 1.35f, captureSourceGeometry = true)
 
         val sourceBubble = requireNotNull(sourceBubbleBounds)
         val sourceTime = requireNotNull(sourceTimeBounds)
-        // This message is too tall for the popup's menu + bubble layout. Keep the original row and timestamp in the
-        // LazyColumn instead of displaying a shorter duplicate whose text can only be reached by inner scrolling.
-        compose.onNode(
-            hasTestTag("message-bubble:1") and hasAnyAncestor(isPopup()), useUnmergedTree = true
-        ).assertDoesNotExist()
+        // This fixture has no composer-limited viewport, so the full measured bubble fits. Keep the normal anchored
+        // preview path distinct from the true over-height fallback covered by MessageContextNarrowFallbackReactionTest.
+        val popupBubbleMatcher = hasTestTag("message-bubble:1") and hasAnyAncestor(isPopup())
+        val popupBubble = compose.onNode(popupBubbleMatcher, useUnmergedTree = true).assertIsDisplayed()
+        val popupBounds = popupBubble.fetchSemanticsNode().boundsInRoot
+        assertEquals(sourceBubble.width, popupBounds.width, 1f)
+        assertEquals(sourceBubble.height, popupBounds.height, 1f)
+        val popupTime = compose.onNode(hasText("18:41") and hasAnyAncestor(isPopup()), useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(sourceTime.bottom - sourceBubble.top, popupTime.bottom - popupBounds.top, 2f)
         val sourceAfter = compose.onNodeWithTag("message-bubble:1", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         val timeAfter = compose.onNodeWithText("18:41", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -167,9 +173,14 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         assertEquals(sourceBubble.height, sourceAfter.height, 1f)
         assertEquals(sourceTime.bottom - sourceBubble.top, timeAfter.bottom - sourceAfter.top, 2f)
         compose.onNodeWithText(quoteLabel).assertIsDisplayed()
-        val innerScroll = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
-            hasAnyAncestor(isPopup()) and hasAnyDescendant(hasTestTag("message-bubble:1"))
-        compose.onNode(innerScroll, useUnmergedTree = true).assertDoesNotExist()
+        val innerBubbleScroll = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
+            hasAnyAncestor(popupBubbleMatcher)
+        compose.onAllNodes(innerBubbleScroll, useUnmergedTree = true).assertCountEquals(0)
+        compose.onNode(popupBubbleMatcher and SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy), useUnmergedTree = true)
+            .assertDoesNotExist()
+        pressBack()
+        compose.waitForIdle()
+        compose.onNode(popupBubbleMatcher, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test fun aVideoNoteKeepsItsSquareFrameWhenLiftedIntoTheContextScene() {
