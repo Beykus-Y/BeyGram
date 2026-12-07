@@ -423,6 +423,18 @@ internal fun DictationVoiceRecordingDock(
         val fontScale = LocalDensity.current.fontScale
         val previewScale = fontScale.coerceAtLeast(1f)
         val boundedHeight = maxHeight.value.isFinite()
+        val failed = ui.phase == DictationPhase.Failed
+        // A stopped recorder no longer needs its meter/timer. Give that space to the explanation,
+        // but reserve the full action row before allowing the error to wrap in a short composer.
+        val statusLineHeight = with(LocalDensity.current) {
+            (type.labelMedium.lineHeight.takeIf { it.isSpecified } ?: 16.sp).toDp()
+        }
+        val controlsAndPadding = 48.dp + design.spacing.xxs * 2 + design.spacing.xs * 2
+        val statusLines = when {
+            !failed -> 1
+            !boundedHeight -> 3
+            else -> ((maxHeight - controlsAndPadding) / statusLineHeight).toInt().coerceIn(1, 3)
+        }
         val previewLines = when {
             !locked || !ui.hasLiveText || maxHeight < maxOf(150.dp, 68.dp + 36.dp * previewScale) -> 0
             maxHeight < 150.dp + 56.dp * (previewScale - 1f) -> 1
@@ -446,15 +458,17 @@ internal fun DictationVoiceRecordingDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(design.spacing.sm),
             ) {
-                DictationLevelMeter(ui.level, ui.phase == DictationPhase.Listening)
-                Text(duration((ui.elapsedMs / 1000).toInt()), color = palette.textPrimary, style = type.labelMedium, maxLines = 1)
+                if (!failed) {
+                    DictationLevelMeter(ui.level, ui.phase == DictationPhase.Listening)
+                    Text(duration((ui.elapsedMs / 1000).toInt()), color = palette.textPrimary, style = type.labelMedium, maxLines = 1)
+                }
                 Text(
                     stringResource(dictationStatus(ui)),
                     color = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
                     style = type.labelMedium,
-                    maxLines = 1,
+                    maxLines = statusLines,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).statusAnnouncement(),
+                    modifier = Modifier.weight(1f).testTag("dictation_voice_status").statusAnnouncement(),
                 )
                 if (ui.phase == DictationPhase.Finalizing) {
                     CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), color = palette.accent, strokeWidth = 2.dp)
