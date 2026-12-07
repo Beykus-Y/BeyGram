@@ -534,9 +534,11 @@ internal class CameraCaptureController(
         exposureRequest++
     }
 
+    val cameraChoiceEnabled: Boolean
+        get() = ready && activeTake == null && countdown == 0 && !photoBusy
+
     fun selectCamera(cameraChoice: CameraChoice) {
-        if (!ready || activeTake != null || countdown > 0 || photoBusy ||
-            cameraChoice !in availableCameras || cameraChoice == selectedCamera) return
+        if (!cameraChoiceEnabled || cameraChoice !in availableCameras || cameraChoice == selectedCamera) return
         camcorderTorchOff()
         flashEnabled = false
         photoFlash = CameraPhotoFlash.Off

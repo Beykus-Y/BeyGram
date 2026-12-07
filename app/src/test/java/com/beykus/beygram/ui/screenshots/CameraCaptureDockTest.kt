@@ -108,14 +108,11 @@ class CameraCaptureDockTest {
                                         boundVideoProfile = null,
                                         videoLimitSeconds = 60,
                                         estimatedVideoSeconds = null,
-                                        availableCameras = emptyList(),
-                                        selectedCamera = null,
                                         onSelectPhotoMode = {},
                                         onNextTimer = {},
                                         onCyclePhotoFlash = {},
                                         onSelectCompactVideo = {},
                                         onSetVideoLimit = {},
-                                        onSelectCamera = {}
                                     )
                                 }
                             }

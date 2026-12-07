@@ -22,6 +22,8 @@
     <string name="camera_switch_state_back">Rückkamera</string>
     <string name="camera_switch_state_front">Frontkamera</string>
     <string name="camera_preview_description">Kamera-Sucher</string>
+    <string name="camera_zoom_menu">Zoomsteuerung</string>
+    <string name="camera_zoom_presets">Zoomstufen</string>
     <string name="camera_zoom_in">Vergrößern</string>
     <string name="camera_zoom_out">Verkleinern</string>
 

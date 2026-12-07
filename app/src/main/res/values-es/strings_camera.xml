@@ -21,6 +21,8 @@
     <string name="camera_switch_state_back">Cámara trasera</string>
     <string name="camera_switch_state_front">Cámara frontal</string>
     <string name="camera_preview_description">Visor de la cámara</string>
+    <string name="camera_zoom_menu">Controles de zoom</string>
+    <string name="camera_zoom_presets">Niveles de zoom</string>
     <string name="camera_zoom_in">Acercar</string>
     <string name="camera_zoom_out">Alejar</string>
     <string name="camera_timer_off">Temporizador desactivado</string>
