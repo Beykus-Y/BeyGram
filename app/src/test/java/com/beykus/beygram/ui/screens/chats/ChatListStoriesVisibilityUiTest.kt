@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -60,10 +61,12 @@ class ChatListStoriesVisibilityUiTest {
                     onSessions = {}, onSecondaryAccounts = {}, onPrivacy = {}, onAccountSecurity = {}, onAutoDownload = {},
                 )
             } }
+            compose.onNodeWithText(context.getString(R.string.settings_page_communication))
+                .performScrollTo().performClick()
             val setting = compose.onNodeWithText(context.getString(R.string.settings_chat_list_stories))
-            setting.performClick()
+            setting.performScrollTo().performClick()
             compose.runOnIdle { org.junit.Assert.assertFalse(store.visible.value) }
-            setting.performClick()
+            setting.performScrollTo().performClick()
             compose.runOnIdle { org.junit.Assert.assertTrue(store.visible.value) }
         } finally { store.setVisible(true) }
     }
