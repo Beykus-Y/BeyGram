@@ -172,6 +172,10 @@ fun SettingsScreen(
         }
     }
 
+    // Hubs open at the top; returning to the root restores the list position.
+    val rootScroll = rememberScrollState()
+    val scroll = if (page == SettingsPage.Root) rootScroll else rememberScrollState()
+
     val searchEntries = settingsSearchEntries(includeSpeech = onSpeech != null)
     val searchResults = if (query.isBlank()) {
         emptyList()
@@ -195,7 +199,7 @@ fun SettingsScreen(
             }
         }
     ) { headerInset ->
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
             Spacer(Modifier.height(headerInset))
 
             if (page == SettingsPage.Root) {
