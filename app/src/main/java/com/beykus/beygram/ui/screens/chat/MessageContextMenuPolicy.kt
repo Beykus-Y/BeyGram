@@ -116,6 +116,16 @@ internal fun computeMessageCompactFallbackBounds(viewportBounds: Rect, marginPx:
     return Rect(left, top, left + width, bottom)
 }
 
+/** Before measuring the popup root, an absent card is transient; afterwards an unusable pane must release focus. */
+internal fun shouldDismissUnusableMessageContext(
+    rootMeasured: Boolean,
+    compactFallback: Boolean,
+    compactBounds: Rect?,
+    minWidthPx: Int,
+    minHeightPx: Int,
+): Boolean = rootMeasured && compactFallback &&
+    (compactBounds == null || compactBounds.width < minWidthPx || compactBounds.height < minHeightPx)
+
 /**
  * Computes window coordinates for the message context popover within [viewportBounds] (already inset for
  * status bar, navigation bar, IME, top chrome, and split-pane bounds). Falls back to a compact bottom sheet
