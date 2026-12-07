@@ -125,6 +125,7 @@ import com.beykus.beygram.domain.lyrics.RichLyricLine
 import com.beykus.beygram.domain.lyrics.YandexLocalAnalysisPolicy
 import com.beykus.beygram.domain.lyrics.lyricsAudioUsePolicy
 import com.beykus.beygram.domain.lyrics.SyncedLyrics
+import com.beykus.beygram.domain.music.TrackAudioSource
 import com.beykus.beygram.domain.music.TrackIdentity
 import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
 import com.beykus.beygram.media.bgbeat.BgBeatManager
@@ -471,6 +472,7 @@ internal fun LyricsPanel(
                             (v2State as LyricsLoadState.Unavailable).reason == LyricsUnavailableReasonV2.NoText
                     },
                     noTextSpeech = speechLyrics,
+                    generationOptInRequired = trackIdentity.audioSource != TrackAudioSource.YandexMusic,
                     audioDownload = audioDownload,
                     onOpenSpeechSettings = LocalOpenSpeechSettings.current,
                     onOpenSpeechExperiments = LocalOpenSpeechExperiments.current,
@@ -781,6 +783,7 @@ private fun LyricsContentV2(
     onEnableExternal: () -> Unit,
     localPolicyNotice: LyricsAudioUsePolicy? = null,
     noTextSpeech: KineticSpeechActions? = null,
+    generationOptInRequired: Boolean = true,
     audioDownload: LyricsAudioDownloadStatus = LyricsAudioDownloadStatus(),
     visualSceneArtwork: android.graphics.Bitmap? = null,
     visualSceneArtworkIdentity: String? = null,
@@ -799,6 +802,7 @@ private fun LyricsContentV2(
                 LyricsNoTextWithPolicy(
                     policy = localPolicyNotice,
                     actions = noTextSpeech,
+                    generationOptInRequired = generationOptInRequired,
                     audioDownload = audioDownload,
                     onOpenSpeechSettings = onOpenSpeechSettings,
                     onOpenSpeechExperiments = onOpenSpeechExperiments,
