@@ -42,7 +42,10 @@ internal const val CHAT_EXPORT_MAX_TOTAL_DOWNLOAD_BYTES = 100L * 1024 * 1024
  */
 internal const val CHAT_EXPORT_DOCUMENT_BUFFER_BYTES = 16 * 1024 * 1024
 
-/** Upper bound for a document that spills out of memory, so one export cannot grow the app cache without limit. */
+/**
+ * Upper bound for a document that spills out of memory, so one export cannot grow the app cache without limit.
+ * It matches the media download budget: no one temporary export artifact exceeds 100 MiB.
+ */
 internal const val CHAT_EXPORT_DOCUMENT_SPOOL_BYTES = 100L * 1024 * 1024
 
 /**
@@ -643,7 +646,12 @@ private class DocumentBuffer(
             throw IOException("Chat export spool directory could not be created")
         }
         val file = File.createTempFile("chat-export-", ".tmp", directory)
-        val output = BufferedOutputStream(FileOutputStream(file))
+        val output = try {
+            BufferedOutputStream(FileOutputStream(file))
+        } catch (error: Exception) {
+            file.delete()
+            throw error
+        }
         try {
             buffered.writeTo(output)
             spooledBytes = buffered.size().toLong()
