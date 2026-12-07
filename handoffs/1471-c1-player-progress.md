@@ -1,6 +1,6 @@
 # Handoff for #1471 C1 — full-player seek playhead
 
-- Updated | 08.12.2026, 06:27 (UTC+7)
+- Updated | 08.12.2026, 06:30 (UTC+7)
 - Agent and status | OpenCode Go / DeepSeek V4.1 Flash, active; draft PR open, CI not awaited
 - Goal and deadline | C1 only: find the real wide per-frame recompose from playback progress in the full-screen music player, and move one hot path into draw/a narrow subscription while keeping 48 dp hit targets, drag/pinch, TalkBack seek and actions, duration/live state, freeze while seeking and lifecycle. No deadline was supplied; the task said to finish after a valid SHA and handoff without waiting for CI.
 - Scope and permissions | Isolated worktree and one exact-DEV branch; draft PR to `DEV` only. Do not touch MiniPlayer/dock, karaoke #1696, ProfileMusic, PlaybackEngine, BG Mix, chat history, export, OTA, panel system/config, SDK or heavy Gradle, main/stable/iOS, #1292/#1622, #1113/#1268, extra/paid fallback or other branches. No separate public comments, only the PR.
@@ -10,7 +10,8 @@
 - Checkout | `/var/lib/jarvis-worker/worktrees/bg0080-c1-player-progress-slice-1208`
 - Branch | `jarvis/bg0080-c1-player-progress-slice-1208`
 - Base and exact `origin/DEV` | `9da1aa15e1cedd6ec2fa4a6bd6649b354ff1c955`
-- Product commit | `c0929e81f46a6d4f101e7234c2dd0d0c15134504`; a follow-up corrects the zero-fraction draw-test expectation and this handoff. The PR head is the authority for the tested SHA.
+- Product commit | `c0929e81f46a6d4f101e7234c2dd0d0c15134504`
+- Follow-ups | `4546c6844a260671fd99c10e17ff76648279dc72` corrects the zero-fraction draw-test expectation and the handoff; `a53d99135726f84d75004621b11f8821b48090f6` runs the fraction/draw tests as Robolectric tests with a plain test `Application`. The PR head after this handoff refresh is the tested SHA.
 - Draft PR | [#1727](https://github.com/Beykus-Y/BeyGram/pull/1727), base `DEV`, draft, not merged
 - Worktree state | product commit plus this handoff; no generated files, no local-only source edits
 - The handoff is an operational commit on the PR branch, following the C11 precedent; drop it before merge if the owner keeps routine handoffs out of the product diff.
@@ -24,7 +25,7 @@
 - Change: the canvas draw lambda reads `smoothMs.value` and computes the fill/thumb fraction at draw time. The accessible value and state description use a `derivedStateOf` whole-second value and milliseconds (not a fraction round-trip), so they match `PlayerTimeRow` labels and cannot drift a second through float truncation.
 - Extracted the unchanged track/buffer/fill/thumb drawing into `internal DrawScope.drawSeekBarTrack` with identical colours, rounding, alpha, geometry and draw order. No layout, gesture, hit-target, duration, keyboard or lifecycle change.
 - Added deterministic tests:
-  - `PlayerSeekFractionTest`: draw fraction moves per interpolated tick; accessible fraction only moves with the whole second; a pending target freezes both; edges/unknown duration are clamped.
+  - `PlayerSeekFractionTest` (Robolectric plain `Application` only for safe class loading): draw fraction moves per interpolated tick; accessible fraction only moves with the whole second; a pending target freezes both; edges/unknown duration are clamped.
   - `PlayerSeekBarTest` (Robolectric Compose): fast tick within one second leaves `stateDescription` and `ProgressBarRangeInfo` on 0:01 (before the change the range followed the tick), the next second advances, a 0.8 pending target stays frozen while smooth position moves, `SetProgress` invokes the seek callback, and the node keeps at least 48 dp height.
   - `PlayerSeekTrackDrawTest` (Robolectric native graphics): the rendered fill/thumb end matches the expected position for 0.25, 0.5 and 0 (the thumb remains at the track start).
 - Not run locally: this panel has no JDK/Android SDK, and the task forbids heavy Gradle/SDK work. CI is the first execution. No device measurement, so no FPS/thermal/battery/TalkBack claim.
