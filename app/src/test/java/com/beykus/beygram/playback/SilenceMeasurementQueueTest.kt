@@ -107,4 +107,37 @@ class SilenceMeasurementQueueTest {
         advanceUntilIdle()
         assertTrue(finished.isCompleted)
     }
+
+    @Test fun aFinishedWorkerCannotHandTheNextTaskToASecondWorker() = runTest {
+        val firstGate = CompletableDeferred<Unit>()
+        val submitGate = CompletableDeferred<Unit>()
+        val nextGate = CompletableDeferred<Unit>()
+        var nextCalls = 0
+        val queue = SilenceMeasurementQueue(this)
+        val first = task("first", 1L) { firstGate.await() }
+        val next = task("next", 2L) {
+            nextCalls++
+            nextGate.await()
+        }
+
+        queue.submit(listOf(first))
+        runCurrent()
+
+        // This submission is dispatched while the worker is between two files. If the worker released ownership before
+        // re-checking its queue, both it and a new worker would take `next` and measure it at the same time.
+        launch {
+            submitGate.await()
+            queue.submit(listOf(next))
+        }
+        runCurrent()
+
+        firstGate.complete(Unit)
+        submitGate.complete(Unit)
+        runCurrent()
+        assertEquals(1, nextCalls)
+
+        nextGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, nextCalls)
+    }
 }

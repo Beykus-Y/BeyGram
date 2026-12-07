@@ -3,6 +3,7 @@ package com.beykus.beygram.playback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 /**
  * One requested silence measurement. [key] names the file and [fileLength] names the complete version, so repeated
@@ -64,11 +65,12 @@ internal class SilenceMeasurementQueue(private val scope: CoroutineScope) {
             } catch (_: Exception) {
                 // A transient failure is not stored: removing the task below lets the next request retry it.
             } finally {
-                synchronized(lock) {
-                    queued.remove(task)
-                    if (queued.isEmpty()) running = false
-                }
+                // Do not release ownership here: the loop still has to re-check the queue. Clearing [running] before
+                // that check would let a submission start a second worker while this one continues with the next task.
+                synchronized(lock) { queued.remove(task) }
             }
+            // Claims submitted between two files join this worker instead of launching another one.
+            yield()
         }
     }
 }
