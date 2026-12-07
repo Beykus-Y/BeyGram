@@ -10,13 +10,12 @@ import java.io.BufferedOutputStream
 import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.OutputStreamWriter
+import java.io.RandomAccessFile
 import java.io.Writer
 import java.time.Instant
 import java.util.zip.ZipEntry
@@ -38,23 +37,22 @@ internal const val CHAT_EXPORT_MAX_TOTAL_DOWNLOAD_BYTES = 100L * 1024 * 1024
 
 /**
  * A media export walks the history once and holds its document in memory while the document stays under this size.
- * A larger document continues into a private app-cache spool instead of reading the history again.
+ * A larger document can use an anonymous spool before falling back to a second document render.
  */
 internal const val CHAT_EXPORT_DOCUMENT_BUFFER_BYTES = 16 * 1024 * 1024
 
 /**
- * Upper bound for a document that spills out of memory, so one export cannot grow the app cache without limit.
- * It matches the media download budget: no one temporary export artifact exceeds 100 MiB.
+ * Resource budget for the optional anonymous document spool, not a limit on the exported document.
  */
 internal const val CHAT_EXPORT_DOCUMENT_SPOOL_BYTES = 100L * 1024 * 1024
 
 /**
  * Streams one format directly into [target]. When media is requested the target is a ZIP containing the message
  * document and a `media/` folder; the document is held in memory only up to [documentBufferBytes]. A larger document
- * spills into a temporary file in [documentSpoolDirectory], which must be private app storage, and is still written
- * after one history walk. The spool is bounded by [documentSpoolBytes] and is removed on success, failure and
- * cancellation. A failed or cancelled export also closes the stream and calls [ChatExportTarget.discard], so an
- * incomplete file is removed or truncated.
+ * can spill to an anonymous descriptor opened and unlinked in [documentSpoolDirectory] (private app storage)
+ * before any plaintext is written. If it cannot be created, written or kept within [documentSpoolBytes], only
+ * the document is rendered again after the media, as before. A failed or cancelled export closes the descriptor
+ * and calls [ChatExportTarget.discard], so an incomplete target is removed or truncated.
  */
 internal class ChatExportStreamer(
     private val target: ChatExportTarget,
@@ -152,8 +150,8 @@ internal class ChatExportStreamer(
                 ChatExportProgress(phase = ChatExportPhase.Media, bytesWritten = counting.bytesWritten, totalMessages = totalMessages)
             )
             // One walk of the history copies each media file when its message is reached and renders the document
-            // alongside. The document entry still follows the media entries, as before. A document too large for
-            // memory continues into the private spool instead of making the walk read its pages a second time.
+            // alongside. The document entry still follows the media entries, as before. The anonymous spool is
+            // optional: when it cannot retain the document, the old document-only second pass still applies.
             val rendered = DocumentBuffer(documentBufferBytes, documentSpoolDirectory, documentSpoolBytes)
             try {
                 val renderWriter = BufferedWriter(OutputStreamWriter(rendered, Charsets.UTF_8))
@@ -164,12 +162,22 @@ internal class ChatExportStreamer(
                 }
                 renderWriter.flush()
                 zip.putNextEntry(ZipEntry("messages.${request.format.extension}"))
-                rendered.writeTo(zip)
+                val documentStats = if (rendered.overflowed) {
+                    val entryWriter = BufferedWriter(OutputStreamWriter(zip, Charsets.UTF_8))
+                    val stats = writeDocument(
+                        entryWriter, chat, request, linkedMedia, mediaStats, counting, onProgress, totalMessages
+                    ) { }
+                    entryWriter.flush()
+                    stats
+                } else {
+                    rendered.writeTo(zip)
+                    renderedStats
+                }
                 zip.closeEntry()
                 zip.finish()
                 zip.close()
                 closed = true
-                return renderedStats
+                return documentStats
             } finally {
                 rendered.close()
             }
@@ -603,20 +611,20 @@ internal class CountingOutputStream(output: OutputStream) : FilterOutputStream(o
 }
 
 /**
- * Keeps the rendered document in memory while it stays within [memoryLimit] bytes. Past the limit it moves the bytes
- * already written into a temporary file under [spoolDirectory] and continues there, so the document is still rendered
- * by a single history walk. The spool file is never larger than [spoolBytes] and is deleted by [close].
+ * Keeps a single render in memory or on a descriptor with no directory entry. Losing the optional spool must
+ * not limit export size or catch an error from the source, ZIP target, or coroutine cancellation.
  */
-private class DocumentBuffer(
+internal class DocumentBuffer(
     private val memoryLimit: Int,
     private val spoolDirectory: File?,
-    private val spoolBytes: Long
+    private val spoolBytes: Long,
 ) : OutputStream() {
     private val oneByte = ByteArray(1)
     private var memory: ByteArrayOutputStream? = ByteArrayOutputStream()
-    private var spoolFile: File? = null
-    private var spoolOutput: OutputStream? = null
+    private var spool: RandomAccessFile? = null
     private var spooledBytes = 0L
+    var overflowed = false
+        private set
 
     override fun write(b: Int) {
         oneByte[0] = b.toByte()
@@ -624,87 +632,86 @@ private class DocumentBuffer(
     }
 
     override fun write(b: ByteArray, off: Int, len: Int) {
-        if (len <= 0) return
+        if (len == 0 || overflowed) return
         val buffered = memory
-        if (buffered != null) {
-            if (buffered.size().toLong() + len <= memoryLimit) {
-                buffered.write(b, off, len)
-                return
-            }
-            spill(buffered, len)
+        if (buffered != null && buffered.size().toLong() + len <= memoryLimit) {
+            buffered.write(b, off, len)
+            return
         }
-        val output = spoolOutput ?: return
-        writeSpooled(output, b, off, len)
-    }
-
-    private fun spill(buffered: ByteArrayOutputStream, nextLength: Int) {
-        val documentBytes = buffered.size().toLong() + nextLength
-        if (documentBytes > spoolBytes) throw sizeLimitReached()
-        val directory = spoolDirectory
-            ?: throw IOException("Chat export document exceeds the memory buffer and no private spool is configured")
-        if (!directory.isDirectory && !directory.mkdirs()) {
-            throw IOException("Chat export spool directory could not be created")
-        }
-        val file = File.createTempFile("chat-export-", ".tmp", directory)
-        val output = try {
-            BufferedOutputStream(FileOutputStream(file))
-        } catch (error: Exception) {
-            file.delete()
-            throw error
+        val required = spooledBytes + (buffered?.size() ?: 0) + len
+        if (required > spoolBytes) {
+            fallBack()
+            return
         }
         try {
-            buffered.writeTo(output)
-            spooledBytes = buffered.size().toLong()
-        } catch (error: Exception) {
-            runCatching { output.close() }
-            file.delete()
-            throw error
+            val output = spool ?: openAnonymousSpool().also { spool = it }
+            if (buffered != null) {
+                // The existing in-memory buffer is bounded; writeTo avoids allocating another copy.
+                buffered.writeTo(object : OutputStream() {
+                    override fun write(value: Int) = output.write(value)
+                    override fun write(bytes: ByteArray, offset: Int, length: Int) =
+                        output.write(bytes, offset, length)
+                })
+                memory = null
+            }
+            output.write(b, off, len)
+            spooledBytes = required
+        } catch (_: IOException) {
+            fallBack()
+        } catch (_: SecurityException) {
+            fallBack()
         }
-        spoolFile = file
-        spoolOutput = output
-        memory = null
     }
 
-    private fun writeSpooled(output: OutputStream, b: ByteArray, off: Int, len: Int) {
-        if (spooledBytes + len > spoolBytes) throw sizeLimitReached()
-        output.write(b, off, len)
-        spooledBytes += len
+    private fun openAnonymousSpool(): RandomAccessFile {
+        val directory = spoolDirectory ?: throw IOException("No private export spool")
+        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
+            throw IOException("Private export spool is unavailable")
+        }
+        val file = File.createTempFile("chat-export-", ".tmp", directory)
+        var descriptor: RandomAccessFile? = null
+        var unlinked = false
+        try {
+            val opened = RandomAccessFile(file, "rw")
+            descriptor = opened
+            // POSIX keeps the inode alive for the open descriptor only. Never write before unlink succeeds.
+            if (!file.delete()) throw IOException("Could not unlink private export spool")
+            unlinked = true
+            return opened
+        } finally {
+            if (!unlinked) {
+                runCatching { descriptor?.close() }
+                runCatching { file.delete() } // At worst, only an empty name ever existed.
+            }
+        }
     }
 
-    private fun sizeLimitReached() =
-        IOException("Chat export document exceeds the $spoolBytes-byte temporary limit")
+    private fun fallBack() {
+        overflowed = true
+        close()
+    }
 
-    /** Writes the whole document, from memory or from the completed spool file. */
     suspend fun writeTo(output: OutputStream) {
         val buffered = memory
         if (buffered != null) {
             buffered.writeTo(output)
             return
         }
-        val file = spoolFile ?: return
-        val spool = spoolOutput
-        if (spool != null) {
-            spool.close()
-            spoolOutput = null
-        }
-        FileInputStream(file).use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val read = input.read(buffer)
-                if (read < 0) break
-                output.write(buffer, 0, read)
-            }
+        val input = checkNotNull(spool)
+        input.seek(0)
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
         }
     }
 
     override fun close() {
-        val output = spoolOutput
-        spoolOutput = null
-        runCatching { output?.close() }
-        val file = spoolFile
-        spoolFile = null
-        runCatching { file?.delete() }
+        val descriptor = spool
+        spool = null
         memory = null
+        runCatching { descriptor?.close() }
     }
 }

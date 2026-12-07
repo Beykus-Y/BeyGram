@@ -11,8 +11,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Writes directly to the document chosen in the system CreateDocument picker. The target itself never creates a
- * plaintext copy; a streamer may keep a bounded private app-cache spool for a document larger than its memory
- * buffer. On failure or cancellation the document is deleted; if the provider refuses deletion, it is truncated
+ * plaintext copy; the streamer's optional spill is unlinked before any document data is written. On failure or cancellation the document is deleted; if the provider refuses deletion, it is truncated
  * to zero bytes instead.
  */
 class SafChatExportTarget(

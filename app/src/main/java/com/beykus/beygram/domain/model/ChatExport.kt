@@ -61,7 +61,7 @@ data class ChatExportSummary(
 /**
  * Destination for the export. Android SAF is the production implementation; tests use an in-memory one.
  * [discard] must remove a newly created document or truncate it after cancellation/failure, so a failed
- * export never leaves a usable partial document; the streamer removes its own bounded private spool.
+ * export never leaves a usable partial document; the streamer's optional spill is unnamed before writing.
  * Implementations should be idempotent: cleanup can be requested by both the export streamer and the
  * ViewModel cancellation path.
  */

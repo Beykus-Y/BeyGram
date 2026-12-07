@@ -9,13 +9,13 @@ import com.beykus.beygram.domain.model.MediaKind
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -257,7 +257,8 @@ class ChatExportStreamerTest {
     /** Two history pages with one photo on the newest message; the photo is copied when that message is reached. */
     private suspend fun mediaExport(
         documentBufferBytes: Int,
-        spoolDirectory: File? = null
+        spoolDirectory: File? = null,
+        spoolBudget: Long = CHAT_EXPORT_DOCUMENT_SPOOL_BYTES,
     ): Pair<List<Pair<String, ByteArray>>, RecordingSource> {
         val target = RecordingTarget()
         val media = ChatExportMedia(MediaKind.Photo, 7, "", "image/jpeg", size = 3)
@@ -272,7 +273,7 @@ class ChatExportStreamerTest {
         val provider = object : ChatExportMediaProvider {
             override suspend fun open(media: ChatExportMedia) = ByteArrayInputStream(byteArrayOf(1, 2, 3))
         }
-        ChatExportStreamer(target, source, provider, documentBufferBytes, spoolDirectory).export(
+        ChatExportStreamer(target, source, provider, documentBufferBytes, spoolDirectory, spoolBudget).export(
             chat = chat(),
             request = ChatExportRequest(includeMedia = true),
             onProgress = {}
@@ -385,33 +386,37 @@ class ChatExportStreamerTest {
         assertTrue(spool.listFiles().isNullOrEmpty())
     }
 
-    @Test fun `a document over the spool byte budget fails and removes the temp file`() = runBlocking {
-        val spool = tempFolder.newFolder("bounded-spool")
-        val target = RecordingTarget()
-        val source = FakeSource(listOf(page(listOf(message(1, 100, "x".repeat(200_000))), 0, false)))
-        var failure: Throwable? = null
-        try {
-            ChatExportStreamer(
-                target = target,
-                source = source,
-                mediaProvider = NoMediaProvider,
-                documentBufferBytes = 16,
-                documentSpoolDirectory = spool,
-                documentSpoolBytes = 32L * 1024
-            ).export(
-                chat = chat(),
-                request = ChatExportRequest(includeMedia = true),
-                onProgress = {}
-            )
-        } catch (error: Throwable) {
-            failure = error
+    @Test fun `an active spill has no name before close and still returns exact bytes`() = runBlocking {
+        val directory = tempFolder.newFolder("active-spool")
+        val expected = "synthetic local export ü🙂".toByteArray(Charsets.UTF_8)
+        DocumentBuffer(3, directory, 1024).use { rendered ->
+            rendered.write(expected, 0, 3)
+            rendered.write(expected, 3, expected.size - 3)
+            assertFalse(rendered.overflowed)
+            assertTrue(directory.listFiles().isNullOrEmpty())
+            val output = ByteArrayOutputStream()
+            rendered.writeTo(output)
+            assertArrayEquals(expected, output.toByteArray())
         }
+        assertTrue(directory.listFiles().isNullOrEmpty())
+    }
 
-        assertNotNull(failure)
-        assertTrue(failure is IOException)
-        assertTrue(target.closed)
-        assertEquals(1, target.discardCalls)
-        assertTrue(spool.listFiles().isNullOrEmpty())
+    @Test fun `spool cap or unavailable directory replays only the document without changing output`() = runBlocking {
+        val bounded = tempFolder.newFolder("bounded-spool")
+        val invalid = tempFolder.newFile("not-a-spool-directory")
+        val (baseline, _) = mediaExport(CHAT_EXPORT_DOCUMENT_BUFFER_BYTES)
+        for ((directory, limit) in listOf(bounded to 32L, invalid to 1024L, null to 1024L)) {
+            val (entries, source) = mediaExport(16, directory, limit)
+            assertEquals(listOf(0L, 2L, 0L, 2L), source.cursors)
+            assertEquals(baseline.map { it.first }, entries.map { it.first })
+            assertArrayEquals(baseline.first().second, entries.first().second)
+            fun stableDocument(bytes: ByteArray) = JSONObject(String(bytes, Charsets.UTF_8)).apply {
+                remove("exportedAt")
+            }.toString()
+            assertEquals(stableDocument(baseline.last().second), stableDocument(entries.last().second))
+        }
+        assertTrue(bounded.listFiles().isNullOrEmpty())
+        assertEquals(0L, invalid.length())
     }
 
     @Test fun `media progress keeps the message count of the walk`() = runBlocking {
