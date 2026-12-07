@@ -382,9 +382,16 @@ internal fun SpeechTransportBar(
 ) {
     val item = speech.item ?: return
     val palette = beyGramPalette()
+    val videoNote = item.kind == MediaKind.VideoNote
     val speechTitle = stringResource(
-        if (item.kind == MediaKind.VideoNote) R.string.miniplayer_section_video_note else R.string.miniplayer_section_voice
+        if (videoNote) R.string.miniplayer_section_video_note else R.string.miniplayer_section_voice
     )
+    val speechToggleLabel = stringResource(when {
+        videoNote && speech.intentPlaying -> R.string.miniplayer_pause_video_note
+        videoNote -> R.string.miniplayer_play_video_note
+        speech.intentPlaying -> R.string.miniplayer_pause_voice
+        else -> R.string.miniplayer_play_voice
+    })
     val content: @Composable () -> Unit = {
         Row(
             modifier = miniPlayerChromeModifier(bottomInset, floatingDock).heightIn(min = if (compact) 48.dp else 54.dp),
@@ -397,7 +404,9 @@ internal fun SpeechTransportBar(
                     subtitle = music.item?.performer.orEmpty(),
                     progress = music.fraction,
                     playing = music.intentPlaying,
-                    controlLabel = stringResource(R.string.miniplayer_section_music),
+                    toggleLabel = stringResource(
+                        if (music.intentPlaying) R.string.miniplayer_pause_music else R.string.miniplayer_play_music
+                    ),
                     onToggle = onToggleMusic,
                     onOpen = { onOpenMusic(anchor.id) },
                     modifier = Modifier.weight(1f).onGloballyPositioned {
@@ -411,7 +420,7 @@ internal fun SpeechTransportBar(
                         onNext = { PlaybackEngine.next() },
                     ),
                     onClose = onCloseMusic,
-                    closeLabel = stringResource(R.string.player_stop),
+                    closeLabel = stringResource(R.string.miniplayer_stop_music),
                 )
                 Spacer(Modifier.width(1.dp).height(30.dp).background(palette.divider))
             }
@@ -422,10 +431,12 @@ internal fun SpeechTransportBar(
                     duration(totalSeconds(speech)),
                 progress = speech.fraction,
                 playing = speech.intentPlaying,
-                controlLabel = speechTitle,
+                toggleLabel = speechToggleLabel,
                 onToggle = { onToggleSpeech(item.key) },
                 onClose = { onCloseSpeech(item.key) },
-                closeLabel = stringResource(R.string.player_stop) + ": " + speechTitle,
+                closeLabel = stringResource(
+                    if (videoNote) R.string.miniplayer_stop_video_note else R.string.miniplayer_stop_voice
+                ),
                 onOpen = origin?.let { { onOpenSpeech(it) } },
                 modifier = Modifier.weight(1f),
             )
@@ -440,7 +451,7 @@ private fun LaneTransport(
     subtitle: String,
     progress: Float,
     playing: Boolean,
-    controlLabel: String,
+    toggleLabel: String,
     onToggle: () -> Unit,
     onOpen: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -482,10 +493,7 @@ private fun LaneTransport(
                 IconButton(onClick = onToggle, modifier = Modifier.size(48.dp)) {
                     Icon(
                         if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(
-                            if (playing) R.string.coexistence_pause_lane else R.string.coexistence_play_lane,
-                            controlLabel,
-                        ),
+                        contentDescription = toggleLabel,
                         tint = palette.textPrimary,
                     )
                 }
