@@ -138,14 +138,14 @@ abstract class MusicTabRouteCases {
     @Test fun hiddenMusicStillOpensFromSettingsAndBackReturnsThere() {
         assumeTrue(javaClass.simpleName == "MusicTabPhoneRoutesUiTest")
         showApp(musicEnabled = false)
-        tab(app.getString(R.string.tabs_settings)).performClick()
+        tab(app.getString(R.string.settings_title)).performClick()
         compose.onNodeWithText(app.getString(R.string.settings_music_title)).performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Synthetic music title").assertIsDisplayed()
         tab(app.getString(R.string.settings_music_title)).assertDoesNotExist()
         pressBack()
         compose.waitForIdle()
-        tab(app.getString(R.string.tabs_settings)).assertIsSelected()
+        tab(app.getString(R.string.settings_title)).assertIsSelected()
     }
 
     @Test fun musicTabUsesTheSharedEdgeToEdgeSlideAndKeepsDockAndPlayer() {
