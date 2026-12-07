@@ -155,10 +155,12 @@ class MusicDockBackdropVisualTest {
 
     /** Use the repository's stable root Roborazzi capture, then crop only the dock's rendered pixels. */
     private fun captureDock(): BufferedImage {
-        val file = File.createTempFile("music-dock-root-", ".png")
+        val file = File.createTempFile("music-dock-root-", ".png").apply {
+            check(delete()) { "temporary screenshot target must not exist before capture" }
+        }
         return try {
             compose.onRoot().captureRoboImage(file)
-            val rootImage = checkNotNull(ImageIO.read(file)) { "Robolectric root screenshot was not readable" }
+            val rootImage = checkNotNull(ImageIO.read(file)) { "Robolectric root screenshot was empty or unreadable" }
             val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
             val dockBounds = compose.onNodeWithTag(MainTabDockTag).fetchSemanticsNode().boundsInRoot
             val scaleX = rootImage.width / rootBounds.width
