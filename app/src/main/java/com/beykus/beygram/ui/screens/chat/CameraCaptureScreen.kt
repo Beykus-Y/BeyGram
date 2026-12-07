@@ -129,6 +129,7 @@ import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.fadeEnter
 import com.beykus.beygram.ui.motion.fadeExit
 import com.beykus.beygram.ui.motion.rememberMotionSpec
+import kotlin.math.abs
 import kotlin.math.exp
 import java.io.File
 
@@ -915,7 +916,8 @@ internal fun CameraZoomControls(
                 Column(Modifier.selectableGroup()) {
                     ratios.forEach { ratio ->
                         val label = stringResource(R.string.recorder_zoom_value, ratio)
-                        CameraZoomMenuOption(label, currentLabel == label) {
+                        // The formatted label is rounded; it must not select a different continuous zoom value.
+                        CameraZoomMenuOption(label, selected = abs(current - ratio) <= 0.0001f) {
                             expanded = false
                             onSelect(ratio)
                         }

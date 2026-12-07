@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -69,6 +70,30 @@ class CameraZoomScreenshotTest {
             System.getProperty("roborazzi.test.compare") == "true" ->
                 compose.onRoot().captureRoboImage("build/outputs/roborazzi/camera_zoom_choices.png")
         }
+    }
+
+    @Test
+    fun roundedReadoutDoesNotSelectAStationaryPreset() {
+        val ratio = mutableFloatStateOf(1.96f)
+        compose.setContent {
+            Box(Modifier.size(280.dp, 80.dp), contentAlignment = Alignment.Center) {
+                CameraZoomControls(
+                    ratios = listOf(1f, 2f, 3f),
+                    current = ratio.floatValue,
+                    range = 1f..3f,
+                    onSetZoom = { ratio.floatValue = it },
+                    onZoomBy = {},
+                    onSelect = { ratio.floatValue = it },
+                )
+            }
+        }
+        val anchor = compose.onNodeWithContentDescription("Zoom controls")
+        anchor.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "2.0×"))
+        anchor.performClick()
+        val preset = compose.onNodeWithContentDescription("2.0×")
+        preset.assertIsNotSelected()
+        compose.runOnIdle { ratio.floatValue = 2f }
+        preset.assertIsSelected()
     }
 
     @Test
