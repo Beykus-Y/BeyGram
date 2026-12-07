@@ -1321,8 +1321,8 @@ class TdLibTelegramRepository private constructor(
         chatCache[chatId]?.let { return it }
         return try {
             val preview = tdRequests(TdApi.GetChat(chatId)).toChatPreview()
-            if (preview != null) chatCache[chatId] = preview
-            preview
+            // Another update may have cached this chat while GetChat ran; that newer preview owns the slot.
+            if (preview != null) chatCache.installDiscoveredPreview(chatId, preview) else null
         } catch (_: TimeoutCancellationException) {
             null
         } catch (cancelled: CancellationException) {
@@ -1854,8 +1854,8 @@ class TdLibTelegramRepository private constructor(
                                 val cached = loaded.toChatPreview()
                                 // Retain successful off-list metadata, including for the next page
                                 // and for opening a result. Do not force it into a visible chat list.
-                                if (cached != null) chatCache[id] = cached
-                                cached
+                                // A chat cached by another update while GetChat ran keeps its newer preview.
+                                if (cached != null) chatCache.installDiscoveredPreview(id, cached) else null
                             } catch (_: TimeoutCancellationException) {
                                 null // Metadata lookup timed out; preserve the search hits.
                             } catch (cancelled: CancellationException) {

@@ -29,7 +29,8 @@ internal class ChatListSnapshot(
  *
  * A caller that knows exactly which cached chats changed may pass that delta to [update]. That avoids scanning every
  * chat, checking its mute state and comparing the known rows. If the cache grew, shrank, or the folder set changed,
- * the projection ignores the hint and rescans everything, so a missed update cannot hide a chat.
+ * the projection ignores the hint and rescans everything, so a missed update cannot hide a chat. A same-size
+ * replacement cannot be noticed by that check: its writer must name the chat or request a full rebuild.
  */
 internal class ChatListProjection {
     /** [preview] is the cache entry seen last; [row] is that chat as the lists hold it, with its mute state applied. */
