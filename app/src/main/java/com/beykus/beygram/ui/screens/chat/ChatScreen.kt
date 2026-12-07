@@ -1210,7 +1210,7 @@ fun ChatScreen(
             actionMessage != null -> closeActions()
             editMessage != null -> closeEdit()
             stickerPanelOpen -> stickerPanelOpen = false
-            else -> attachments.discardAll()
+            else -> attachments.backFromComposer()
         }
     }
     BackHandler(enabled = openStickerSetId != null) { openStickerSetId = null }

@@ -22,6 +22,7 @@ internal fun Modifier.overlayPointerBarrier(): Modifier = pointerInput(Unit) {
  */
 @Composable
 internal fun AttachmentMediaHost(state: AttachmentState) {
+    AttachmentDiscardDialog(state)
     if (state.cameraOpen) {
         CameraCaptureScreen(
             onClose = state::closeCamera,
