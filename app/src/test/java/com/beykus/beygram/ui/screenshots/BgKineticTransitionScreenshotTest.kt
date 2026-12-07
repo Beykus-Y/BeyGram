@@ -45,11 +45,10 @@ class BgKineticTransitionScreenshotTest {
 
     @Test
     fun aLineChangeShowsBothScenesDuringTheMontage() {
-        // Keep the frame clock under test control. The transition is driven by playback position,
-        // while Compose auto-advance can otherwise let async scene preparation skip past the
-        // intended crossover frame before the first screenshot is captured.
-        compose.mainClock.autoAdvance = false
-        val position = mutableLongStateOf(1_500)
+        // Start after the production line reveal is complete (90% through its cue, with its
+        // 320 ms whole-line entrance elapsed). Let that initial visible frame and backdrop settle
+        // before freezing Compose time; later montage phases are driven by exact playback positions.
+        val position = mutableLongStateOf(2_800)
         val document = LyricsDocument(
             syncMode = LyricsSyncMode.LineSynced,
             lines = listOf(
@@ -77,19 +76,21 @@ class BgKineticTransitionScreenshotTest {
                 }
             }
         }
-        compose.mainClock.advanceTimeByFrame()
         waitForCanvas()
         // The first phrase pre-renders the next scene while it is within the look-ahead window.
-        // Wait for that real production layer before crossing into the gap, so the transition
-        // cannot legitimately fall back to a single new scene because preparation was late.
         compose.waitUntil(10_000) {
-            compose.onAllNodes(hasTestTag("bg-kinetic-transition-next-ready")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodes(hasTestTag("bg-kinetic-transition-current")).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodes(hasTestTag("bg-kinetic-transition-next-ready")).fetchSemanticsNodes().isNotEmpty()
         }
-        // Finish the initial backdrop fade once, then keep every later frame deterministic.
+        // Let initial animations finish, then freeze the frame clock while playback positions drive
+        // the gap, early crossover, midpoint, and late crossover captures.
         compose.mainClock.advanceTimeBy(1_000)
+        compose.mainClock.autoAdvance = false
         advanceTo(position, 3_100)
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("bg-kinetic-gap-hold")).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
         }
         capture("bg_kinetic_gap_hold.png")
         // The second line starts at 3,600 ms and the entry lead is 480 ms, so 3,300 ms

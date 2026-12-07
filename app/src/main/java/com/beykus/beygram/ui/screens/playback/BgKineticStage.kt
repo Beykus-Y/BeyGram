@@ -591,7 +591,7 @@ internal fun BgKineticStage(
         } else if (displayedScene != null && displayedText != null) {
             Canvas(
                 Modifier.fillMaxWidth().height(viewportHeightDp).align(Alignment.TopCenter).clipToBounds()
-                    .testTag("bg-kinetic-canvas")
+                    .testTag(if (current == null && gapScene != null) "bg-kinetic-gap-hold" else "bg-kinetic-canvas")
                     .semantics { text = AnnotatedString(displayedText) },
             ) {
                 if (tracing) Trace.beginSection("BG Kinetic draw")
