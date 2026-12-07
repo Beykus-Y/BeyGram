@@ -45,10 +45,9 @@ class BgKineticTransitionScreenshotTest {
 
     @Test
     fun aLineChangeShowsBothScenesDuringTheMontage() {
-        // Start after the production line reveal is complete (90% through its cue, with its
-        // 320 ms whole-line entrance elapsed). Let that initial visible frame and backdrop settle
-        // before freezing Compose time; later montage phases are driven by exact playback positions.
-        val position = mutableLongStateOf(2_800)
+        // Start before the line ends so the next production scene is prepared in the real
+        // look-ahead window before the montage phases are captured.
+        val position = mutableLongStateOf(1_500)
         val document = LyricsDocument(
             syncMode = LyricsSyncMode.LineSynced,
             lines = listOf(
@@ -80,13 +79,19 @@ class BgKineticTransitionScreenshotTest {
         waitForCanvas()
         // The first phrase pre-renders the next scene while it is within the look-ahead window.
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodes(hasTestTag("bg-kinetic-transition-current")).fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodes(hasTestTag("bg-kinetic-transition-next-ready")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("bg-kinetic-transition-next-ready")).fetchSemanticsNodes().isNotEmpty()
         }
-        // Let initial animations finish, then freeze the frame clock while playback positions drive
-        // the gap, early crossover, midpoint, and late crossover captures.
+        // Move to the fully revealed phase before freezing the clock: 2,800 ms is 90% through the
+        // 1,000–3,000 ms cue, beyond kineticRevealEased's 85% full-reveal point, and well past the
+        // 320 ms whole-line entrance. The initial backdrop also completes before later captures.
+        compose.runOnIdle { position.longValue = 2_800 }
         compose.mainClock.advanceTimeBy(1_000)
+        waitForCanvas()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
+        }
+        // Only freeze after the settled production scene has actually composed. The later gap
+        // capture must not inherit a semantics tree from an intro frame that never rendered.
         compose.mainClock.autoAdvance = false
         advanceTo(position, 3_100)
         compose.waitUntil(10_000) {
