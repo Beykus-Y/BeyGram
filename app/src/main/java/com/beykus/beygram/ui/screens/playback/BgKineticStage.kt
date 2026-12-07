@@ -506,6 +506,7 @@ internal fun BgKineticStage(
                             key("previous-${scene.index}") {
                                 KineticWorldSceneLayer(
                                     scene = scene,
+                                    testTag = "bg-kinetic-transition-previous",
                                     placement = placement,
                                     camera = cameraPoseState,
                                     position = position,
@@ -562,6 +563,7 @@ internal fun BgKineticStage(
                     key("current-${currentScene.index}") {
                         KineticWorldSceneLayer(
                             scene = currentScene,
+                            testTag = "bg-kinetic-transition-current",
                             placement = currentPlacement,
                             camera = cameraPoseState,
                             position = position,
@@ -771,6 +773,7 @@ private fun KineticWorldBackground(
 @Composable
 private fun KineticWorldSceneLayer(
     scene: KineticScene,
+    testTag: String? = null,
     placement: KineticWorldPlacement,
     camera: State<KineticCameraPose?>,
     position: State<Long>,
@@ -795,7 +798,9 @@ private fun KineticWorldSceneLayer(
 ) {
     val scratch = remember { KineticDrawScratch() }
     Canvas(
-        Modifier.fillMaxSize().graphicsLayer {
+        Modifier.fillMaxSize()
+            .then(if (testTag == null) Modifier else Modifier.testTag(testTag))
+            .graphicsLayer {
             val pose = camera.value
             if (pose == null) {
                 alpha = 0f

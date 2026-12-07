@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -23,6 +25,7 @@ import com.beykus.beygram.ui.screens.playback.LyricsTextSize
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,8 +39,17 @@ import org.robolectric.annotation.GraphicsMode
 class BgKineticTransitionScreenshotTest {
     @get:Rule val compose = createComposeRule()
 
+    @After
+    fun restoreComposeClock() {
+        compose.mainClock.autoAdvance = true
+    }
+
     @Test
     fun aLineChangeShowsBothScenesDuringTheMontage() {
+        // Keep the frame clock under test control. The transition is driven by playback position,
+        // while Compose auto-advance can otherwise let async scene preparation skip past the
+        // intended crossover frame before the first screenshot is captured.
+        compose.mainClock.autoAdvance = false
         val position = mutableLongStateOf(1_500)
         val document = LyricsDocument(
             syncMode = LyricsSyncMode.LineSynced,
@@ -67,24 +79,30 @@ class BgKineticTransitionScreenshotTest {
             }
         }
         waitForCanvas()
-        compose.runOnIdle { position.longValue = 3_100 }
+        // Finish the initial backdrop fade once, then keep every later frame deterministic.
+        compose.mainClock.advanceTimeBy(1_000)
+        advanceTo(position, 3_100)
         waitForCanvas()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
         }
         capture("bg_kinetic_gap_hold.png")
-        compose.runOnIdle { position.longValue = 3_300 }
+        // The second line starts at 3,600 ms and the entry lead is 480 ms, so 3,300 ms
+        // captures a repeatable 37.5% crossover rather than merely checking the destination text.
+        advanceTo(position, 3_300)
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodes(hasTestTag("bg-kinetic-transition-previous")).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodes(hasTestTag("bg-kinetic-transition-current")).fetchSemanticsNodes().isNotEmpty()
         }
         capture("bg_kinetic_transition_start.png")
-        compose.runOnIdle { position.longValue = 3_420 }
+        advanceTo(position, 3_420)
         waitForCanvas()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
         }
         capture("bg_kinetic_transition.png")
-        compose.runOnIdle { position.longValue = 3_580 }
+        advanceTo(position, 3_580)
         waitForCanvas()
         capture("bg_kinetic_transition_end.png")
     }
@@ -198,6 +216,11 @@ class BgKineticTransitionScreenshotTest {
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasTestTag("bg-kinetic-canvas")).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun advanceTo(position: MutableLongState, value: Long) {
+        compose.runOnIdle { position.longValue = value }
+        compose.mainClock.advanceTimeByFrame()
     }
 
     // A 3D-transformed glyph can be anti-aliased differently depending on which glyphs the
