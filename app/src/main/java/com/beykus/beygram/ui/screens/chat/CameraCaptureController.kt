@@ -58,6 +58,7 @@ import com.beykus.beygram.data.media.cameraRemainingSeconds
 import com.beykus.beygram.data.media.cameraVideoLimitSeconds
 import com.beykus.beygram.data.media.CameraZoomRange
 import com.beykus.beygram.data.media.cameraZoomRange
+import com.beykus.beygram.data.media.cameraZoomRebindAllowed
 import com.beykus.beygram.data.media.cameraZoomCanJoin
 import com.beykus.beygram.data.media.cameraZoomAlternateIndex
 import com.beykus.beygram.data.media.cameraZoomShortcuts
@@ -153,8 +154,14 @@ internal class CameraCaptureController(
     private val rejectedCameras = mutableSetOf<Pair<CameraCaptureMode, CameraChoice>>()
 
     private val mayRebindForZoom: Boolean
-        get() = !frontCamera && ready && !recording && !startingRecording &&
-            activeTake == null && countdown == 0 && !photoBusy && photoMode == CameraPhotoMode.Standard
+        get() = cameraZoomRebindAllowed(
+            mode = mode,
+            front = frontCamera,
+            ready = ready,
+            // A take blocks a separate CameraX binding from preparation through finalization.
+            captureBusy = recording || startingRecording || activeTake != null || countdown != 0 || photoBusy,
+            standardPhotoMode = photoMode == CameraPhotoMode.Standard,
+        )
 
     val zoomRange: ClosedFloatingPointRange<Float>?
         get() {

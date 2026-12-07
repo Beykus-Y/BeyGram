@@ -58,6 +58,15 @@ internal fun cameraZoomAlternateIndex(base: CameraZoomRange, extras: List<Camera
             ?: if (target in base.global) -1 else extras.indices.firstOrNull { target in extras[it].global } ?: -1
     }
 
+/** Extra rear sessions are offered only while idle; a saved photo preset has no effect in Video. */
+internal fun cameraZoomRebindAllowed(
+    mode: CameraCaptureMode,
+    front: Boolean,
+    ready: Boolean,
+    captureBusy: Boolean,
+    standardPhotoMode: Boolean,
+): Boolean = !front && ready && !captureBusy && (mode == CameraCaptureMode.Video || standardPhotoMode)
+
 /** These are verified range points, not labels for physical lenses. */
 internal fun cameraZoomShortcuts(min: Float, max: Float): List<Float> =
     if (!min.isFinite() || !max.isFinite() || min <= 0f || max <= min) emptyList()
