@@ -8,6 +8,7 @@ import com.beykus.beygram.domain.model.ChatExportTarget
 import com.beykus.beygram.domain.model.MediaKind
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipInputStream
@@ -18,9 +19,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class ChatExportStreamerTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
     private class RecordingTarget : ChatExportTarget {
         var closed = false
         val bytes = object : ByteArrayOutputStream() {
@@ -248,7 +254,10 @@ class ChatExportStreamerTest {
     }
 
     /** Two history pages with one photo on the newest message; the photo is copied when that message is reached. */
-    private suspend fun mediaExport(documentBufferBytes: Int): Pair<List<Pair<String, ByteArray>>, RecordingSource> {
+    private suspend fun mediaExport(
+        documentBufferBytes: Int,
+        spoolDirectory: File? = null
+    ): Pair<List<Pair<String, ByteArray>>, RecordingSource> {
         val target = RecordingTarget()
         val media = ChatExportMedia(MediaKind.Photo, 7, "", "image/jpeg", size = 3)
         val source = RecordingSource(
@@ -262,7 +271,7 @@ class ChatExportStreamerTest {
         val provider = object : ChatExportMediaProvider {
             override suspend fun open(media: ChatExportMedia) = ByteArrayInputStream(byteArrayOf(1, 2, 3))
         }
-        ChatExportStreamer(target, source, provider, documentBufferBytes).export(
+        ChatExportStreamer(target, source, provider, documentBufferBytes, spoolDirectory).export(
             chat = chat(),
             request = ChatExportRequest(includeMedia = true),
             onProgress = {}
@@ -280,17 +289,121 @@ class ChatExportStreamerTest {
         assertEquals("media/3_photo.jpg", messages.getJSONObject(0).getJSONObject("media").getString("exportedPath"))
     }
 
-    @Test fun `a document over the memory budget is rendered again without copying media twice`() = runBlocking {
-        val (inMemory, inMemorySource) = mediaExport(CHAT_EXPORT_DOCUMENT_BUFFER_BYTES)
-        val (rendered, renderedSource) = mediaExport(documentBufferBytes = 16)
+    @Test fun `a document over the memory budget spills privately and keeps one history pass`() = runBlocking {
+        val inMemorySpool = tempFolder.newFolder("in-memory-spool")
+        val spilledSpool = tempFolder.newFolder("spilled-spool")
+        val (inMemory, inMemorySource) = mediaExport(CHAT_EXPORT_DOCUMENT_BUFFER_BYTES, inMemorySpool)
+        val (spilled, spilledSource) = mediaExport(documentBufferBytes = 16, spoolDirectory = spilledSpool)
 
         assertEquals(listOf(0L, 2L), inMemorySource.cursors)
-        assertEquals(listOf(0L, 2L, 0L, 2L), renderedSource.cursors)
-        assertEquals(listOf("media/3_photo.jpg", "messages.json"), rendered.map { it.first })
-        assertEquals(listOf<Byte>(1, 2, 3), rendered.first().second.toList())
+        assertEquals(listOf(0L, 2L), spilledSource.cursors)
+        assertEquals(listOf("media/3_photo.jpg", "messages.json"), spilled.map { it.first })
+        assertEquals(listOf<Byte>(1, 2, 3), spilled.first().second.toList())
         val expected = JSONObject(String(inMemory.last().second, Charsets.UTF_8)).getJSONArray("messages").toString()
-        val actual = JSONObject(String(rendered.last().second, Charsets.UTF_8)).getJSONArray("messages").toString()
+        val actual = JSONObject(String(spilled.last().second, Charsets.UTF_8)).getJSONArray("messages").toString()
         assertEquals(expected, actual)
+        assertTrue(inMemorySpool.listFiles().isNullOrEmpty())
+        assertTrue(spilledSpool.listFiles().isNullOrEmpty())
+    }
+
+    @Test fun `a spilled html document keeps the message order of the single walk`() = runBlocking {
+        val spool = tempFolder.newFolder("html-spool")
+        val target = RecordingTarget()
+        val source = RecordingSource(
+            FakeSource(
+                listOf(
+                    page(listOf(message(3, 300, "third & <tag>"), message(2, 200, "second")), 2, true),
+                    page(listOf(message(1, 100, "first")), 0, false)
+                )
+            )
+        )
+        val summary = ChatExportStreamer(
+            target = target,
+            source = source,
+            mediaProvider = NoMediaProvider,
+            documentBufferBytes = 16,
+            documentSpoolDirectory = spool
+        ).export(
+            chat = chat(),
+            request = ChatExportRequest(format = ChatExportFormat.Html, includeMedia = true, accountLabel = "Me"),
+            onProgress = {}
+        )
+
+        assertEquals(3, summary.messages)
+        assertEquals(listOf(0L, 2L), source.cursors)
+        val entries = zipEntries(target.bytes.toByteArray())
+        assertEquals(listOf("messages.html"), entries.map { it.first })
+        val html = String(entries.single().second, Charsets.UTF_8)
+        assertTrue(html.startsWith("<!doctype html>"))
+        assertTrue(html.contains("third &amp; &lt;tag&gt;"))
+        val third = html.indexOf("third &amp; &lt;tag&gt;")
+        val second = html.indexOf("second")
+        val first = html.indexOf("first")
+        assertTrue(third in 0 until second)
+        assertTrue(second in 0 until first)
+        assertTrue(html.trimEnd().endsWith("</html>"))
+        assertTrue(spool.listFiles().isNullOrEmpty())
+    }
+
+    @Test fun `cancelling a spilled export removes the temp document and discards the target`() = runBlocking {
+        val spool = tempFolder.newFolder("cancel-spool")
+        val target = RecordingTarget()
+        val source = RecordingSource(
+            FakeSource(
+                listOf(page(listOf(message(2, 200, "newest ".repeat(100)), message(1, 100, "older ".repeat(100))), 1, true)),
+                failOnCursor = 1
+            )
+        )
+        val failure = try {
+            ChatExportStreamer(
+                target = target,
+                source = source,
+                mediaProvider = NoMediaProvider,
+                documentBufferBytes = 16,
+                documentSpoolDirectory = spool
+            ).export(
+                chat = chat(),
+                request = ChatExportRequest(includeMedia = true),
+                onProgress = {}
+            )
+            null
+        } catch (cancelled: CancellationException) {
+            cancelled
+        }
+
+        assertNotNull(failure)
+        assertEquals(listOf(0L, 1L), source.cursors)
+        assertTrue(target.closed)
+        assertEquals(1, target.discardCalls)
+        assertTrue(spool.listFiles().isNullOrEmpty())
+    }
+
+    @Test fun `a document over the spool byte budget fails and removes the temp file`() = runBlocking {
+        val spool = tempFolder.newFolder("bounded-spool")
+        val target = RecordingTarget()
+        val source = FakeSource(listOf(page(listOf(message(1, 100, "x".repeat(200_000))), 0, false)))
+        var failure: Throwable? = null
+        try {
+            ChatExportStreamer(
+                target = target,
+                source = source,
+                mediaProvider = NoMediaProvider,
+                documentBufferBytes = 16,
+                documentSpoolDirectory = spool,
+                documentSpoolBytes = 32L * 1024
+            ).export(
+                chat = chat(),
+                request = ChatExportRequest(includeMedia = true),
+                onProgress = {}
+            )
+        } catch (error: Throwable) {
+            failure = error
+        }
+
+        assertNotNull(failure)
+        assertTrue(target.closed)
+        assertEquals(1, target.discardCalls)
+        assertTrue(spool.listFiles().isNullOrEmpty())
     }
 
     @Test fun `media progress keeps the message count of the walk`() = runBlocking {

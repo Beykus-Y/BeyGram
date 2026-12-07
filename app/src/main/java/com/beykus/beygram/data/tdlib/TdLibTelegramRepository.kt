@@ -1628,7 +1628,11 @@ class TdLibTelegramRepository private constructor(
         onTopicDraft = { chatId, topicId, raw -> messageDrafts.receiveTopic(chatId, topicId.toLong(), raw) },
         stealthDelaySeconds = { stealthSettings.current.scheduledSendDelay },
         stealthLock = { send -> stealthSettings.whileUnchanged { send() } })
-    private val chatExporter = TdChatExporter(tdRequests) { it.toExportMessage() }
+    private val chatExporter = TdChatExporter(
+        requests = tdRequests,
+        map = { it.toExportMessage() },
+        documentSpoolDirectory = File(appContext.cacheDir, "chat-export")
+    )
     private val customEmojis = TdCustomEmojis(client = { client })
     private val forumTopicBriefs = TdForumTopicBriefs(fetch = { key, onAnswer -> fetchForumTopicBrief(key, onAnswer) })
     private val messageEffects = TdMessageEffects(client = { client })
