@@ -12,23 +12,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso.pressBack
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
@@ -44,7 +45,6 @@ import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -55,9 +55,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * B4 regression through the production host: on a 320 dp pane with a shortened history viewport, an overheight
- * message cannot be lifted whole. The host must keep it in the scrollable foreground fallback so the chosen footer
- * reaction is still reachable, instead of dropping the foreground copy and leaving only the compact menu.
+ * An overheight message must retain its natural LazyColumn bubble when the context menu cannot fit beside a selected
+ * copy. The context actions remain available without shrinking the message into a second, internally scrollable bubble.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "en-rUS-w320dp-h780dp-xhdpi", application = Application::class)
@@ -66,7 +65,7 @@ class MessageContextNarrowFallbackReactionTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun chosenFooterReactionIsReachableInTheNarrowScrollableFallback() {
+    fun overheightMessageKeepsItsNaturalBubbleInTheNarrowContextFallback() {
         val reaction = MessageReaction(emoji = "👍", count = 7, isChosen = true)
         val message = ChatMessage(
             id = 1L,
@@ -88,6 +87,7 @@ class MessageContextNarrowFallbackReactionTest {
         lateinit var sourceAnchor: Rect
         lateinit var pane: Rect
         var opened = false
+        var foregroundReported = false
 
         compose.setContent {
             val density = LocalDensity.current
@@ -109,7 +109,7 @@ class MessageContextNarrowFallbackReactionTest {
                         }
                     }
                 ) {
-                    LazyColumn(Modifier.fillMaxSize()) {
+                    LazyColumn(Modifier.fillMaxSize().testTag("timeline")) {
                         item {
                             MessageBubble(
                                 message = message,
@@ -144,7 +144,7 @@ class MessageContextNarrowFallbackReactionTest {
                             observeCustomEmoji = { emoji },
                             onQuoteFragment = {},
                             onCopyFragment = {},
-                            onForegroundVisible = { foregroundVisible = it },
+                            onForegroundVisible = { foregroundVisible = it; foregroundReported = it },
                             actions = MessageContextCallbacks(
                                 capabilities = MessageCapabilities(canReply = true, canCopy = true, canForward = true),
                                 error = null,
@@ -152,7 +152,7 @@ class MessageContextNarrowFallbackReactionTest {
                                 chosenReactions = setOf(reaction.option),
                                 canPin = false,
                                 isPinned = false,
-                                onClose = { openedState = false },
+                                onClose = { opened = false; openedState = false },
                                 onRetry = {},
                                 onReply = {},
                                 onCopy = {},
@@ -167,6 +167,10 @@ class MessageContextNarrowFallbackReactionTest {
         }
 
         compose.waitForIdle()
+        val sourceBounds = compose.onNodeWithTag("message-bubble:1", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val sourceTime = compose.onNodeWithText("18:41", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
         compose.runOnIdle {
             val composerTop = with(compose.density) { pane.top + 360.dp.toPx() }
             val viewport = computeMessageContextViewport(
@@ -176,9 +180,9 @@ class MessageContextNarrowFallbackReactionTest {
             )
             assertEquals("fixture uses a 320 dp pane", 320f, with(compose.density) { pane.width.toDp().value }, 0f)
             assertTrue("the long source message exceeds the shortened history viewport", sourceAnchor.height > viewport.height)
-            assertNull(
-                "the whole bubble cannot fit, so the host must use its scrollable foreground fallback",
-                computeMessageContextScene(sourceAnchor, viewport, 280, 140, 248, 8, false),
+            assertTrue(
+                "the whole bubble cannot fit beside the context menu",
+                computeMessageContextScene(sourceAnchor, viewport, 280, 140, 248, 8, false) == null,
             )
         }
 
@@ -186,25 +190,38 @@ class MessageContextNarrowFallbackReactionTest {
         compose.waitForIdle()
         compose.runOnIdle { assertTrue(opened) }
 
+        assertTrue("an overheight fallback keeps the original timeline row visible", !foregroundReported)
         val popupBubble = hasTestTag("message-bubble:1") and hasAnyAncestor(isPopup())
-        compose.onNode(popupBubble, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNode(popupBubble, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("message-bubble:1", useUnmergedTree = true).assertIsDisplayed()
+        val sourceAfter = compose.onNodeWithTag("message-bubble:1", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val timeAfter = compose.onNodeWithText("18:41", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(sourceBounds.height, sourceAfter.height, 1f)
+        assertEquals(sourceTime.bottom - sourceBounds.top, timeAfter.bottom - sourceAfter.top, 1f)
 
         val description = RuntimeEnvironment.getApplication().getString(R.string.chat_reaction_description, "👍", 7)
-        val footerReaction = hasContentDescription(description) and hasAnyAncestor(popupBubble)
+        val footerReaction = hasContentDescription(description) and hasAnyAncestor(hasTestTag("message-bubble:1"))
         compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
         compose.onNode(footerReaction, useUnmergedTree = true)
             .assertIsSelected()
-            .assertIsNotDisplayed()
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
-
-        val scrollableBubble = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
-            hasAnyAncestor(isPopup()) and hasAnyDescendant(hasTestTag("message-bubble:1"))
-        compose.onNode(scrollableBubble, useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> assertTrue(scroll(0f, 50_000f)) }
-        compose.waitForIdle()
 
         compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
-        compose.onNode(footerReaction, useUnmergedTree = true).assertIsSelected().assertIsDisplayed()
+        val copyDescription = RuntimeEnvironment.getApplication().getString(R.string.message_action_copy_text)
+        compose.onNode(hasText(copyDescription) and hasAnyAncestor(isPopup()), useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // This footer lies below the deliberately short history viewport. It remains in the outer timeline row,
+        // not an inner bubble scroller; dismiss the modal menu and reach it through normal chat scrolling.
+        pressBack()
+        compose.waitForIdle()
+        compose.onNode(hasText(copyDescription) and hasAnyAncestor(isPopup()), useUnmergedTree = true)
+            .assertDoesNotExist()
+        compose.onNodeWithTag("timeline").performScrollToNode(footerReaction)
+        compose.waitForIdle()
+        compose.onNode(footerReaction, useUnmergedTree = true)
+            .assertIsSelected()
+            .assertIsDisplayed()
     }
 }

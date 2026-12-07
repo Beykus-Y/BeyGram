@@ -380,15 +380,17 @@ internal fun MessageContextPopover(
             minPopoverHeightPx, menuWidth, gapPx, isOutgoing, reactionWidth, reactionHeight
         )
     } else null
-    val scrollForeground = anchoredScene == null && foreground != null &&
+    val overheightFallback = anchoredScene == null && foreground != null &&
         foregroundText != null && capabilities?.canCopy == true
-    val scene = anchoredScene ?: if (scrollForeground) {
+    val scene = anchoredScene ?: if (overheightFallback) {
         computeScrollableMessageContextScene(
             anchorBounds, sceneViewport, preferredSceneMenuHeight, minPopoverHeightPx,
             menuWidth, gapPx, isOutgoing, reactionWidth, reactionHeight
         )
     } else null
-    val showForeground = scene != null
+    // When the measured source bubble cannot fit next to the menu, keep the original timeline row in place. A
+    // reduced-height duplicate changes line wrapping and timestamp geometry; an inner scroll is not a faithful bubble.
+    val showForeground = anchoredScene != null
     val selection = if (showForeground && foregroundText != null && capabilities?.canCopy == true) {
         remember(foregroundText, foregroundEntities) { MessageContextTextSelection(foregroundText, foregroundEntities) }
     } else null
@@ -461,10 +463,10 @@ internal fun MessageContextPopover(
                 showForeground = showForeground,
                 onDismiss = dismiss
             )
-            if (scene != null && foreground != null) {
+            if (showForeground && scene != null && foreground != null) {
                 val root = rootBounds ?: Rect.Zero
                 val target = scene.messageBounds
-                val origin = if (scrollForeground) target else anchorBounds ?: target
+                val origin = anchorBounds ?: target
                 val transition = computeMessageContextTransitionBounds(origin, target, sceneViewport, progress)
                 Box(
                     Modifier.absoluteOffset {
@@ -474,7 +476,6 @@ internal fun MessageContextPopover(
                         )
                     }.size(with(density) { target.width.toDp() }, with(density) { target.height.toDp() }).clipToBounds()
                         .contextSurfaceHitTarget()
-                        .then(if (selection != null) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 ) { foreground(selection) }
             }
             val reactionStrip: @Composable () -> Unit = {
