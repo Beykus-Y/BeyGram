@@ -1,5 +1,6 @@
 package com.beykus.beygram.data.lyrics
 
+import com.beykus.beygram.data.music.id3.Id3v2FrameIndexCache
 import com.beykus.beygram.domain.lyrics.EnhancedLrcParser
 import com.beykus.beygram.domain.lyrics.LyricsAttribution
 import com.beykus.beygram.domain.lyrics.LyricsDocument
@@ -89,7 +90,7 @@ class EmbeddedTagsLyricsSource internal constructor(
             val header = ByteArray(10)
             if (raf.read(header) < 10) return null
             if (header[0] == 'I'.code.toByte() && header[1] == 'D'.code.toByte() && header[2] == '3'.code.toByte()) {
-                return readId3v2Uslt(raf, header)
+                return readId3v2Uslt(raf, header, file)
             }
             if (header[0] == 'f'.code.toByte() && header[1] == 'L'.code.toByte() &&
                 header[2] == 'a'.code.toByte() && header[3] == 'C'.code.toByte()
@@ -100,12 +101,29 @@ class EmbeddedTagsLyricsSource internal constructor(
         }
     }
 
-    private fun readId3v2Uslt(raf: RandomAccessFile, header: ByteArray): String? {
+    private fun readId3v2Uslt(raf: RandomAccessFile, header: ByteArray, file: File): String? {
         val majorVersion = header[3].toInt() and 0xFF
         if (majorVersion !in 3..4) return null
         val flags = header[5].toInt() and 0xFF
         val tagSize = syncSafeInt(header, 6)
         if (tagSize <= 0) return null
+
+        // The shared index only covers tags inside the same 512 KiB window the legacy reader scans. It stores offsets,
+        // not payload, so the USLT body is still read (and decoded) only here.
+        if (tagSize <= MAX_ID3_READ_BYTES) {
+            val index = Id3v2FrameIndexCache.indexFor(file)
+            if (index != null && index.version == majorVersion && index.tagSize == tagSize) {
+                for (frame in index.all("USLT")) {
+                    if (frame.size <= 4) continue
+                    val body = ByteArray(frame.size)
+                    raf.seek(frame.offset)
+                    raf.readFully(body)
+                    decodeUsltFrame(body, 0, body.size)?.let { return it }
+                }
+                return null
+            }
+        }
+
         val bytesToRead = minOf(tagSize, MAX_ID3_READ_BYTES)
         val payload = ByteArray(bytesToRead)
         val read = raf.read(payload)
