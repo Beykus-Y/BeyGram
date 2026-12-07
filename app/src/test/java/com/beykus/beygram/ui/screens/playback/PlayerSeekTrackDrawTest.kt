@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.playback
 
+import android.app.Application
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
@@ -21,7 +22,7 @@ import org.robolectric.annotation.GraphicsMode
  * interpolated tick can repaint the track without recomposing anything above the canvas. One render, no FPS claim.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayerSeekTrackDrawTest {
     private val canvasWidth = 360

@@ -1,14 +1,20 @@
 package com.beykus.beygram.ui.screens.playback
 
+import android.app.Application
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * The seek bar has two independent reactions: the drawn fill follows every interpolated tick, while the accessible
  * value and the time labels move in whole seconds. A pending seek freezes both at the target so the thumb does not
  * snap back to the old position. These are fraction rules only; no frame-rate claim follows from them.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class PlayerSeekFractionTest {
     private val durationMs = 120_000L
 
