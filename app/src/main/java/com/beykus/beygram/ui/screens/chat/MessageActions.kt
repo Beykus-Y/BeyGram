@@ -418,10 +418,9 @@ internal fun MessageContextPopover(
         maxCardHeightPx
     }
     val maxCardHeightDp = if (effectiveMaxHeightPx > 0) with(density) { effectiveMaxHeightPx.toDp() } else 360.dp
-    val composerBottomInset = rootBounds?.let { root ->
-        composerBounds?.let { (root.bottom - it.top).roundToInt().coerceAtLeast(0) }
-    } ?: 0
-    val sceneBottomInset = maxOf(safeBottom, composerBottomInset)
+    val compactFallbackBounds = if (placement.useBottomSheetFallback) {
+        computeMessageCompactFallbackBounds(viewportBounds, marginPx, with(density) { 420.dp.roundToPx() })
+    } else null
 
 
     Popup(
@@ -709,12 +708,7 @@ internal fun MessageContextPopover(
 
             val cardScale = if (motionSpec.isInstant) 1f else 0.94f + 0.06f * progress
             val cardModifier = (if (placement.useBottomSheetFallback) {
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .widthIn(max = 420.dp)
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = with(density) { (sceneBottomInset + marginPx).toDp() })
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             } else {
                 val rootLeft = rootBounds?.left ?: 0f
                 val rootTop = rootBounds?.top ?: 0f
@@ -747,7 +741,22 @@ internal fun MessageContextPopover(
                     else -> 16.dp
                 }
             )
-            MessageContextSurface(cardModifier, shape, cardContent)
+            if (placement.useBottomSheetFallback) {
+                val root = rootBounds
+                val bounds = compactFallbackBounds
+                if (root != null && bounds != null) {
+                    // Align inside the pane, not inside the full Popup window (which can include another pane).
+                    Box(
+                        Modifier.absoluteOffset {
+                            IntOffset((bounds.left - root.left).roundToInt(), (bounds.top - root.top).roundToInt())
+                        }.size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })
+                    ) {
+                        MessageContextSurface(cardModifier, shape, cardContent)
+                    }
+                }
+            } else {
+                MessageContextSurface(cardModifier, shape, cardContent)
+            }
         }
         }
     }
