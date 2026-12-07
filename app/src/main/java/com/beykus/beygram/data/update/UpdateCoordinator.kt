@@ -217,8 +217,17 @@ class UpdateCoordinator private constructor(context: Context) {
             setStatus(UpdateStatus.PermissionRequired(release, ready.file))
             return@start
         }
-        // The handoff is recorded before the installer starts, so a process death cannot lose it.
-        store.saveHandoff(StoredApk(release, ready.file.name))
+        // Persist before handing over the URI; a process death after launch must not lose the handoff.
+        val recorded = withContext(Dispatchers.IO) {
+            store.recordHandoffBeforeLaunch(StoredApk(release, ready.file.name))
+        }
+        if (!recorded) {
+            Log.w(LOG_TAG, "Installer handoff could not be persisted")
+            mutableState.update {
+                it.copy(status = UpdateStatus.Ready(release, ready.file), installNotice = InstallNotice.LaunchFailed)
+            }
+            return@start
+        }
         try {
             source.launchInstaller(ready.file)
         } catch (error: Exception) {
