@@ -31,6 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -237,32 +241,41 @@ internal fun DockCustomEmojiCell(
         dock.observeCustomEmoji(id)
     }.collectAsStateWithLifecycle()
     val emoji = current?.takeIf { it.customEmojiId == id }
+    val premiumLabel = if (dock.locked) stringResource(R.string.sticker_panel_premium_badge) else null
+    val emojiFallbackLabel = stringResource(R.string.sticker_panel_tab_emoji)
     Box(
         modifier.height(48.dp).then(if (onClick != null && emoji != null) {
-            Modifier.clickable(role = Role.Button) { onClick(emoji) }
+            // The renderer's image is decorative and its Unicode fallback disappears after loading.
+            // Name the button itself so its accessibility label survives that change.
+            Modifier.clickable(role = Role.Button) { onClick(emoji) }.semantics {
+                contentDescription = emoji.emoji.ifBlank { emojiFallbackLabel }
+                if (premiumLabel != null) stateDescription = premiumLabel
+            }
         } else Modifier),
         contentAlignment = Alignment.Center
     ) {
-if (emoji != null) {
-            CustomEmojiImage(
-                emoji = emoji,
-                size = 28.dp,
-                observeFile = dock.observeFile,
-                downloadFile = dock.downloadFile,
-                fallback = {
-                    Text(
-                        emojiPresentation(emoji.emoji),
-                        fontSize = 24.sp,
-                        lineHeight = 24.sp,
-                        fontFamily = SystemEmojiFont
-                    )
-                },
-                animated = animated
-            )
-            if (dock.locked) {
+        if (emoji != null) {
+            Box(if (onClick != null) Modifier.clearAndSetSemantics {} else Modifier) {
+                CustomEmojiImage(
+                    emoji = emoji,
+                    size = 28.dp,
+                    observeFile = dock.observeFile,
+                    downloadFile = dock.downloadFile,
+                    fallback = {
+                        Text(
+                            emojiPresentation(emoji.emoji),
+                            fontSize = 24.sp,
+                            lineHeight = 24.sp,
+                            fontFamily = SystemEmojiFont
+                        )
+                    },
+                    animated = animated
+                )
+            }
+            if (premiumLabel != null) {
                 Icon(
                     Icons.Rounded.Lock,
-                    contentDescription = stringResource(R.string.sticker_panel_premium_badge),
+                    contentDescription = premiumLabel.takeIf { onClick == null },
                     tint = beyGramPalette().accent,
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 2.dp).size(12.dp)
                 )
