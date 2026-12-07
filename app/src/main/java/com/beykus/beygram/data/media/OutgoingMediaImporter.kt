@@ -9,6 +9,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import com.beykus.beygram.R
@@ -22,6 +23,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -283,19 +285,24 @@ internal class OutgoingMediaImporter(context: Context, private val accountId: St
             if (rotation == 90 || rotation == 270) { val old = width; width = height; height = old }
             val duration = ceil((metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0) / 1000.0).toInt()
             // The display thumbnail is only 320 px. Ask the decoder for a bounded frame first instead of
-            // allocating a full camera frame (up to 4K) just to scale it down; a failed scaled decode keeps
-            // the previous full-size path, frame choice and rotation.
+            // allocating a full camera frame (up to 4K) just to scale it down. The scaled request keeps the
+            // display aspect ratio; a failed or unavailable scaled decode keeps the previous full-size path,
+            // frame choice and rotation.
             val thumb = withOutgoingVideoPreviewFrame(
                 width = width,
                 height = height,
                 maxDimension = VIDEO_PREVIEW_MAX_SIDE,
-                decodeScaled = {
-                    metadata.getScaledFrameAtTime(
-                        0L,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                        VIDEO_PREVIEW_MAX_SIDE,
-                        VIDEO_PREVIEW_MAX_SIDE
-                    )
+                decodeScaled = { targetWidth, targetHeight ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        metadata.getScaledFrameAtTime(
+                            0L,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            targetWidth,
+                            targetHeight
+                        )
+                    } else {
+                        null
+                    }
                 },
                 decodeFullSize = { metadata.getFrameAtTime(0) },
                 consume = { frame -> writeThumbnail(frame, directory) }
@@ -380,26 +387,28 @@ internal class OutgoingMediaImporter(context: Context, private val accountId: St
 
 /**
  * Decode one preview frame for an outgoing video. A frame larger than [maxDimension] tries the
- * platform-scaled decoder first, so the one-off bitmap is bounded before the 320 px thumbnail is
- * written. Invalid metadata, an already-small frame, a null result or a failing scaled decoder keep
- * the previous full-size frame path, including its frame choice and rotation. The selected frame is
- * recycled even when thumbnail writing throws.
+ * platform-scaled decoder first with a proportional target, so the one-off bitmap is bounded before
+ * the 320 px thumbnail is written. Invalid metadata, an already-small frame, a null result or a
+ * failing scaled decoder keep the previous full-size frame path, including its frame choice and
+ * rotation. Cancellation is never treated as a decoder failure. The selected frame is recycled even
+ * when thumbnail writing throws.
  */
 internal fun <T> withOutgoingVideoPreviewFrame(
     width: Int,
     height: Int,
     maxDimension: Int,
-    decodeScaled: () -> Bitmap?,
+    decodeScaled: (targetWidth: Int, targetHeight: Int) -> Bitmap?,
     decodeFullSize: () -> Bitmap?,
     consume: (Bitmap) -> T
 ): T? {
     require(maxDimension > 0) { "Preview dimension must be positive" }
-    val scaled = if (maxOf(width, height) > maxDimension) {
-        runCatching(decodeScaled).getOrNull()
+    val scaled = if (width > 0 && height > 0 && maxOf(width, height) > maxDimension) {
+        val (targetWidth, targetHeight) = outgoingThumbnailSize(width, height, maxDimension)
+        decodePreviewFrameOrNull { decodeScaled(targetWidth, targetHeight) }
     } else {
         null
     }
-    val frame = scaled ?: runCatching(decodeFullSize).getOrNull() ?: return null
+    val frame = scaled ?: decodePreviewFrameOrNull(decodeFullSize) ?: return null
     return try {
         consume(frame)
     } finally {
@@ -407,7 +416,15 @@ internal fun <T> withOutgoingVideoPreviewFrame(
     }
 }
 
-/** Final JPEG dimensions: longest side [maxSide], aspect ratio preserved, never upscaled. */
+private inline fun <T> decodePreviewFrameOrNull(decode: () -> T?): T? = try {
+    decode()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null
+}
+
+/** Bounded preview dimensions: longest side [maxSide], aspect ratio preserved, never upscaled. */
 internal fun outgoingThumbnailSize(width: Int, height: Int, maxSide: Int = 320): Pair<Int, Int> {
     require(maxSide > 0) { "Thumbnail side must be positive" }
     val scale = (maxOf(width, height) / maxSide.toFloat()).coerceAtLeast(1f)
