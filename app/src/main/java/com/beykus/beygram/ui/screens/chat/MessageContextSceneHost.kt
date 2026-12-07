@@ -1,7 +1,6 @@
 package com.beykus.beygram.ui.screens.chat
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.beykus.beygram.domain.model.ChatMessage
@@ -97,9 +96,7 @@ internal fun MessageContextSceneHost(
     actions: MessageContextCallbacks
 ) {
     val capabilities = actions.capabilities
-    val presentation = remember(chat.isSecret, chat.hasProtectedContent, message, capabilities, actions.error) {
-        contextScenePresentation(chat, message, capabilities, capabilityLoadFailed = actions.error != null)
-    }
+    val presentation = rememberContextScenePresentation(chat, message, capabilities, capabilityLoadFailed = actions.error != null)
     if (presentation == ContextScenePresentation.AwaitingMediaRights) return
     val eligible = presentation == ContextScenePresentation.Lifted
     // TDLib already forbids this; keep a local guard so a stale capability response cannot expose view-once.
