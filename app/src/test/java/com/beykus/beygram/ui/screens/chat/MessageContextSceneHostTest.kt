@@ -386,13 +386,35 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         }
     }
 
-    @Test fun mediaWithoutCopyOrForwardRightsFallsBackOnlyWhenTheAnswerIsKnown() {
+    @Test fun mediaDoesNotLiftBeforeALateDenialOrAfterAFailedLookup() {
         val media = textMessage().copy(media = MessageMedia(kind = MediaKind.Photo, fileId = 7))
-        // Unknown capabilities must not decide: a decision on "unknown" would pull the bubble out and back.
-        assertTrue(messageContextSceneEligible(privateChat(), media, null))
-        assertTrue(messageContextSceneEligible(privateChat(), media, capabilities(canForward = true)))
-        assertTrue(messageContextSceneEligible(privateChat(), media, capabilities(canCopy = true)))
-        assertFalse(messageContextSceneEligible(privateChat(), media, capabilities(canCopy = false, canForward = false)))
+        val chat = privateChat()
+        assertEquals(ContextScenePresentation.AwaitingMediaRights, contextScenePresentation(chat, media, null, false))
+        assertEquals(
+            ContextScenePresentation.Compact,
+            contextScenePresentation(chat, media, capabilities(canCopy = false, canForward = false), false)
+        )
+        assertEquals(ContextScenePresentation.Compact, contextScenePresentation(chat, media, null, true))
+        assertEquals(
+            ContextScenePresentation.Compact,
+            contextScenePresentation(chat.copy(hasProtectedContent = true), media, null, false)
+        )
+    }
+
+    @Test fun confirmedAllowedMediaOpensLiftedAndTextDoesNotWaitForMediaRights() {
+        val chat = privateChat()
+        val message = textMessage()
+        val media = message.copy(media = MessageMedia(kind = MediaKind.Photo, fileId = 7))
+        assertEquals(ContextScenePresentation.AwaitingMediaRights, contextScenePresentation(chat, media, null, false))
+        assertEquals(
+            ContextScenePresentation.Lifted,
+            contextScenePresentation(chat, media, capabilities(canCopy = false, canForward = true), false)
+        )
+        assertEquals(
+            ContextScenePresentation.Lifted,
+            contextScenePresentation(chat, media, capabilities(canCopy = true, canForward = false), false)
+        )
+        assertEquals(ContextScenePresentation.Lifted, contextScenePresentation(chat, message, null, false))
     }
 
     @Test fun textWithoutCopyRightsStillOpensTheSceneButCannotSelect() {
