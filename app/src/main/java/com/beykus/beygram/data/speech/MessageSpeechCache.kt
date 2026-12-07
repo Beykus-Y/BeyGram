@@ -41,8 +41,13 @@ internal class MessageSpeechCache(context: Context) {
         }
     }
 
-    suspend fun save(key: MessageSpeechKey, transcript: SpeechTranscript) = withContext(Dispatchers.IO) {
+    suspend fun save(
+        key: MessageSpeechKey,
+        transcript: SpeechTranscript,
+        canCommit: () -> Boolean = { true },
+    ) = withContext(Dispatchers.IO) {
         disk.withLock {
+            if (!canCommit()) return@withLock
             val row = JSONArray()
             transcript.words.forEach { word ->
                 row.put(JSONArray().put(word.text).put(word.startMs).put(word.endMs).put(word.join))
@@ -54,6 +59,11 @@ internal class MessageSpeechCache(context: Context) {
                 val output = file.startWrite()
                 try {
                     output.write(bytes)
+                    // Cancellation during staging must not publish the temporary entry over the cache.
+                    if (!canCommit()) {
+                        file.failWrite(output)
+                        return@withLock
+                    }
                     file.finishWrite(output)
                 } catch (failure: IOException) {
                     file.failWrite(output)
