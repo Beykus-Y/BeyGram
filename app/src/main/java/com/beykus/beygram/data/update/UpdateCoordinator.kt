@@ -255,26 +255,28 @@ class UpdateCoordinator private constructor(context: Context) {
      * Called on every resume of the screen. After the installer, the installed version code decides: a successful
      * start of the installer proves nothing. If the code did not change, the verified APK is kept and offered again.
      */
-    fun onReturnedToApp() = start {
-        when (val current = mutableState.value.status) {
-            is UpdateStatus.AwaitingInstaller -> {
-                val installed = source.installedCode()
-                if (installed >= current.release.versionCode) {
-                    finishInstalled(installed)
-                } else {
-                    mutableState.update {
-                        it.copy(
-                            status = UpdateStatus.Ready(current.release, current.file),
-                            installNotice = InstallNotice.NotInstalledYet,
-                        )
+    fun onReturnedToApp() = onInstallerReturn(mutableState.value.status) {
+        start {
+            when (val current = mutableState.value.status) {
+                is UpdateStatus.AwaitingInstaller -> {
+                    val installed = source.installedCode()
+                    if (installed >= current.release.versionCode) {
+                        finishInstalled(installed)
+                    } else {
+                        mutableState.update {
+                            it.copy(
+                                status = UpdateStatus.Ready(current.release, current.file),
+                                installNotice = InstallNotice.NotInstalledYet,
+                            )
+                        }
                     }
                 }
+                // The permission is read again; the install itself still waits for the user's tap on "continue".
+                is UpdateStatus.PermissionRequired -> if (source.canRequestInstalls()) {
+                    mutableState.update { it.copy(installNotice = InstallNotice.PermissionGranted) }
+                }
+                else -> Unit
             }
-            // The permission is read again; the install itself still waits for the user's tap on "continue".
-            is UpdateStatus.PermissionRequired -> if (source.canRequestInstalls()) {
-                mutableState.update { it.copy(installNotice = InstallNotice.PermissionGranted) }
-            }
-            else -> Unit
         }
     }
 
@@ -447,3 +449,9 @@ internal suspend fun awaitAutomaticCheck(work: Deferred<AutomaticCheckOutcome>):
         currentCoroutineContext().ensureActive()
         AutomaticCheckOutcome.Skipped
     }
+
+
+/** A passive screen resume must not take the operation slot from an in-flight automatic check. */
+internal inline fun onInstallerReturn(status: UpdateStatus, reconcile: () -> Unit) {
+    if (status is UpdateStatus.AwaitingInstaller || status is UpdateStatus.PermissionRequired) reconcile()
+}
