@@ -417,10 +417,11 @@ internal fun DictationVoiceRecordingDock(
     BoxWithConstraints(modifier.fillMaxWidth().testTag("dictation_voice_recording_dock")) {
         // Scale the text budget, not the fixed 48 dp controls. One line is preferable to losing the transcript
         // in a short locked dock; if even that will not fit, keep the transport and explicit actions reachable.
-        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val fontScale = LocalDensity.current.fontScale
+        val previewScale = fontScale.coerceAtLeast(1f)
         val previewLines = when {
-            !locked || !ui.hasLiveText || maxHeight < maxOf(150.dp, 68.dp + 36.dp * fontScale) -> 0
-            maxHeight < 150.dp + 56.dp * (fontScale - 1f) -> 1
+            !locked || !ui.hasLiveText || maxHeight < maxOf(150.dp, 68.dp + 36.dp * previewScale) -> 0
+            maxHeight < 150.dp + 56.dp * (previewScale - 1f) -> 1
             else -> 2
         }
         // A labelled text action needs more room as the user's font grows. Below that room, keep the same 48 dp action
