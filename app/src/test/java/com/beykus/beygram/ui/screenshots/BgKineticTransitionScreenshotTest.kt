@@ -76,6 +76,7 @@ class BgKineticTransitionScreenshotTest {
                 }
             }
         }
+        compose.mainClock.advanceTimeByFrame()
         waitForCanvas()
         // The first phrase pre-renders the next scene while it is within the look-ahead window.
         compose.waitUntil(10_000) {
