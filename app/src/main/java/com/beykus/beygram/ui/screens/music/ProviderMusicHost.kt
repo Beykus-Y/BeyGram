@@ -83,6 +83,9 @@ interface ProviderMusicHost {
     /** Reference of the artist page of [artistId], for opening it from a search result. */
     fun artistRef(artistId: String): String
 
+    /** Reference of the full, paginated results of one search category: [query] and the source's type wire value. */
+    fun searchRef(query: String, typeWire: String): String
+
     /** Reference of the screen of [playlist], for opening it from a link. */
     fun playlistRef(playlist: ProviderPlaylist): String
 }

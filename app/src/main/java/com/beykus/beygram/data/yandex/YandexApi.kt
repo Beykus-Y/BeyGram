@@ -35,12 +35,14 @@ internal data class YandexWaveBatch(
     val wave: YandexWaveInfo? = null,
 )
 
-/** Detailed album payload with per-disc [volumes] and optional [genre]/[labels] metadata. */
+/** Detailed album payload with per-disc [volumes], optional [genre]/[labels] metadata and [relatedReleases]. */
 internal data class YandexAlbumDetails(
     val album: ProviderAlbum,
     val volumes: List<List<ProviderTrack>>,
     val genre: String?,
     val labels: List<String>,
+    /** Other versions/releases of this album the service lists in `duplicates`; empty when it reports none. */
+    val relatedReleases: List<ProviderAlbum> = emptyList(),
 ) {
     val tracks: List<ProviderTrack> get() = volumes.flatten()
 }
@@ -128,11 +130,75 @@ internal open class YandexApi(
     }
 
     /**
-     * The studio albums of an artist, newest first (`direct-albums`, one page of up to 200). Read-only. The path and the
-     * sort follow the cross-checked contract (#1287 comment 7309295938, §4.5); not yet a live answer.
+     * One page of a single-type search, for the «show all» category list. [type] selects the section; [page] counts
+     * from 0. The path and parameters follow the cross-checked contract (#1287 comment 7309295938, §3.6); the official
+     * client pages a single type this way. Read-only; not yet a live answer.
      */
-    fun artistAlbums(token: String, artistId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
-        call(token, "/artists/${encode(artistId)}/direct-albums", "page=0&page-size=200&sort-by=year") { root ->
+    fun searchPage(token: String, uid: String, text: String, type: YandexSearchType, page: Int, limit: Int): ProviderResult<YandexSearchPage> {
+        val query = "text=${encode(text)}&type=${type.wire}&page=${page.coerceAtLeast(0)}&nocorrect=false"
+        return call(token, "/search", query) { root -> parseSearchPage(root, uid, type, limit) }
+    }
+
+    /**
+     * Tracks of this artist the account already knows: first the ones in its collection, then ones heard in the wave
+     * (`GET /artists/{id}/familiar-you`). Each entry may wrap the track in a `track` object. Read-only; the path and
+     * limits follow yamusic-rs (`artist_familiar`), not yet a live answer. An empty list is normal, not an error.
+     */
+    fun artistFamiliar(token: String, artistId: String, limit: Int): ProviderResult<List<ProviderTrack>> =
+        call(
+            token,
+            "/artists/${encode(artistId)}/familiar-you",
+            "waveTracksLimit=100&collectionTracksLimit=100&collectionAlbumsLimit=20",
+        ) { root ->
+            val result = root.result()
+            val seen = HashSet<String>()
+            val out = ArrayList<ProviderTrack>()
+            for (key in listOf("collection", "wave")) {
+                val array = result.optJSONObject(key)?.optJSONArray("tracks") ?: JSONArray()
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val track = parseTrack(item.optJSONObject("track") ?: item) ?: continue
+                    if (seen.add(track.trackId)) out += track
+                }
+            }
+            out.take(limit.coerceAtLeast(0))
+        }
+
+    /**
+     * Tracks similar to [trackId] (`GET /tracks/{id}/similar`, `result.similarTracks`). Read-only; cross-checked against
+     * yamusic-rs (`similar_tracks`) and the OpenAPI `SimilarTracks` schema, not yet a live answer. Empty when none.
+     */
+    fun similarTracks(token: String, trackId: String, limit: Int): ProviderResult<List<ProviderTrack>> =
+        call(token, "/tracks/${encode(trackId)}/similar") { root ->
+            val array = root.result().optJSONArray("similarTracks") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.let { parseTrack(it) } }
+                .take(limit.coerceAtLeast(0))
+        }
+
+    /**
+     * Any public playlist by its web uuid (`GET /playlist/{uuid}`), not only ones the account owns or follows. The path
+     * is confirmed by MarshalX (`playlist`); not yet a live answer. The answer is the playlist header.
+     */
+    fun playlistByUuid(token: String, uid: String, uuid: String): ProviderResult<ProviderPlaylist> =
+        call(token, "/playlist/${encode(uuid)}") { root -> parsePlaylist(root.result(), uid) }
+
+    /**
+     * A playlist by its owner's login and kind (`GET /users/{login}/playlists/{kind}`), the form web share links use.
+     * The path is confirmed; whether the service accepts a login in place of the numeric uid is not yet live-checked,
+     * so a refusal is reported as a failure and the caller falls back to the browser. The answer is the playlist header.
+     */
+    fun playlistByOwner(token: String, uid: String, owner: String, kind: String): ProviderResult<ProviderPlaylist> =
+        call(token, "/users/${encode(owner)}/playlists/${encode(kind)}", "rich-tracks=false") { root ->
+            parsePlaylist(root.result(), uid)
+        }
+
+    /**
+     * One discography list of an artist, newest first: [path] is `direct-albums` (studio albums and singles),
+     * `also-albums` (compilations) or `discography-albums` (everything). One page of up to 200. Read-only. The paths and
+     * the sort follow the cross-checked contract (#1287 comment 7309295938, §4.5); not yet a live answer.
+     */
+    fun artistAlbums(token: String, artistId: String, limit: Int, path: String = "direct-albums"): ProviderResult<List<ProviderAlbum>> =
+        call(token, "/artists/${encode(artistId)}/$path", "page=0&page-size=200&sort-by=year") { root ->
             val array = root.result().optJSONArray("albums") ?: JSONArray()
             // The server mixes the order even with sort-by=year (§4.5); the official client sorts newest first itself.
             (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.let { parseAlbum(it) } }
@@ -393,7 +459,12 @@ internal open class YandexApi(
             } else {
                 emptyList()
             }
-            YandexAlbumDetails(album = album, volumes = volumes, genre = genre, labels = labels)
+            val duplicatesArray = result.optJSONArray("duplicates") ?: JSONArray()
+            val relatedReleases = (0 until duplicatesArray.length())
+                .mapNotNull { index -> duplicatesArray.optJSONObject(index)?.let { parseAlbum(it) } }
+                .filter { it.id != album.id }
+                .distinctBy { it.id }
+            YandexAlbumDetails(album = album, volumes = volumes, genre = genre, labels = labels, relatedReleases = relatedReleases)
         }
 
     /** The radio settings groups the server offers. Read-only; the answer is parsed defensively (see [parseWaveCatalog]). */
@@ -490,13 +561,16 @@ internal open class YandexApi(
         val artists = o.optJSONArray("artists")?.let { array ->
             (0 until array.length()).mapNotNull { array.optJSONObject(it)?.optionalString("name") }
         }.orEmpty()
+        val year = o.optInt("year", 0).takeIf { it > 0 }
+            ?: o.optionalString("releaseDate")?.take(4)?.toIntOrNull()?.takeIf { it > 0 }
         return ProviderAlbum(
             id = id,
             title = title,
             artists = artists,
-            year = o.optInt("year", 0).takeIf { it > 0 },
+            year = year,
             trackCount = o.optInt("trackCount", 0),
-            coverUrl = coverUrl(o.optionalString("coverUri")),
+            coverUrl = coverUrl(o.optionalString("coverUri") ?: o.optJSONObject("cover")?.optionalString("uri")),
+            type = o.optionalString("type") ?: o.optionalString("albumType"),
         )
     }
 

@@ -60,10 +60,18 @@ interface MusicProvider {
     suspend fun playlistTracks(kind: String, ownerUid: String? = null): ProviderResult<List<ProviderTrack>>
 
     /**
-     * The playlist with this uuid, when the account owns it or follows it. A playlist of another user that the account
-     * does not follow is not found, and the caller opens it in the browser instead.
+     * The playlist with this uuid. A source that can look up any public playlist does so; otherwise it is found only
+     * when the account owns it or follows it, and a playlist of another user that the account does not follow is not
+     * found, so the caller opens it in the browser instead.
      */
     suspend fun playlistByUuid(uuid: String): ProviderResult<ProviderPlaylist> =
+        ProviderResult.Failure(MusicProviderFailure.Unavailable)
+
+    /**
+     * A playlist by its owner's login or uid and its kind, the form `/users/<owner>/playlists/<kind>` web links use.
+     * Sources without the lookup keep this default, so the caller opens the link in the browser instead.
+     */
+    suspend fun playlistByOwner(owner: String, kind: String): ProviderResult<ProviderPlaylist> =
         ProviderResult.Failure(MusicProviderFailure.Unavailable)
 
     suspend fun lyrics(trackId: String): ProviderResult<ProviderLyrics>
@@ -179,6 +187,11 @@ data class ProviderAlbum(
     val year: Int?,
     val trackCount: Int,
     val coverUrl: String?,
+    /**
+     * Release kind the provider reports, such as `single` or `compilation`; null when unknown. Used to group an
+     * artist's discography into albums, singles and compilations. Other sources leave it null.
+     */
+    val type: String? = null,
 ) {
     val performer: String get() = artists.joinToString(", ")
 }
