@@ -65,26 +65,44 @@ class ChatScrollAnchorTest {
     }
 
     @Test fun anchorOfFirstRowAtBottomThreshold() {
-        val atEdge = chatScrollAnchorOf(items, 0, 48, bottomThresholdPx = 48, nowMs = 7L)
+        val atEdge = chatScrollAnchorOf(items, "message:50", 0, 48, bottomThresholdPx = 48, nowMs = 7L)
         assertTrue(atEdge!!.atBottom)
         assertEquals("message:50", atEdge.key)
         assertEquals(50L, atEdge.messageId)
         assertEquals(7L, atEdge.savedAtMs)
 
-        assertFalse(chatScrollAnchorOf(items, 0, 49, bottomThresholdPx = 48, nowMs = 7L)!!.atBottom)
-        assertFalse(chatScrollAnchorOf(items, 1, 0, bottomThresholdPx = 48, nowMs = 7L)!!.atBottom)
+        assertFalse(chatScrollAnchorOf(items, "message:50", 0, 49, bottomThresholdPx = 48, nowMs = 7L)!!.atBottom)
+        assertFalse(chatScrollAnchorOf(items, "message:40", 1, 0, bottomThresholdPx = 48, nowMs = 7L)!!.atBottom)
     }
 
     @Test fun anchorOfAlbumUsesNewestMemberId() {
         val album = ChatMessageListItem("album:9", listOf(message(35), message(36)), 9L)
-        val anchor = chatScrollAnchorOf(listOf(album), 0, 120, bottomThresholdPx = 48, nowMs = 0L)!!
+        val anchor = chatScrollAnchorOf(listOf(album), album.key, 0, 120, bottomThresholdPx = 48, nowMs = 0L)!!
         assertEquals(36L, anchor.messageId)
         assertFalse(anchor.atBottom)
     }
 
     @Test fun anchorOfMissingRowIsNull() {
-        assertNull(chatScrollAnchorOf(emptyList(), 0, 0, bottomThresholdPx = 48, nowMs = 0L))
-        assertNull(chatScrollAnchorOf(items, 9, 0, bottomThresholdPx = 48, nowMs = 0L))
+        assertNull(chatScrollAnchorOf(emptyList(), "message:50", 0, 0, bottomThresholdPx = 48, nowMs = 0L))
+        assertNull(chatScrollAnchorOf(items, null, 9, 0, bottomThresholdPx = 48, nowMs = 0L))
+    }
+
+    @Test fun receivedMessageBetweenLayoutAndLeavingRestoresTheMeasuredMessage() {
+        // The last layout still has message 30 at index 2; state already includes two incoming rows at the tail.
+        val nextSnapshot = listOf(row(70), row(60)) + items
+        val saved = chatScrollAnchorOf(
+            nextSnapshot, measuredKey = items[2].key, firstIndex = 2,
+            offset = 19, bottomThresholdPx = 48, nowMs = 7L,
+        )!!
+        assertEquals("message:30", saved.key)
+        assertEquals(30L, saved.messageId)
+        assertEquals(19, saved.offset)
+        assertFalse(saved.atBottom)
+        assertEquals(4, resolveAnchorIndex(nextSnapshot, saved))
+    }
+
+    @Test fun missingMeasuredKeyIsNotReplacedByTheRowAtItsOldIndex() {
+        assertNull(chatScrollAnchorOf(items, "message:999", 2, 19, bottomThresholdPx = 48, nowMs = 7L))
     }
 
     @Test fun incomingWhileReadingHistoryDoesNotFollow() {

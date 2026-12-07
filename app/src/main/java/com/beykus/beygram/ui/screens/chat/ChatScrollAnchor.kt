@@ -40,13 +40,19 @@ internal fun resolveAnchorIndex(items: List<ChatMessageListItem>, anchor: ChatSc
 }
 
 /**
- * Anchor for the row at [firstIndex] (the bottom-most visible row in the reversed list), [offset] pixels from the edge.
- * Null when there is no such row.
+ * Anchor for the measured bottom-most visible row. [firstIndex] and [offset] describe the last layout; the newer
+ * [items] snapshot may already have inserted rows before that index. Never pair that offset with a different key.
+ * Null when there is no measured row or its key is no longer available.
  */
 internal fun chatScrollAnchorOf(
-    items: List<ChatMessageListItem>, firstIndex: Int, offset: Int, bottomThresholdPx: Int, nowMs: Long
+    items: List<ChatMessageListItem>,
+    measuredKey: String?,
+    firstIndex: Int,
+    offset: Int,
+    bottomThresholdPx: Int,
+    nowMs: Long,
 ): ChatScrollAnchor? {
-    val item = items.getOrNull(firstIndex) ?: return null
+    val item = measuredKey?.let { key -> items.firstOrNull { it.key == key } } ?: return null
     return ChatScrollAnchor(
         key = item.key,
         messageId = item.messages.maxOfOrNull { it.id } ?: 0L,

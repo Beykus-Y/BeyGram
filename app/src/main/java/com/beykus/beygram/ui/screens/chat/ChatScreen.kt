@@ -875,8 +875,17 @@ fun ChatScreen(
     val bottomThresholdPx = with(LocalDensity.current) { 48.dp.roundToPx() }
     DisposableEffect(listState) {
         onDispose {
-            chatScrollAnchorOf(currentListItems, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, bottomThresholdPx, System.currentTimeMillis())
-                ?.let { scrollPosition.anchor = it }
+            // The index belongs to the last measured list, which can lag behind a newly published history.
+            val measuredIndex = listState.firstVisibleItemIndex
+            val measuredKey = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == measuredIndex }?.key as? String
+            chatScrollAnchorOf(
+                currentListItems,
+                measuredKey = measuredKey,
+                firstIndex = measuredIndex,
+                offset = listState.firstVisibleItemScrollOffset,
+                bottomThresholdPx = bottomThresholdPx,
+                nowMs = System.currentTimeMillis(),
+            )?.let { scrollPosition.anchor = it }
             scrollPosition.anchorRestored = false
         }
     }
