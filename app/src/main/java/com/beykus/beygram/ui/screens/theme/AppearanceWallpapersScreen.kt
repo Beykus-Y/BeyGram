@@ -146,7 +146,11 @@ internal fun AppearanceWallpapersPage(
                 modifier = Modifier.weight(1f)
             )
             if (selected != ChatWallpaper.None) {
-                TextButton(onClick = { onDraftChange(draft.copy(wallpaper = ChatWallpaper.None)) }) {
+                TextButton(onClick = {
+                    onDraftChange(draft.copy(wallpaper = ChatWallpaper.None))
+                    // The newly selected tile lives in Colors, not in Patterns or Photo.
+                    categoryName = WallpaperCategory.Colors.name
+                }) {
                     Icon(Icons.Rounded.RestartAlt, null, modifier = Modifier.size(16.dp))
                     Text(stringResource(R.string.wallpaper_reset), Modifier.padding(start = 4.dp), fontSize = 12.sp)
                 }
