@@ -56,6 +56,39 @@ class CallsScreenStateTest {
         assertEquals("p4", state.nextOffset)
     }
 
+    @Test fun refreshDiscardsDeletedCallsInItsRangeButRetainsTheOlderTail() {
+        val state = CallsScreenState()
+        state.replaceFirstPage(page(10, 9, 8, next = "p2"))
+        state.appendPage(page(7, 6, next = "cached-tail"))
+
+        state.replaceFirstPage(page(11, 10, 8, next = "fresh-tail"))
+
+        assertEquals(listOf(11L, 10L, 8L, 7L, 6L), ids(state))
+        assertEquals("cached-tail", state.nextOffset)
+    }
+
+    @Test fun overlappingRefreshWithoutASharedBoundaryUsesTheFreshCursor() {
+        val state = CallsScreenState()
+        state.replaceFirstPage(page(10, 9, 7, next = "p2"))
+        state.appendPage(page(6, 5, next = "cached-tail"))
+
+        state.replaceFirstPage(page(12, 10, 8, next = "fresh-tail"))
+
+        assertEquals(listOf(12L, 10L, 8L), ids(state))
+        assertEquals("fresh-tail", state.nextOffset)
+    }
+
+    @Test fun terminalRefreshNeverRetainsCallsBeyondItsEnd() {
+        val state = CallsScreenState()
+        state.replaceFirstPage(page(10, 9, 8, next = "p2"))
+        state.appendPage(page(7, 6, next = "cached-tail"))
+
+        state.replaceFirstPage(page(10, 8))
+
+        assertEquals(listOf(10L, 8L), ids(state))
+        assertEquals("", state.nextOffset)
+    }
+
     @Test fun appendSkipsCallsThatAreAlreadyListed() {
         val state = CallsScreenState()
         state.replaceFirstPage(page(5, 4, next = "p2"))
