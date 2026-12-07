@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
+import com.beykus.beygram.data.music.provider.ProviderCovers
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import kotlinx.coroutines.CoroutineScope
@@ -98,7 +99,13 @@ internal fun cachedArtworkForRequestAndTrack(requestKey: String?, trackKey: Stri
 internal fun artworkCacheKey(artFile: File?, audioFile: File?): String? {
     if (artFile == null && audioFile == null) return null
     return listOf(artFile, audioFile).joinToString("|") { file ->
-        file?.let { "${it.absolutePath}:${it.length()}:${it.lastModified()}" } ?: "-"
+        file?.let {
+            // A provider cover's name is its content identity. Its mtime only drives disk LRU, so a warm hit keeps the
+            // same decode key while replacement bytes publish a different name and therefore a different key.
+            val providerIdentity = ProviderCovers.artworkCacheIdentity(it)
+            if (providerIdentity != null) "${it.absolutePath}:${it.length()}:$providerIdentity"
+            else "${it.absolutePath}:${it.length()}:${it.lastModified()}"
+        } ?: "-"
     }
 }
 

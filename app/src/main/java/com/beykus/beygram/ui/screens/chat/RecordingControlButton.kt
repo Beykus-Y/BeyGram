@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -65,6 +66,9 @@ internal fun RecordingControlButton(
     onActiveClick: (() -> Unit)? = null,
     activeActionLabel: String? = null,
     onActiveAction: (() -> Unit)? = null,
+    idleActionLabel: String? = null,
+    onIdleAction: (() -> Unit)? = null,
+    idleDictationAvailable: Boolean = false,
 ) {
     val palette = beyGramPalette()
     // Material 3 draws the idle voice control as a filled tonal circle, apart from the grey field beside it.
@@ -81,6 +85,7 @@ internal fun RecordingControlButton(
     val activeClick by rememberUpdatedState(onActiveClick)
     val activeAction by rememberUpdatedState(onActiveAction)
     val currentActiveEnabled by rememberUpdatedState(activeEnabled)
+    val idleAction by rememberUpdatedState(onIdleAction)
     val cancelDistance = with(LocalDensity.current) { 92.dp.toPx() }
     val lockDistance = with(LocalDensity.current) { 72.dp.toPx() }
     val longPressTimeout = LocalViewConfiguration.current.longPressTimeoutMillis
@@ -114,9 +119,15 @@ internal fun RecordingControlButton(
                         if (activeActionLabel != null) activeAction?.invoke() else release(false)
                         true
                     }
-                ) else listOf(
-                    CustomAccessibilityAction(modeLabel) { tap(); true }
-                )
+                ) else buildList {
+                    add(CustomAccessibilityAction(modeLabel) { tap(); true })
+                    if (idleActionLabel != null && idleAction != null) {
+                        add(CustomAccessibilityAction(idleActionLabel) {
+                            idleAction?.invoke()
+                            true
+                        })
+                    }
+                }
             }
         }.pointerInput(enabled, longPressTimeout) {
             if (!enabled) return@pointerInput
@@ -193,13 +204,29 @@ internal fun RecordingControlButton(
                     },
                     CircleShape, embedded = active || canceling, compactControl = true
                 )
-                Icon(if (mode == ComposerRecordingMode.Voice) Icons.Rounded.Mic else Icons.Rounded.Videocam,
-                    contentDescription = null,
-                    tint = when {
-                        active || canceling -> palette.onAccent
-                        tonal -> palette.accentInk
-                        else -> palette.textSecondary
-                    }, modifier = Modifier.size(ComposerIconSize).testTag("recording_control_glyph"))
+                Box(Modifier.size(ComposerIconSize)) {
+                    Icon(
+                        if (mode == ComposerRecordingMode.Voice) Icons.Rounded.Mic else Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = when {
+                            active || canceling -> palette.onAccent
+                            tonal -> palette.accentInk
+                            else -> palette.textSecondary
+                        },
+                        modifier = Modifier.align(Alignment.Center).size(ComposerIconSize)
+                            .testTag("recording_control_glyph"),
+                    )
+                    if (!active && mode == ComposerRecordingMode.Voice && idleDictationAvailable) {
+                        Icon(
+                            Icons.Rounded.Subtitles,
+                            contentDescription = null,
+                            tint = if (tonal) palette.accentInk else palette.textPrimary,
+                            modifier = Modifier.align(Alignment.BottomEnd).size(12.dp)
+                                .background(palette.surface2, CircleShape)
+                                .testTag("dictation_recorder_hint"),
+                        )
+                    }
+                }
             }
         }
     }

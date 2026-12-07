@@ -55,6 +55,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import com.beykus.beygram.ui.components.TextButton
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -132,6 +133,7 @@ import com.beykus.beygram.playback.LocalPlaybackAccountId
 import com.beykus.beygram.playback.EqualizerRuntime
 import com.beykus.beygram.playback.EqualizerStore
 import com.beykus.beygram.ui.components.MainTabRail
+import com.beykus.beygram.ui.components.MainNavigationRailMinWidthDp
 import com.beykus.beygram.ui.components.LocalRailCreateChat
 import com.beykus.beygram.ui.components.LocalWindowLayout
 import com.beykus.beygram.ui.components.WindowNavigation
@@ -3639,6 +3641,11 @@ GlobalSearchScreen(
                             providerFirst = musicSearchProviderFirst
                         )
                         AppRoute.MyMusic -> {
+                            val musicTabVisible = tabVisibility.isVisible(MainTab.Music)
+                            // Phone Music is nested above the bottom tab dock, which owns navigationBars.
+                            // Wide layouts use a side rail instead, so the mini-player keeps its own bottom inset.
+                            val musicPlayerNeedsLocalBottomInset = !musicTabVisible ||
+                                LocalConfiguration.current.screenWidthDp >= MainNavigationRailMinWidthDp
                             val content: @Composable () -> Unit = {
                                 MyMusicScreen(
                                     accountId = selectedAccountId,
@@ -3664,10 +3671,11 @@ GlobalSearchScreen(
                                     onOpenSettings = {
                                         musicSettingsReturnRouteName = AppRoute.MyMusic.name
                                         routeName = AppRoute.MusicSettings.name
-                                    }
+                                    },
+                                    miniPlayerBottomInset = musicPlayerNeedsLocalBottomInset
                                 )
                             }
-                            if (tabVisibility.isVisible(MainTab.Music)) {
+                            if (musicTabVisible) {
                                 MainTabsScaffold(
                                     "${selectedAccountId}:${MainTab.Music.route.name}", MainTab.Music,
                                     tabVisibility, selectTab, tabStateHolder, player = { _, _ -> }

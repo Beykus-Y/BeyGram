@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -21,7 +23,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.material.icons.Icons
@@ -214,6 +219,96 @@ class DictationComposerUiTest {
             }
         }
         rule.onNodeWithContentDescription("Finish and keep text in draft").assertIsNotEnabled()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun idleRecorderExposesDictationAsAnExplicitAccessibilityActionWithoutChangingItsPrimaryAction() {
+        var dictated = 0
+        var accessibleVoiceStarts = 0
+        var modeToggles = 0
+        rule.setContent {
+            BeyGramTheme {
+                Row(
+                    Modifier.width(360.dp).testTag("empty_composer_row"),
+                    verticalAlignment = androidx.compose.ui.Alignment.Bottom,
+                ) {
+                    FormattingTextField(
+                        value = "",
+                        entities = emptyList(),
+                        onChange = {},
+                        onEntitiesChange = {},
+                        placeholder = "Message",
+                        locked = false,
+                        isError = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    RecordingControlButton(
+                        mode = com.beykus.beygram.data.media.ComposerRecordingMode.Voice,
+                        active = false,
+                        canceling = false,
+                        enabled = true,
+                        onTap = { modeToggles++ },
+                        onStart = {},
+                        onAccessibleStart = { accessibleVoiceStarts++ },
+                        onCanceling = {},
+                        onLock = {},
+                        onRelease = {},
+                        idleActionLabel = "Speak a message",
+                        onIdleAction = { dictated++ },
+                        idleDictationAvailable = true,
+                    )
+                }
+            }
+        }
+
+        rule.onNodeWithTag("empty_composer_row").assertHeightIsEqualTo(48.dp)
+        val recorder = rule.onNodeWithContentDescription("Start hands-free voice recording")
+        recorder.assertIsDisplayed().performCustomAccessibilityActionWithLabel("Speak a message")
+        rule.onNodeWithTag("dictation_recorder_hint", useUnmergedTree = true).assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals("The explicit action starts text dictation only", 1, dictated)
+            assertEquals("The explicit action does not also start a voice recording", 0, accessibleVoiceStarts)
+            assertEquals("The explicit action does not toggle voice/video mode", 0, modeToggles)
+        }
+
+        // Android performClick injects a touch tap, which intentionally switches recorder mode.
+        recorder.performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle {
+            assertEquals("The recorder's primary accessibility action is preserved", 1, accessibleVoiceStarts)
+            assertEquals(1, dictated)
+            assertEquals(0, modeToggles)
+        }
+    }
+
+    @Test
+    fun ordinaryVoiceRecorderStartsHandsFreeThroughTheSameSemanticsAction() {
+        var accessibleVoiceStarts = 0
+        var modeToggles = 0
+        rule.setContent {
+            BeyGramTheme {
+                RecordingControlButton(
+                    mode = com.beykus.beygram.data.media.ComposerRecordingMode.Voice,
+                    active = false,
+                    canceling = false,
+                    enabled = true,
+                    onTap = { modeToggles++ },
+                    onStart = { error("Accessibility must not enter the touch gesture path") },
+                    onAccessibleStart = { accessibleVoiceStarts++ },
+                    onCanceling = {},
+                    onLock = {},
+                    onRelease = {},
+                )
+            }
+        }
+
+        rule.onNodeWithContentDescription("Start hands-free voice recording")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle {
+            assertEquals(1, accessibleVoiceStarts)
+            assertEquals(0, modeToggles)
+        }
     }
 
     @Test
