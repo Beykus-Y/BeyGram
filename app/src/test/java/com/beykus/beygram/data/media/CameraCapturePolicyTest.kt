@@ -7,6 +7,26 @@ import org.junit.Test
 
 class CameraCapturePolicyTest {
     @Test
+    fun savedPhotoPresetDoesNotLimitIdleVideoZoom() {
+        assertFalse(cameraZoomRebindAllowed(CameraCaptureMode.Photo, front = false, ready = true,
+            captureBusy = false, standardPhotoMode = false))
+        assertTrue(cameraZoomRebindAllowed(CameraCaptureMode.Video, front = false, ready = true,
+            captureBusy = false, standardPhotoMode = false))
+    }
+
+    @Test
+    fun cameraZoomCannotRebindDuringATakeOrAnUnreadyOrFrontSession() {
+        for (mode in CameraCaptureMode.entries) {
+            assertFalse(cameraZoomRebindAllowed(mode, front = false, ready = true,
+                captureBusy = true, standardPhotoMode = true))
+            assertFalse(cameraZoomRebindAllowed(mode, front = false, ready = false,
+                captureBusy = false, standardPhotoMode = true))
+            assertFalse(cameraZoomRebindAllowed(mode, front = true, ready = true,
+                captureBusy = false, standardPhotoMode = true))
+        }
+    }
+
+    @Test
     fun zoomShortcutsFollowTheCapabilitiesOfTheBoundCamera() {
         assertEquals(listOf(0.5f, 1f, 2f, 3f), cameraZoomShortcuts(0.5f, 8f))
         assertEquals(listOf(0.6f, 1f, 2f), cameraZoomShortcuts(0.6f, 2.8f))
