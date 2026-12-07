@@ -74,7 +74,7 @@ self-instrumenting модуль может указать на тестовый 
 ```powershell
 # Холодный старт: 5 прогонов, StartupTimingMetric (DEV benchmark)
 ./gradlew :macrobenchmark:connectedDevBenchmarkAndroidTest `
-  -Pandroid.testInstrumentationRunnerArguments.class=com.beykus.beygram.macrobenchmark.StartupBenchmark `
+  '-Pandroid.testInstrumentationRunnerArguments.class=com.beykus.beygram.macrobenchmark.StartupBenchmark#coldStartupNoCompilation' `
   -Pandroid.testInstrumentationRunnerArguments.targetPackage=com.beykus.beygram.dev.benchmark
 
 # Навигация и скролл: 5 прогонов, FrameTimingMetric
@@ -84,11 +84,13 @@ self-instrumenting модуль может указать на тестовый 
 
 # Stable-канал: com.beykus.beygram.benchmark
 ./gradlew :macrobenchmark:connectedProdBenchmarkAndroidTest `
-  -Pandroid.testInstrumentationRunnerArguments.class=com.beykus.beygram.macrobenchmark.StartupBenchmark `
+  '-Pandroid.testInstrumentationRunnerArguments.class=com.beykus.beygram.macrobenchmark.StartupBenchmark#coldStartupNoCompilation' `
   -Pandroid.testInstrumentationRunnerArguments.targetPackage=com.beykus.beygram.benchmark
 ```
 
 Пакет под тестом всегда указывается явно (см. команды выше) и обязан оканчиваться на `.benchmark`.
+
+Для измерения холодного старта сначала войдите в изолированный benchmark-пакет с тестовым аккаунтом, у которого виден хотя бы один чат. Оба cold-сценария проверяют список после каждого запуска: экран входа, загрузка без данных или пустой аккаунт не дают результат. Отдельно запускайте `#coldStartupWithBaselineProfile` только после упаковки реального профиля. Проверка экрана не заменяет `timeToFullDisplay`: если платформа не дала эту метрику, фиксируйте только доступный `timeToInitialDisplay`.
 
 Методика: `setupBlock` останавливает приложение и доводит его до нужного экрана (список чатов или конкретный чат), а
 измеряемый блок содержит только действие — открытие чата, возврат или скролл. Каждый такой сценарий проверяет, что

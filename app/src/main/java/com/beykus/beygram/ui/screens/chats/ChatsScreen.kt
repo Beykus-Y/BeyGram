@@ -108,6 +108,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -135,6 +136,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.ListDensity
 import com.beykus.beygram.data.update.UpdateBannerState
@@ -180,6 +182,8 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.beykus.beygram.ui.accessibility.accessibleChatRowDescription
@@ -229,6 +233,7 @@ private val archivePullThreshold = 104.dp
 private val chatListEdgeFadeHeight = 24.dp
 
 @Composable
+@OptIn(ExperimentalComposeUiApi::class)
 fun ChatsScreen(
     chats: List<ChatPreview>,
     archivedChats: List<ChatPreview>,
@@ -909,6 +914,12 @@ fun ChatsScreen(
             // Under glass chrome the rows run on beneath the pane and are blurred there: dissolving them on a 24 dp strip
             // first would cut a row off before it reaches the glass (the glass layout only).
             modifier = modifier.nestedScroll(pullConnection).nestedScroll(headerConnection)
+                .then(
+                    if (BuildConfig.BUILD_TYPE == "benchmark" && query.isBlank() &&
+                        (regularChats.isNotEmpty() || pinnedChats.isNotEmpty())
+                    ) Modifier.semantics { testTagsAsResourceId = true }.testTag("benchmark_startup_chat_list")
+                    else Modifier
+                )
                 .chatListEdgeFade(topPadding, fadeBottom = dock.floating && dock.contentInset == 0.dp) {
                     if (glass) 0f else topEdgeFade
                 },
