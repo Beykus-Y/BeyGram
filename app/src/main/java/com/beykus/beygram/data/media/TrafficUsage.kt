@@ -35,6 +35,9 @@ internal class TrafficUsageAccumulator {
     private val transfers = LinkedHashMap<Int, Transfer>()
     private var autoBytes = 0L
     private var manualBytes = 0L
+    /** Rebuilt only when the active set or an origin changes, not on every progress callback. */
+    private var activeOrigins: Map<Int, TrafficOrigin> = emptyMap()
+    private var current = TrafficUsageSnapshot()
 
     /**
      * Starts a new attempt or reactivates a transfer that TDLib paused. [alreadyDownloadedBytes] is
@@ -64,13 +67,13 @@ internal class TrafficUsageAccumulator {
             existing.highWater = if (preserveWatermark) maxOf(existing.highWater, baseline) else baseline
             existing.active = true
         }
-        return snapshot()
+        return rebuild()
     }
 
     @Synchronized
     fun promote(fileId: Int): TrafficUsageSnapshot {
         transfers[fileId]?.let { if (it.origin == TrafficOrigin.Auto) it.origin = TrafficOrigin.Manual }
-        return snapshot()
+        return rebuild()
     }
 
     /**
@@ -82,27 +85,38 @@ internal class TrafficUsageAccumulator {
     @Synchronized
     fun progress(fileId: Int, downloadedBytes: Long): TrafficUsageSnapshot {
         val bytes = downloadedBytes.coerceAtLeast(0L)
-        val transfer = transfers.getOrPut(fileId) { Transfer(TrafficOrigin.Auto, 0L, active = true) }
-        if (bytes > transfer.highWater) {
-            val delta = bytes - transfer.highWater
-            if (transfer.origin == TrafficOrigin.Auto) autoBytes += delta else manualBytes += delta
-            transfer.highWater = bytes
+        val transfer = transfers[fileId]
+        if (transfer == null) {
+            val created = Transfer(TrafficOrigin.Auto, 0L, active = true)
+            transfers[fileId] = created
+            if (bytes > 0L) {
+                autoBytes += bytes
+                created.highWater = bytes
+            }
+            return rebuild()
         }
-        return snapshot()
+        if (bytes <= transfer.highWater) return current
+        val delta = bytes - transfer.highWater
+        if (transfer.origin == TrafficOrigin.Auto) autoBytes += delta else manualBytes += delta
+        transfer.highWater = bytes
+        // Progress changes bytes only; the active origins are the same immutable map.
+        return TrafficUsageSnapshot(autoBytes, manualBytes, activeOrigins).also { current = it }
     }
 
     /** Hides a transfer from the live indicator but keeps its watermark for the terminal TDLib update. */
     @Synchronized
     fun finish(fileId: Int): TrafficUsageSnapshot {
-        transfers[fileId]?.active = false
-        return snapshot()
+        val transfer = transfers[fileId]
+        if (transfer == null || !transfer.active) return current
+        transfer.active = false
+        return rebuild()
     }
 
     /** Forgets a finished or cancelled transfer after its last progress was accounted for. */
     @Synchronized
     fun release(fileId: Int): TrafficUsageSnapshot {
-        transfers.remove(fileId)
-        return snapshot()
+        if (transfers.remove(fileId) == null) return current
+        return rebuild()
     }
 
     @Synchronized
@@ -112,11 +126,14 @@ internal class TrafficUsageAccumulator {
     fun hasTransfer(fileId: Int): Boolean = transfers.containsKey(fileId)
 
     @Synchronized
-    fun snapshot(): TrafficUsageSnapshot = TrafficUsageSnapshot(
-        autoBytes = autoBytes,
-        manualBytes = manualBytes,
+    fun snapshot(): TrafficUsageSnapshot = current
+
+    /** Called under the lock when the set of active transfers or one of their origins changes. */
+    private fun rebuild(): TrafficUsageSnapshot {
         activeOrigins = transfers.filterValues { it.active }.mapValues { it.value.origin }
-    )
+        return TrafficUsageSnapshot(autoBytes = autoBytes, manualBytes = manualBytes, activeOrigins = activeOrigins)
+            .also { current = it }
+    }
 }
 
 /** Observable wrapper used by the repository and by the UI. All updates happen on the caller's thread. */
