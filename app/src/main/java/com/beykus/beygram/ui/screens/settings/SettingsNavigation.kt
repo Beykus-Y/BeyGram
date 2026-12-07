@@ -101,7 +101,11 @@ internal enum class SettingsItem(val page: SettingsPage, val keywords: List<Stri
     ),
     Speech(
         SettingsPage.DataNetwork,
-        listOf("речь", "распознавание", "расшифровка", "speech", "recognition", "transcription"),
+        listOf(
+            "речь", "распознавание", "расшифровка", "диктовка", "голосовой ввод",
+            "speech", "recognition", "transcription", "dictation", "voice typing",
+            "Diktat", "Spracheingabe", "dictado", "dictée", "saisie vocale",
+        ),
     ),
     Updates(
         SettingsPage.UpdatesHelp,
