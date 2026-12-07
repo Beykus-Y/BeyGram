@@ -116,13 +116,13 @@ internal fun BgBeatSection(
     }
 
     // Match the analysis card strictly to the displayed audio item
-    if (!bgBeatStateMatchesDisplayedItem(uiState, item.key)) {
+    val canRefresh = bgBeatStateMatchesDisplayedItem(uiState, item.key)
+    if (!canRefresh) {
         return
     }
 
     // The player shows only a finished result: a wave of the track and a small BPM caption. States that matter
     // only to the analysis (ready to start, unsupported file, an error) stay out of the player screen.
-    val canRefresh = stateItemKey == null || stateItemKey == item.key
     when (val s = uiState) {
         is BgBeatUiState.Disabled, is BgBeatUiState.Idle, is BgBeatUiState.Ineligible, is BgBeatUiState.Error -> return
         is BgBeatUiState.Analyzing -> {
