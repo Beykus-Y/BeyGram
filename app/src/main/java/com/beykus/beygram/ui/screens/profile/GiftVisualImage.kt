@@ -65,6 +65,8 @@ internal fun GiftVisualImage(
     size: Dp,
     /** A static cell never plays or downloads the sticker itself; it shows the thumbnail, used for small symbols. */
     staticOnly: Boolean = false,
+    /** Profile C retains artwork across collapse. Null keeps the usual tile playback policy. */
+    artworkHidden: Boolean? = null,
     fallback: @Composable () -> Unit
 ) {
     val access = LocalGiftFileAccess.current
@@ -109,7 +111,10 @@ internal fun GiftVisualImage(
     val budget = LocalGiftAnimationBudget.current
     val budgetKey = remember { Any() }
     var budgetGranted by remember(budget, budgetKey) { mutableStateOf(budget == null) }
-    val wantsPlay = animated && autoplay.eligible.value
+    // TGS can pause and resume the same frame. For an already-playing WebP, Android's drawable
+    // restarts at frame zero after stop/start, so leave that budgeted drawable running under the fade.
+    val retainWebp = visual.format == StickerFileFormat.Webp && budgetGranted
+    val wantsPlay = animated && autoplay.eligible.value && (artworkHidden != true || retainWebp)
     DisposableEffect(budget, budgetKey, wantsPlay, path) {
         if (budget == null) {
             budgetGranted = true
@@ -140,7 +145,10 @@ internal fun GiftVisualImage(
         when {
             // With animation off, TgsSticker shows the poster and never parses the file.
             path != null && !staticOnly && visual.format == StickerFileFormat.Tgs ->
-                TgsSticker(path, Modifier.fillMaxSize(), playing = shouldPlay, poster = preview, fallback = preview)
+                TgsSticker(
+                    path, Modifier.fillMaxSize(), playing = shouldPlay, poster = preview,
+                    retainProgressOnPause = artworkHidden != null, fallback = preview,
+                )
             path != null && !staticOnly && visual.format == StickerFileFormat.Webp ->
                 LocalMediaImage(path, Modifier.fillMaxSize(), fit = true, animate = shouldPlay)
             else -> preview()
