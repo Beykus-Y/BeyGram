@@ -14,6 +14,8 @@
 #include <android/log.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -68,6 +70,22 @@ std::string bytesToString(JNIEnv* env, jbyteArray bytes) {
         env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte*>(out.data()));
     }
     return out;
+}
+
+// Exact JNI wire shape: expected original duration, then four independent optional
+// start/stop pairs in source seconds. The planner verifies bounds against PCM.
+bgmedia::mix::MixCueHints readSourceCues(JNIEnv* env, jdoubleArray sourceCues) {
+    constexpr jsize kValueCount = 9;
+    if (!sourceCues || env->GetArrayLength(sourceCues) != kValueCount) return {};
+    std::array<jdouble, kValueCount> values{};
+    env->GetDoubleArrayRegion(sourceCues, 0, kValueCount, values.data());
+    const auto window = [&](std::size_t offset) -> std::optional<bgmedia::mix::MixCueWindow> {
+        const double start = values[offset];
+        const double stop = values[offset + 1];
+        if (!std::isfinite(start) || !std::isfinite(stop) || start < 0.0 || stop <= start) return {};
+        return bgmedia::mix::MixCueWindow{start, stop};
+    };
+    return bgmedia::mix::MixCueHints{values[0], window(1), window(3), window(5), window(7)};
 }
 
 // Escapes control characters and quotes. Valid UTF-8 above 0x7f is copied as is.
@@ -297,19 +315,21 @@ Java_com_beykus_beygram_media_bgmix_BgMixNative_nativeDestroy(JNIEnv*, jclass, j
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_beykus_beygram_media_bgmix_BgMixNative_nativeAddTrack(JNIEnv* env, jclass, jlong handle, jbyteArray path, jdouble bpm) {
+Java_com_beykus_beygram_media_bgmix_BgMixNative_nativeAddTrack(
+        JNIEnv* env, jclass, jlong handle, jbyteArray path, jdouble bpm, jdoubleArray sourceCues) {
 #if defined(HAVE_BGMEDIA) && HAVE_BGMEDIA
     MixHost* host = hostFrom(handle);
     if (!host) return 0;
     std::lock_guard lock(host->control);
     const std::string file = bytesToString(env, path);
     host->setTempoPrior(file, static_cast<double>(bpm));
-    return static_cast<jlong>(host->session->addTrack(std::filesystem::path(file)));
+    return static_cast<jlong>(host->session->addTrack(std::filesystem::path(file), readSourceCues(env, sourceCues)));
 #else
     (void)env;
     (void)handle;
     (void)path;
     (void)bpm;
+    (void)sourceCues;
     return 0;
 #endif
 }
