@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.R
@@ -115,14 +116,15 @@ private fun PolicyMenu(label: Int, options: List<Int>, selected: Int, onSelect: 
 }
 
 @Composable
-private fun GainSlider(label: Int, percent: Int, silentAtZero: Boolean = false, onChange: (Int) -> Unit) {
+internal fun GainSlider(label: Int, percent: Int, silentAtZero: Boolean = false, onChange: (Int) -> Unit) {
     val description = stringResource(label)
     // The slider drags on local state and writes the preference once, when the finger lifts.
     var draft by remember(percent) { mutableStateOf(percent.toFloat()) }
     val shown = draft.roundToInt()
+    val silentLabel = if (silentAtZero && shown == 0) stringResource(R.string.coexistence_silent) else null
     Text(
-        if (silentAtZero && shown == 0) {
-            stringResource(R.string.coexistence_selection, description, stringResource(R.string.coexistence_silent))
+        if (silentLabel != null) {
+            stringResource(R.string.coexistence_selection, description, silentLabel)
         } else {
             stringResource(R.string.coexistence_percent, description, shown)
         }
@@ -132,6 +134,9 @@ private fun GainSlider(label: Int, percent: Int, silentAtZero: Boolean = false, 
         onValueChange = { draft = it },
         onValueChangeFinished = { onChange(draft.roundToInt()) },
         valueRange = 0f..100f,
-        modifier = Modifier.semantics { contentDescription = description },
+        modifier = Modifier.semantics {
+            contentDescription = description
+            if (silentLabel != null) stateDescription = silentLabel
+        },
     )
 }
