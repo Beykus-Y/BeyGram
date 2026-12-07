@@ -187,7 +187,8 @@ internal class AttachmentState(
     private val sendMedia: suspend (AttachmentSendSnapshot, List<OutgoingMedia>, String, List<MessageTextEntity>) -> Result<Unit>,
     private val sendSticker: suspend (OutgoingMedia, MessageSendOptions) -> Result<Unit>,
     private val sendExtra: suspend (MessageExtraDraft, MessageSendOptions) -> Result<Unit>,
-    internal val mediaLaunchController: ComposerMediaLaunchController? = null
+    internal val mediaLaunchController: ComposerMediaLaunchController? = null,
+    private val discardConfirmState: MutableState<Boolean> = mutableStateOf(false),
 ) {
     var menuOpen by mutableStateOf(false)
     var cameraOpen by mutableStateOf(false)
@@ -1039,8 +1040,29 @@ internal class AttachmentState(
         qualityState.value = HashMap()
     }
 
+    val discardConfirmationOpen: Boolean get() = discardConfirmState.value
+
+    fun requestDiscardConfirmation() {
+        if (!sending && pending.isNotEmpty()) discardConfirmState.value = true
+    }
+
+    fun cancelDiscardConfirmation() {
+        discardConfirmState.value = false
+    }
+
+    /** Back dismisses a panel; it must not delete files without the existing destructive confirmation. */
+    fun backFromComposer() {
+        when {
+            discardConfirmationOpen -> cancelDiscardConfirmation()
+            menuOpen -> dismissTransientPanel()
+            pending.isNotEmpty() -> requestDiscardConfirmation()
+            else -> discardAll()
+        }
+    }
+
     fun discardAll() {
         if (sending) return
+        cancelDiscardConfirmation()
         cancelLocationRequest()
         importJob?.cancel()
         clearQualityState()
@@ -1235,6 +1257,7 @@ internal fun rememberAttachmentState(
     val scope = rememberCoroutineScope()
     val pending = rememberSaveable(accountId, chatId) { mutableStateOf(arrayListOf<OutgoingMedia>()) }
     val error = rememberSaveable(accountId, chatId) { mutableStateOf<String?>(null) }
+    val discardConfirm = rememberSaveable(accountId, chatId) { mutableStateOf(false) }
     val viewOnce = rememberSaveable(accountId, chatId) { mutableStateOf(false) }
     // The editor owns the only reference to an un-staged camera take; keep it across rotation.
     val editor = rememberSaveable(accountId, chatId) { mutableStateOf<PhotoEditorSession?>(null) }
@@ -1254,7 +1277,8 @@ internal fun rememberAttachmentState(
             sendMedia = { snapshot, media, caption, entities -> currentSend(snapshot, media, caption, entities) },
             sendSticker = { media, options -> currentSticker(media, options) },
             sendExtra = { draft, options -> currentSendExtra(draft, options) },
-            mediaLaunchController = mediaLaunchController)
+            mediaLaunchController = mediaLaunchController,
+            discardConfirmState = discardConfirm)
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MediaLimits.MAX_ATTACHMENTS)) { state.prepare(it, false) }
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { state.prepare(it, true) }
@@ -1332,8 +1356,6 @@ internal fun AttachmentPanel(
     embedded: Boolean = false
 ) {
     val palette = beyGramPalette()
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focus = LocalFocusManager.current
     val configuration = LocalConfiguration.current
     val visible = state.menuOpen || state.active || state.error != null || state.notice != null || state.canRetryCapture
     val viewOnceAvailable = ViewOncePolicy.canSend(state.outgoingPending, allowViewOnce, scheduled = false)
@@ -1342,7 +1364,6 @@ internal fun AttachmentPanel(
     LaunchedEffect(viewOnceAvailable, state.pending) {
         if (!viewOnceAvailable) state.viewOnce = false
     }
-    var discardConfirm by rememberSaveable { mutableStateOf(false) }
     // Retain only the outgoing presentation for a short closing fade. Staging, deletion
     // and upload state change immediately; this snapshot never restores a removed file.
     var exitPreview by remember(state) { mutableStateOf<List<OutgoingMedia>>(emptyList()) }
@@ -1406,7 +1427,7 @@ internal fun AttachmentPanel(
                 onDownloadFile = onDownloadFile,
                 viewOnceAvailable = viewOnceAvailable,
                 maxListHeight = maxListHeight,
-                onDiscardRequested = { discardConfirm = true }
+                onDiscardRequested = state::requestDiscardConfirmation
             )
             !visible && exitPreview.isNotEmpty() -> PreparedAttachmentsPanel(
                 state = state,
@@ -1476,23 +1497,27 @@ internal fun AttachmentPanel(
         Spacer(Modifier.height(4.dp))
     }
     }
-    if (discardConfirm) {
-        BeyGramDialog(
-            onDismissRequest = { discardConfirm = false },
-            title = stringResource(R.string.composer_attachments_clear_title),
-            message = stringResource(R.string.composer_attachments_clear_message),
-            confirmText = stringResource(R.string.composer_attachments_clear_confirm),
-            onConfirm = {
-                discardConfirm = false
-                state.discardAll()
-                focus.clearFocus()
-                keyboard?.hide()
-            },
-            destructive = true,
-            dismissText = stringResource(R.string.composer_attachments_clear_keep),
-            onDismiss = { discardConfirm = false }
-        )
-    }
+}
+
+@Composable
+internal fun AttachmentDiscardDialog(state: AttachmentState) {
+    if (!state.discardConfirmationOpen) return
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    BeyGramDialog(
+        onDismissRequest = state::cancelDiscardConfirmation,
+        title = stringResource(R.string.composer_attachments_clear_title),
+        message = stringResource(R.string.composer_attachments_clear_message),
+        confirmText = stringResource(R.string.composer_attachments_clear_confirm),
+        onConfirm = {
+            state.discardAll()
+            focus.clearFocus()
+            keyboard?.hide()
+        },
+        destructive = true,
+        dismissText = stringResource(R.string.composer_attachments_clear_keep),
+        onDismiss = state::cancelDiscardConfirmation,
+    )
 }
 
 /**
