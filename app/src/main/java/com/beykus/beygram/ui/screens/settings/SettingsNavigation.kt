@@ -132,7 +132,8 @@ internal data class SettingsSearchEntry<T>(
 /**
  * Case- and diacritic-insensitive settings search. Every word in [query] must match the title or a keyword. When a
  * query matches no row directly, it is matched against the hub name, so "Kommunikation" in German or "Données" in
- * French still finds the whole hub without adding every localized hub name as a keyword.
+ * French still finds the whole hub without adding every localized hub name as a keyword. A query may also
+ * combine the hub and row names, but only when neither already provides a result.
  */
 internal fun <T> filterSettingsSearch(
     entries: List<SettingsSearchEntry<T>>,
@@ -140,24 +141,32 @@ internal fun <T> filterSettingsSearch(
 ): List<SettingsSearchEntry<T>> {
     val terms = normalizeSettingsSearchText(query).split(' ').filter { it.isNotEmpty() }
     if (terms.isEmpty()) return entries
-    val direct = entries.filter { entry ->
+    fun matchesRow(entry: SettingsSearchEntry<T>, includeSection: Boolean): Boolean {
         val haystack = normalizeSettingsSearchText(
             buildString {
                 append(entry.title)
+                if (includeSection) {
+                    append(' ')
+                    append(entry.section)
+                }
                 entry.keywords.forEach { keyword ->
                     append(' ')
                     append(keyword)
                 }
             }
         )
-        terms.all { term -> haystack.contains(term) }
+        return terms.all { term -> haystack.contains(term) }
     }
+
+    val direct = entries.filter { matchesRow(it, includeSection = false) }
     if (direct.isNotEmpty()) return direct
-    // A hub name is a broader match than a destination, so it is only used when no destination matched directly.
-    return entries.filter { entry ->
+    // Preserve the existing hub browsing behavior for pure hub names.
+    val hub = entries.filter { entry ->
         val section = normalizeSettingsSearchText(entry.section)
         terms.all { term -> section.contains(term) }
     }
+    if (hub.isNotEmpty()) return hub
+    return entries.filter { matchesRow(it, includeSection = true) }
 }
 
 /**

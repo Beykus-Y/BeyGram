@@ -176,6 +176,17 @@ class SettingsScreenNavigationUiTest {
         compose.onNodeWithText(app.getString(R.string.settings_search_no_results)).assertExists()
     }
 
+    @Test fun searchWithHubAndDestinationWordsOpensTheExistingProxySettings() {
+        val opened = mutableListOf<String>()
+        render(opened)
+
+        compose.onNode(hasSetTextAction()).performTextInput("данные прокси")
+        compose.onNodeWithText(app.getString(R.string.settings_search_no_results)).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.start_proxy_settings))
+            .performScrollTo().performClick()
+        assertEquals(listOf("proxy"), opened)
+    }
+
     @Test fun rootColumnsUseHeadingSemantics() {
         render(mutableListOf())
         val heading = SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit)
