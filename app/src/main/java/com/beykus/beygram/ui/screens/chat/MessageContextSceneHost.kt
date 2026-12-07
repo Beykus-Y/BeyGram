@@ -1,7 +1,6 @@
 package com.beykus.beygram.ui.screens.chat
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.beykus.beygram.domain.model.ChatMessage
@@ -31,9 +30,8 @@ internal fun messageContextSceneEligible(
     if (!message.supportsContextScene()) return false
     // The scene copy renders text, not the wave card; it must never expose the hidden invitation link as plain text.
     if (bgWaveStateOf(message) != null) return false
-    val media = message.media ?: return true
-    // A media bubble is foregrounded only while the reader may still act on it. An answer that has not arrived keeps
-    // the scene: deciding on an unknown would drop the bubble out of the scene and pull it back once capabilities load.
+    if (message.media == null) return true
+    // Unknown rights make the bubble a candidate only; the presentation defers drawing until the answer.
     return capabilities == null ||
         capabilities.canForward ||
         (capabilities.canCopy && message.text.isNotBlank())
@@ -99,9 +97,9 @@ internal fun MessageContextSceneHost(
     translation: TranslationUiState? = null
 ) {
     val capabilities = actions.capabilities
-    val eligible = remember(chat.isSecret, chat.hasProtectedContent, message, capabilities) {
-        messageContextSceneEligible(chat, message, capabilities)
-    }
+    val presentation = rememberContextScenePresentation(chat, message, capabilities, capabilityLoadFailed = actions.error != null)
+    if (presentation == ContextScenePresentation.AwaitingMediaRights) return
+    val eligible = presentation == ContextScenePresentation.Lifted
     // TDLib already forbids this; keep a local guard so a stale capability response cannot expose view-once.
     val guarded = capabilities?.let { caps ->
         if (message.isViewOnce) caps.copy(canForward = false, canCopy = false, canGetLink = false, canEdit = false) else caps

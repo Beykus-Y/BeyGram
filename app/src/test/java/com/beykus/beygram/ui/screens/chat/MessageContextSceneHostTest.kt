@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -417,13 +418,78 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         }
     }
 
-    @Test fun mediaWithoutCopyOrForwardRightsFallsBackOnlyWhenTheAnswerIsKnown() {
+    @Test fun mediaDoesNotLiftBeforeALateDenialOrAfterAFailedLookup() {
         val media = textMessage().copy(media = MessageMedia(kind = MediaKind.Photo, fileId = 7))
-        // Unknown capabilities must not decide: a decision on "unknown" would pull the bubble out and back.
-        assertTrue(messageContextSceneEligible(privateChat(), media, null))
-        assertTrue(messageContextSceneEligible(privateChat(), media, capabilities(canForward = true)))
-        assertTrue(messageContextSceneEligible(privateChat(), media, capabilities(canCopy = true)))
-        assertFalse(messageContextSceneEligible(privateChat(), media, capabilities(canCopy = false, canForward = false)))
+        val chat = privateChat()
+        assertEquals(ContextScenePresentation.AwaitingMediaRights, contextScenePresentation(chat, media, null, false))
+        assertEquals(
+            ContextScenePresentation.Compact,
+            contextScenePresentation(chat, media, capabilities(canCopy = false, canForward = false), false)
+        )
+        assertEquals(ContextScenePresentation.Compact, contextScenePresentation(chat, media, null, true))
+        assertEquals(
+            ContextScenePresentation.Compact,
+            contextScenePresentation(chat.copy(hasProtectedContent = true), media, null, false)
+        )
+    }
+
+    @Test fun confirmedAllowedMediaOpensLiftedAndTextDoesNotWaitForMediaRights() {
+        val chat = privateChat()
+        val message = textMessage()
+        val media = message.copy(media = MessageMedia(kind = MediaKind.Photo, fileId = 7))
+        assertEquals(ContextScenePresentation.AwaitingMediaRights, contextScenePresentation(chat, media, null, false))
+        assertEquals(
+            ContextScenePresentation.Lifted,
+            contextScenePresentation(chat, media, capabilities(canCopy = false, canForward = true), false)
+        )
+        assertEquals(
+            ContextScenePresentation.Lifted,
+            contextScenePresentation(chat, media, capabilities(canCopy = true, canForward = false), false)
+        )
+        assertEquals(ContextScenePresentation.Lifted, contextScenePresentation(chat, message, null, false))
+    }
+
+    @Test fun allowedAfterTheShortWaitUpdatesRightsButDoesNotLiftTheAlreadyVisibleMenu() {
+        val chat = privateChat()
+        val media = textMessage().copy(media = MessageMedia(kind = MediaKind.Photo, fileId = 7))
+        val rights = mutableStateOf<MessageCapabilities?>(null)
+        var shown: ContextScenePresentation? = null
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val current = rememberContextScenePresentation(chat, media, rights.value, false)
+            SideEffect { shown = current }
+        }
+
+        compose.runOnIdle { assertEquals(ContextScenePresentation.AwaitingMediaRights, shown) }
+        compose.mainClock.advanceTimeBy(MEDIA_CONTEXT_RIGHTS_WAIT_MS + 2 * 16)
+        compose.runOnIdle {
+            assertEquals(ContextScenePresentation.Compact, shown)
+            rights.value = capabilities()
+        }
+        compose.mainClock.advanceTimeBy(32L)
+        compose.runOnIdle { assertEquals(ContextScenePresentation.Compact, shown) }
+    }
+
+    @Test fun retryAfterAnErrorDoesNotHideTheCompactMenuWhileWaitingAgain() {
+        val chat = privateChat()
+        val media = textMessage().copy(media = MessageMedia(kind = MediaKind.Photo, fileId = 7))
+        val failed = mutableStateOf(true)
+        val rights = mutableStateOf<MessageCapabilities?>(null)
+        var shown: ContextScenePresentation? = null
+        compose.setContent {
+            val current = rememberContextScenePresentation(chat, media, rights.value, failed.value)
+            SideEffect { shown = current }
+        }
+
+        compose.runOnIdle {
+            assertEquals(ContextScenePresentation.Compact, shown)
+            failed.value = false
+        }
+        compose.runOnIdle {
+            assertEquals(ContextScenePresentation.Compact, shown)
+            rights.value = capabilities()
+        }
+        compose.runOnIdle { assertEquals(ContextScenePresentation.Compact, shown) }
     }
 
     @Test fun textWithoutCopyRightsStillOpensTheSceneButCannotSelect() {
