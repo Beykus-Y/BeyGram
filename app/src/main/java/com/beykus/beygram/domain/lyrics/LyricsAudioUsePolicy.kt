@@ -31,8 +31,8 @@ internal data class LyricsAudioUsePolicy(
 
 /**
  * Local audio analysis and lyric export are independent permissions. In particular, a readable playback path is not
- * evidence that a provider authorizes analysis. Yandex's current public terms do not explicitly confirm that use, so
- * production callers leave [yandexAnalysisConfirmed] false until that evidence exists.
+ * evidence that a provider authorizes analysis. Production callers pass [YandexLocalAnalysisPolicy.allows] instead of
+ * granting all Yandex tracks; that policy is empty until a documented, track-specific permission exists.
  */
 internal fun lyricsAudioUsePolicy(
     track: TrackIdentity,

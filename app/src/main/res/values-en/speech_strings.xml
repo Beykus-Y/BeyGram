@@ -41,6 +41,7 @@
     <string name="bg_speech_send_voice">Send voice message</string>
     <string name="bg_speech_voice_encode_error">Could not create the voice message. You can still insert the recognized text.</string>
     <string name="bg_speech_lyrics_generate">Generate lyrics</string>
+    <string name="bg_speech_lyrics_transcribe_audio">Transcribe audio</string>
     <string name="bg_speech_lyrics_verify">Verify lyric timings</string>
     <string name="bg_speech_lyrics_align">Align lyrics to audio</string>
     <string name="bg_speech_lyrics_experiment">On-device BG Speech experiment. Results depend on the recording.</string>
@@ -64,7 +65,7 @@
     <string name="bg_speech_download_percent">Downloading · %1$d%%</string>
     <string name="bg_speech_lyrics_original">Original result</string>
     <string name="bg_speech_lyrics_local_unavailable_title">Local transcription unavailable</string>
-    <string name="bg_speech_lyrics_source_unconfirmed">The Yandex Music terms available to the app do not confirm local audio analysis. Playback alone does not grant permission. BG Lyrics has not started analysis or a separate download.</string>
+    <string name="bg_speech_lyrics_source_unconfirmed">The Yandex Music terms (§2.7) do not allow processing Content without Yandex\'s consent. No documented permission exists for this track. Playback or a completed download does not grant it, so BG Lyrics does not start analysis.</string>
     <string name="bg_speech_lyrics_private_media">Local analysis of private or expiring content is blocked.</string>
     <string name="bg_speech_lyrics_protected_content">The protected-chat setting blocks analysis of this audio.</string>
     <string name="bg_speech_lyrics_privacy_unknown">Privacy settings could not be confirmed, so analysis is blocked.</string>

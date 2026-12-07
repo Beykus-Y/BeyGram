@@ -75,6 +75,7 @@ internal fun LyricsNoTextWithPolicy(
     audioDownload: LyricsAudioDownloadStatus = LyricsAudioDownloadStatus(),
     onOpenSpeechSettings: (() -> Unit)? = null,
     onOpenSpeechExperiments: (() -> Unit)? = null,
+    generationOptInRequired: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val palette = beyGramPalette()
@@ -99,7 +100,7 @@ internal fun LyricsNoTextWithPolicy(
                 else -> {
                     Spacer(Modifier.height(12.dp))
                     if (policy.analysisBlock != null) LocalLyricsPolicyNotice(policy = policy, modifier = Modifier.fillMaxWidth())
-                    else LocalLyricsSpeechSetup(onOpenSpeechSettings, onOpenSpeechExperiments)
+                    else LocalLyricsSpeechSetup(onOpenSpeechSettings, onOpenSpeechExperiments, generationOptInRequired)
                 }
             }
         }
@@ -126,7 +127,11 @@ private fun LocalLyricsDownloadStatus(status: LyricsAudioDownloadStatus) {
 }
 
 @Composable
-private fun LocalLyricsSpeechSetup(onOpenSettings: (() -> Unit)?, onOpenExperiments: (() -> Unit)?) {
+private fun LocalLyricsSpeechSetup(
+    onOpenSettings: (() -> Unit)?,
+    onOpenExperiments: (() -> Unit)?,
+    generationOptInRequired: Boolean,
+) {
     val context = LocalContext.current
     val service = androidx.compose.runtime.remember(context) { SpeechService.get(context) }
     val settings by service.settings.settings.collectAsStateWithLifecycle()
@@ -139,7 +144,7 @@ private fun LocalLyricsSpeechSetup(onOpenSettings: (() -> Unit)?, onOpenExperime
             detail = R.string.bg_speech_enable_for_lyrics,
             onOpenSettings = onOpenSettings,
         )
-        !settings.generateLyrics -> LocalLyricsSetupPrompt(
+        generationOptInRequired && !settings.generateLyrics -> LocalLyricsSetupPrompt(
             title = R.string.bg_speech_generation_disabled,
             detail = R.string.bg_speech_enable_generation,
             onOpenSettings = onOpenExperiments,

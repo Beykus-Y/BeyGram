@@ -41,6 +41,7 @@
     <string name="bg_speech_send_voice">Sprachnachricht senden</string>
     <string name="bg_speech_voice_encode_error">Die Sprachnachricht konnte nicht erstellt werden. Der erkannte Text kann eingefügt werden.</string>
     <string name="bg_speech_lyrics_generate">Liedtext generieren</string>
+    <string name="bg_speech_lyrics_transcribe_audio">Audio transkribieren</string>
     <string name="bg_speech_lyrics_verify">Liedtext-Zeitmarken prüfen</string>
     <string name="bg_speech_lyrics_align">Liedtext mit Audio abgleichen</string>
     <string name="bg_speech_lyrics_experiment">Lokales BG-Speech-Experiment. Das Ergebnis hängt von der Aufnahme ab.</string>
@@ -64,7 +65,7 @@
     <string name="bg_speech_download_percent">Download · %1$d%%</string>
     <string name="bg_speech_lyrics_original">Originalergebnis</string>
     <string name="bg_speech_lyrics_local_unavailable_title">Lokale Transkription nicht verfügbar</string>
-    <string name="bg_speech_lyrics_source_unconfirmed">Die verfügbaren Yandex-Music-Bedingungen bestätigen keine lokale Audioanalyse. Wiedergabe allein erteilt keine Erlaubnis. BG Lyrics hat weder eine Analyse noch einen separaten Download gestartet.</string>
+    <string name="bg_speech_lyrics_source_unconfirmed">Die Yandex-Music-Bedingungen (§2.7) erlauben die Verarbeitung von Inhalten nicht ohne Zustimmung von Yandex. Für diesen Titel liegt keine dokumentierte Erlaubnis vor. Wiedergabe oder ein abgeschlossener Download erteilen sie nicht; BG Lyrics startet keine Analyse.</string>
     <string name="bg_speech_lyrics_private_media">Die lokale Analyse privater oder selbstlöschender Inhalte ist gesperrt.</string>
     <string name="bg_speech_lyrics_protected_content">Die Einstellung für geschützte Chats blockiert die Analyse dieses Audios.</string>
     <string name="bg_speech_lyrics_privacy_unknown">Die Datenschutzeinstellungen konnten nicht bestätigt werden; die Analyse ist gesperrt.</string>

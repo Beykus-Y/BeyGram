@@ -41,6 +41,7 @@
     <string name="bg_speech_send_voice">Отправить голосовое</string>
     <string name="bg_speech_voice_encode_error">Не удалось создать голосовое. Можно вставить распознанный текст.</string>
     <string name="bg_speech_lyrics_generate">Сгенерировать текст песни</string>
+    <string name="bg_speech_lyrics_transcribe_audio">Расшифровать аудио</string>
     <string name="bg_speech_lyrics_verify">Проверить тайминги песни</string>
     <string name="bg_speech_lyrics_align">Сопоставить текст с аудио</string>
     <string name="bg_speech_lyrics_experiment">Локальный эксперимент BG Speech. Результат зависит от записи.</string>
@@ -64,7 +65,7 @@
     <string name="bg_speech_download_percent">Загрузка · %1$d%%</string>
     <string name="bg_speech_lyrics_original">Исходный результат</string>
     <string name="bg_speech_lyrics_local_unavailable_title">Локальная расшифровка недоступна</string>
-    <string name="bg_speech_lyrics_source_unconfirmed">Условия Яндекс Музыки, доступные приложению, не подтверждают локальный анализ аудио. Само воспроизведение не означает разрешение. BG Lyrics не запускает анализ или отдельную загрузку.</string>
+    <string name="bg_speech_lyrics_source_unconfirmed">Условия Яндекс Музыки (§2.7) не разрешают переработку материалов без согласия Яндекса. Подтверждённого разрешения для этого трека нет. Воспроизведение или завершённая загрузка не дают такого разрешения; BG Lyrics не запускает анализ.</string>
     <string name="bg_speech_lyrics_private_media">Локальный анализ приватного или исчезающего содержимого запрещён.</string>
     <string name="bg_speech_lyrics_protected_content">Настройки защищённого чата запрещают анализ этого аудио.</string>
     <string name="bg_speech_lyrics_privacy_unknown">Настройки приватности не подтверждены, поэтому анализ заблокирован.</string>
