@@ -5,6 +5,7 @@ import android.os.PowerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -19,21 +20,25 @@ internal object SilenceAnalyzer {
     private val queue = SilenceMeasurementQueue(scope)
 
     /**
-     * Measures the items that are complete public music files and have no stored result yet. Only a cheap file-length
-     * check runs before queueing; decoding never blocks the caller.
+     * Measures the items that are complete public music files and have no stored result yet. Every disk check,
+     * including the file size that names the version, runs on the analyzer's background scope: this may be called
+     * from playback on the main thread.
      */
     fun request(context: Context, items: List<PlaybackItem>) {
         val app = context.applicationContext
-        val tasks = items.mapNotNull { item ->
-            if (!isMeasurable(item)) return@mapNotNull null
-            // Only a complete file has a stable version: a partial download has fewer bytes than the message says.
-            val length = completeFileLength(item) ?: return@mapNotNull null
-            val key = cacheKey(item)
-            // Once the store is warm, a stored version needs neither a task nor a background coroutine.
-            if (SilenceEdgeStore.lookup(key, length) != null) return@mapNotNull null
-            MeasurementTask(app, item.path, key, length)
+        val measurable = items.filter { isMeasurable(it) }
+        if (measurable.isEmpty()) return
+        scope.launch {
+            val tasks = measurable.mapNotNull { item ->
+                // Only a complete file has a stable version: a partial download has fewer bytes than the message says.
+                val length = completeFileLength(item) ?: return@mapNotNull null
+                val key = cacheKey(item)
+                // Once the store is warm, a stored version needs neither a task nor a worker.
+                if (SilenceEdgeStore.lookup(key, length) != null) return@mapNotNull null
+                MeasurementTask(app, item.path, key, length)
+            }
+            queue.submit(tasks)
         }
-        queue.submit(tasks)
     }
 
     /** One queued version of one complete file. The file is checked again right before decoding. */
