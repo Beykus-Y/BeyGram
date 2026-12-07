@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -111,6 +112,32 @@ class DictationVoiceDockNarrowScreenshotTest {
         }
     }
 
+    @Test
+    fun shortNarrowRtlLargeFontKeepsOnePreviewLineAndFullHeightControls() {
+        var usedText = false
+        compose.setContent {
+            BeyGramTheme {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                    LocalDensity provides Density(LocalDensity.current.density, 2f),
+                ) {
+                    NarrowVoiceDockScene(modifier = Modifier.heightIn(max = 160.dp), onUseText = { usedText = true })
+                }
+            }
+        }
+
+        val row = compose.onNodeWithTag("dictation_composer_row").fetchSemanticsNode().boundsInRoot
+        listOf("Pause", "Cancel dictation", "Finish and keep text in draft", "Send voice message").forEach { label ->
+            compose.onNodeWithContentDescription(label).assertHeightIsEqualTo(48.dp).assertInside(row)
+        }
+        val preview = compose.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val oneLineBudgetPx = with(compose.density) { 48.dp.toPx() }
+        assertTrue("the short dock keeps a readable single line: $preview", preview.height in 1f..oneLineBudgetPx)
+        compose.onNodeWithTag("dictation_use_text").performClick()
+        compose.runOnIdle { assertTrue(usedText) }
+    }
+
     private fun SemanticsNodeInteraction.assertInside(row: androidx.compose.ui.geometry.Rect) {
         assertIsDisplayed()
         val bounds = fetchSemanticsNode().boundsInRoot
@@ -122,10 +149,10 @@ class DictationVoiceDockNarrowScreenshotTest {
 }
 
 @androidx.compose.runtime.Composable
-private fun NarrowVoiceDockScene(onUseText: () -> Unit) {
+private fun NarrowVoiceDockScene(modifier: Modifier = Modifier, onUseText: () -> Unit) {
     val palette = beyGramPalette()
     Column(Modifier.fillMaxSize().background(palette.screen), verticalArrangement = Arrangement.Bottom) {
-        Box(Modifier.width(280.dp).testTag("dictation_composer_row")) {
+        Box(modifier.width(280.dp).testTag("dictation_composer_row")) {
             Row(
                 Modifier.fillMaxWidth().background(palette.surface).padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.Bottom,
