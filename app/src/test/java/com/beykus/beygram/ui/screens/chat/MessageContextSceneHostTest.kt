@@ -166,9 +166,17 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         val popupTime = compose.onNode(hasText("18:41") and hasAnyAncestor(isPopup()), useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         assertEquals(sourceTime.bottom - sourceBubble.top, popupTime.bottom - popupBounds.top, 5f)
-        val sourceAfter = compose.onNodeWithTag("message-bubble:1", useUnmergedTree = true)
-            .fetchSemanticsNode().boundsInRoot
-        val timeAfter = compose.onNodeWithText("18:41", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        // Source and lifted preview coexist in separate Compose roots while the menu is open.
+        // Match the source explicitly, rather than relying on whichever root is enumerated first.
+        val outsidePopup = !hasAnyAncestor(isPopup())
+        val sourceAfter = compose.onNode(
+            hasTestTag("message-bubble:1") and outsidePopup,
+            useUnmergedTree = true
+        ).fetchSemanticsNode().boundsInRoot
+        val timeAfter = compose.onNode(
+            hasText("18:41") and outsidePopup,
+            useUnmergedTree = true
+        ).fetchSemanticsNode().boundsInRoot
         assertEquals(sourceBubble.width, sourceAfter.width, 1f)
         assertEquals(sourceBubble.height, sourceAfter.height, 1f)
         assertEquals(sourceTime.bottom - sourceBubble.top, timeAfter.bottom - sourceAfter.top, 2f)
