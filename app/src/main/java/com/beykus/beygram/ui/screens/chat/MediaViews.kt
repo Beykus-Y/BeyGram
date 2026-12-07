@@ -2236,6 +2236,20 @@ private fun LocalVideo(
     var video by remember(path, loop, sourceKey) { mutableStateOf(VideoPlayerState()) }
     // Просмотр отмечается, когда файл начинает играть после нажатия или открытия. Возврат из буферизации отметку не повторяет.
     var startRequested by remember(path, loop) { mutableStateOf(false) }
+    var boost2x by remember(player) { mutableStateOf(false) }
+    val gestureScope = rememberCoroutineScope()
+    val haptic by rememberUpdatedState(androidx.compose.ui.platform.LocalHapticFeedback.current)
+    val hold = remember(player, gestureScope, lifecycle) {
+        VideoSpeedHold(
+            scope = gestureScope,
+            canBoost = { currentActive && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
+            onBoost = { enabled ->
+                boost2x = enabled
+                if (enabled) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                player.setPlaybackSpeed(if (enabled) 2.0f else 1.0f)
+            },
+        )
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -2292,6 +2306,7 @@ private fun LocalVideo(
         }
         player.prepare()
         onDispose {
+            hold.stop()
             player.removeListener(listener)
             // Сводка замеров уходит один раз на просмотр. В ней нет имени файла и содержимого.
             if (!loop && metrics.hasPlayed()) runCatching {
@@ -2312,15 +2327,21 @@ private fun LocalVideo(
         if (!player.isPlaying) startRequested = true
         player.play()
     }
-    DisposableEffect(player, lifecycle) {
+    DisposableEffect(player, lifecycle, hold) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) player.pause()
+            if (event == Lifecycle.Event.ON_STOP) {
+                hold.stop()
+                player.pause()
+            }
             // Анимация без панели управления играет сама, пока страница на экране: после возврата в приложение она продолжает.
             // Возврат не ставит отметку снова: первый запуск её уже поставил.
             if (event == Lifecycle.Event.ON_START && loop && currentActive) player.play()
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        onDispose {
+            hold.stop()
+            lifecycle.removeObserver(observer)
+        }
     }
     fun seek(fraction: Float) {
         val target = seekPositionMs(fraction, video.durationMs) ?: return
@@ -2338,6 +2359,7 @@ private fun LocalVideo(
             if (!loop) PlaybackEngine.beginInterruption(interruptionOwner)
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) play()
         } else {
+            hold.stop()
             PlaybackEngine.endInterruption(interruptionOwner)
             player.pause()
         }
@@ -2366,8 +2388,6 @@ private fun LocalVideo(
         }
     }
     else Box(Modifier.fillMaxSize()) {
-        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-        var boost2x by remember(path) { mutableStateOf(false) }
         var gestureHud by remember(path) { mutableStateOf<String?>(null) }
         val brightnessLabel = stringResource(R.string.viewer_brightness)
         val volumeLabel = stringResource(R.string.viewer_volume)
@@ -2386,23 +2406,15 @@ private fun LocalVideo(
                 .then(
                     if (!loop) {
                         Modifier
-                            .pointerInput(player, path) {
+                            .pointerInput(hold, active) {
+                                if (!active) return@pointerInput
                                 detectTapGestures(
                                     onPress = {
-                                        val holdJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
-                                            kotlinx.coroutines.delay(280L)
-                                            boost2x = true
-                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                            player.setPlaybackSpeed(2.0f)
-                                        }
+                                        val press = hold.start()
                                         try {
                                             tryAwaitRelease()
                                         } finally {
-                                            holdJob.cancel()
-                                            if (boost2x) {
-                                                boost2x = false
-                                                player.setPlaybackSpeed(1.0f)
-                                            }
+                                            hold.release(press)
                                         }
                                     }
                                 )
