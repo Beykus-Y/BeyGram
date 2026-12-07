@@ -407,7 +407,7 @@ internal fun ChatSearchResults(
                     }
                 }
                 // Пустая первая страница с курсором: дальше можно пройти кнопкой, иначе выдача обрывается.
-                if (hasMore) SearchMoreButton(busy, onMore)
+                if (hasMore && error == null) SearchMoreButton(busy, onMore)
             }
             ChatSearchListState.Results -> LazyColumn(
                 Modifier.fillMaxSize().alpha(if (stale) 0.5f else 1f),
@@ -425,9 +425,14 @@ internal fun ChatSearchResults(
                 }
                 // Устаревшие результаты (запрос или фильтр уже поменялся) видны, но открыть их нельзя.
                 items(results, key = { it.id }) { message -> SearchResultRow(message, needle, enabled = !stale) { if (!stale) onOpen(message, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) } }
-                if (hasMore) item(key = "search_more") { SearchMoreButton(busy, onMore) }
+                if (hasMore && error == null) item(key = "search_more") { SearchMoreButton(busy, onMore) }
                 error?.let { message ->
-                    item(key = "search_error") { Text(message, color = palette.danger, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).errorAnnouncement()) }
+                    item(key = "search_error") {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                            Text(message, color = palette.danger, fontSize = 14.sp, modifier = Modifier.errorAnnouncement())
+                            TextButton(onClick = onRetry) { Text(stringResource(R.string.common_retry)) }
+                        }
+                    }
                 }
             }
         }
