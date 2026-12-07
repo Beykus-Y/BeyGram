@@ -134,6 +134,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1563,8 +1564,18 @@ internal fun rememberSmoothPositionMs(positionMs: Long, durationMs: Long, playin
     return shown
 }
 
+/**
+ * Fraction of the track under the thumb. The draw lambda calls it with the interpolated position on every frame; the
+ * accessibility value calls it with whole seconds only, so the semantics tree does not change on every frame.
+ */
+internal fun seekBarFraction(positionMs: Long, durationMs: Long, overrideFraction: Float? = null): Float {
+    if (overrideFraction != null) return overrideFraction.coerceIn(0f, 1f)
+    if (durationMs <= 0L) return 0f
+    return (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+}
+
 @Composable
-private fun PlayerSeekBar(
+internal fun PlayerSeekBar(
     position: PlaybackPositionUi,
     fallbackDurationSeconds: Int,
     contentLabel: String,
@@ -1580,7 +1591,13 @@ private fun PlayerSeekBar(
     val fallbackDurationMs = (fallbackDurationSeconds.coerceAtLeast(0) * 1000L)
     val duration = position.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
     val enabled = duration > 0L
-    val played = overrideFraction ?: if (duration > 0L) (smoothMs.value.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    // The thumb moves every frame, but the accessible value and the label only need whole seconds. This derived state
+    // keeps the composition still between seconds; the drawn fill below reads smoothMs inside the draw lambda.
+    val playedSecond by remember(smoothMs) { derivedStateOf { smoothMs.value / 1_000L } }
+    // Milliseconds, not a fraction round-trip: the same value as PlayerTimeRow shows, so the text cannot land on the
+    // previous second through float rounding.
+    val playedMs = overrideFraction?.let { (it.coerceIn(0f, 1f) * duration).toLong() } ?: (playedSecond * 1_000L)
+    val played = seekBarFraction(playedMs, duration)
     val buffered = if (duration > 0L) position.bufferedFraction.coerceIn(0f, 1f) else 0f
     val trackHeightDp by animateDpAsState(
         targetValue = if (dragging != null) 6.dp else 4.dp,
@@ -1594,7 +1611,7 @@ private fun PlayerSeekBar(
     )
     val stateText = stringResource(
         R.string.player_progress_a11y,
-        playbackClock((played * duration).toLong()),
+        playbackClock(playedMs.coerceIn(0L, duration)),
         playbackClock(duration)
     )
     val density = LocalDensity.current
@@ -1674,45 +1691,77 @@ private fun PlayerSeekBar(
                 .onGloballyPositioned { targets.seek = it }
                 .graphicsLayer { alpha = if (PlayerExpansion.fullSharedHidden(FlightRole.Progress)) 0f else 1f }
         ) {
-            val padding = 10.dp.toPx()
-            val trackWidth = (size.width - padding * 2f).coerceAtLeast(1f)
-            val centerY = size.height / 2f
-            val trackHeight = trackHeightDp.toPx()
-            val start = Offset(padding, centerY)
-            fun barEnd(fraction: Float) = Offset(padding + trackWidth * fraction, centerY)
-            val track = if (enabled) palette.divider else palette.divider.copy(alpha = 0.5f)
-            drawLine(track, start, Offset(padding + trackWidth, centerY), strokeWidth = trackHeight, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            if (buffered > 0f) {
-                drawLine(
-                    palette.accent.copy(alpha = 0.32f),
-                    start,
-                    barEnd(buffered),
-                    strokeWidth = trackHeight,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round
-                )
-            }
-            if (played > 0f) {
-                drawLine(
-                    if (enabled) palette.accent else palette.textSecondary,
-                    start,
-                    barEnd(played),
-                    strokeWidth = trackHeight,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round
-                )
-            }
-            if (enabled) {
-                drawCircle(
-                    color = palette.accent,
-                    radius = thumbRadiusDp.toPx(),
-                    center = Offset(barEnd(played).x, centerY)
-                )
-                drawCircle(
-                    color = palette.surface,
-                    radius = (thumbRadiusDp * 0.42f).toPx(),
-                    center = Offset(barEnd(played).x, centerY)
-                )
-            }
+            // Read the interpolated playhead in draw: a tick invalidates the canvas, not the composition above it.
+            drawSeekBarTrack(
+                playedFraction = seekBarFraction(smoothMs.value, duration, overrideFraction),
+                bufferedFraction = buffered,
+                enabled = enabled,
+                dividerColor = palette.divider,
+                accentColor = palette.accent,
+                surfaceColor = palette.surface,
+                textSecondaryColor = palette.textSecondary,
+                paddingPx = 10.dp.toPx(),
+                trackHeightPx = trackHeightDp.toPx(),
+                thumbRadiusPx = thumbRadiusDp.toPx()
+            )
         }
+    }
+}
+
+/** Draws the seek track, the buffered span, the played fill and the thumb. All parameters are draw-time values. */
+internal fun DrawScope.drawSeekBarTrack(
+    playedFraction: Float,
+    bufferedFraction: Float,
+    enabled: Boolean,
+    dividerColor: Color,
+    accentColor: Color,
+    surfaceColor: Color,
+    textSecondaryColor: Color,
+    paddingPx: Float,
+    trackHeightPx: Float,
+    thumbRadiusPx: Float
+) {
+    val trackWidth = (size.width - paddingPx * 2f).coerceAtLeast(1f)
+    val centerY = size.height / 2f
+    val start = Offset(paddingPx, centerY)
+    fun barEnd(fraction: Float) = Offset(paddingPx + trackWidth * fraction, centerY)
+    val track = if (enabled) dividerColor else dividerColor.copy(alpha = 0.5f)
+    drawLine(
+        track,
+        start,
+        Offset(paddingPx + trackWidth, centerY),
+        strokeWidth = trackHeightPx,
+        cap = androidx.compose.ui.graphics.StrokeCap.Round
+    )
+    if (bufferedFraction > 0f) {
+        drawLine(
+            accentColor.copy(alpha = 0.32f),
+            start,
+            barEnd(bufferedFraction),
+            strokeWidth = trackHeightPx,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+    }
+    if (playedFraction > 0f) {
+        drawLine(
+            if (enabled) accentColor else textSecondaryColor,
+            start,
+            barEnd(playedFraction),
+            strokeWidth = trackHeightPx,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+    }
+    if (enabled) {
+        drawCircle(
+            color = accentColor,
+            radius = thumbRadiusPx,
+            center = Offset(barEnd(playedFraction).x, centerY)
+        )
+        drawCircle(
+            color = surfaceColor,
+            radius = thumbRadiusPx * 0.42f,
+            center = Offset(barEnd(playedFraction).x, centerY)
+        )
     }
 }
 
