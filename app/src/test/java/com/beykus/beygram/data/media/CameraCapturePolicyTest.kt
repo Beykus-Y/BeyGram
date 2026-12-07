@@ -96,6 +96,25 @@ class CameraCapturePolicyTest {
     }
 
     @Test
+    fun modeResetAndTemporaryNarrowerRangeDoNotReplaceTheSelectedExposure() {
+        val preference = CameraExposurePreference()
+        preference.select("back", 7)
+
+        val resetReading = cameraExposureIndexForBinding(true, -2..2, preferredIndex = 0)
+        assertEquals(0, resetReading)
+        assertEquals(2, preference.restoreIndex("back", -2..2))
+        assertEquals(null, preference.restoreIndex("back", 0..0))
+
+        // Switching back to a mode that supports the original setting recovers it.
+        assertEquals(7, preference.restoreIndex("back", -12..12))
+        assertEquals(null, preference.restoreIndex("front", -12..12))
+        preference.select("front", -2)
+        preference.select("back", 0)
+        assertEquals(0, preference.restoreIndex("back", -12..12))
+        assertEquals(-2, preference.restoreIndex("front", -12..12))
+    }
+
+    @Test
     fun zoomStaysInsideTheCameraRange() {
         assertEquals(2f, cameraZoomTarget(1f, 2f, 1f, 4f), 0.001f)
         assertEquals(4f, cameraZoomTarget(3f, 2f, 1f, 4f), 0.001f)

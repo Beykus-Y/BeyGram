@@ -38,6 +38,21 @@ internal fun cameraExposureIndexForBinding(
     return (preferredIndex ?: neutral).coerceIn(range)
 }
 
+/**
+ * A viewer-session preference, not the last hardware reading. A reset, failed apply or a narrow
+ * mode may temporarily report a different value without changing what the user selected.
+ */
+internal class CameraExposurePreference {
+    private val selected = mutableMapOf<Any, Int>()
+
+    fun select(camera: Any, index: Int) {
+        selected[camera] = index
+    }
+
+    fun restoreIndex(camera: Any, currentRange: IntRange): Int? =
+        selected[camera]?.let { cameraExposureIndexForBinding(true, currentRange, it) }
+}
+
 /** Clamps a pinch gesture to the range CameraX reports for the currently bound lens. */
 internal fun cameraZoomTarget(current: Float, scale: Float, min: Float?, max: Float?): Float {
     val lower = min?.takeIf { it.isFinite() && it > 0f } ?: 1f
