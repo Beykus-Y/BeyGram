@@ -36,15 +36,19 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import com.beykus.beygram.ui.components.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -60,6 +64,47 @@ import com.beykus.beygram.domain.model.StickerSetSummary
 import com.beykus.beygram.ui.components.beyGramPalette
 import kotlinx.coroutines.flow.StateFlow
 
+/** Search replaces the header, so return focus to the restored entry after its new node attaches. */
+@Composable
+internal fun StickerPanelNavigationHeader(
+    view: StickerPanelView,
+    placeholder: String,
+    onQueryChange: (String) -> Unit,
+    onBack: () -> Unit,
+    onSearch: () -> Unit,
+    onClose: () -> Unit,
+    onSelectTab: (StickerPanelTab) -> Unit,
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val searchField = remember { FocusRequester() }
+    val searchButton = remember { FocusRequester() }
+    var wasSearching by remember { mutableStateOf(false) }
+    val searchActive = view.searchActive
+    if (searchActive) {
+        StickerPanelSearchHeader(view.query, placeholder, searchField, onQueryChange, onBack, onClose)
+    } else {
+        StickerPanelHeader(
+            selectedTab = view.tab,
+            canGoBack = view.canGoBack,
+            showSearch = true,
+            onBack = onBack,
+            onSearch = onSearch,
+            onClose = onClose,
+            onSelectTab = onSelectTab,
+            searchModifier = Modifier.focusRequester(searchButton),
+        )
+    }
+    LaunchedEffect(searchActive) {
+        if (searchActive) {
+            searchField.requestFocus()
+        } else {
+            keyboard?.hide()
+            if (wasSearching) searchButton.requestFocus()
+        }
+        wasSearching = searchActive
+    }
+}
+
 @Composable
 internal fun StickerPanelHeader(
     selectedTab: StickerPanelTab,
@@ -68,7 +113,8 @@ internal fun StickerPanelHeader(
     onBack: () -> Unit,
     onSearch: () -> Unit,
     onClose: () -> Unit,
-    onSelectTab: (StickerPanelTab) -> Unit
+    onSelectTab: (StickerPanelTab) -> Unit,
+    searchModifier: Modifier = Modifier,
 ) {
     val palette = beyGramPalette()
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -79,7 +125,7 @@ internal fun StickerPanelHeader(
         }
         StickerPanelTabs(selectedTab, onSelectTab, Modifier.weight(1f))
         if (showSearch) {
-            IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
+            IconButton(onClick = onSearch, modifier = searchModifier.size(48.dp)) {
                 Icon(Icons.Rounded.Search, stringResource(R.string.sticker_panel_search), tint = palette.textSecondary)
             }
         }
