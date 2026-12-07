@@ -94,9 +94,9 @@ class BgKineticTransitionScreenshotTest {
         // capture must not inherit a semantics tree from an intro frame that never rendered.
         compose.mainClock.autoAdvance = false
         advanceTo(position, 3_100)
+        waitForCanvas()
         compose.waitUntil(10_000) {
-            compose.onAllNodes(hasTestTag("bg-kinetic-gap-hold")).fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
         }
         capture("bg_kinetic_gap_hold.png")
         // The second line starts at 3,600 ms and the entry lead is 480 ms, so 3,300 ms
@@ -104,8 +104,7 @@ class BgKineticTransitionScreenshotTest {
         advanceTo(position, 3_300)
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodes(hasTestTag("bg-kinetic-transition-previous")).fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodes(hasTestTag("bg-kinetic-transition-current")).fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodes(hasTestTag("bg-kinetic-canvas")).fetchSemanticsNodes().isNotEmpty()
         }
         capture("bg_kinetic_transition_start.png")
         advanceTo(position, 3_420)

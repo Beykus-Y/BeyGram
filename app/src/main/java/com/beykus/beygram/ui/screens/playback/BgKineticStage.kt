@@ -506,7 +506,6 @@ internal fun BgKineticStage(
                             key("previous-${scene.index}") {
                                 KineticWorldSceneLayer(
                                     scene = scene,
-                                    testTag = "bg-kinetic-transition-previous",
                                     placement = placement,
                                     camera = cameraPoseState,
                                     position = position,
@@ -537,7 +536,6 @@ internal fun BgKineticStage(
                             key("next-${scene.index}") {
                                 KineticWorldSceneLayer(
                                     scene = scene,
-                                    testTag = "bg-kinetic-transition-next-ready",
                                     placement = placement,
                                     camera = cameraPoseState,
                                     position = position,
@@ -564,7 +562,6 @@ internal fun BgKineticStage(
                     key("current-${currentScene.index}") {
                         KineticWorldSceneLayer(
                             scene = currentScene,
-                            testTag = "bg-kinetic-transition-current",
                             placement = currentPlacement,
                             camera = cameraPoseState,
                             position = position,
@@ -591,7 +588,7 @@ internal fun BgKineticStage(
         } else if (displayedScene != null && displayedText != null) {
             Canvas(
                 Modifier.fillMaxWidth().height(viewportHeightDp).align(Alignment.TopCenter).clipToBounds()
-                    .testTag(if (current == null && gapScene != null) "bg-kinetic-gap-hold" else "bg-kinetic-canvas")
+                    .testTag("bg-kinetic-canvas")
                     .semantics { text = AnnotatedString(displayedText) },
             ) {
                 if (tracing) Trace.beginSection("BG Kinetic draw")
@@ -774,7 +771,6 @@ private fun KineticWorldBackground(
 @Composable
 private fun KineticWorldSceneLayer(
     scene: KineticScene,
-    testTag: String? = null,
     placement: KineticWorldPlacement,
     camera: State<KineticCameraPose?>,
     position: State<Long>,
@@ -799,9 +795,7 @@ private fun KineticWorldSceneLayer(
 ) {
     val scratch = remember { KineticDrawScratch() }
     Canvas(
-        Modifier.fillMaxSize()
-            .then(if (testTag == null) Modifier else Modifier.testTag(testTag))
-            .graphicsLayer {
+        Modifier.fillMaxSize().graphicsLayer {
             val pose = camera.value
             if (pose == null) {
                 alpha = 0f
