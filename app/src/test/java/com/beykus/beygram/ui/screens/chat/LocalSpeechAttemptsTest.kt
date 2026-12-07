@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -19,12 +20,13 @@ class LocalSpeechAttemptsTest {
         val attempts = LocalSpeechAttempts(backgroundScope)
         val oldCleanup = CompletableDeferred<Unit>()
         val retryCompletion = CompletableDeferred<Unit>()
-        attempts.start(1L) { publish ->
+        attempts.start(1L) { publish, ownsResult ->
             try {
                 awaitCancellation()
             } finally {
                 withContext(NonCancellable) {
                     oldCleanup.await()
+                    assertFalse(ownsResult())
                     publish(LocalSpeechState.Failed(SpeechError.Recognition))
                 }
             }
@@ -33,9 +35,10 @@ class LocalSpeechAttemptsTest {
 
         attempts.cancel(1L)
         assertEquals(emptyMap<Long, LocalSpeechState>(), attempts.states.value)
-        attempts.start(1L) { publish ->
+        attempts.start(1L) { publish, ownsResult ->
             publish(LocalSpeechState.Pending(0.5f))
             retryCompletion.await()
+            assertTrue(ownsResult())
             publish(LocalSpeechState.NeedsModel(4))
         }
         runCurrent()
@@ -54,7 +57,7 @@ class LocalSpeechAttemptsTest {
         val attempts = LocalSpeechAttempts(backgroundScope)
         var restarted = false
         var callback: ((LocalSpeechState?) -> Unit)? = null
-        attempts.start(1L) { publish -> callback = publish; awaitCancellation() }
+        attempts.start(1L) { publish, _ -> callback = publish; awaitCancellation() }
         runCurrent()
         attempts.close()
         checkNotNull(callback).invoke(LocalSpeechState.NeedsModel(4))

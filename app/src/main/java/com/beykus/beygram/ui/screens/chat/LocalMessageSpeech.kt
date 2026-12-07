@@ -97,7 +97,7 @@ internal class LocalMessageSpeech(
         val media = message.media ?: return
         val previousFailure = states.value[message.id] as? LocalSpeechState.Failed
         val repairModel = retry && previousFailure?.reason == SpeechError.Integrity
-        attempts.start(message.id) { publish ->
+        attempts.start(message.id) { publish, ownsResult ->
             try {
                 if (!service.isSupported()) throw SpeechException(SpeechError.Unsupported)
                 val model = service.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
@@ -138,7 +138,7 @@ internal class LocalMessageSpeech(
                         publish(LocalSpeechState.Pending(fraction))
                     }
                 }) { decodeSpeechAudio(path) }
-                if (persist) cache.save(key, result)
+                if (persist) cache.save(key, result, canCommit = ownsResult)
                 publish(LocalSpeechState.Ready(result))
             } catch (cancelled: CancellationException) {
                 publish(null)
@@ -164,17 +164,20 @@ internal class LocalSpeechAttempts(private val scope: CoroutineScope) {
     private val mutableStates = MutableStateFlow<Map<Long, LocalSpeechState>>(emptyMap())
     val states: StateFlow<Map<Long, LocalSpeechState>> = mutableStates
 
-    fun start(messageId: Long, block: suspend ((LocalSpeechState?) -> Unit) -> Unit) {
+    fun start(messageId: Long, block: suspend (publish: (LocalSpeechState?) -> Unit, ownsResult: () -> Boolean) -> Unit) {
         val job = synchronized(lock) {
             if (closed || messageId in jobs) return
             lateinit var attempt: Job
             attempt = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    block { state ->
-                        synchronized(lock) {
-                            if (jobs[messageId] === attempt) update(messageId, state)
-                        }
-                    }
+                    block(
+                        { state ->
+                            synchronized(lock) {
+                                if (jobs[messageId] === attempt) update(messageId, state)
+                            }
+                        },
+                        { synchronized(lock) { jobs[messageId] === attempt && attempt.isActive } },
+                    )
                 } finally {
                     synchronized(lock) {
                         if (jobs[messageId] === attempt) jobs.remove(messageId)
