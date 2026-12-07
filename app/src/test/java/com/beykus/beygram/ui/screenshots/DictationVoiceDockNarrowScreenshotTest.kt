@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
@@ -41,6 +43,7 @@ import com.beykus.beygram.ui.screens.chat.DictationVoiceRecordingDock
 import com.beykus.beygram.ui.screens.chat.RecordingControlButton
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -138,6 +141,38 @@ class DictationVoiceDockNarrowScreenshotTest {
         compose.runOnIdle { assertTrue(usedText) }
     }
 
+    @Test
+    fun newDictationWordsStayVisibleWithoutGrowingAShortLockedDock() {
+        val spoken = mutableStateOf("Short text")
+        compose.setContent {
+            BeyGramTheme {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                    LocalDensity provides Density(LocalDensity.current.density, 2f),
+                ) {
+                    NarrowVoiceDockScene(
+                        modifier = Modifier.heightIn(max = 160.dp),
+                        stableText = spoken.value,
+                        onUseText = {},
+                    )
+                }
+            }
+        }
+
+        val preview = compose.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
+        compose.runOnIdle { spoken.value = "Earlier part of the recording. ".repeat(20) + "Most recent words." }
+        val semantics = preview.fetchSemanticsNode()
+        val axis = semantics.config[SemanticsProperties.VerticalScrollAxisRange]
+        val max = axis.maxValue()
+        assertTrue("long text must exceed the short preview", max > 0f)
+        assertEquals("the live view must follow the end, not the first spoken words", max, axis.value(), 0f)
+
+        val row = compose.onNodeWithTag("dictation_composer_row").fetchSemanticsNode().boundsInRoot
+        listOf("Pause", "Cancel dictation", "Finish and keep text in draft", "Send voice message").forEach { label ->
+            compose.onNodeWithContentDescription(label).assertHeightIsEqualTo(48.dp).assertInside(row)
+        }
+    }
+
     private fun SemanticsNodeInteraction.assertInside(row: androidx.compose.ui.geometry.Rect) {
         assertIsDisplayed()
         val bounds = fetchSemanticsNode().boundsInRoot
@@ -149,7 +184,11 @@ class DictationVoiceDockNarrowScreenshotTest {
 }
 
 @androidx.compose.runtime.Composable
-private fun NarrowVoiceDockScene(modifier: Modifier = Modifier, onUseText: () -> Unit) {
+private fun NarrowVoiceDockScene(
+    modifier: Modifier = Modifier,
+    stableText: String = "Please send the revised proposal before the end of the day",
+    onUseText: () -> Unit,
+) {
     val palette = beyGramPalette()
     Column(Modifier.fillMaxSize().background(palette.screen), verticalArrangement = Arrangement.Bottom) {
         Box(modifier.width(280.dp).testTag("dictation_composer_row")) {
@@ -162,7 +201,7 @@ private fun NarrowVoiceDockScene(modifier: Modifier = Modifier, onUseText: () ->
                         phase = DictationPhase.Listening,
                         elapsedMs = 41_000,
                         level = 0.6f,
-                        stableText = "Please send the revised proposal before the end of the day",
+                        stableText = stableText,
                         draftText = "and include the budget table",
                     ),
                     locked = true,
