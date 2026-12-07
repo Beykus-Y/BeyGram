@@ -40,8 +40,8 @@ class PlayerSeekTrackDrawTest {
     }
 
     @Test
-    fun noFillOrThumbIsDrawnAtZero() {
-        assertEquals(-1, playedEndPx(0f))
+    fun zeroFractionKeepsTheThumbAtTheTrackStart() {
+        assertEquals(expectedThumbEndPx(0f), playedEndPx(0f).toFloat(), 2f)
     }
 
     private fun expectedThumbEndPx(fraction: Float): Float =

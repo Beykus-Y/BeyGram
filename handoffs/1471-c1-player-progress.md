@@ -10,7 +10,7 @@
 - Checkout | `/var/lib/jarvis-worker/worktrees/bg0080-c1-player-progress-slice-1208`
 - Branch | `jarvis/bg0080-c1-player-progress-slice-1208`
 - Base and exact `origin/DEV` | `9da1aa15e1cedd6ec2fa4a6bd6649b354ff1c955`
-- Product commit / tested head | `c0929e81f46a6d4f101e7234c2dd0d0c15134504`
+- Product commit | `c0929e81f46a6d4f101e7234c2dd0d0c15134504`; a follow-up corrects the zero-fraction draw-test expectation and this handoff. The PR head is the authority for the tested SHA.
 - Draft PR | [#1727](https://github.com/Beykus-Y/BeyGram/pull/1727), base `DEV`, draft, not merged
 - Worktree state | product commit plus this handoff; no generated files, no local-only source edits
 - The handoff is an operational commit on the PR branch, following the C11 precedent; drop it before merge if the owner keeps routine handoffs out of the product diff.
@@ -26,7 +26,7 @@
 - Added deterministic tests:
   - `PlayerSeekFractionTest`: draw fraction moves per interpolated tick; accessible fraction only moves with the whole second; a pending target freezes both; edges/unknown duration are clamped.
   - `PlayerSeekBarTest` (Robolectric Compose): fast tick within one second leaves `stateDescription` and `ProgressBarRangeInfo` on 0:01 (before the change the range followed the tick), the next second advances, a 0.8 pending target stays frozen while smooth position moves, `SetProgress` invokes the seek callback, and the node keeps at least 48 dp height.
-  - `PlayerSeekTrackDrawTest` (Robolectric native graphics): the rendered fill/thumb end matches the expected position for 0.25 and 0.5 and nothing is drawn at 0.
+  - `PlayerSeekTrackDrawTest` (Robolectric native graphics): the rendered fill/thumb end matches the expected position for 0.25, 0.5 and 0 (the thumb remains at the track start).
 - Not run locally: this panel has no JDK/Android SDK, and the task forbids heavy Gradle/SDK work. CI is the first execution. No device measurement, so no FPS/thermal/battery/TalkBack claim.
 - No Android session/package was touched; no APK was installed.
 
