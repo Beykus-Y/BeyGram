@@ -47,7 +47,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -278,7 +277,6 @@ private fun StickerPanel(
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val focusRequester = remember { FocusRequester() }
     val tabState = rememberSaveableStateHolder()
     var view by rememberSaveable(stateSaver = StickerPanelViewSaver) { mutableStateOf(StickerPanelView()) }
     val categoryCache = remember(conversation) { mutableStateMapOf<StickerPanelTab, List<PickerEmojiCategory>>() }
@@ -367,9 +365,6 @@ private fun StickerPanel(
 
     StickerPanelLoadsA(st, conversation, accountId, view, shelfVersions)
     StickerPanelLoadsB(st, conversation, accountId, view, shelfVersions)
-    LaunchedEffect(view.searchOpen) {
-        if (view.searchOpen) runCatching { focusRequester.requestFocus() } else keyboard?.hide()
-    }
 
     fun restoreRecentEmoji() {
         if (restoringEmoji) return
@@ -612,23 +607,20 @@ private fun StickerPanel(
         }
         .heightIn(max = panelHeight)
     val panelBody: @Composable ColumnScope.() -> Unit = {
+        StickerPanelNavigationHeader(
+            view = view,
+            placeholder = searchPlaceholder,
+            onQueryChange = {
+                notice = null
+                selectedCategory = null
+                view = view.updateQuery(it)
+            },
+            onBack = ::navigateBack,
+            onSearch = { notice = null; view = view.openSearch() },
+            onClose = ::closePanel,
+            onSelectTab = { next -> if (next != view.tab) { notice = null; view = view.switchTab(next) } },
+        )
         if (view.searchActive) {
-            StickerPanelSearchHeader(
-                query = view.query,
-                placeholder = searchPlaceholder,
-                focusRequester = focusRequester,
-                onQueryChange = {
-                    notice = null
-                    selectedCategory = null
-                    view = view.updateQuery(it)
-                },
-                onBack = {
-                    notice = null
-                    view = view.closeSearch()
-                    keyboard?.hide()
-                },
-                onClose = ::closePanel
-            )
             if (view.tab != StickerPanelTab.Gifs) {
                 val tab = view.tab
                 LaunchedEffect(conversation, tab) {
@@ -642,22 +634,11 @@ private fun StickerPanel(
                     keyboard?.hide()
                 }
             }
-        } else {
-            StickerPanelHeader(
-                selectedTab = view.tab,
-                canGoBack = view.canGoBack,
-                showSearch = true,
-                onBack = ::navigateBack,
-                onSearch = { notice = null; view = view.openSearch() },
-                onClose = ::closePanel,
-                onSelectTab = { next -> if (next != view.tab) { notice = null; view = view.switchTab(next) } }
+        } else if (view.section == StickerPanelSection.Pack && packTitle.isNotBlank()) {
+            Text(
+                packTitle, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
             )
-            if (view.section == StickerPanelSection.Pack && packTitle.isNotBlank()) {
-                Text(
-                    packTitle, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                )
-            }
         }
         if (sending || (restoringEmoji && view.tab == StickerPanelTab.Emoji)) LinearProgressIndicator(
             Modifier.fillMaxWidth().height(2.dp),
