@@ -109,6 +109,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
     private var closed = false
     private var sourceBubbleBounds: Rect? = null
     private var sourceTimeBounds: Rect? = null
+    private var sourceTranslationBounds: Rect? = null
     private val quickReaction = ReactionOption("👍")
     private val editor get() = compose.onNode(
         SemanticsMatcher.keyIsDefined(SemanticsActions.SetSelection),
@@ -202,13 +203,24 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
 
         val sourceBubble = requireNotNull(sourceBubbleBounds)
         val sourceTime = requireNotNull(sourceTimeBounds)
+        val sourceTranslation = requireNotNull(sourceTranslationBounds)
         val inPopup = hasAnyAncestor(isPopup())
-        compose.onNode(hasText(translated) and inPopup, useUnmergedTree = true).assertIsDisplayed()
+        val liftedTranslation = compose.onNode(hasText(translated) and inPopup, useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val liftedBubble = compose.onNode(hasTestTag("message-bubble:1") and inPopup, useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         val liftedTime = compose.onNode(hasText("18:41") and inPopup, useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
-        assertEquals(sourceTime.bottom - sourceBubble.top, liftedTime.bottom - liftedBubble.top, 5f)
+        assertEquals(sourceTranslation.width, liftedTranslation.width, 1f)
+        assertEquals(sourceTranslation.height, liftedTranslation.height, 1f)
+        // The metadata must still follow the translation, not fall back to the last line of the source.
+        assertEquals(sourceTime.bottom - sourceTranslation.bottom, liftedTime.bottom - liftedTranslation.bottom, 1f)
+        // The selectable source TextField sits above this part of the bubble. On xhdpi the CI fixture measured
+        // a uniform 6 px shift from its text metrics, so bound the whole-block shift to 3 dp, not a whole line.
+        assertEquals(
+            sourceTime.bottom - sourceBubble.top, liftedTime.bottom - liftedBubble.top,
+            with(compose.density) { 3.dp.toPx() },
+        )
     }
 
     @Test fun aVideoNoteKeepsItsSquareFrameWhenLiftedIntoTheContextScene() {
@@ -466,6 +478,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         closed = false
         sourceBubbleBounds = null
         sourceTimeBounds = null
+        sourceTranslationBounds = null
     }
 
     private fun open(
@@ -549,6 +562,9 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                 .fetchSemanticsNode().boundsInRoot
             sourceTimeBounds = compose.onNodeWithText(message.time, useUnmergedTree = true)
                 .fetchSemanticsNode().boundsInRoot
+            sourceTranslationBounds = (translation as? TranslationUiState.Ready)?.translation?.text?.let { text ->
+                compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            }
         }
         compose.onNode(hasTestTag("message-bubble:1"), useUnmergedTree = true)
             .performTouchInput { longClick() }
