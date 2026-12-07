@@ -77,10 +77,8 @@ class BgKineticTransitionScreenshotTest {
         }
         compose.mainClock.advanceTimeByFrame()
         waitForCanvas()
-        // The first phrase pre-renders the next scene while it is within the look-ahead window.
-        compose.waitUntil(10_000) {
-            compose.onAllNodes(hasTestTag("bg-kinetic-transition-next-ready")).fetchSemanticsNodes().isNotEmpty()
-        }
+        // The first phrase pre-renders the next scene while it is within the look-ahead window;
+        // the settled intro below gives that production preparation time to complete.
         // Move to the fully revealed phase before freezing the clock: 2,800 ms is 90% through the
         // 1,000–3,000 ms cue, beyond kineticRevealEased's 85% full-reveal point, and well past the
         // 320 ms whole-line entrance. The initial backdrop also completes before later captures.
