@@ -35,7 +35,12 @@ private val TAU: Float = (2 * PI).toFloat()
  * moving on a slow loop, so the card reads as alive without any state of its own.
  */
 @Composable
-internal fun WaveBackdrop(color: Color, secondary: Color, modifier: Modifier) {
+internal fun WaveBackdrop(
+    color: Color,
+    secondary: Color,
+    modifier: Modifier,
+    onPhaseDrawn: ((Float) -> Unit)? = null,
+) {
     val mediaMotion = rememberMotionSpec(MotionToken.MediaExpand)
     val phaseState = if (mediaMotion.isInstant) {
         null
@@ -55,6 +60,7 @@ internal fun WaveBackdrop(color: Color, secondary: Color, modifier: Modifier) {
     Canvas(modifier) {
         // The animation invalidates drawing, not the composition of the backdrop.
         val phase = phaseState?.value ?: 0f
+        onPhaseDrawn?.invoke(phase)
         val w: Float = size.width
         val h = size.height
         for (band in 0 until 3) {
