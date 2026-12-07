@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -29,12 +30,13 @@ import org.robolectric.annotation.GraphicsMode
 class StoryMediaPreparerPhotoTest {
     @get:Rule val folder = TemporaryFolder()
 
-    @Test fun onePassKeepsTheFilteredCropAndItsColorAndAlpha() {
+    @Test fun earlyRecycleKeepsTheFilteredCropAndItsColorAndAlpha() {
         for ((w, h) in listOf(160 to 90, 90 to 200)) {
             val source = chart(w, h, ColorSpace.get(ColorSpace.Named.DISPLAY_P3), alpha = true)
             val baseline = legacyRaster(source)
-            val actual = renderStoryPhotoBitmap(source, 1080, 1920)
+            val actual = renderAndConsumeStoryPhotoBitmap(source, 1080, 1920)
             try {
+                assertTrue("decoded source should not live until JPEG encoding", source.isRecycled)
                 assertEquals(1080, actual.width)
                 assertEquals(1920, actual.height)
                 assertEquals(baseline.colorSpace, actual.colorSpace)
@@ -42,10 +44,25 @@ class StoryMediaPreparerPhotoTest {
                 assertEquals(baseline.density, actual.density)
                 assertTrue("filtered central crop must match the old pixels for ${w}×${h}", baseline.sameAs(actual))
             } finally {
-                if (actual !== source) actual.recycle()
-                if (baseline !== source) baseline.recycle()
-                source.recycle()
+                actual.recycle()
+                baseline.recycle()
             }
+        }
+    }
+
+    @Test fun alreadyTargetSizedImmutableSourceIsNotRecycledAsAnIntermediate() {
+        val mutable = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
+        val immutable = try {
+            checkNotNull(mutable.copy(Bitmap.Config.ARGB_8888, false))
+        } finally {
+            mutable.recycle()
+        }
+        val result = renderAndConsumeStoryPhotoBitmap(immutable, 1080, 1920)
+        try {
+            assertSame(immutable, result)
+            assertTrue("caller still owns the returned bitmap", !result.isRecycled)
+        } finally {
+            result.recycle()
         }
     }
 
