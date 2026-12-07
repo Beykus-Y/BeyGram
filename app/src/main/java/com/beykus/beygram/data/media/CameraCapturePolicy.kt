@@ -31,10 +31,38 @@ internal fun cameraZoomTarget(current: Float, scale: Float, min: Float?, max: Fl
     return (ratio * multiplier).coerceIn(lower, upper)
 }
 
-/** Points on the active camera's zoom scale. A ratio is independent of lens identity. */
+/** Local CameraX ratios converted to the default camera's coordinate. */
+internal data class CameraZoomRange(val intrinsic: Float, val local: ClosedFloatingPointRange<Float>) {
+    val global get() = (local.start * intrinsic)..(local.endInclusive * intrinsic)
+    fun toLocal(global: Float) = (global / intrinsic).coerceIn(local.start, local.endInclusive)
+}
+
+internal fun cameraZoomRange(intrinsic: Float, min: Float, max: Float): CameraZoomRange? =
+    if (intrinsic.isFinite() && min.isFinite() && max.isFinite() && intrinsic > 0f && min > 0f && max >= min &&
+        (intrinsic * min).isFinite() && intrinsic * min > 0f && (intrinsic * max).isFinite()
+    ) CameraZoomRange(intrinsic, min..max) else null
+
+/** Admit only known distinct capabilities that touch the usable default range. */
+internal fun cameraZoomCanJoin(base: CameraZoomRange, extra: CameraZoomRange): Boolean =
+    extra.intrinsic != 1f && extra.global.start <= base.global.endInclusive &&
+        extra.global.endInclusive >= base.global.start &&
+        (extra.intrinsic > 1f || extra.global.start < base.global.start)
+
+/** A non-logical rear camera can hand off to a disclosed alternative at its native field of view. */
+internal fun cameraZoomAlternateIndex(base: CameraZoomRange, extras: List<CameraZoomRange>, target: Float): Int =
+    if (target < base.global.start) {
+        extras.indices.filter { target in extras[it].global }.maxByOrNull { extras[it].intrinsic } ?: -1
+    } else {
+        extras.indices.filter { extras[it].intrinsic > 1f && extras[it].intrinsic <= target && target in extras[it].global }
+            .maxByOrNull { extras[it].intrinsic }
+            ?: if (target in base.global) -1 else extras.indices.firstOrNull { target in extras[it].global } ?: -1
+    }
+
+/** These are verified range points, not labels for physical lenses. */
 internal fun cameraZoomShortcuts(min: Float, max: Float): List<Float> =
     if (!min.isFinite() || !max.isFinite() || min <= 0f || max <= min) emptyList()
-    else listOf(0.5f, 1f, 2f, 3f).filter { it in min..max }
+    else (listOf(min) + listOf(1f, 2f, 3f).filter { it in min..max })
+        .distinctBy { kotlin.math.round(it.toDouble() * 10) }.sorted()
 
 
 internal fun cameraRemainingSeconds(limitSeconds: Int, elapsedMs: Long): Int {

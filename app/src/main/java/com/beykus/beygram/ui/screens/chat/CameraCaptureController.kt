@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.chat
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
 import android.os.SystemClock
 import android.util.Log
 import android.util.Range
@@ -10,6 +11,7 @@ import android.view.Choreographer
 import android.view.Surface
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.core.SessionConfig
 import androidx.camera.core.featuregroup.GroupableFeature
 import androidx.camera.core.Camera
@@ -54,6 +56,10 @@ import com.beykus.beygram.data.media.CameraTakeOutcome
 import com.beykus.beygram.data.media.cameraCaptureFileName
 import com.beykus.beygram.data.media.cameraRemainingSeconds
 import com.beykus.beygram.data.media.cameraVideoLimitSeconds
+import com.beykus.beygram.data.media.CameraZoomRange
+import com.beykus.beygram.data.media.cameraZoomRange
+import com.beykus.beygram.data.media.cameraZoomCanJoin
+import com.beykus.beygram.data.media.cameraZoomAlternateIndex
 import com.beykus.beygram.data.media.cameraZoomShortcuts
 import com.beykus.beygram.data.media.cameraZoomTarget
 import com.beykus.beygram.data.media.camera.CAMERA_VIDEO_FREE_RESERVE_BYTES
@@ -135,18 +141,40 @@ internal class CameraCaptureController(
 
     var zoomRatio by mutableFloatStateOf(1f)
         private set
-    var zoomShortcuts by mutableStateOf(emptyList<Float>())
-        private set
-    var availableCameras by mutableStateOf(emptyList<CameraChoice>())
-        private set
-    var selectedCamera by mutableStateOf<CameraChoice?>(null)
-        private set
+    private var boundZoom by mutableStateOf<CameraZoomRange?>(null)
+    private var defaultZoom by mutableStateOf<CameraZoomRange?>(null)
+    private var alternateZooms by mutableStateOf(emptyList<CameraChoice>())
+    private var pendingRebindZoom: Float? = null
+    private var handoffZoomRange by mutableStateOf<ClosedFloatingPointRange<Float>?>(null)
 
-    /** CameraX camera entry; its identifier does not establish a distinct physical lens. */
-    data class CameraChoice(val info: CameraInfo, val number: Int)
-
+    /** A CameraX entry selected internally, never a lens label in the viewfinder. */
+    private data class CameraChoice(val info: CameraInfo, val zoom: CameraZoomRange)
     private var requestedCamera: CameraChoice? = null
     private val rejectedCameras = mutableSetOf<Pair<CameraCaptureMode, CameraChoice>>()
+
+    private val mayRebindForZoom: Boolean
+        get() = !frontCamera && ready && !recording && !startingRecording &&
+            activeTake == null && countdown == 0 && !photoBusy && photoMode == CameraPhotoMode.Standard
+
+    val zoomRange: ClosedFloatingPointRange<Float>?
+        get() {
+            if (!ready) return handoffZoomRange
+            val local = boundZoom?.global ?: return null
+            if (!mayRebindForZoom || alternateZooms.isEmpty()) return local
+            val base = defaultZoom?.global ?: return local
+            return minOf(base.start, local.start, alternateZooms.minOf { it.zoom.global.start })..
+                maxOf(base.endInclusive, local.endInclusive, alternateZooms.maxOf { it.zoom.global.endInclusive })
+        }
+
+    val zoomShortcuts: List<Float>
+        get() = zoomRange?.let { range ->
+            val points = cameraZoomShortcuts(range.start, range.endInclusive)
+            // Advertise a dedicated entry's native field of view only if actually reachable.
+            val nativePoints = if (mayRebindForZoom) alternateZooms.map { it.zoom.intrinsic }.filter { it in range }
+                else emptyList()
+            (points + nativePoints).sorted().distinctBy { kotlin.math.round(it.toDouble() * 10) }
+        }.orEmpty()
+
     private var zoomAnimation: Job? = null
     private var zoomFramePending = false
     private var zoomWrite = 0L
@@ -279,6 +307,7 @@ internal class CameraCaptureController(
             camcorderTorchOff()
             flashEnabled = false
             photoFlash = CameraPhotoFlash.Off
+            requestedCamera = null
         }
         mode = value
         if (provider != null) bindCurrentMode()
@@ -288,6 +317,7 @@ internal class CameraCaptureController(
         if (mode != CameraCaptureMode.Photo || !ready || photoBusy ||
             countdown > 0 || value !in photoModes || value == photoMode) return
         photoMode = value
+        requestedCamera = null
         boundMode = null
         bindCurrentMode()
     }
@@ -446,6 +476,8 @@ internal class CameraCaptureController(
         if (!cameraSwitchEnabled) return
         camcorderTorchOff()
         frontCamera = !frontCamera
+        pendingRebindZoom = 1f
+        handoffZoomRange = null
         requestedCamera = null
         photoMode = CameraPhotoMode.Standard
         flashEnabled = false
@@ -534,39 +566,57 @@ internal class CameraCaptureController(
         exposureRequest++
     }
 
-    val cameraChoiceEnabled: Boolean
-        get() = ready && activeTake == null && countdown == 0 && !photoBusy
-
-    fun selectCamera(cameraChoice: CameraChoice) {
-        if (!cameraChoiceEnabled || cameraChoice !in availableCameras || cameraChoice == selectedCamera) return
-        camcorderTorchOff()
-        flashEnabled = false
-        photoFlash = CameraPhotoFlash.Off
-        requestedCamera = cameraChoice
-        photoMode = CameraPhotoMode.Standard
-        boundMode = null
-        bindCurrentMode()
-    }
-
     fun zoomBy(scale: Float) {
         if (!ready || scale == 1f) return
         zoomAnimation?.cancel()
         queueZoom(zoomRatio, scale)
     }
 
+    fun setZoom(ratio: Float) {
+        if (!ready) return
+        zoomAnimation?.cancel()
+        queueZoom(ratio)
+    }
+
     fun animateZoomTo(ratio: Float, spec: AnimationSpec<Float>) {
         if (!ready || ratio !in zoomShortcuts) return
         zoomAnimation?.cancel()
+        // Cross-camera transitions rebind once to the final physical target, not once per animation frame.
+        if (switchZoomCameraIfNeeded(ratio)) return
         zoomAnimation = scope.launch {
-            animate(zoomRatio, ratio, animationSpec = spec) { value, _ -> queueZoom(value) }
+            animate(zoomRatio, ratio, animationSpec = spec) { value, _ -> queueZoom(value, allowSwitch = false) }
         }
     }
 
-    private fun queueZoom(ratio: Float, scale: Float = 1f) {
-        val state = camera?.cameraInfo?.zoomState?.value ?: return
-        val target = cameraZoomTarget(ratio, scale, state.minZoomRatio, state.maxZoomRatio)
-        if (target == zoomRatio) return
-        zoomRatio = target
+    private fun switchZoomCameraIfNeeded(global: Float): Boolean {
+        if (boundZoom == null || !mayRebindForZoom || !global.isFinite() || alternateZooms.isEmpty()) return false
+        val base = defaultZoom ?: return false
+        val target = alternateZooms.getOrNull(cameraZoomAlternateIndex(base, alternateZooms.map { it.zoom }, global))
+        if (target == null && global !in base.global) return false
+        if (target == requestedCamera) return false
+        handoffZoomRange = zoomRange
+        pendingRebindZoom = global
+        camcorderTorchOff()
+        flashEnabled = false
+        photoFlash = CameraPhotoFlash.Off
+        requestedCamera = target
+        boundMode = null
+        bindCurrentMode()
+        return true
+    }
+
+    private fun queueZoom(ratio: Float, scale: Float = 1f, allowSwitch: Boolean = true) {
+        val range = zoomRange ?: return
+        val target = cameraZoomTarget(ratio, scale, range.start, range.endInclusive)
+        if (allowSwitch && switchZoomCameraIfNeeded(target)) return
+        val active = boundZoom?.global ?: return
+        val bounded = target.coerceIn(active.start, active.endInclusive)
+        if (bounded == zoomRatio) return
+        zoomRatio = bounded
+        dispatchZoom()
+    }
+
+    private fun dispatchZoom() {
         if (!zoomFramePending) {
             zoomFramePending = true
             Choreographer.getInstance().postFrameCallback(zoomFrame)
@@ -575,13 +625,14 @@ internal class CameraCaptureController(
 
     private fun applyQueuedZoom(bound: Camera) {
         if (!ready) return
+        val active = boundZoom ?: return
         val request = ++zoomWrite
         val target = zoomRatio
-        val future = bound.cameraControl.setZoomRatio(target)
+        val future = bound.cameraControl.setZoomRatio(active.toLocal(target))
         future.addListener({
             if (camera === bound && !zoomFramePending && zoomWrite == request && zoomRatio == target &&
                 runCatching { future.get() }.isFailure) {
-                bound.cameraInfo.zoomState.value?.let { zoomRatio = it.zoomRatio }
+                bound.cameraInfo.zoomState.value?.let { zoomRatio = it.zoomRatio * active.intrinsic }
             }
         }, executor)
     }
@@ -592,8 +643,7 @@ internal class CameraCaptureController(
         if (zoomFramePending) Choreographer.getInstance().removeFrameCallback(zoomFrame)
         zoomFramePending = false
         zoomWrite++
-        zoomShortcuts = emptyList()
-        availableCameras = emptyList()
+        boundZoom = null
     }
 
     /** Shutter in photo mode: starts a countdown or cancels a running one. */
@@ -644,6 +694,7 @@ internal class CameraCaptureController(
     }
 
     private fun closeBinding() {
+        handoffZoomRange = null
         ready = false
         photoBusy = false
         boundMode = null
@@ -696,6 +747,8 @@ internal class CameraCaptureController(
                 return
             }
         }
+        val previousGlobalZoom = zoomRatio.takeIf { boundZoom != null }
+        val previousFacing = frontCamera
         ready = false
         photoBusy = false
         clearFocusControls()
@@ -819,6 +872,7 @@ internal class CameraCaptureController(
             }
             if (preferredCamera != null && candidate.cameraChoice != preferredCamera) {
                 rejectedCameras.add(mode to preferredCamera)
+                alternateZooms = alternateZooms.filterNot { it == preferredCamera }
             }
             if (requestedPhoto != null && requestedPhoto != candidate.photoMode) {
                 if (requestedPhotoInfo != null) rejectedPhotoModes.add(photoCameraKey(requestedPhotoInfo) to requestedPhoto)
@@ -844,23 +898,42 @@ internal class CameraCaptureController(
             supportsZsl = mode == CameraCaptureMode.Photo && bound.cameraInfo.isZslSupported
             flashAvailable = bound.cameraInfo.hasFlashUnit()
             refreshPhotoFlash()
-            val zoom = bound.cameraInfo.zoomState.value
-            zoomRatio = zoom?.zoomRatio ?: 1f
-            zoomShortcuts = zoom?.let { cameraZoomShortcuts(it.minZoomRatio, it.maxZoomRatio) }.orEmpty()
-            val facing = if (frontCamera) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
-            availableCameras = cameraProvider.availableCameraInfos
-                .filter { it.lensFacing == facing && it.cameraIdentifier != null }
-                .distinctBy { it.cameraIdentifier }
-                .mapIndexed { index, info -> CameraChoice(info, index + 1) }
-                .filter { (mode to it) !in rejectedCameras }
-            selectedCamera = availableCameras.firstOrNull {
-                it.info.cameraIdentifier == bound.cameraInfo.cameraIdentifier
+            val actual = zoomCapabilities(bound.cameraInfo, if (frontCamera) 1f else
+                candidate.cameraChoice?.zoom?.intrinsic ?: 1f)
+            boundZoom = actual
+            val selected = candidate.cameraChoice
+            val baseZoom = defaultZoom
+            if (selected != null && (actual == null || baseZoom == null || !cameraZoomCanJoin(baseZoom, actual) ||
+                    pendingRebindZoom?.let { it !in actual.global } == true)) {
+                rejectedCameras.add(mode to selected)
+                requestedCamera = null
+                boundMode = null
+                bindCurrentMode()
+                return
             }
+            if (selected != null && actual != null) {
+                alternateZooms = alternateZooms.map { if (it == selected) it.copy(zoom = actual) else it }
+                requestedCamera = alternateZooms.firstOrNull { it.info.cameraIdentifier == selected.info.cameraIdentifier }
+            }
+            if (selected == null) {
+                defaultZoom = actual
+                alternateZooms = if (!frontCamera && actual != null && isKnownSingleCamera(bound.cameraInfo) &&
+                    actual.global.start >= 1f) alternateZoomChoices(cameraProvider, bound.cameraInfo, actual)
+                else emptyList()
+            }
+            val restore = pendingRebindZoom ?: previousGlobalZoom.takeIf { previousFacing == frontCamera }
+            pendingRebindZoom = null
+            zoomRatio = actual?.let {
+                (restore ?: (bound.cameraInfo.zoomState.value?.zoomRatio ?: 1f) * it.intrinsic)
+                    .coerceIn(it.global.start, it.global.endInclusive)
+            } ?: 1f
             watchPreview(candidate.view, requestAt)
         } catch (cancellation: CancellationException) {
             closeBinding()
             throw cancellation
         } catch (failure: Exception) {
+            pendingRebindZoom = null
+            handoffZoomRange = null
             closeBinding()
             if (mode == CameraCaptureMode.Video && !failure.isRecoverableCameraVideoFailure()) throw failure
             if (mode == CameraCaptureMode.Video) {
@@ -869,6 +942,38 @@ internal class CameraCaptureController(
             previewFailed = true
             onError(context.getString(R.string.camera_error_open))
         }
+    }
+
+    private fun zoomCapabilities(info: CameraInfo, intrinsic: Float): CameraZoomRange? =
+        info.zoomState.value?.let { cameraZoomRange(intrinsic, it.minZoomRatio, it.maxZoomRatio) }
+
+    /** Unknown or logical capability means use only the already bound CameraX zoom range. */
+    private fun isKnownSingleCamera(info: CameraInfo): Boolean =
+        runCatching {
+            Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                ?.let { CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA !in it }
+        }.getOrNull() == true
+
+    private fun alternateZoomChoices(
+        provider: ProcessCameraProvider,
+        primary: CameraInfo,
+        default: CameraZoomRange,
+    ): List<CameraChoice> {
+        val primaryId = primary.cameraIdentifier ?: return emptyList()
+        return provider.availableCameraInfos.asSequence()
+            .filter { it.lensFacing == CameraSelector.LENS_FACING_BACK &&
+                it.cameraIdentifier != null && it.cameraIdentifier != primaryId }
+            .distinctBy { it.cameraIdentifier }
+            .mapNotNull { info ->
+                val intrinsic = runCatching { info.intrinsicZoomRatio }.getOrNull()
+                    ?.takeIf { it.isFinite() && it > 0f && it != 1f } ?: return@mapNotNull null
+                val range = zoomCapabilities(info, intrinsic) ?: return@mapNotNull null
+                CameraChoice(info, range).takeIf { choice ->
+                    rejectedCameras.none { (rejectedMode, rejected) ->
+                        rejectedMode == mode && rejected.info.cameraIdentifier == choice.info.cameraIdentifier
+                    } && cameraZoomCanJoin(default, range)
+                }
+            }.sortedBy { it.zoom.intrinsic }.toList()
     }
 
     private fun logVideoConfigurationFailure(
@@ -1047,6 +1152,8 @@ internal class CameraCaptureController(
                 previewWatchdog.cancel()
                 if (!measured) {
                     measured = true
+                    handoffZoomRange = null
+                    if (boundZoom != null) dispatchZoom()
                     val elapsed = (SystemClock.elapsedRealtimeNanos() - requestAtNs) / 1_000_000L
                     Log.i("BGCamera", "attachment_first_frame_ms=$elapsed mode=$mode front=$frontCamera")
                     discoverPhotoModes()
@@ -1067,6 +1174,15 @@ internal class CameraCaptureController(
             if (generation == session.generation && !ready && !closing && activeTake == null && !photoBusy) {
                 if (mode == CameraCaptureMode.Video) Log.e("BGCamera", "video_preview_timeout")
                 cancelCountdown()
+                val alternate = requestedCamera
+                if (alternate != null) {
+                    rejectedCameras.add(mode to alternate)
+                    requestedCamera = null
+                    pendingRebindZoom = zoomRatio
+                    boundMode = null
+                    bindCurrentMode()
+                    return@arm
+                }
                 closeBinding()
                 previewFailed = true
                 onError(context.getString(R.string.camera_preview_timeout))

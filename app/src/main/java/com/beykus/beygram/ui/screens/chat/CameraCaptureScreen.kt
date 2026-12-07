@@ -66,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Slider
 import com.beykus.beygram.ui.components.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -481,9 +482,8 @@ private fun CameraChrome(
                 CameraZoomControls(
                     ratios = if (controller.ready) controller.zoomShortcuts else emptyList(),
                     current = controller.zoomRatio,
-                    availableCameras = if (controller.cameraChoiceEnabled) controller.availableCameras else emptyList(),
-                    selectedCamera = controller.selectedCamera,
-                    onSelectCamera = controller::selectCamera,
+                    range = controller.zoomRange,
+                    onSetZoom = controller::setZoom,
                     onZoomBy = controller::zoomBy,
                     onSelect = { ratio -> controller.animateZoomTo(ratio, zoomMotion.animationSpec()) },
                 )
@@ -831,23 +831,21 @@ internal fun CameraVideoProfileChips(
 }
 
 /**
- * One anchored readout for the current ratio; camera numbers and scale presets are
- * separate options of that control. A CameraX ID is not a measured physical lens.
+ * One scale relative to the default camera. Neither the quick stops nor the readout
+ * imply that a particular physical lens is active.
  */
 @Composable
 internal fun CameraZoomControls(
     ratios: List<Float>,
     current: Float,
-    availableCameras: List<CameraCaptureController.CameraChoice>,
-    selectedCamera: CameraCaptureController.CameraChoice?,
-    onSelectCamera: (CameraCaptureController.CameraChoice) -> Unit,
+    range: ClosedFloatingPointRange<Float>?,
+    onSetZoom: (Float) -> Unit,
     onZoomBy: (Float) -> Unit,
     onSelect: (Float) -> Unit,
 ) {
     val currentLabel = stringResource(R.string.recorder_zoom_value, current)
-    val chooseCamera = availableCameras.size > 1
-    val hasOptions = chooseCamera || ratios.isNotEmpty()
-    val currentCameraLabel = selectedCamera?.let { stringResource(R.string.camera_number, it.number) }
+    val adjustableRange = range?.takeIf { it.endInclusive > it.start }
+    val hasOptions = adjustableRange != null
     val description = stringResource(R.string.camera_zoom_menu)
     val zoomIn = stringResource(R.string.camera_zoom_in)
     val zoomOut = stringResource(R.string.camera_zoom_out)
@@ -872,8 +870,8 @@ internal fun CameraZoomControls(
                 }
                 .semantics(mergeDescendants = true) {
                     contentDescription = description
-                    stateDescription = listOfNotNull(currentLabel, currentCameraLabel).joinToString(", ")
-                    if (ratios.isNotEmpty()) {
+                    stateDescription = currentLabel
+                    if (hasOptions) {
                         customActions = listOf(
                             CustomAccessibilityAction(zoomIn) { zoomBy(1.5f); true },
                             CustomAccessibilityAction(zoomOut) { zoomBy(1f / 1.5f); true }
@@ -901,17 +899,16 @@ internal fun CameraZoomControls(
             onDismissRequest = { expanded = false },
             modifier = Modifier.widthIn(min = 176.dp, max = 248.dp),
         ) {
-            if (chooseCamera) {
-                CameraZoomMenuHeader(stringResource(R.string.camera_choice_group_title))
-                Column(Modifier.selectableGroup()) {
-                    availableCameras.forEach { camera ->
-                        val label = stringResource(R.string.camera_number, camera.number)
-                        CameraZoomMenuOption(label, camera == selectedCamera) {
-                            expanded = false
-                            onSelectCamera(camera)
-                        }
-                    }
-                }
+            if (adjustableRange != null) {
+                CameraZoomMenuHeader(description)
+                // Convert to the active camera only in the controller, not in the viewfinder.
+                Slider(
+                    value = current.coerceIn(adjustableRange.start, adjustableRange.endInclusive),
+                    onValueChange = onSetZoom,
+                    valueRange = adjustableRange,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .semantics { stateDescription = currentLabel },
+                )
             }
             if (ratios.isNotEmpty()) {
                 CameraZoomMenuHeader(stringResource(R.string.camera_zoom_presets))
