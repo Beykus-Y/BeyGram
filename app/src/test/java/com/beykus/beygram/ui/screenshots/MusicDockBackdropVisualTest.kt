@@ -1,4 +1,4 @@
-package com.beykus.beygram.ui.components
+package com.beykus.beygram.ui.screenshots
 
 import android.app.Application
 import androidx.compose.foundation.background
@@ -23,6 +23,8 @@ import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.appearance.NavigationPlacement
 import com.beykus.beygram.navigation.MainTab
 import com.beykus.beygram.navigation.TabVisibility
+import com.beykus.beygram.ui.components.MainTabDockTag
+import com.beykus.beygram.ui.components.MainTabsScaffold
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.screens.music.MusicHomeSource
 import com.beykus.beygram.ui.screens.music.MyMusicShell
