@@ -8,6 +8,7 @@
     <string name="coexistence_external_note">Android und der externe Player bestimmen, wie die Anfrage behandelt wird.</string>
     <string name="coexistence_recording_note">Das Mikrofon kann Ton aus dem Lautsprecher aufnehmen.</string>
     <string name="coexistence_reset">Einstellungen zurücksetzen</string>
+    <string name="coexistence_reset_warning">Die Lautstärke für Musik und Sprache sowie alle Aktionen bei Wiedergabe und Aufnahme werden auf die Standardwerte zurückgesetzt.</string>
     <string name="coexistence_record_voice">Sprachnachricht aufnehmen</string>
     <string name="coexistence_record_circle">Videonachricht aufnehmen</string>
     <string name="coexistence_play_voice">Sprachnachricht abspielen</string>
