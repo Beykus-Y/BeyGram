@@ -67,6 +67,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import com.beykus.beygram.R
@@ -79,6 +81,7 @@ import com.beykus.beygram.ui.design.usesGlassPanels
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * The live dictation dock expands from the 48 dp input action slot into the message field above its text/reply content.
@@ -460,13 +463,23 @@ internal fun DictationVoiceRecordingDock(
             if (previewLines > 0) {
                 // In a bounded composer, measure the status and the controls before allocating the preview.
                 val previewSpace = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
+                val previewScroll = rememberScrollState()
+                val lineHeight = type.bodyMedium.lineHeight.takeIf { it.isSpecified } ?: 20.sp
+                val previewHeight = with(LocalDensity.current) { lineHeight.toDp() } * previewLines
+                // The old maxLines/ellipsis kept the first words forever. Follow the newest line within
+                // the same one- or two-line space, without resizing the composer or its actions.
+                LaunchedEffect(previewScroll) {
+                    snapshotFlow { previewScroll.maxValue }.collectLatest { maximum ->
+                        if (maximum != Int.MAX_VALUE) previewScroll.scrollTo(maximum)
+                    }
+                }
                 Text(
                     annotated,
                     color = palette.textPrimary,
                     style = type.bodyMedium,
-                    maxLines = previewLines,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = previewSpace.fillMaxWidth().padding(horizontal = design.spacing.md).testTag("dictation_locked_preview"),
+                    modifier = previewSpace.fillMaxWidth().heightIn(max = previewHeight)
+                        .testTag("dictation_locked_preview").verticalScroll(previewScroll)
+                        .padding(horizontal = design.spacing.md),
                 )
             }
             Row(
