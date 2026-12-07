@@ -9,6 +9,35 @@ import org.junit.Test
 
 class MessageContextMenuPolicyTest {
     @Test
+    fun compactFallbackDoesNotCrossTheSplitPaneOrItsComposer() {
+        val window = Rect(0f, 20f, 1200f, 820f)
+        val chatPane = Rect(730f, 20f, 1200f, 820f)
+        val composer = Rect(730f, 370f, 1200f, 820f)
+        val viewport = computeMessageContextViewport(window, chatPane, composer)
+        val placement = computeMessagePopoverPlacement(
+            anchorBounds = Rect(760f, 30f, 1070f, 365f),
+            viewportBounds = viewport,
+            menuWidthPx = 300,
+            menuHeightPx = 260,
+            gapPx = 8,
+            marginPx = 12,
+            isOutgoing = false,
+            minPopoverHeightPx = 140
+        )
+        assertTrue(placement.useBottomSheetFallback)
+        assertEquals(Rect(755f, 32f, 1175f, 358f), computeMessageCompactFallbackBounds(viewport, 12, 420))
+    }
+
+    @Test
+    fun compactFallbackAdaptsToNarrowPanesAndRejectsAnUnusableViewport() {
+        assertEquals(
+            Rect(312f, 42f, 498f, 178f),
+            computeMessageCompactFallbackBounds(Rect(300f, 30f, 510f, 190f), 12, 420)
+        )
+        assertEquals(null, computeMessageCompactFallbackBounds(Rect(300f, 30f, 510f, 54f), 12, 420))
+    }
+
+    @Test
     fun placesBelowIncomingBubbleWhenSpaceAllows() {
         val viewport = Rect(0f, 100f, 1080f, 2200f)
         val anchor = Rect(40f, 400f, 600f, 520f)
