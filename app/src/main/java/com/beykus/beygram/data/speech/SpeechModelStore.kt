@@ -8,6 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -160,7 +161,8 @@ internal class SpeechModelStore(
     ) {
         val digest = MessageDigest.getInstance("SHA-256")
         var count = 0L
-        file.outputStream().use { output ->
+        val output = writeSpeechStaging { file.outputStream() }
+        Closeable { writeSpeechStaging(output::close) }.use {
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 val read = input.read(buffer)
@@ -168,10 +170,10 @@ internal class SpeechModelStore(
                 count += read
                 if (count > bytes) throw SpeechException(SpeechError.Integrity)
                 digest.update(buffer, 0, read)
-                output.write(buffer, 0, read)
+                writeSpeechStaging { output.write(buffer, 0, read) }
                 progress(count)
             }
-            output.fd.sync()
+            writeSpeechStaging { output.fd.sync() }
         }
         if (count != bytes || digest.digest().hex() != sha256) throw SpeechException(SpeechError.Integrity)
     }
@@ -196,4 +198,12 @@ internal inline fun <T> readSpeechDownloadArtifact(checkCurrentNetwork: () -> Un
     } catch (failure: IOException) {
         checkCurrentNetwork()
         throw SpeechException(SpeechError.Download, failure)
+    }
+
+/** Keep local staging failures distinct from exceptions thrown by the source or its stream. */
+internal inline fun <T> writeSpeechStaging(write: () -> T): T =
+    try {
+        write()
+    } catch (failure: IOException) {
+        throw SpeechException(SpeechError.Storage, failure)
     }

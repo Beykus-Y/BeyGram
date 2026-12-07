@@ -32,6 +32,23 @@ class SpeechDownloadRecoveryTest {
         assertSame(io, error.cause)
     }
 
+    @Test fun diskWriteFailureDoesNotReadTheChangedNetworkState() {
+        var networkFailure: SpeechError? = null
+        val diskIo = IOException("staging write failed")
+        val error = assertThrows(SpeechException::class.java) {
+            readSpeechDownloadArtifact(checkCurrentNetwork = {
+                networkFailure?.let { throw SpeechException(it) }
+            }) {
+                writeSpeechStaging {
+                    networkFailure = SpeechError.MeteredNetwork
+                    throw diskIo
+                }
+            }
+        }
+        assertEquals(SpeechError.Storage, error.reason)
+        assertSame(diskIo, error.cause)
+    }
+
     @Test fun cancellationAndIntegrityAreNotReclassified() {
         val cancel = CancellationException()
         val integrity = SpeechException(SpeechError.Integrity)
