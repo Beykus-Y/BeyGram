@@ -42,4 +42,21 @@ class PersistentPhoneTabsPolicyTest {
         assertFalse(shouldKeepPhoneTabsMounted(RouteTransitionFrame(AppRoute.Chat, twoPane = true), phoneTabsVisited = true))
         assertFalse(shouldKeepPhoneTabsMounted(RouteTransitionFrame(AppRoute.ChatInfo, twoPane = true), phoneTabsVisited = true))
     }
+
+    @Test
+    fun visibleMusicTabUsesTheSharedPhoneTabHost() {
+        val frame = RouteTransitionFrame(AppRoute.MyMusic, twoPane = false, musicTabVisible = true)
+        assertTrue(usesSharedPhoneTabs(frame))
+        assertTrue(shouldKeepPhoneTabsMounted(frame, phoneTabsVisited = false))
+    }
+
+    @Test
+    fun hiddenMusicTabKeepsItsStandalonePushedRoute() {
+        val frame = RouteTransitionFrame(AppRoute.MyMusic, twoPane = false, musicTabVisible = false)
+        assertFalse(usesSharedPhoneTabs(frame))
+        assertFalse(shouldKeepPhoneTabsMounted(frame, phoneTabsVisited = false))
+        // Once another root was visited the host may stay as a covered backdrop, but Music itself is still standalone.
+        assertTrue(shouldKeepPhoneTabsMounted(frame, phoneTabsVisited = true))
+        assertFalse(usesSharedPhoneTabs(frame))
+    }
 }

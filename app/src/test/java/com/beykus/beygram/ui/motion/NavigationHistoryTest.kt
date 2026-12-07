@@ -26,6 +26,22 @@ class NavigationHistoryTest {
     )
 
     @Test
+    fun musicTabSwitchesAsATabInBarOrderAndBackRetracesIt() {
+        val roots = listOf("Chats", "Calls", "Contacts", "Settings", "Music")
+        val history = NavigationHistory(
+            initial = "Chats",
+            isRoot = { it in roots },
+            rootIndex = { roots.indexOf(it) }
+        )
+        assertEquals(NavigationMove.Tab, history.visit("Music"))
+        assertEquals(1, history.tabDirection)
+        assertEquals(NavigationMove.Tab, history.visit("Chats"))
+        assertEquals(-1, history.tabDirection)
+        assertEquals(NavigationMove.Tab, history.visit("Music"))
+        assertEquals(1, history.tabDirection)
+    }
+
+    @Test
     fun openingNestedRouteIsPush() {
         val history = history()
         assertEquals(NavigationMove.Push, history.visit("Chat"))
