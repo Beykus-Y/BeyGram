@@ -1,7 +1,12 @@
 package com.beykus.beygram.media.bgbeat
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.beykus.beygram.data.music.MusicLibraries
 import com.beykus.beygram.data.music.toTrackRef
 import com.beykus.beygram.playback.PlaybackEngine
@@ -16,7 +21,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -140,19 +144,29 @@ class BgBeatManager(
     private var lookaheadToken: Long = 0L
     private var lookaheadIdentity: BgBeatAnalysisIdentity? = null
     private val lookaheadDone = LinkedHashSet<BgBeatAnalysisIdentity>()
-    private var lookaheadCheckedAt = 0L
-    private var lookaheadSignature: String? = null
+    private val observedAccount = MutableStateFlow(PlaybackEngine.currentAccountId)
+    private val powerSave = MutableStateFlow(false)
 
     init {
-        // Observe both playback and settings in a single unified flow to prevent duplicate runs
+        // This manager belongs to the process and uses the application context.
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                powerSave.value = isPowerSaveActive()
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }.onSuccess { powerSave.value = isPowerSaveActive() }
+
         scope.launch {
-            combine(
-                PlaybackEngine.state,
-                settingsStore.enabled
-            ) { state, isEnabled ->
-                state to isEnabled
-            }.collectLatest { (state, isEnabled) ->
-                handleStateOrSettingsChange(state, isEnabled)
+            val enabled = combine(settingsStore.enabled, powerSave) { enabled, saving -> enabled && !saving }
+            PlaybackEngine.state.collectBgBeatChecks(enabled, observedAccount) { isEnabled ->
+                handleStateOrSettingsChange(PlaybackEngine.state.value, isEnabled)
             }
         }
     }
@@ -170,11 +184,11 @@ class BgBeatManager(
         }
 
         handleCurrent(state)
-        scheduleLookahead(state)
+        scheduleLookahead()
     }
 
     private fun isPowerSaveActive(): Boolean = runCatching {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         pm?.isPowerSaveMode == true
     }.getOrDefault(false)
 
@@ -251,12 +265,14 @@ class BgBeatManager(
         cancelCurrentAnalysis()
         cancelLookahead()
         lookaheadDone.clear()
-        lookaheadSignature = null
         sequenceId.incrementAndGet()
         activeIdentity = null
         completedIdentity = null
-        val currentItem = PlaybackEngine.state.value.item
-        handleStateOrSettingsChange(PlaybackEngine.state.value, settingsStore.enabled.value)
+        if (observedAccount.value != newAccountId) {
+            observedAccount.value = newAccountId
+        } else {
+            handleStateOrSettingsChange(PlaybackEngine.state.value, settingsStore.enabled.value)
+        }
     }
 
     fun cancelCurrentAnalysis() {
@@ -286,13 +302,7 @@ class BgBeatManager(
      * Starts analysing the track that plays next in play order, when BG Beat is on and that track is an eligible local file.
      * Nothing runs while the current track is being analysed; the native cache keeps the result for when the track plays.
      */
-    private fun scheduleLookahead(state: PlaybackState) {
-        val signature = "${state.item?.key}|${state.queueIndex}|${state.queue.size}|${state.shuffleEnabled}|${state.repeatMode}"
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (signature == lookaheadSignature && now - lookaheadCheckedAt < 2_000L) return
-        lookaheadSignature = signature
-        lookaheadCheckedAt = now
-
+    private fun scheduleLookahead() {
         val currentAnalysing = currentJob?.isActive == true
         if (currentAnalysing) return
         if (!BgBeatNative.isLoaded) return
