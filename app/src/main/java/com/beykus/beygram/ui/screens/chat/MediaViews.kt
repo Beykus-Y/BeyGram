@@ -316,7 +316,7 @@ private object MinithumbnailCache {
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private val MediaDecodeDispatcher = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(4)
-private val albumThumbnailFlights = AlbumThumbnailDecodeFlights<AlbumThumbnailKey, Bitmap>(
+private val albumThumbnailFlights = AlbumThumbnailDecodeFlights<AlbumThumbnailKey, Bitmap?>(
     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + MediaDecodeDispatcher)
 )
 
