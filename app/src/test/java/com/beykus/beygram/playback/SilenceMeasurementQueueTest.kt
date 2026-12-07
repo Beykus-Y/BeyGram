@@ -140,4 +140,28 @@ class SilenceMeasurementQueueTest {
         advanceUntilIdle()
         assertEquals(1, nextCalls)
     }
+
+    @Test fun replacedVersionCoalescesWithItsOwnDuplicate() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val queue = SilenceMeasurementQueue(this)
+        queue.submit(listOf(task("blocker", 1L) {
+            events += "blocker"
+            release.await()
+        }))
+        runCurrent()
+
+        queue.submit(listOf(task("song", 10L) { events += "song:10" }))
+        // The replaced version arrives twice: the first queued copy drops the old version, the duplicate adds no work.
+        queue.submit(
+            listOf(
+                task("song", 20L) { events += "song:20-first" },
+                task("song", 20L) { events += "song:20-second" }
+            )
+        )
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("blocker", "song:20-first"), events)
+    }
 }

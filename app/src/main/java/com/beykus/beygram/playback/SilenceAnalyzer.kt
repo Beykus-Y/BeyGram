@@ -30,8 +30,9 @@ internal object SilenceAnalyzer {
         if (measurable.isEmpty()) return
         scope.launch {
             val tasks = measurable.mapNotNull { item ->
+                // Admission runs on the background scope, so it is the one place that may re-stat a replaced version.
                 // Only a complete file has a stable version: a partial download has fewer bytes than the message says.
-                val length = completeFileLength(item) ?: return@mapNotNull null
+                val length = completeFileLength(item, refreshReplaced = true) ?: return@mapNotNull null
                 val key = cacheKey(item)
                 // Once the store is warm, a stored version needs neither a task nor a worker.
                 if (SilenceEdgeStore.lookup(key, length) != null) return@mapNotNull null
@@ -86,26 +87,23 @@ internal object SilenceAnalyzer {
         return SilenceEdgeStore.lookup(cacheKey(item), length)
     }
 
-    /** Lengths of files that are known to be complete. A finished file never changes, so the disk is asked once. */
-    private val completeLengths = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Complete versions of files by path. A finished version never changes, so a matching entry needs no disk read. */
+    private val completeLengths = CompleteFileLengths()
 
     /**
      * The length of a complete file version, or null while it is partial or missing. A Telegram file is complete when
      * its size matches the message. A provider copy is downloaded under its final name only after the last byte, so
      * any non-empty copy is complete.
+     *
+     * [refreshReplaced] is true only on the analyzer's background admission path. Playback keeps using the remembered
+     * version and never adds a disk read there.
      */
-    private fun completeFileLength(item: PlaybackItem): Long? {
-        if (item.fileId == null) return File(item.path).length().takeIf { it > 0L }
-        if (item.sizeBytes <= 0L) return null
-        completeLengths[item.path]?.let { return it.takeIf { length -> length == item.sizeBytes } }
-        val length = File(item.path).length()
-        if (length != item.sizeBytes) return null
-        if (completeLengths.size >= MAX_CACHED_LENGTHS) completeLengths.clear()
-        completeLengths[item.path] = length
-        return length
-    }
-
-    private const val MAX_CACHED_LENGTHS = 512
+    private fun completeFileLength(item: PlaybackItem, refreshReplaced: Boolean = false): Long? =
+        if (item.fileId == null) {
+            File(item.path).length().takeIf { it > 0L }
+        } else {
+            completeLengths.lengthFor(item.path, item.sizeBytes, refreshReplaced)
+        }
 
     /**
      * Measuring decodes a few seconds of a file that is already on the device and uses no network, so it only yields
@@ -113,4 +111,32 @@ internal object SilenceAnalyzer {
      */
     internal fun allowedInBackground(context: Context): Boolean =
         !runCatching { context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true }.getOrDefault(false)
+}
+
+/**
+ * Remembers which complete version a path holds. A matching remembered length needs no disk read. A different length
+ * means the same path was replaced, so only the background admission path passes [refreshReplaced] true to ask the disk
+ * once; playback asks with false and keeps the old version instead of adding a read on its own thread.
+ */
+internal class CompleteFileLengths(
+    private val lengthOf: (String) -> Long = { File(it).length() }
+) {
+    private val lengths = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun lengthFor(path: String, sizeBytes: Long, refreshReplaced: Boolean): Long? {
+        if (sizeBytes <= 0L) return null
+        val known = lengths[path]
+        if (known == sizeBytes) return known
+        // A different remembered length belongs to a replaced file. Only admission re-checks it.
+        if (known != null && !refreshReplaced) return null
+        val length = lengthOf(path)
+        if (length != sizeBytes) return null
+        if (lengths.size >= MAX_CACHED_LENGTHS) lengths.clear()
+        lengths[path] = length
+        return length
+    }
+
+    private companion object {
+        const val MAX_CACHED_LENGTHS = 512
+    }
 }
