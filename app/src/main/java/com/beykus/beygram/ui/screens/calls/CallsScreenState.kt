@@ -12,13 +12,21 @@ internal class CallsScreenState : ViewModel() {
     var calls by mutableStateOf<List<CallRecord>>(emptyList())
     var nextOffset by mutableStateOf("")
 
-    /** Свежая первая страница заменяет прежнюю. Более старые страницы остаются, только если свежая пересекается с уже загруженными звонками: иначе между ними может быть пропуск. */
+    /**
+     * The refreshed page is authoritative for its range. An older cached tail can follow it only
+     * at a shared boundary; an overlap somewhere in the middle does not prove continuity.
+     */
     fun replaceFirstPage(page: CallHistoryPage) {
-        val fresh = page.calls.map { it.key() }.toSet()
-        val overlaps = calls.any { it.key() in fresh }
-        val older = calls.filterNot { it.key() in fresh }
-        calls = if (overlaps) page.calls + older else page.calls
-        if (!overlaps || older.isEmpty()) nextOffset = page.nextOffset
+        val boundary = page.calls.lastOrNull()?.key()
+        val anchor = if (page.nextOffset.isNotEmpty() && boundary != null) {
+            calls.indexOfLast { it.key() == boundary }
+        } else -1
+        val older = if (anchor >= 0) {
+            val freshKeys = page.calls.map { it.key() }.toSet()
+            calls.drop(anchor + 1).filterNot { it.key() in freshKeys }
+        } else emptyList()
+        calls = page.calls + older
+        if (older.isEmpty()) nextOffset = page.nextOffset
     }
 
     /** Следующая страница дописывается в конец; звонки, которые уже есть в списке, не повторяются. */
