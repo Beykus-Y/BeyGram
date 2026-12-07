@@ -53,6 +53,16 @@ internal class KineticSpeechUi {
     var generateAfterDownload = false
     var status by mutableStateOf<Int?>(null)
     var job: Job? = null
+
+    suspend fun installModel(download: suspend () -> Unit) {
+        downloading = true
+        // Until download actually completes, preserve the explicit Download model action for
+        // cancellation (including the playback guard) and retain the original Generate/Align intent.
+        download()
+        missingModelSize = null
+        downloading = false
+        progress = 0f
+    }
 }
 
 internal data class KineticSpeechActions(
@@ -122,15 +132,13 @@ internal fun rememberKineticSpeech(
         if (playing || state.running) return
         state.progress = 0f
         state.status = null
-        state.missingModelSize = null
         state.running = true
         state.job = scope.launch {
             try {
                 if (downloadModel && model != null) {
-                    state.downloading = true
-                    service.models.download(model, settings.unmeteredOnly) { state.progress = it }
-                    state.downloading = false
-                    state.progress = 0f
+                    state.installModel {
+                        service.models.download(model, settings.unmeteredOnly) { state.progress = it }
+                    }
                 }
                 when (val result = worker.analyze(track, original.takeUnless { generate }, language) { state.progress = it }) {
                     SpeechLyricAlignment.Confirmed -> state.status = R.string.bg_speech_lyrics_confirmed
