@@ -100,7 +100,9 @@ internal fun kineticSpeechOffer(
     // A provider track with official lyrics keeps them: local transcription is only the no-text recovery path.
     if (track.audioSource == TrackAudioSource.YandexMusic && !missing) return null
     val label = when {
-        missing -> R.string.bg_speech_lyrics_transcribe_audio
+        missing && (track.audioSource == TrackAudioSource.YandexMusic || settings.generateLyrics) ->
+            R.string.bg_speech_lyrics_transcribe_audio
+        missing -> return null
         original == null || original.isInstrumentalTrack -> return null
         original.hasWordTimings && settings.verifyLyrics -> R.string.bg_speech_lyrics_verify
         !original.hasWordTimings && settings.alignLyrics -> R.string.bg_speech_lyrics_align
