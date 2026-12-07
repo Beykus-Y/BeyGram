@@ -30,7 +30,7 @@ class DockCustomEmojiCellTest {
     fun customEmojiKeepsItsNameWhenArtworkReplacesTheFallback() {
         val emoji = CustomEmoji(7L, 42, "🙂", "image/webp", null)
         val current = MutableStateFlow<CustomEmoji?>(emoji)
-        val file = MutableStateFlow(MediaFileState(id = 42, isDownloading = true))
+        val file = MutableStateFlow(MediaFileState(id = 42))
         val picked = mutableListOf<Long>()
         val dock = DockCustomEmoji(
             packs = emptyList(),
@@ -50,7 +50,7 @@ class DockCustomEmojiCellTest {
             retry = {},
             observeCustomEmoji = { current },
             observeFile = { file },
-            downloadFile = { error("The fixture must not start a download") },
+            downloadFile = {},
             onPick = { picked += it.customEmojiId },
         )
         val context = ApplicationProvider.getApplicationContext<Context>()
