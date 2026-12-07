@@ -26,6 +26,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -65,7 +67,14 @@ class MessageContextNarrowFallbackReactionTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun overheightMessageKeepsItsNaturalBubbleInTheNarrowContextFallback() {
+    fun overheightMessageKeepsItsNaturalBubbleInTheNarrowContextFallback() =
+        assertNarrowContextFallback(composerTopDp = 360, shortCard = false)
+
+    @Test
+    fun overheightMessageInShortPaneKeepsReactionAndActionsReachable() =
+        assertNarrowContextFallback(composerTopDp = 128, shortCard = true)
+
+    private fun assertNarrowContextFallback(composerTopDp: Int, shortCard: Boolean) {
         val reaction = MessageReaction(emoji = "👍", count = 7, isChosen = true)
         val message = ChatMessage(
             id = 1L,
@@ -88,6 +97,7 @@ class MessageContextNarrowFallbackReactionTest {
         lateinit var pane: Rect
         var opened = false
         var foregroundReported = false
+        var copied = false
 
         compose.setContent {
             val density = LocalDensity.current
@@ -96,7 +106,7 @@ class MessageContextNarrowFallbackReactionTest {
             var anchor by remember { mutableStateOf<Rect?>(null) }
             var paneBounds by remember { mutableStateOf<Rect?>(null) }
             val composerBounds = paneBounds?.let { bounds ->
-                with(density) { Rect(bounds.left, bounds.top + 360.dp.toPx(), bounds.right, bounds.bottom) }
+                with(density) { Rect(bounds.left, bounds.top + composerTopDp.dp.toPx(), bounds.right, bounds.bottom) }
             }
             val design = remember { designFor(DesignStyle.Default, GlassQuality.Balanced, NavigationPlacement.Pinned) }
             BeyGramTheme(design = design) {
@@ -148,14 +158,15 @@ class MessageContextNarrowFallbackReactionTest {
                             actions = MessageContextCallbacks(
                                 capabilities = MessageCapabilities(canReply = true, canCopy = true, canForward = true),
                                 error = null,
-                                reactionOptions = emptyList(),
+                                reactionOptions = if (shortCard) listOf(reaction.option) else emptyList(),
+                                onQuickReaction = if (shortCard) { _ -> } else null,
                                 chosenReactions = setOf(reaction.option),
                                 canPin = false,
                                 isPinned = false,
                                 onClose = { opened = false; openedState = false },
                                 onRetry = {},
                                 onReply = {},
-                                onCopy = {},
+                                onCopy = { copied = true },
                                 onEdit = {},
                                 onDelete = {},
                                 onTogglePin = {},
@@ -172,7 +183,7 @@ class MessageContextNarrowFallbackReactionTest {
         val sourceTime = compose.onNodeWithText("18:41", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         compose.runOnIdle {
-            val composerTop = with(compose.density) { pane.top + 360.dp.toPx() }
+            val composerTop = with(compose.density) { pane.top + composerTopDp.dp.toPx() }
             val viewport = computeMessageContextViewport(
                 pane,
                 pane,
@@ -209,6 +220,12 @@ class MessageContextNarrowFallbackReactionTest {
 
         compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
         val copyDescription = RuntimeEnvironment.getApplication().getString(R.string.message_action_copy_text)
+        val copyAction = compose.onNode(hasText(copyDescription) and hasAnyAncestor(isPopup()))
+        if (shortCard) {
+            copyAction.performScrollTo().assertIsDisplayed().performClick()
+            compose.runOnIdle { assertTrue("Copy remains actionable with quick reactions above it", copied) }
+            return
+        }
         compose.onNode(hasText(copyDescription) and hasAnyAncestor(isPopup()), useUnmergedTree = true)
             .assertIsDisplayed()
 
