@@ -5,26 +5,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.TextStyleKind
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,7 +38,6 @@ import org.robolectric.annotation.Config
 class DictationComposerSelectionUiTest {
     @get:Rule val compose = createComposeRule()
 
-    @OptIn(ExperimentalTestApi::class)
     @Test
     fun identicalDictationReplacementCollapsesSelectionWhenTheDraftReappears() {
         val draft = "Before formatted after"
@@ -65,20 +66,16 @@ class DictationComposerSelectionUiTest {
 
         val field = compose.onNode(hasSetTextAction(), useUnmergedTree = true)
         field.performTouchInput { click() }
-        // The accessibility SetSelection test action normalizes endpoints. Extend the actual
-        // focused field selection backwards with keys instead, as a keyboard user would.
-        field.performTextInputSelection(TextRange(end))
+        // Use the supported Compose selection action here; reversed ranges are tested without
+        // Robolectric key-event timing in ComposerTextEditsTest.
+        field.performTextInputSelection(TextRange(start, end))
         field.assertIsFocused()
-        field.performKeyInput {
-            keyDown(Key.ShiftLeft)
-            repeat(end - start) {
-                keyDown(Key.DirectionLeft)
-                keyUp(Key.DirectionLeft)
-            }
-            keyUp(Key.ShiftLeft)
-        }
+        val spansBefore = field.renderedSpans()
+        assertTrue("the formatted selection must render before recording", spansBefore.any {
+            it.start == start && it.end == end && it.item.fontWeight != null
+        })
         compose.runOnIdle {
-            assertEquals(TextRange(end, start), cursor.selectionFor(draft))
+            assertEquals(TextRange(start, end), cursor.selectionFor(draft))
             recording = true
         }
         field.assertDoesNotExist()
@@ -91,7 +88,13 @@ class DictationComposerSelectionUiTest {
 
         field.assertTextEquals(draft)
         field.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(end)))
+        assertEquals("the original rendered formatting survives remount", spansBefore, field.renderedSpans())
     }
+
+    private fun SemanticsNodeInteraction.renderedSpans() =
+        mutableListOf<TextLayoutResult>().also { layouts ->
+            performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        }.single().layoutInput.text.spanStyles
 
     @Test
     fun dictationUsesSelectionFromTheFocusedMultilineComposerField() {

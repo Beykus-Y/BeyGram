@@ -5,9 +5,28 @@ import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.TextStyleKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class ComposerTextEditsTest {
+    @Test fun identicalDictationConsumesAReversedSelectionWithoutWritingTheDraft() {
+        val before = "Before formatted after"
+        val start = before.indexOf("formatted")
+        val end = start + "formatted".length
+        val cursor = ComposerCursor()
+        cursor.update(before, TextRange(end, start))
+
+        val reversed = cursor.selectionFor(before)
+        assertEquals(TextRange(end, start), reversed)
+        val edit = insertDictationText(before, reversed, "formatted")
+
+        assertEquals(before, edit.text)
+        assertEquals(TextRange(start, end), edit.replaced)
+        // This return value is the production gate for both text and formatting writes.
+        assertFalse(cursor.applyEdit(before, edit))
+        assertEquals(TextRange(end), cursor.selectionFor(before))
+    }
+
     @Test fun customEmojiUsesTheSelectedUtf16OccurrenceEvenWithIdenticalGlyphs() {
         val before = "😀 😀"
         val oldFirst = MessageTextEntity(0, 2, TextStyleKind.CustomEmoji, "1")
