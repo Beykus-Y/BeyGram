@@ -30,9 +30,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.settings.TRANSLATION_LANGUAGES
+import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MessageTranslation
+import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.ui.components.beyGramPalette
 import kotlinx.coroutines.flow.StateFlow
 
@@ -41,6 +43,25 @@ internal sealed interface TranslationUiState {
     data object Loading : TranslationUiState
     data class Ready(val translation: MessageTranslation) : TranslationUiState
     data class Failed(val error: String) : TranslationUiState
+}
+
+/** Compare only tracked translations, looking through the raw history once without retaining a second cache. */
+internal fun changedTranslationSourceIds(
+    messages: List<ChatMessage>,
+    trackedIds: Set<Long>,
+    sources: Map<Long, Pair<String, List<MessageTextEntity>>>,
+): Set<Long> {
+    if (trackedIds.isEmpty()) return emptySet()
+    val unvisited = trackedIds.toMutableSet()
+    val changed = trackedIds.toMutableSet()
+    for (message in messages) {
+        // Match firstOrNull's first occurrence even if an intermediate history snapshot repeats an ID.
+        if (!unvisited.remove(message.id)) continue
+        val source = sources[message.id]
+        if (source != null && source.first == message.text && source.second == message.entities) changed.remove(message.id)
+        if (unvisited.isEmpty()) break
+    }
+    return changed
 }
 
 private val translationLanguageLabels = mapOf(
