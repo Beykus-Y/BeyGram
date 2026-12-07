@@ -106,6 +106,27 @@ class SpeechFocusTest {
         assertNull(field("resumeSpeechOnFocus").get(engine))
     }
 
+    @Test
+    fun privateSpeechStoppedByBackgroundReleasesTransientFocusWithoutWaitingForGain() {
+        val privateVoice = voice.copy(secret = true)
+        startSpeech(privateVoice)
+        change(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertEquals(privateVoice.key, field("resumeSpeechOnFocus").get(engine))
+        assertNotNull(field("actionFocus").get(engine))
+
+        try {
+            engine.setForeground(false)
+
+            assertNull(engine.speechState.value.item)
+            assertNull(field("resumeSpeechOnFocus").get(engine))
+            assertNull(field("actionFocus").get(engine))
+            assertEquals(0, field("focusGain").getInt(engine))
+            assertFalse(field("focusSuspended").getBoolean(engine))
+        } finally {
+            engine.setForeground(true)
+        }
+    }
+
     /**
      * Play during a call: the focus is refused and queued, and the speech reports "no activity" right after it, as
      * [SpeechPlayback.toggle] does. The queued request must survive that, so the message resumes when the call ends.
@@ -186,12 +207,12 @@ class SpeechFocusTest {
     }
 
     /** Puts the speech into the playing state and lets the engine request focus for it, as [SpeechPlayback] would. */
-    private fun startSpeech() {
+    private fun startSpeech(item: PlaybackItem = voice) {
         val speech = field("speech").get(engine)
         @Suppress("UNCHECKED_CAST")
         val current = speech.javaClass.getDeclaredField("current").apply { isAccessible = true }
             .get(speech) as MutableStateFlow<PlaybackState>
-        current.value = PlaybackState(item = voice, intentPlaying = true)
+        current.value = PlaybackState(item = item, intentPlaying = true)
         field("speechAction").set(engine, CoexistenceAction.PlayVoice)
         engine.updateRecording(context, owner, null)
     }

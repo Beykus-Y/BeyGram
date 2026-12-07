@@ -548,7 +548,17 @@ object PlaybackEngine {
     private var speechAction: CoexistenceAction? = null
     private val consumedViewOnceSpeech = mutableSetOf<String>()
     private val coexistencePauseOwner = Any()
-    private val speech = SpeechPlayback(scope, canPlay = { !focusSuspended && (focusGain == 0 || focusGranted) }) { item ->
+    private val speech = SpeechPlayback(
+        scope,
+        canPlay = { !focusSuspended && (focusGain == 0 || focusGranted) },
+        onActivityChanged = ::onSpeechActivityChanged,
+    )
+    val speechState = speech.state
+
+    private fun onSpeechActivityChanged(item: PlaybackItem?) {
+        // A terminal player event or privacy stop can close the session without calling stopSpeech().
+        // Keep a transient resume only for the same, still-owned session; otherwise release focus now.
+        if (resumeSpeechOnFocus != speechState.value.item?.key) resumeSpeechOnFocus = null
         speechAction = when (item?.kind) {
             MediaKind.Voice -> CoexistenceAction.PlayVoice
             MediaKind.VideoNote -> CoexistenceAction.PlayVideoNote
@@ -557,7 +567,6 @@ object PlaybackEngine {
         syncSpeechService()
         refreshCoexistence()
     }
-    val speechState = speech.state
 
     private fun ensureCoexistence(context: Context) {
         coexistenceContext = context.applicationContext
