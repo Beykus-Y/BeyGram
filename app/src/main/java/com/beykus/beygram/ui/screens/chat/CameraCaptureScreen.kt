@@ -119,6 +119,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.beykus.beygram.R
+import com.beykus.beygram.data.media.camera.CameraVideoShutterState
 import com.beykus.beygram.data.media.CameraCaptureMode
 import com.beykus.beygram.data.media.cameraRecordingProgress
 import com.beykus.beygram.data.media.cameraVideoLimitOptions
@@ -455,7 +456,7 @@ private fun CameraChrome(
                         color = Color(0xFFFF5A5F),
                         trackColor = Color.White.copy(alpha = 0.25f)
                     )
-                    if (controller.cameraSwitchBlockedByRecording) {
+                    if (controller.cameraSwitchBlockedByRecording && controller.videoShutterState != CameraVideoShutterState.Finalizing) {
                         Spacer(Modifier.height(8.dp))
                         CameraSwitchRecordingHint(recording = controller.recording)
                     }
@@ -474,7 +475,10 @@ private fun CameraChrome(
                     Spacer(Modifier.height(6.dp))
                 } else {
                     Text(
-                        stringResource(R.string.camera_recording_description),
+                        stringResource(
+                            if (controller.videoShutterState == CameraVideoShutterState.Finalizing) R.string.camera_record_finalizing
+                            else R.string.camera_recording_description
+                        ),
                         color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp
                     )
                     Spacer(Modifier.height(8.dp))
@@ -1033,16 +1037,19 @@ private fun ModeSwitch(controller: CameraCaptureController, audioGranted: Boolea
 
 @Composable
 private fun CameraShutter(controller: CameraCaptureController) {
+    val video = controller.mode == CameraCaptureMode.Video
+    val videoShutter = controller.videoShutterState
     val description = when {
         controller.countdown > 0 -> stringResource(R.string.camera_timer_cancel)
         controller.mode == CameraCaptureMode.Photo -> stringResource(R.string.camera_capture_description)
-        controller.recording || controller.startingRecording -> stringResource(R.string.camera_record_stop_description)
+        videoShutter == CameraVideoShutterState.Finalizing -> stringResource(R.string.camera_record_finalizing)
+        videoShutter == CameraVideoShutterState.Stop -> stringResource(R.string.camera_record_stop_description)
         else -> stringResource(R.string.camera_record_start_description)
     }
-    val recording = controller.recording || controller.startingRecording
+    val enabled = if (video) videoShutter.enabled else controller.ready && !controller.photoBusy
     Box(
         Modifier.size(76.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f))
-            .clickable(enabled = (controller.ready && !controller.photoBusy) || controller.recording, role = Role.Button, onClick = controller::shutter)
+            .clickable(enabled = enabled, role = Role.Button, onClick = controller::shutter)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
@@ -1050,11 +1057,14 @@ private fun CameraShutter(controller: CameraCaptureController) {
             Modifier.size(60.dp).clip(CircleShape).background(Color.White),
             contentAlignment = Alignment.Center
         ) {
-            if (controller.mode == CameraCaptureMode.Video) {
+            if (videoShutter == CameraVideoShutterState.Finalizing) {
+                CircularProgressIndicator(modifier = Modifier.size(26.dp), color = Color(0xFFE53935), strokeWidth = 2.dp)
+            } else if (video) {
+                val stoppingAvailable = videoShutter == CameraVideoShutterState.Stop
                 Box(
                     Modifier
-                        .size(if (recording) 26.dp else 44.dp)
-                        .clip(if (recording) RoundedCornerShape(6.dp) else CircleShape)
+                        .size(if (stoppingAvailable) 26.dp else 44.dp)
+                        .clip(if (stoppingAvailable) RoundedCornerShape(6.dp) else CircleShape)
                         .background(Color(0xFFE53935))
                 )
             }
