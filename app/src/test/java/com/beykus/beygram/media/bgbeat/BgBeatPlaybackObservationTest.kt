@@ -26,12 +26,17 @@ class BgBeatPlaybackObservationTest {
             onNeedMore = {},
         ))
         val firstNext = song.copy(key = "next", path = "/music/next.mp3")
-        val playback = MutableStateFlow(PlaybackState(item = growing, queue = listOf(growing, firstNext), queueIndex = 0))
+        val playback = MutableStateFlow(
+            PlaybackState(item = growing, queue = listOf(growing, firstNext), queueIndex = 0, intentPlaying = true)
+        )
         val enabled = MutableStateFlow(true)
         val account = MutableStateFlow<String?>("one")
         val checks = mutableListOf<Pair<String?, Boolean>>()
         backgroundScope.launch {
-            playback.collectBgBeatChecks(enabled, account) { checks += playback.value.item?.path to it }
+            playback.collectBgBeatChecks(enabled, account) { active, _ ->
+                checks += playback.value.item?.path to active
+                BgBeatCheckTargets.None
+            }
         }
         runCurrent()
 
@@ -57,40 +62,89 @@ class BgBeatPlaybackObservationTest {
         account.value = "two"
         runCurrent()
         assertEquals(4, checks.size)
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(4, checks.size)
     }
 
     @Test
-    fun boundedFallbackChecksReplacementAndStopsWhenDisabledOrEmpty() = runTest {
-        val playback = MutableStateFlow(PlaybackState(item = song))
+    fun onlyPendingLookaheadIsRetriedAndChecksStopAsSoonAsItResolves() = runTest {
+        val playback = MutableStateFlow(PlaybackState(item = song, intentPlaying = true))
         val enabled = MutableStateFlow(true)
         val account = MutableStateFlow<String?>("one")
-        var externalFileVersion = 1
-        val checks = mutableListOf<Pair<Int, Boolean>>()
+        var nextResolved = false
+        val checks = mutableListOf<BgBeatCheckTargets>()
         backgroundScope.launch {
-            playback.collectBgBeatChecks(enabled, account) { checks += externalFileVersion to it }
+            playback.collectBgBeatChecks(enabled, account) { _, targets ->
+                checks += targets
+                if (targets.lookahead && !nextResolved) BgBeatCheckTargets.LookaheadOnly else BgBeatCheckTargets.None
+            }
         }
         runCurrent()
-        externalFileVersion = 2 // Replaced at the same path without a new PlaybackState.
-        advanceTimeBy(1_999)
+        advanceTimeBy(2_000)
         runCurrent()
-        assertEquals(listOf(1 to true), checks)
-        advanceTimeBy(1)
-        runCurrent()
-        assertEquals(listOf(1 to true, 2 to true), checks)
+        assertEquals(listOf(BgBeatCheckTargets.Both, BgBeatCheckTargets.LookaheadOnly), checks)
 
+        nextResolved = true // The next item's source resolves without a new PlaybackState.
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(BgBeatCheckTargets.LookaheadOnly, checks.last())
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(3, checks.size)
+    }
+
+    @Test
+    fun pausingCancelsRetriesAndResumingHasABoundedRetryWindow() = runTest {
+        val playback = MutableStateFlow(PlaybackState(item = song, intentPlaying = true))
+        val enabled = MutableStateFlow(true)
+        val account = MutableStateFlow<String?>("one")
+        val checks = mutableListOf<Boolean>()
+        backgroundScope.launch {
+            playback.collectBgBeatChecks(enabled, account) { active, _ ->
+                checks += active
+                BgBeatCheckTargets.Both
+            }
+        }
+        runCurrent()
+        advanceTimeBy(1_000)
+        playback.value = playback.value.copy(intentPlaying = false)
+        runCurrent()
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(2, checks.size) // Initial check and pause, no background stats.
+
+        playback.value = playback.value.copy(intentPlaying = true)
+        runCurrent()
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(6, checks.size) // Resume and exactly three retries.
         enabled.value = false
         runCurrent()
-        advanceTimeBy(6_000)
+        advanceTimeBy(30_000)
         runCurrent()
-        assertEquals(listOf(1 to true, 2 to true, 2 to false), checks)
+        assertEquals(listOf(true, true, true, true, true, true, false), checks)
+    }
 
-        playback.value = PlaybackState()
-        enabled.value = true
+    @Test
+    fun finishingCurrentAnalysisWakesLookaheadWithoutRecheckingCurrent() = runTest {
+        val playback = MutableStateFlow(PlaybackState(item = song, intentPlaying = true))
+        val enabled = MutableStateFlow(true)
+        val account = MutableStateFlow<String?>("one")
+        val wake = MutableStateFlow(0L)
+        val checks = mutableListOf<BgBeatCheckTargets>()
+        backgroundScope.launch {
+            playback.collectBgBeatChecks(enabled, account, wake) { _, targets ->
+                checks += targets
+                BgBeatCheckTargets.None
+            }
+        }
         runCurrent()
-        val checksWhileEmpty = checks.size
-        advanceTimeBy(6_000)
+        wake.value = 1L
         runCurrent()
-        assertEquals(checksWhileEmpty, checks.size)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(listOf(BgBeatCheckTargets.Both, BgBeatCheckTargets.LookaheadOnly), checks)
     }
 
     private val song = PlaybackItem(

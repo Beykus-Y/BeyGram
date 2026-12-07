@@ -145,6 +145,7 @@ class BgBeatManager(
     private var lookaheadIdentity: BgBeatAnalysisIdentity? = null
     private val lookaheadDone = LinkedHashSet<BgBeatAnalysisIdentity>()
     private val observedAccount = MutableStateFlow(PlaybackEngine.currentAccountId)
+    private val lookaheadWake = MutableStateFlow(0L)
     private val powerSave = MutableStateFlow(false)
 
     init {
@@ -165,13 +166,17 @@ class BgBeatManager(
 
         scope.launch {
             val enabled = combine(settingsStore.enabled, powerSave) { enabled, saving -> enabled && !saving }
-            PlaybackEngine.state.collectBgBeatChecks(enabled, observedAccount) { isEnabled ->
-                handleStateOrSettingsChange(PlaybackEngine.state.value, isEnabled)
+            PlaybackEngine.state.collectBgBeatChecks(enabled, observedAccount, lookaheadWake) { isEnabled, targets ->
+                handleStateOrSettingsChange(PlaybackEngine.state.value, isEnabled, targets)
             }
         }
     }
 
-    private fun handleStateOrSettingsChange(state: PlaybackState, isEnabled: Boolean) {
+    private fun handleStateOrSettingsChange(
+        state: PlaybackState,
+        isEnabled: Boolean,
+        targets: BgBeatCheckTargets = BgBeatCheckTargets.Both,
+    ): BgBeatCheckTargets {
         if (!isEnabled || isPowerSaveActive()) {
             cancelCurrentAnalysis()
             cancelLookahead()
@@ -180,11 +185,12 @@ class BgBeatManager(
             completedIdentity = null
             failedAnalysis = null
             _uiState.value = BgBeatUiState.Disabled
-            return
+            return BgBeatCheckTargets.None
         }
 
-        handleCurrent(state)
-        scheduleLookahead()
+        val currentPending = targets.current && handleCurrent(state)
+        val nextPending = targets.lookahead && scheduleLookahead()
+        return BgBeatCheckTargets(current = currentPending, lookahead = nextPending)
     }
 
     private fun isPowerSaveActive(): Boolean = runCatching {
@@ -192,14 +198,14 @@ class BgBeatManager(
         pm?.isPowerSaveMode == true
     }.getOrDefault(false)
 
-    private fun handleCurrent(state: PlaybackState) {
+    private fun handleCurrent(state: PlaybackState): Boolean {
         val item = state.item
         if (item == null) {
             cancelCurrentAnalysis()
             activeIdentity = null
             completedIdentity = null
             _uiState.value = BgBeatUiState.Idle(null, PlaybackEngine.currentAccountId)
-            return
+            return false
         }
 
         val accountId = item.accountId.ifBlank { PlaybackEngine.currentAccountId ?: "legacy" }
@@ -212,7 +218,10 @@ class BgBeatManager(
             activeIdentity = null
             completedIdentity = null
             _uiState.value = BgBeatUiState.Ineligible(ineligible, item.key, accountId)
-            return
+            // Growing current sources are promoted by PlaybackEngine. A claimed local path can
+            // also appear without a new playback snapshot; retry it for the bounded window.
+            return ineligible == BgBeatIneligibleReason.NotDownloaded &&
+                File(item.path).isAbsolute && !item.path.endsWith(".temp")
         }
         val file = File(item.path)
 
@@ -221,7 +230,7 @@ class BgBeatManager(
             activeIdentity = null
             completedIdentity = null
             _uiState.value = BgBeatUiState.Error("Нативная библиотека BG Beat не загружена", item.key, accountId)
-            return
+            return false
         }
 
         val identity = BgBeatAnalysisIdentity(
@@ -244,20 +253,21 @@ class BgBeatManager(
                 failed = failed?.first
             )
         ) {
-            BgBeatRerun.Wait -> return
+            BgBeatRerun.Wait -> return false
             BgBeatRerun.ShowFailed -> {
                 // Another track may still be analysed: its job is cancelled and its callbacks are invalidated first, so
                 // they cannot overwrite the state of this track.
                 cancelCurrentAnalysis()
                 sequenceId.incrementAndGet()
                 if (failed != null && _uiState.value != failed.second) _uiState.value = failed.second
-                return
+                return false
             }
             BgBeatRerun.Start -> Unit
         }
 
         // File is fully ready or download finished: start analysis automatically
         startAnalysis(item, file, accountId, identity, force = false)
+        return false
     }
 
     fun onAccountChanged(newAccountId: String) {
@@ -302,15 +312,21 @@ class BgBeatManager(
      * Starts analysing the track that plays next in play order, when BG Beat is on and that track is an eligible local file.
      * Nothing runs while the current track is being analysed; the native cache keeps the result for when the track plays.
      */
-    private fun scheduleLookahead() {
+    private fun scheduleLookahead(): Boolean {
         val currentAnalysing = currentJob?.isActive == true
-        if (currentAnalysing) return
-        if (!BgBeatNative.isLoaded) return
+        if (currentAnalysing) return false
+        if (!BgBeatNative.isLoaded) return false
 
         val next = PlaybackEngine.nextInPlayOrder()
-        if (next == null || BgMediaEligibility.reasonFor(next) != null) {
+        if (next == null) {
             cancelLookahead()
-            return
+            return false
+        }
+        val ineligible = BgMediaEligibility.reasonFor(next)
+        if (ineligible != null) {
+            cancelLookahead()
+            return ineligible == BgBeatIneligibleReason.StillDownloading ||
+                ineligible == BgBeatIneligibleReason.NotDownloaded
         }
         val file = File(next.path)
         val identity = BgBeatAnalysisIdentity(
@@ -324,7 +340,7 @@ class BgBeatManager(
         // A lookahead for a track that is no longer next is stopped, whatever happens to the new one.
         val running = lookaheadIdentity
         if (running != null && running != identity) cancelLookahead()
-        if (!bgBeatLookaheadNeeded(identity, currentAnalysing, lookaheadIdentity, lookaheadDone, completedIdentity)) return
+        if (!bgBeatLookaheadNeeded(identity, currentAnalysing, lookaheadIdentity, lookaheadDone, completedIdentity)) return false
 
         lookaheadIdentity = identity
         val launched = scope.launch {
@@ -362,6 +378,7 @@ class BgBeatManager(
             }
         }
         lookaheadJob = launched
+        return false
     }
 
     fun reanalyze() {
@@ -540,6 +557,11 @@ class BgBeatManager(
                 }
                 if (sequenceId.get() == reqSeq && activeIdentity == identity) {
                     activeIdentity = null
+                    // Completion used to rely on the next playback tick to unblock lookahead.
+                    if (currentJob === coroutineContext[Job]) {
+                        currentJob = null
+                        lookaheadWake.value += 1
+                    }
                 }
             }
         }
