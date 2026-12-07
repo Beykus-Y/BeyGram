@@ -162,16 +162,28 @@ internal class ChatMemoryStore internal constructor(private val helper: SQLiteOp
      * Removes whole messages, with their versions, until the store fits in [limitBytes]. Messages the other side has not
      * deleted go first, least recently seen first; deleted messages go last, oldest deletion first.
      * Returns how many messages were removed.
+     *
+     * The store is measured once at the start and, after a committed batch brings it under the limit, once more before
+     * the trim stops. Between those reads the excess only loses the bytes of the batches that were actually committed:
+     * [victimsLocked] uses the same measure as [usage], so a message and its versions free exactly the bytes that were
+     * counted. The closing read confirms the result and, if the store ever measured differently, the trim continues from
+     * that value instead of trusting the running total.
+     *
+     * [batchSize] and [onUsageRead] are for tests: they force several small batches on a synthetic store and count the
+     * whole-store reads. Production uses the batch limit and the final reconciliation.
      */
     // Runs on the writer only, so no other write changes the store between the batches. Only the delete of a batch holds the
     // lock, so a read of a chat waits for one batch and not for the whole trim.
-    fun trim(limitBytes: Long): Int {
+    fun trim(
+        limitBytes: Long,
+        batchSize: Int = MAX_EVICTION_BATCH.toInt(),
+        onUsageRead: () -> Unit = {}
+    ): Int {
         val db = database()
         var removed = 0
-        while (true) {
-            val excess = usage().bytes - limitBytes
-            if (excess <= 0L) break
-            val victims = victimsLocked(db, MAX_EVICTION_BATCH.toInt())
+        var excess = measuredBytes(onUsageRead) - limitBytes
+        while (excess > 0L) {
+            val victims = victimsLocked(db, batchSize)
             if (victims.isEmpty()) break
             // Only as many of the oldest victims as the excess needs go. Each one is measured, so one long edit history
             // does not take the deleted messages behind it along.
@@ -195,8 +207,20 @@ internal class ChatMemoryStore internal constructor(private val helper: SQLiteOp
                 }
             }
             removed += chosen.size
+            // Count the bytes only after the transaction committed, so a failed batch frees nothing.
+            excess -= freed
+            if (excess <= 0L) {
+                // The batch crossed the limit. Check the whole store once, as the old loop did before it stopped.
+                excess = measuredBytes(onUsageRead) - limitBytes
+            }
         }
         return removed
+    }
+
+    private fun measuredBytes(onUsageRead: () -> Unit): Long {
+        val bytes = usage().bytes
+        onUsageRead()
+        return bytes
     }
 
     /** Removes everything the store holds, for example when the user clears Chat Memory. */
