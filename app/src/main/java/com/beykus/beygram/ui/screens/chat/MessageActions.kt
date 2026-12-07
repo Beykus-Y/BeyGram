@@ -63,6 +63,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -473,8 +474,13 @@ internal fun MessageContextPopover(
                             (transition.top - root.top).roundToInt()
                         )
                     }.size(with(density) { target.width.toDp() }, with(density) { target.height.toDp() }).clipToBounds()
+                        .testTag("message-context-selected-bubble-viewport")
                         .contextSurfaceHitTarget()
-                        .then(if (selection != null) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                        // A normally anchored bubble already has the measured dimensions of the source row. Making
+                        // it scrollable here changes text measurement (unbounded height) and can move metadata or
+                        // clip the selected copy inside its old bounds. Only the explicit over-height fallback
+                        // needs scrolling to keep text selection reachable in the reduced viewport.
+                        .then(if (scrollForeground && selection != null) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 ) { foreground(selection) }
             }
             val reactionStrip: @Composable () -> Unit = {

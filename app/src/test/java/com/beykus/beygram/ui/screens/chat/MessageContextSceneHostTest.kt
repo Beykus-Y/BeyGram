@@ -8,6 +8,7 @@ import android.widget.Magnifier
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -27,6 +29,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
@@ -41,6 +44,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.DesignStyle
@@ -103,6 +107,8 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
     private var quote: SelectedMessageQuote? = null
     private var copied: String? = null
     private var closed = false
+    private var sourceBubbleBounds: Rect? = null
+    private var sourceTimeBounds: Rect? = null
     private val quickReaction = ReactionOption("👍")
     private val editor get() = compose.onNode(
         SemanticsMatcher.keyIsDefined(SemanticsActions.SetSelection),
@@ -137,6 +143,32 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         open(privateChat(), textMessage())
         editor.assertIsDisplayed()
         compose.onNodeWithText(quoteLabel).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-w320dp-h780dp-xhdpi")
+    fun selectedLongBubbleKeepsItsMeasuredBoundsAndDoesNotBecomeAnInnerScrollViewport() {
+        val text = List(5) { "Selected text wraps on a narrow display" }
+            .joinToString("\n")
+        open(privateChat(), textMessage(text), fontScale = 1.35f, captureSourceGeometry = true)
+
+        val sourceBubble = requireNotNull(sourceBubbleBounds)
+        val sourceTime = requireNotNull(sourceTimeBounds)
+        val selectedBubble = compose.onNode(
+            hasTestTag("message-bubble:1") and hasAnyAncestor(isPopup()), useUnmergedTree = true
+        ).fetchSemanticsNode().boundsInRoot
+        val selectedTime = compose.onNode(
+            hasText("18:41") and hasAnyAncestor(isPopup()), useUnmergedTree = true
+        ).fetchSemanticsNode().boundsInRoot
+        // The passive selected copy must use the same natural bubble measurement as the timeline row; its timestamp
+        // remains in the same bottom-relative position instead of being pushed by an unbounded scroll measurement.
+        assertEquals(sourceBubble.width, selectedBubble.width, 1f)
+        assertEquals(sourceBubble.height, selectedBubble.height, 1f)
+        assertEquals(sourceTime.bottom - sourceBubble.top, selectedTime.bottom - selectedBubble.top, 2f)
+        assertTrue("the selected timestamp remains inside the bubble", selectedTime.bottom <= selectedBubble.bottom)
+        compose.onNode(
+            hasTestTag("message-context-selected-bubble-viewport") and hasScrollAction(), useUnmergedTree = true
+        ).assertDoesNotExist()
     }
 
     @Test fun aVideoNoteKeepsItsSquareFrameWhenLiftedIntoTheContextScene() {
@@ -392,13 +424,17 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         quote = null
         copied = null
         closed = false
+        sourceBubbleBounds = null
+        sourceTimeBounds = null
     }
 
     private fun open(
         chat: ChatPreview,
         message: ChatMessage,
         capabilities: MessageCapabilities? = capabilities(),
-        withReactionCatalog: Boolean = false
+        withReactionCatalog: Boolean = false,
+        fontScale: Float = 1f,
+        captureSourceGeometry: Boolean = false
     ) {
         reset()
         val file = MutableStateFlow(MediaFileState(id = 1))
@@ -412,7 +448,9 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
             replyLabel = context.getString(R.string.message_action_reply)
             copyTextLabel = context.getString(R.string.message_action_copy_text)
             val design = remember { designFor(style, GlassQuality.Balanced, NavigationPlacement.Pinned) }
-            BeyGramTheme(design = design) {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+              BeyGramTheme(design = design) {
                 Box(Modifier.fillMaxSize().padding(top = 180.dp)) {
                     MessageBubble(
                         message = message,
@@ -463,7 +501,15 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                         )
                     )
                 }
+              }
             }
+        }
+        compose.waitForIdle()
+        if (captureSourceGeometry) {
+            sourceBubbleBounds = compose.onNodeWithTag("message-bubble:${message.id}", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            sourceTimeBounds = compose.onNodeWithText(message.time, useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
         }
         compose.onNode(hasTestTag("message-bubble:1"), useUnmergedTree = true)
             .performTouchInput { longClick() }
