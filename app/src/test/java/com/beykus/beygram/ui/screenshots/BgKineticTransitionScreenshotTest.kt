@@ -88,7 +88,6 @@ class BgKineticTransitionScreenshotTest {
         // Finish the initial backdrop fade once, then keep every later frame deterministic.
         compose.mainClock.advanceTimeBy(1_000)
         advanceTo(position, 3_100)
-        waitForCanvas()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
         }
@@ -103,13 +102,14 @@ class BgKineticTransitionScreenshotTest {
         }
         capture("bg_kinetic_transition_start.png")
         advanceTo(position, 3_420)
-        waitForCanvas()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
         }
         capture("bg_kinetic_transition.png")
         advanceTo(position, 3_580)
-        waitForCanvas()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
+        }
         capture("bg_kinetic_transition_end.png")
     }
 
