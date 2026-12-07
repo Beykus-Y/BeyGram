@@ -214,6 +214,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -2078,13 +2079,41 @@ class TdLibTelegramRepository private constructor(
     private var analyticsProfileJob: Job? = null
     /** Builds the Main, archive and folder lists from [chatCache]. Only [chatListPublisher] calls it, one run at a time. */
     private val chatListProjection = ChatListProjection()
+    /** Chats named by [publishChat] since the last publish. A rebuild request takes precedence over this delta. */
+    private val pendingChatListChanges = ConcurrentHashMap.newKeySet<Long>()
+    private val chatListRebuild = AtomicBoolean(false)
     private val chatListPublisher = CoalescedPublisher(chatListScope, CHAT_LIST_PUBLISH_DELAY_MS) {
+        val changedChatIds: Set<Long>? = if (chatListRebuild.getAndSet(false)) {
+            pendingChatListChanges.clear()
+            null
+        } else {
+            val changed = pendingChatListChanges.toSet()
+            pendingChatListChanges.removeAll(changed)
+            changed.takeIf { it.isNotEmpty() }
+        }
         // Main-list ordering comes from Telegram, including pins and draft activity.
-        val lists = chatListProjection.update(chatCache, _chatFolders.value.folders.map { it.id }) { chatId -> muteState.isMuted(chatId) }
+        val lists = chatListProjection.update(
+            chatCache,
+            _chatFolders.value.folders.map { it.id },
+            { chatId -> muteState.isMuted(chatId) },
+            changedChatIds
+        )
         // An unchanged instance is not assigned, so its flow does not emit and the screen keeps its rows.
         if (lists.main !== _chats.value) _chats.value = lists.main
         if (lists.archive !== _archivedChats.value) _archivedChats.value = lists.archive
         if (lists.folders !== _folderChats.value) _folderChats.value = lists.folders
+    }
+
+    /** Publishes only the named chat when the projection can reuse every other cached row. */
+    private fun requestChatListChange(chatId: Long) {
+        pendingChatListChanges.add(chatId)
+        chatListPublisher.request()
+    }
+
+    /** The cache changed outside one row or in a way a delta cannot describe: rebuild from every cached chat. */
+    private fun requestChatListRebuild() {
+        chatListRebuild.set(true)
+        chatListPublisher.request()
     }
 
     /** Номер телефона, введённый пользователем — нужен для [WaitingForCode]. */
@@ -3655,15 +3684,19 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
 
     /** Общая настройка меняет только звук: списки пересобираются с ним при публикации, а наблюдатели одного чата звук не показывают. */
     private fun handleScopeNotificationSettings(scope: NotificationScope, settings: TdApi.ScopeNotificationSettings) {
+        // A scope change can alter the mute flag of many chats at once, so a pending delta must not publish first.
+        chatListRebuild.set(true)
         val previewsBefore = muteState.previewAllowedChats()
         val changed = muteState.updateScope(scope, settings)
         // Chats that use this scope's preview setting may stop allowing text; their trigger alerts leave the tray.
         TriggerAlerts.cancelChats(appContext, accountId, previewsBefore - muteState.previewAllowedChats())
-        if (changed.isNotEmpty()) chatListPublisher.request()
+        if (changed.isNotEmpty()) requestChatListRebuild()
     }
 
     /** TDLib gives the same order as other clients. IDs aren't local categories. */
     private fun handleChatFolders(update: TdApi.UpdateChatFolders) {
+        // Folder membership is removed from many cached chats below; a delta may not run on that partial state.
+        chatListRebuild.set(true)
         val oldIds = _chatFolders.value.folders.map { it.id }.toSet()
         val folders = update.chatFolders.orEmpty().map {
             it.toFolderOverview(folderUnreadCount[it.id])
@@ -3692,7 +3725,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
         _folderLoadStates.update { states ->
             active.associateWith { id -> states[id] ?: TelegramFolderLoadState() }
         }
-        chatListPublisher.request()
+        requestChatListRebuild()
         // Initial folder pages must be fetched from ChatListFolder, NOT filtered Main chats.
         (active - oldIds).forEach { id ->
             chatListScope.launch { loadMoreFolderChats(id) }
@@ -3700,6 +3733,8 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
     }
 
     private fun clearFolderState() {
+        // Clearing the cache can remove any chat; only a full rebuild may publish the empty lists.
+        chatListRebuild.set(true)
         _chatFolders.value = TelegramChatFolders()
         _folderChats.value = emptyMap()
         _folderLoadStates.value = emptyMap()
@@ -3711,7 +3746,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
         _archivedChats.value = emptyList()
         chatStates.values.forEach { it.value = null }
         // A publish that read the cache before the clear could assign its lists after it: one more run replaces them.
-        chatListPublisher.request()
+        requestChatListRebuild()
     }
 
     /** Переключатель возврата из архива показывает настройку аккаунта, поэтому читаем её при входе. */
@@ -4299,7 +4334,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
     /** Updates observers of this chat right away and queues the shared lists; other chats are not touched. */
     private fun publishChat(chatId: Long) {
         chatStates[chatId]?.value = chatCache[chatId]?.withMute()
-        chatListPublisher.request()
+        requestChatListChange(chatId)
     }
 
     /** Заглушённость берём из состояния звука в момент публикации, поэтому общие настройки не пишутся в каждый чат. */

@@ -29,8 +29,9 @@ class ChatListProjectionTest {
         projection: ChatListProjection,
         cache: Map<Long, ChatPreview>,
         folderIds: List<Int> = emptyList(),
-        muted: Set<Long> = emptySet()
-    ) = projection.update(cache, folderIds) { it in muted }
+        muted: Set<Long> = emptySet(),
+        changedChatIds: Set<Long>? = null
+    ) = projection.update(cache, folderIds, { it in muted }, changedChatIds)
 
     @Test
     fun `main list puts pinned chats first and then follows Telegram position`() {
@@ -96,6 +97,36 @@ class ChatListProjectionTest {
         assertSame(first.archive, second.archive)
         assertNotSame(first.folders.getValue(7), second.folders.getValue(7))
         assertSame(first.folders.getValue(8), second.folders.getValue(8))
+    }
+
+    @Test
+    fun `a known single chat change matches a full update and falls back when another chat appears`() {
+        val cache = mutableMapOf(
+            1L to chat(1L, order = 10L),
+            2L to chat(2L, order = 20L, folders = mapOf(7 to FolderChatPosition(5L, false))),
+            3L to chat(3L, archiveOrder = 4L)
+        )
+        val projection = ChatListProjection()
+        val first = project(projection, cache, folderIds = listOf(7))
+        val untouchedRow = first.main.first { it.id == 2L }
+
+        cache[1L] = cache.getValue(1L).copy(unreadCount = 5)
+        val delta = project(projection, cache, folderIds = listOf(7), changedChatIds = setOf(1L))
+        val full = project(ChatListProjection(), cache, folderIds = listOf(7))
+
+        assertEquals(full.main, delta.main)
+        assertEquals(full.archive, delta.archive)
+        assertEquals(full.folders, delta.folders)
+        assertEquals(5, delta.main.first { it.id == 1L }.unreadCount)
+        assertNotSame(first.main.first { it.id == 1L }, delta.main.first { it.id == 1L })
+        assertSame(untouchedRow, delta.main.first { it.id == 2L })
+        assertSame(first.archive, delta.archive)
+        assertSame(first.folders.getValue(7), delta.folders.getValue(7))
+
+        // The source did not name the new chat: the projection must rebuild from the cache instead of missing it.
+        cache[4L] = chat(4L, order = 30L)
+        val fallback = project(projection, cache, folderIds = listOf(7), changedChatIds = setOf(1L))
+        assertEquals(listOf(4L, 2L, 1L), fallback.main.map { it.id })
     }
 
     @Test
