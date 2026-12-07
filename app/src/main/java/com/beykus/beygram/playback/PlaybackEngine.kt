@@ -3422,6 +3422,9 @@ object PlaybackEngine {
         PlaybackSources.clearExcept(speechState.value.item?.systemMediaId)
         exo?.let {
             crossfader.cancel(it)
+            // ExoPlayer.stop() retains playWhenReady. Clear it on an explicit close/handoff so
+            // a later silent restore cannot inherit the previous session's play intent.
+            it.playWhenReady = false
             it.stop()
             it.clearMediaItems()
         }

@@ -186,6 +186,20 @@ class PlaybackEngineFocusTest {
     }
 
     @Test
+    fun explicitStopClearsPlayWhenReadyBeforeTheNextSilentRestore() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+
+        engine.togglePlayPauseFromUi()
+        assertTrue(player.playWhenReady)
+
+        engine.stopAll()
+
+        assertFalse(player.playWhenReady)
+        assertFalse(engine.state.value.intentPlaying)
+    }
+
+    @Test
     fun foregroundPlayWithDeniedFocusLeavesExistingPausedServiceAlone() = withRestoredMusic { context, player ->
         val audio = shadowOf(context.getSystemService(AudioManager::class.java))
         val app = shadowOf(context)
