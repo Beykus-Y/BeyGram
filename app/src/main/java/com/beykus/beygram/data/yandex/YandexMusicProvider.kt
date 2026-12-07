@@ -1,6 +1,7 @@
 package com.beykus.beygram.data.yandex
 
 import android.util.Log
+import org.json.JSONObject
 import com.beykus.beygram.data.music.provider.MusicProvider
 import com.beykus.beygram.data.music.provider.MusicProviderAccount
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
@@ -482,38 +483,32 @@ internal class YandexMusicProvider(
     suspend fun deletePlaylist(kind: String): ProviderResult<Unit> =
         withSessionGen { s, _ -> api.deletePlaylist(s.accessToken, s.uid, kind) }
 
-    suspend fun addTrackToPlaylist(kind: String, track: YandexPlaylistTrack): YandexChangeOutcome {
-        val headerResult = withSessionGen { s, _ -> api.playlistHeader(s.accessToken, s.uid, kind) }
-        val header = when (headerResult) {
-            is ProviderResult.Failure -> return YandexChangeOutcome.Failed(headerResult.failure)
-            is ProviderResult.Success -> headerResult.value
+    suspend fun addTrackToPlaylist(kind: String, track: YandexPlaylistTrack): YandexChangeOutcome =
+        changeTracksInPlaylist(kind) { header ->
+            playlistInsertOp(at = header.trackCount.coerceAtLeast(0), tracks = listOf(track))
         }
-        val op = playlistInsertOp(at = header.trackCount.coerceAtLeast(0), tracks = listOf(track))
-        var outcome: YandexChangeOutcome = YandexChangeOutcome.Failed(MusicProviderFailure.NotSignedIn)
-        withSessionGen { s, _ ->
-            outcome = api.changePlaylist(s.accessToken, s.uid, kind, header.revision, listOf(op))
-            ProviderResult.Success(Unit)
-        }
-        return outcome
-    }
 
-    suspend fun removeTrackFromPlaylist(kind: String, trackId: String, expectedIndex: Int): YandexChangeOutcome {
-        val headerResult = withSessionGen { s, _ -> api.playlistHeader(s.accessToken, s.uid, kind) }
-        val header = when (headerResult) {
-            is ProviderResult.Failure -> return YandexChangeOutcome.Failed(headerResult.failure)
-            is ProviderResult.Success -> headerResult.value
+    suspend fun removeTrackFromPlaylist(kind: String, trackId: String, expectedIndex: Int): YandexChangeOutcome =
+        changeTracksInPlaylist(kind) { header ->
+            if (header.trackIds.getOrNull(expectedIndex) != trackId) null
+            else playlistDeleteOp(from = expectedIndex, to = expectedIndex + 1)
         }
-        if (expectedIndex !in header.trackIds.indices || header.trackIds[expectedIndex] != trackId) {
-            return YandexChangeOutcome.RevisionConflict
-        }
-        val op = playlistDeleteOp(from = expectedIndex, to = expectedIndex + 1)
-        var outcome: YandexChangeOutcome = YandexChangeOutcome.Failed(MusicProviderFailure.NotSignedIn)
-        withSessionGen { s, _ ->
-            outcome = api.changePlaylist(s.accessToken, s.uid, kind, header.revision, listOf(op))
-            ProviderResult.Success(Unit)
-        }
-        return outcome
-    }
+
+    private suspend fun changeTracksInPlaylist(
+        kind: String,
+        operation: (YandexPlaylistHeader) -> JSONObject?,
+    ): YandexChangeOutcome = changeVersionedYandexPlaylist(
+        expectedGeneration = generation,
+        readHeader = { expected ->
+            withSessionGen(expected) { session, _ -> api.playlistHeader(session.accessToken, session.uid, kind) }
+        },
+        operation = operation,
+        write = { expected, revision, op ->
+            withSessionGen(expected) { session, _ ->
+                ProviderResult.Success(api.changePlaylist(session.accessToken, session.uid, kind, revision, listOf(op)))
+            }
+        },
+    )
 
     override suspend fun playlists(): ProviderResult<List<ProviderPlaylist>> =
         withSession { s -> api.playlists(s.accessToken, s.uid) }
