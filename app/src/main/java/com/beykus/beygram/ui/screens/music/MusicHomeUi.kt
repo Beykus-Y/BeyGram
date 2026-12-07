@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
 import com.beykus.beygram.ui.components.Button
+import com.beykus.beygram.ui.components.LocalNavigationDock
 import com.beykus.beygram.ui.components.LocalScreenChromeOnGlass
 import com.beykus.beygram.ui.components.OutlinedButton
 import com.beykus.beygram.ui.components.SearchField
@@ -592,6 +593,7 @@ internal fun MusicGlassScaffold(
     content: @Composable BoxScope.(insets: MusicScaffoldInsets) -> Unit,
 ) {
     val design = LocalDesignSystem.current
+    val navigationDock = LocalNavigationDock.current
     val palette = beyGramPalette()
     val records = design.recordsGlassBackdrop
     val density = LocalDensity.current
@@ -619,6 +621,7 @@ internal fun MusicGlassScaffold(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .padding(bottom = navigationDock.contentInset)
                         .onSizeChanged { bottomHeightPx = it.height }
                 ) {
                     bottomBar()
@@ -657,6 +660,7 @@ internal fun MusicGlassScaffold(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .padding(bottom = navigationDock.contentInset)
                         .onSizeChanged { bottomHeightPx = it.height }
                 ) {
                     bottomBar()

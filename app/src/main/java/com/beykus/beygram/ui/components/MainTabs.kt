@@ -695,6 +695,28 @@ internal fun MainTabsScaffold(
     }
 }
 
+/** Root Music keeps its mini-player inside [content] and draws the content beneath the floating dock. */
+@Composable
+internal fun MusicRootTabsScaffold(
+    key: String,
+    visibility: TabVisibility,
+    onSelect: (MainTab) -> Unit,
+    stateHolder: SaveableStateHolder,
+    content: @Composable () -> Unit,
+) {
+    MainTabsScaffold(
+        key = key,
+        selected = MainTab.Music,
+        visibility = visibility,
+        onSelect = onSelect,
+        stateHolder = stateHolder,
+        contentUnderDock = true,
+        // Root Music renders its player in MusicGlassScaffold so it shares the same viewport clearance.
+        player = { _, _ -> },
+        content = content,
+    )
+}
+
 /** Persistent chrome with one animated viewport. Per-page state is scoped inside the viewport, not the dock. */
 @Composable
 internal fun MainTabsHost(
