@@ -3,6 +3,7 @@ package com.beykus.beygram.playback
 import android.app.Application
 import android.media.AudioManager
 import androidx.test.core.app.ApplicationProvider
+import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.MediaKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
@@ -18,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowToast
 
 /**
  * Audio focus of voice messages and video notes. Speech asks for focus even when the other audio is set to Continue,
@@ -122,6 +124,10 @@ class SpeechFocusTest {
         assertNotNull(field("actionFocus").get(engine))
         assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, field("focusGain").getInt(engine))
 
+        resolveWait()
+        assertTrue(engine.speechState.value.waitingForFocus)
+        assertEquals(voice.key, field("resumeSpeechOnFocus").get(engine))
+
         change(AudioManager.AUDIOFOCUS_GAIN)
         assertTrue(field("focusGranted").getBoolean(engine))
         assertFalse(field("focusQueued").getBoolean(engine))
@@ -142,6 +148,33 @@ class SpeechFocusTest {
         assertNull(field("actionFocus").get(engine))
         assertEquals(0, field("focusGain").getInt(engine))
         assertFalse(field("focusQueued").getBoolean(engine))
+    }
+
+    @Test
+    fun hardDenialClearsTheWaitWithoutDiscardingThePausedSpeech() {
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        setSpeech(PlaybackState(item = voice, positionMs = 5_000, waitingForFocus = true))
+        field("speechAction").set(engine, CoexistenceAction.PlayVoice)
+        engine.updateRecording(context, owner, null)
+        field("speechAction").set(engine, null)
+        assertNull(field("actionFocus").get(engine))
+
+        resolveWait()
+
+        assertFalse(engine.speechState.value.waitingForFocus)
+        assertFalse(engine.speechState.value.intentPlaying)
+        assertEquals(5_000L, engine.speechState.value.positionMs)
+        assertEquals(voice.key, engine.speechState.value.item?.key)
+        assertNull(field("resumeSpeechOnFocus").get(engine))
+        assertEquals(context.getString(R.string.player_failed), ShadowToast.getTextOfLatestToast())
+        change(AudioManager.AUDIOFOCUS_GAIN)
+        assertFalse(engine.speechState.value.intentPlaying)
+    }
+
+    private fun resolveWait() {
+        engine.javaClass.getDeclaredMethod(
+            "resolveSpeechFocusWait", String::class.java, Boolean::class.javaPrimitiveType
+        ).apply { isAccessible = true }.invoke(engine, voice.key, true)
     }
 
     private fun setSpeech(value: PlaybackState) {
