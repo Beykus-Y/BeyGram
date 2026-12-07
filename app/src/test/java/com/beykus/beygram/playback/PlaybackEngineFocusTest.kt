@@ -35,6 +35,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAudioManager
 import org.robolectric.shadows.ShadowAudioTrack
+import org.robolectric.shadows.ShadowToast
 
 private object FocusOrderProbe {
     var serviceWasStartedAtFocusRequest: Boolean? = null
@@ -183,6 +184,28 @@ class PlaybackEngineFocusTest {
         assertTrue(player.playWhenReady)
         assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
         assertNull(app.nextStartedService)
+    }
+
+    @Test
+    fun foregroundPlayExplainsTransientFocusWaitAndResumesOnGain() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.togglePlayPauseFromUi()
+        val focusRequest = audio.lastAudioFocusRequest
+        assertTrue(player.playWhenReady)
+        assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+
+        focusRequest.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertFalse(player.playWhenReady)
+        engine.togglePlayPauseFromUi()
+        assertFalse(player.playWhenReady)
+        assertEquals(context.getString(com.beykus.beygram.R.string.music_waiting_for_audio_focus), ShadowToast.getTextOfLatestToast())
+        assertNull(app.nextStartedService)
+        assertEquals(focusRequest.audioFocusRequest, audio.lastAudioFocusRequest.audioFocusRequest)
+
+        focusRequest.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(player.playWhenReady)
     }
 
     @Test
