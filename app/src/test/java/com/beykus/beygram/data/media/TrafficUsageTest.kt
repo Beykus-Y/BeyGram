@@ -2,6 +2,8 @@ package com.beykus.beygram.data.media
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -132,6 +134,46 @@ class TrafficUsageTest {
         assertFalse(1 in snapshot.activeOrigins)
         assertTrue(2 in snapshot.activeOrigins)
         assertEquals(1, snapshot.manualActive)
+    }
+
+    @Test
+    fun repeatedProgressWithUnchangedBytesReusesTheSameSnapshot() {
+        val usage = TrafficUsageAccumulator()
+        usage.begin(11, TrafficOrigin.Auto)
+        val first = usage.progress(11, 100)
+
+        val repeated = usage.progress(11, 100)
+
+        assertSame(first, repeated)
+        assertSame(first.activeOrigins, repeated.activeOrigins)
+        assertEquals(100L, repeated.autoBytes)
+    }
+
+    @Test
+    fun advancingProgressKeepsTheSameActiveOriginsMap() {
+        val usage = TrafficUsageAccumulator()
+        usage.begin(12, TrafficOrigin.Auto)
+        val before = usage.progress(12, 100)
+
+        val after = usage.progress(12, 150)
+
+        assertNotSame(before, after)
+        assertSame(before.activeOrigins, after.activeOrigins)
+        assertEquals(150L, after.autoBytes)
+    }
+
+    @Test
+    fun changingAnOriginRebuildsTheActiveOriginsMap() {
+        val usage = TrafficUsageAccumulator()
+        usage.begin(13, TrafficOrigin.Auto)
+        val automatic = usage.progress(13, 100)
+
+        val manual = usage.promote(13)
+
+        assertSame(manual.activeOrigins, usage.snapshot().activeOrigins)
+        assertEquals(TrafficOrigin.Manual, manual.activeOrigins[13])
+        assertEquals(100L, manual.autoBytes)
+        assertNotSame(automatic.activeOrigins, manual.activeOrigins)
     }
 
     @Test
