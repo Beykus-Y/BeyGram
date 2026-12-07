@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.chat
 
+import com.beykus.beygram.domain.model.MediaFileState
 import java.nio.file.attribute.FileTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -8,11 +9,26 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AlbumThumbnailDecodeTest {
     private val key = AlbumThumbnailKey(AlbumThumbnailSource("account-a", 7), "/thumbnail", 128, FileTime.fromMillis(10), 768)
+
+    @Test
+    fun onlyACompletedLocalPathFromTheRequestedFileMayBeShared() {
+        val path = "/thumbnail"
+        val pausedPartial = MediaFileState(id = 7, downloadPath = path, downloadedPrefixBytes = 32)
+        assertNull(albumThumbnailSource(true, "account-a", 7, path, pausedPartial))
+
+        val complete = pausedPartial.copy(localPath = path)
+        assertEquals(AlbumThumbnailSource("account-a", 7), albumThumbnailSource(true, "account-a", 7, path, complete))
+        assertNull(albumThumbnailSource(true, "account-a", 8, path, complete))
+        assertNull(albumThumbnailSource(true, "account-a", 7, "/another", complete))
+        assertNull(albumThumbnailSource(true, "", 7, path, complete))
+        assertNull(albumThumbnailSource(false, "account-a", 7, path, complete))
+    }
 
     @Test
     fun identicalRequestsShareOneDecodeEvenWhenTheFirstConsumerLeaves() = runTest {
