@@ -34,7 +34,7 @@ object BgMixNative {
 
     /** Returns the queue item id, or 0 when the path was rejected. */
     @JvmStatic
-    external fun nativeAddTrack(handle: Long, path: ByteArray, bpm: Double): Long
+    external fun nativeAddTrack(handle: Long, path: ByteArray, bpm: Double, sourceCues: DoubleArray?): Long
 
     @JvmStatic
     external fun nativeRemoveTrack(handle: Long, id: Long): Boolean

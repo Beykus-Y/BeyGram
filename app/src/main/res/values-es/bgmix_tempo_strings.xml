@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_bgmix_provider_tempo_title">Sugerencias de tempo en BG Mix</string>
-    <string name="settings_bgmix_provider_tempo_desc">Usa las sugerencias de tempo ya disponibles. Si desactivas esta opción, el tempo de las pistas que se añadan a BG Mix se determinará solo en el dispositivo.</string>
+    <string name="settings_bgmix_provider_tempo_title">Sugerencias para BG Mix</string>
+    <string name="settings_bgmix_provider_tempo_desc">Usa las sugerencias de tempo y transición disponibles. Desactiva esta opción para analizar las nuevas pistas de BG Mix solo en el dispositivo.</string>
 </resources>
