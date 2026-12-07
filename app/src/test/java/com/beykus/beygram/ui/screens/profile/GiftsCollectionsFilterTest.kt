@@ -142,6 +142,7 @@ class GiftsCollectionsFilterTest {
                             receivedUnavailable = false, collectionsUnavailable = false, textMaxLength = 128,
                         ))
                     },
+                    loadMoreReceived = { error("Use the explicit filtered page loader") },
                     toggleGiftSaved = { id, saved ->
                         mutations += id to saved
                         Result.success(Unit)
