@@ -14,6 +14,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
@@ -82,6 +84,7 @@ class MessageContextNarrowFallbackReactionTest {
         lateinit var sourceAnchor: Rect
         lateinit var pane: Rect
         var opened = false
+        var foregroundReported = false
 
         compose.setContent {
             val density = LocalDensity.current
@@ -138,7 +141,7 @@ class MessageContextNarrowFallbackReactionTest {
                             observeCustomEmoji = { emoji },
                             onQuoteFragment = {},
                             onCopyFragment = {},
-                            onForegroundVisible = { foregroundVisible = it },
+                            onForegroundVisible = { foregroundVisible = it; foregroundReported = it },
                             actions = MessageContextCallbacks(
                                 capabilities = MessageCapabilities(canReply = true, canCopy = true, canForward = true),
                                 error = null,
@@ -184,7 +187,7 @@ class MessageContextNarrowFallbackReactionTest {
         compose.waitForIdle()
         compose.runOnIdle { assertTrue(opened) }
 
-        assertTrue("an overheight fallback keeps the original timeline row visible", !foregroundVisible)
+        assertTrue("an overheight fallback keeps the original timeline row visible", !foregroundReported)
         val popupBubble = hasTestTag("message-bubble:1") and hasAnyAncestor(isPopup())
         compose.onNode(popupBubble, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("message-bubble:1", useUnmergedTree = true).assertIsDisplayed()
