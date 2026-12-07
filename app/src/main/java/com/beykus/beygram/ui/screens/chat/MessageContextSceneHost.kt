@@ -95,7 +95,8 @@ internal fun MessageContextSceneHost(
     onQuoteFragment: (SelectedMessageQuote) -> Unit,
     onCopyFragment: (String) -> Unit,
     onForegroundVisible: (Boolean) -> Unit,
-    actions: MessageContextCallbacks
+    actions: MessageContextCallbacks,
+    translation: TranslationUiState? = null
 ) {
     val capabilities = actions.capabilities
     val eligible = remember(chat.isSecret, chat.hasProtectedContent, message, capabilities) {
@@ -116,6 +117,7 @@ internal fun MessageContextSceneHost(
                     isRead = isRead,
                     senderHeader = senderHeader,
                     selection = selection,
+                    translation = translation,
                     observeFile = observeFile,
                     onDownloadFile = onDownloadFile,
                     observeCustomEmoji = observeCustomEmoji
@@ -176,6 +178,7 @@ private fun MessageContextForegroundBubble(
     isRead: Boolean,
     senderHeader: Boolean,
     selection: MessageContextTextSelection?,
+    translation: TranslationUiState?,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     onDownloadFile: (Int) -> Unit,
     observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>
@@ -194,6 +197,7 @@ private fun MessageContextForegroundBubble(
         observeCustomEmoji = observeCustomEmoji,
         showSenderHeader = senderHeader,
         paneInset = false,
+        translation = translation,
         contextTextSelection = selection,
         contextScenePassive = true
     )

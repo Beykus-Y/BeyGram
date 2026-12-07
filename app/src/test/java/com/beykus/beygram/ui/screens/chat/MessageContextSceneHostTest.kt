@@ -58,6 +58,7 @@ import com.beykus.beygram.domain.model.MessageCapabilities
 import com.beykus.beygram.domain.model.MessageMedia
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageTextEntity
+import com.beykus.beygram.domain.model.MessageTranslation
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.domain.model.TextStyleKind
 import com.beykus.beygram.media.bgwave.BgWaveLink
@@ -108,6 +109,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
     private var closed = false
     private var sourceBubbleBounds: Rect? = null
     private var sourceTimeBounds: Rect? = null
+    private var sourceTranslationBounds: Rect? = null
     private val quickReaction = ReactionOption("👍")
     private val editor get() = compose.onNode(
         SemanticsMatcher.keyIsDefined(SemanticsActions.SetSelection),
@@ -190,6 +192,35 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         pressBack()
         compose.waitForIdle()
         compose.onNode(popupBubbleMatcher, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun liftedTranslatedBubbleRetainsTranslationAndTimestampPlacement() {
+        val message = textMessage("A long message that wraps across multiple lines in the timeline. ".repeat(3))
+            .copy(time = "18:41")
+        val translated = "The translated text stays beneath the source in the lifted message."
+        val translation = TranslationUiState.Ready(MessageTranslation(translated, "en"))
+        open(privateChat(), message, captureSourceGeometry = true, translation = translation)
+
+        val sourceBubble = requireNotNull(sourceBubbleBounds)
+        val sourceTime = requireNotNull(sourceTimeBounds)
+        val sourceTranslation = requireNotNull(sourceTranslationBounds)
+        val inPopup = hasAnyAncestor(isPopup())
+        val liftedTranslation = compose.onNode(hasText(translated) and inPopup, useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val liftedBubble = compose.onNode(hasTestTag("message-bubble:1") and inPopup, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val liftedTime = compose.onNode(hasText("18:41") and inPopup, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(sourceTranslation.width, liftedTranslation.width, 1f)
+        assertEquals(sourceTranslation.height, liftedTranslation.height, 1f)
+        // The metadata must still follow the translation, not fall back to the last line of the source.
+        assertEquals(sourceTime.bottom - sourceTranslation.bottom, liftedTime.bottom - liftedTranslation.bottom, 1f)
+        // The selectable source TextField sits above this part of the bubble. On xhdpi the CI fixture measured
+        // a uniform 6 px shift from its text metrics, so bound the whole-block shift to 3 dp, not a whole line.
+        assertEquals(
+            sourceTime.bottom - sourceBubble.top, liftedTime.bottom - liftedBubble.top,
+            with(compose.density) { 3.dp.toPx() },
+        )
     }
 
     @Test fun aVideoNoteKeepsItsSquareFrameWhenLiftedIntoTheContextScene() {
@@ -447,6 +478,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         closed = false
         sourceBubbleBounds = null
         sourceTimeBounds = null
+        sourceTranslationBounds = null
     }
 
     private fun open(
@@ -454,7 +486,8 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         message: ChatMessage,
         capabilities: MessageCapabilities? = capabilities(),
         withReactionCatalog: Boolean = false,
-        captureSourceGeometry: Boolean = false
+        captureSourceGeometry: Boolean = false,
+        translation: TranslationUiState? = null
     ) {
         reset()
         val file = MutableStateFlow(MediaFileState(id = 1))
@@ -479,6 +512,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                         observeCustomEmoji = { emoji },
                         // The chat screen passes the account exactly for the chats that can carry a BG Wave card.
                         waveAccountId = "acc".takeIf { isWaveChat(chat) },
+                        translation = translation,
                         onActions = { opened = true },
                         // Mirror the chat timeline: the scene anchor is the full measured bubble, not the
                         // clipped slice that boundsInWindow() leaves at the history edges.
@@ -487,6 +521,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                     if (opened) MessageContextSceneHost(
                         chat = chat,
                         message = message,
+                        translation = translation,
                         isRead = true,
                         senderHeader = false,
                         anchorBounds = anchor,
@@ -527,6 +562,9 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                 .fetchSemanticsNode().boundsInRoot
             sourceTimeBounds = compose.onNodeWithText(message.time, useUnmergedTree = true)
                 .fetchSemanticsNode().boundsInRoot
+            sourceTranslationBounds = (translation as? TranslationUiState.Ready)?.translation?.text?.let { text ->
+                compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            }
         }
         compose.onNode(hasTestTag("message-bubble:1"), useUnmergedTree = true)
             .performTouchInput { longClick() }

@@ -1677,6 +1677,7 @@ fun ChatScreen(
             MessageContextSceneHost(
                 chat = chat,
                 message = actionMessage,
+                translation = translationLanguages[actionMessage.id]?.let { translationStates[actionMessage.id to it] },
                 isRead = actionMessage.isOutgoing && actionMessage.id <= history.lastReadOutboxMessageId,
                 senderHeader = senderHeaderByKey["message:${actionMessage.id}"] == true,
                 anchorBounds = actionAnchorBounds,

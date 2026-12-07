@@ -347,6 +347,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                                     onRetry = { onTranslationRetry?.invoke() },
                                     onCancel = { onTranslationCancel?.invoke() },
                                     onDismiss = { onTranslationDismiss?.invoke() },
+                                    passive = contextScenePassive,
                                     messageId = message.id,
                                     observeCustomEmoji = observeCustomEmoji,
                                     observeFile = observeFile,
