@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -353,15 +354,19 @@ private fun SettingsSearchResults(
     val grouped = results.groupBy { it.value.page }
     SettingsPage.entries.forEach { page ->
         val pageResults = grouped[page] ?: return@forEach
-        SettingsGroup(page.title()) {
-            pageResults.forEachIndexed { index, entry ->
-                if (index > 0) SettingsRowDivider()
-                SettingsItemRow(
-                    item = entry.value,
-                    storiesVisible = storiesVisible,
-                    onStoriesChange = onStoriesChange,
-                    onOpenItem = onOpenItem,
-                )
+        key(page) {
+            SettingsGroup(page.title()) {
+                pageResults.forEachIndexed { index, entry ->
+                    if (index > 0) SettingsRowDivider()
+                    key(entry.value) {
+                        SettingsItemRow(
+                            item = entry.value,
+                            storiesVisible = storiesVisible,
+                            onStoriesChange = onStoriesChange,
+                            onOpenItem = onOpenItem,
+                        )
+                    }
+                }
             }
         }
     }
