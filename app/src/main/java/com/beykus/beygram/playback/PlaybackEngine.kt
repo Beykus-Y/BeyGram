@@ -2008,6 +2008,15 @@ object PlaybackEngine {
     internal fun togglePlayPauseFromUi() = togglePlayPause(fromForegroundUi = true)
 
     private fun togglePlayPause(fromForegroundUi: Boolean) {
+        val state = _state.value
+        if (fromForegroundUi && foreground && state.item?.isMusic == true &&
+            !state.intentPlaying && !state.playing && focusSuspended && resumeMusicOnFocus
+        ) {
+            // Keep the registered focus callback and the pending resume. A Play tap must explain the wait,
+            // not silently re-enter the focus gate or start a service while another app holds audio focus.
+            coexistenceContext?.let { Toast.makeText(it, R.string.music_waiting_for_audio_focus, Toast.LENGTH_SHORT).show() }
+            return
+        }
         restoredRadioStart?.let { start ->
             restoredRadioStart = null
             start()
