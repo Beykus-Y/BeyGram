@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -19,7 +22,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.keyIsDefined
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -73,6 +81,24 @@ class CameraQuickSettingsLayoutTest {
         compose.onNodeWithContentDescription("Detail").assertIsSelected().assertIsDisplayed()
     }
 
+    @Test
+    fun narrowVideoPanelAtLargeFontUsesOneScrollDirectionForQualityAndDuration() {
+        setContent(
+            viewportHeight = 420.dp,
+            mode = CameraCaptureMode.Video,
+            fontScale = 2f,
+            viewportWidth = 260.dp,
+            gestureInset = 24.dp,
+        )
+        assertChromeFits()
+        compose.onAllNodes(keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Compact").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Compact").assertIsSelected()
+        compose.onNodeWithText("60 min").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("60 min").assertIsSelected()
+        compose.onNodeWithTag("camera-shutter").assertIsDisplayed()
+    }
+
     private fun assertChromeFits() {
         val root = compose.onNodeWithTag("camera-root").fetchSemanticsNode().boundsInRoot
         val panelTitle = compose.onNodeWithText("Camera settings").fetchSemanticsNode().boundsInRoot
@@ -82,7 +108,13 @@ class CameraQuickSettingsLayoutTest {
         assertTrue("The settings panel overlaps the shutter: $panelTitle vs $shutter", panelTitle.bottom <= shutter.top)
     }
 
-    private fun setContent(viewportHeight: Dp, mode: CameraCaptureMode, fontScale: Float = 1f) {
+    private fun setContent(
+        viewportHeight: Dp,
+        mode: CameraCaptureMode,
+        fontScale: Float = 1f,
+        viewportWidth: Dp = 360.dp,
+        gestureInset: Dp = 0.dp,
+    ) {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
@@ -91,8 +123,10 @@ class CameraQuickSettingsLayoutTest {
                     tokens = DarkTokens,
                     design = designFor(DesignStyle.Default, GlassQuality.Balanced)
                 ) {
-                    Box(Modifier.size(360.dp, viewportHeight).background(Color.Black).testTag("camera-root")) {
-                        Column(Modifier.fillMaxSize()) {
+                    val compact = remember { mutableStateOf(false) }
+                    val duration = remember { mutableIntStateOf(600) }
+                    Box(Modifier.size(viewportWidth, viewportHeight).background(Color.Black)) {
+                        Column(Modifier.fillMaxSize().padding(bottom = gestureInset).testTag("camera-root")) {
                             Box(Modifier.fillMaxWidth().height(56.dp))
                             Spacer(Modifier.weight(1f))
                             CameraChromeBottomLayout(
@@ -105,15 +139,15 @@ class CameraQuickSettingsLayoutTest {
                                         timerSeconds = 3,
                                         photoFlashModes = listOf(CameraPhotoFlash.Off, CameraPhotoFlash.Auto, CameraPhotoFlash.On),
                                         photoFlash = CameraPhotoFlash.Auto,
-                                        compactVideo = false,
+                                        compactVideo = compact.value,
                                         boundVideoProfile = CameraCaptureController.VideoProfile.FullHd,
-                                        videoLimitSeconds = 600,
+                                        videoLimitSeconds = duration.intValue,
                                         estimatedVideoSeconds = 45,
                                         onSelectPhotoMode = {},
                                         onNextTimer = {},
                                         onCyclePhotoFlash = {},
-                                        onSelectCompactVideo = {},
-                                        onSetVideoLimit = {},
+                                        onSelectCompactVideo = { compact.value = it },
+                                        onSetVideoLimit = { duration.intValue = it },
                                     )
                                 }
                             ) {
