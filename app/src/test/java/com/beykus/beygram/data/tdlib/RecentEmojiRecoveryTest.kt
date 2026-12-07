@@ -2,6 +2,7 @@ package com.beykus.beygram.data.tdlib
 
 import org.drinkless.tdlib.TdApi
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -96,6 +97,39 @@ class RecentEmojiRecoveryTest {
             failed = true
         }
         assertTrue(failed)
+    }
+
+    @Test
+    fun skippedChatDoesNotHideARateLimitedHistoryRead() = runBlocking {
+        val readChats = mutableListOf<Long>()
+        val rateLimit = TdRequestError(429, "Too many requests")
+        val source = object : RecentEmojiSource {
+            override suspend fun meId(): Long = 7L
+            override suspend fun chatIds(limit: Int): List<Long> = listOf(1L, 2L, 3L)
+            override suspend fun skipChat(chatId: Long): Boolean = chatId == 1L
+            override suspend fun ownMessages(chatId: Long, senderId: Long, limit: Int): List<TdApi.Message> {
+                readChats += chatId
+                throw rateLimit
+            }
+        }
+        val error = runCatching { RecentEmojiRecovery(source, clock = { 0L }, unixSeconds = { 0L }).recover() }
+            .exceptionOrNull()
+        assertSame(rateLimit, error)
+        assertEquals(listOf(2L), readChats)
+    }
+
+    @Test
+    fun allProtectedChatsReturnEmptyWithoutReadingTheirHistory() = runBlocking {
+        val source = object : RecentEmojiSource {
+            override suspend fun meId(): Long = 7L
+            override suspend fun chatIds(limit: Int): List<Long> = listOf(1L, 2L)
+            override suspend fun skipChat(chatId: Long): Boolean = true
+            override suspend fun ownMessages(chatId: Long, senderId: Long, limit: Int): List<TdApi.Message> =
+                error("Protected chat history must not be read")
+        }
+        val history = RecentEmojiRecovery(source, clock = { 0L }, unixSeconds = { 0L }).recover()
+        assertTrue(history.unicode.isEmpty())
+        assertTrue(history.customEmojiIds.isEmpty())
     }
 
     @Test

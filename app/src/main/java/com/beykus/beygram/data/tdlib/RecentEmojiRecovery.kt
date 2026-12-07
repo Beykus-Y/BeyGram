@@ -95,12 +95,16 @@ internal class RecentEmojiRecovery(
         for (chatId in chatIds.take(MAX_CHATS)) {
             currentCoroutineContext().ensureActive()
             val remaining = deadline - clock()
-            if (remaining <= 0) break
+            if (remaining <= 0) {
+                lastFailure = lastFailure ?: TdRequestError(408, "Recent emoji recovery timed out")
+                break
+            }
+            var readHistory = false
             val messages = try {
                 withTimeoutOrNull(remaining) {
                     if (source.skipChat(chatId)) emptyList()
-                    else source.ownMessages(chatId, me, MESSAGES_PER_CHAT)
-                } ?: break
+                    else source.ownMessages(chatId, me, MESSAGES_PER_CHAT).also { readHistory = true }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -108,12 +112,15 @@ internal class RecentEmojiRecovery(
                 if (failure is TdRequestError && failure.code == 429) break
                 continue
             }
+            if (messages == null) {
+                lastFailure = lastFailure ?: TdRequestError(408, "Recent emoji recovery timed out")
+                break
+            }
+            if (!readHistory) continue // A protected/secret chat did not return any eligible history.
             succeededChats++
             collected += messages.take(MESSAGES_PER_CHAT).filter { it.isEligibleForEmojiRecovery(me, cutoff) }
         }
-        if (chatIds.isNotEmpty() && succeededChats == 0) {
-            throw lastFailure ?: TdRequestError(408, "Recent emoji recovery timed out")
-        }
+        if (succeededChats == 0) lastFailure?.let { throw it }
         collected.sortWith(compareByDescending<TdApi.Message> { it.date }.thenByDescending { it.id })
         val unicode = LinkedHashSet<String>()
         val custom = LinkedHashSet<Long>()
