@@ -1,22 +1,18 @@
 package com.beykus.beygram.ui.screens.music
 
 import android.app.Application
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
 import com.beykus.beygram.ui.theme.BeyGramTheme
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertFalse
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,41 +27,42 @@ class WaveBackdropDrawTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun drawingStillMovesAcrossFramesWithMotionEnabled() {
-        show(reduced = false)
-        val first = capture()
+        val sample = show(reduced = false)
+        val first = sample.get()
+        assertTrue("The first draw must report a phase", first.isFinite())
         compose.mainClock.advanceTimeBy(1_500)
-        val later = capture()
-        assertFalse("The wave should move after the canvas starts reading the animated phase", first.contentEquals(later))
+        compose.waitForIdle()
+        val later = sample.get()
+        assertTrue("Draw phase must stay finite", later.isFinite())
+        assertNotEquals("The actual draw phase must move when motion is enabled", first, later)
     }
 
     @Test fun reducedMotionKeepsTheOriginalStillFrame() {
-        show(reduced = true)
-        val first = capture()
+        val sample = show(reduced = true)
+        assertEquals(0f, sample.get(), 0f)
         compose.mainClock.advanceTimeBy(1_500)
-        assertArrayEquals(first, capture())
+        compose.waitForIdle()
+        assertEquals(0f, sample.get(), 0f)
     }
 
-    private fun show(reduced: Boolean) {
+    private fun show(reduced: Boolean): AtomicReference<Float> {
+        val sample = AtomicReference(Float.NaN)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            CompositionLocalProvider(LocalSystemReducedMotion provides reduced) {
-                BeyGramTheme {
+            BeyGramTheme {
+                CompositionLocalProvider(LocalSystemReducedMotion provides reduced) {
                     WaveBackdrop(
                         color = Color.Magenta,
                         secondary = Color.Cyan,
-                        modifier = Modifier.size(160.dp, 80.dp).background(Color.Black).testTag("wave"),
+                        modifier = Modifier.size(160.dp, 80.dp),
+                        // Sample the value the path uses; no PixelCopy/capture is needed under Robolectric.
+                        onPhaseDrawn = { sample.set(it) },
                     )
                 }
             }
         }
         compose.mainClock.advanceTimeByFrame()
-    }
-
-    private fun capture(): IntArray {
-        val image = compose.onNodeWithTag("wave").captureToImage()
-        val pixels = image.toPixelMap()
-        return IntArray(image.width * image.height) { index ->
-            pixels[index % image.width, index / image.width].toArgb()
-        }
+        compose.waitForIdle()
+        return sample
     }
 }
