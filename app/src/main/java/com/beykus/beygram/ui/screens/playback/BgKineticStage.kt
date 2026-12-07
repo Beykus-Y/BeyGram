@@ -91,6 +91,22 @@ internal fun kineticDisplayPhraseAt(timeline: KineticPhraseTimeline, positionMs:
     return early
 }
 
+/** Use the same clearance time for the held phrase and cover, without interpolating opacity in static modes. */
+internal fun kineticGapDisplayAlpha(
+    positionMs: Long,
+    endMs: Long?,
+    nextStartMs: Long?,
+    motion: KineticMotionOptions,
+): Float {
+    if (endMs == null) return 1f
+    val alpha = kineticGapAlpha(positionMs, endMs, nextStartMs)
+    return when {
+        alpha <= 0.01f -> 0f
+        kineticBackdropAnimated(motion) -> alpha
+        else -> 1f
+    }
+}
+
 @Composable
 internal fun BgKineticStage(
     trackKey: String,
@@ -313,12 +329,12 @@ internal fun BgKineticStage(
         val gapNextStart = remember(phrases, gapIndex) {
             if (gapIndex >= 0) phrases.phrases.getOrNull(gapIndex + 1)?.startMs else null
         }
-        // The boolean only flips when the gap ends, while the fading alpha is read in the draw
+        // The boolean only flips when the held phrase clears, while alpha is read in the draw
         // phase from the same playback position. This keeps a long gap from recomposing per frame.
-        val showGap by remember(gapScene, gapEnd, gapNextStart, position) {
+        val showGap by remember(gapScene, gapEnd, gapNextStart, motion, position) {
             derivedStateOf {
                 gapScene != null &&
-                    (gapEnd == null || kineticGapAlpha(position.value, gapEnd, gapNextStart) > 0.01f)
+                    kineticGapDisplayAlpha(position.value, gapEnd, gapNextStart, motion) > 0f
             }
         }
         val sceneCoverReveal by remember(sceneArtworkImage, current, showGap, gapEnd, gapNextStart, position) {
@@ -596,7 +612,7 @@ internal fun BgKineticStage(
                     val at = position.value
                     if (current == null && gapScene != null) {
                         // Between phrases the last prepared scene holds its final pose and fades
-                        // only for a real pause, so the stage never blinks empty between lines.
+                        // only for a real pause with motion enabled; otherwise its opacity stays fixed.
                         drawKineticScene(
                             scene = gapScene,
                             atMs = at,
@@ -604,7 +620,7 @@ internal fun BgKineticStage(
                             beatSignal = beatSignal,
                             foreground = palette.textPrimary,
                             accent = palette.textPrimary,
-                            globalAlpha = if (gapEnd == null) 1f else kineticGapAlpha(at, gapEnd, gapNextStart),
+                            globalAlpha = kineticGapDisplayAlpha(at, gapEnd, gapNextStart, sceneMotion),
                             accentEnabled = false,
                             scratch = scratch,
                         )
