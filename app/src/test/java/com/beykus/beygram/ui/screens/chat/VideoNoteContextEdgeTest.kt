@@ -160,6 +160,16 @@ class VideoNoteContextEdgeTest {
         val sourceWidth = sourceSize.width.toFloat()
         assertEquals("lifted note keeps the source diameter", sourceWidth, liftedBounds.width, 1.5f)
         assertEquals("lifted note stays a circle, not a flattened oval", liftedBounds.width, liftedBounds.height, 1.5f)
+
+        val indicator = compose.onNode(
+            hasTestTag("video-note-muted:71") and hasAnyAncestor(isPopup()),
+            useUnmergedTree = true
+        ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val radius = liftedBounds.width / 2f
+        val dx = maxOf(kotlin.math.abs(indicator.left - liftedBounds.center.x), kotlin.math.abs(indicator.right - liftedBounds.center.x))
+        val dy = maxOf(kotlin.math.abs(indicator.top - liftedBounds.center.y), kotlin.math.abs(indicator.bottom - liftedBounds.center.y))
+        assertTrue("the whole mute indicator must stay inside the circular clip: $indicator / $liftedBounds",
+            dx * dx + dy * dy <= radius * radius)
     }
 }
 

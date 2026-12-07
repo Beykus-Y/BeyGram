@@ -308,9 +308,10 @@ internal fun VideoNoteBubble(
             animationSpec = expandMotion.animationSpec(),
             label = "video note size"
         )
+        val circleSize = minOf(size, availableWidth)
         Column(horizontalAlignment = if (localControl != null && !outgoing) Alignment.Start else Alignment.End) {
             Box(
-                Modifier.size(minOf(size, availableWidth))
+                Modifier.size(circleSize)
                     .testTag("video-note-frame:${media.fileId}")
                     .then(if (highlighted) Modifier.border(2.dp, palette.accent, CircleShape) else Modifier)
             ) {
@@ -372,8 +373,19 @@ internal fun VideoNoteBubble(
                     if (path == null && (waitingForCircle || file.isDownloading)) CircularProgressIndicator(modifier = Modifier.size(40.dp), color = Color.White, strokeWidth = 3.dp)
                     if (path == null && file.error != null && !waitingForCircle) Text(stringResource(R.string.video_note_download_failed), color = Color.White, fontSize = 12.sp,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
-                    if (!showing) Icon(Icons.Rounded.VolumeOff, contentDescription = null, tint = Color.White,
-                        modifier = Modifier.align(if (outgoing) Alignment.TopStart else Alignment.TopEnd).padding(10.dp).size(28.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).padding(6.dp))
+                    if (!showing) Icon(
+                        Icons.Rounded.VolumeOff,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier
+                            .align(if (outgoing) Alignment.TopStart else Alignment.TopEnd)
+                            // The square's corner is outside the clip; inset to the circle's diagonal boundary.
+                            .padding(circleSize * 0.1464466f + 2.dp)
+                            .size(28.dp)
+                            .testTag("video-note-muted:${media.fileId}")
+                            .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                            .padding(6.dp),
+                    )
                 }
                 VideoNoteMetadata(
                     durationText = duration(shownSeconds), time = time, statusIcon = statusIcon,
