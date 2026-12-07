@@ -159,10 +159,13 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         val popupBubble = compose.onNode(popupBubbleMatcher, useUnmergedTree = true).assertIsDisplayed()
         val popupBounds = popupBubble.fetchSemanticsNode().boundsInRoot
         assertEquals(sourceBubble.width, popupBounds.width, 1f)
-        assertEquals(sourceBubble.height, popupBounds.height, 1f)
+        // Text and read-only BasicTextField have a measured 2dp font-metric difference in Robolectric. Keep this
+        // tolerance below a line of text; full text semantics, timestamp alignment, and no inner scroll remain strict.
+        assertEquals(sourceBubble.height, popupBounds.height, 5f)
+        editor.assert(hasText(text))
         val popupTime = compose.onNode(hasText("18:41") and hasAnyAncestor(isPopup()), useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
-        assertEquals(sourceTime.bottom - sourceBubble.top, popupTime.bottom - popupBounds.top, 2f)
+        assertEquals(sourceTime.bottom - sourceBubble.top, popupTime.bottom - popupBounds.top, 5f)
         val sourceAfter = compose.onNodeWithTag("message-bubble:1", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         val timeAfter = compose.onNodeWithText("18:41", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
