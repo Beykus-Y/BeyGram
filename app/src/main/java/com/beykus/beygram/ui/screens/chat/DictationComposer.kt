@@ -415,11 +415,17 @@ internal fun DictationVoiceRecordingDock(
     val design = LocalDesignSystem.current
     val type = androidx.compose.material3.MaterialTheme.typography
     BoxWithConstraints(modifier.fillMaxWidth().testTag("dictation_voice_recording_dock")) {
-        // In landscape or above an open IME, preserve the transport and explicit actions before the optional text.
-        val showLockedPreview = locked && ui.hasLiveText && maxHeight >= 150.dp
+        // Scale the text budget, not the fixed 48 dp controls. One line is preferable to losing the transcript
+        // in a short locked dock; if even that will not fit, keep the transport and explicit actions reachable.
+        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val previewLines = when {
+            !locked || !ui.hasLiveText || maxHeight < maxOf(150.dp, 68.dp + 36.dp * fontScale) -> 0
+            maxHeight < 150.dp + 56.dp * (fontScale - 1f) -> 1
+            else -> 2
+        }
         // A labelled text action needs more room as the user's font grows. Below that room, keep the same 48 dp action
         // as an icon with an explicit accessibility label instead of clipping/overlapping the pause and cancel controls.
-        val compactTextAction = maxWidth < DictationVoiceTextActionMin * LocalDensity.current.fontScale
+        val compactTextAction = maxWidth < DictationVoiceTextActionMin * fontScale
         val canUseText = ui.canFinish || ui.canInsertPartial
         val useTextLabel = stringResource(R.string.bg_speech_finish_and_use_text)
         val annotated = remember(ui.stableText, ui.draftText, palette.textPrimary, palette.textSecondary) {
@@ -449,14 +455,16 @@ internal fun DictationVoiceRecordingDock(
                     CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), color = palette.accent, strokeWidth = 2.dp)
                 }
             }
-            if (showLockedPreview) {
+            if (previewLines > 0) {
+                // In a bounded composer, measure the status and the controls before allocating the preview.
+                val previewSpace = if (maxHeight.value.isFinite()) Modifier.weight(1f, fill = false) else Modifier
                 Text(
                     annotated,
                     color = palette.textPrimary,
                     style = type.bodyMedium,
-                    maxLines = 2,
+                    maxLines = previewLines,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = design.spacing.md).testTag("dictation_locked_preview"),
+                    modifier = previewSpace.fillMaxWidth().padding(horizontal = design.spacing.md).testTag("dictation_locked_preview"),
                 )
             }
             Row(
