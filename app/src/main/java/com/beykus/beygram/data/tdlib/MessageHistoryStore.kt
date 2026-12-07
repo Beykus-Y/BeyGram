@@ -207,15 +207,23 @@ internal class MessageHistoryStore(private val maxCachedChats: Int = 16, maxStat
     fun update(chatId: Long, messageId: Long, transform: (ChatMessage) -> ChatMessage) = synchronized(lock) {
         val state = flow(chatId)
         val history = state.value
-        val inWindow = history.messages.any { it.id == messageId }
-        val outside = history.outsideWindowMessages.any { it.id == messageId }
-        if (!inWindow && !outside) return@synchronized
-        // Marked in both lists: a page in flight keeps this copy instead of its older one, see finishLoad.
+        // Each list holds at most one copy per ID; a message may be present in both.
+        val inWindow = indexOfId(history.messages, messageId)
+        val outside = indexOfId(history.outsideWindowMessages, messageId)
+        if (inWindow < 0 && outside < 0) return@synchronized
+        // Mark even an equal update: a page in flight must not overwrite this current value.
         markChanged(chatId, messageId)
-        state.value = history.copy(
-            messages = history.messages.map { if (it.id == messageId) transform(it) else it },
-            outsideWindowMessages = history.outsideWindowMessages.map { if (it.id == messageId) transform(it) else it }
-        )
+        val messages = history.messages.updatedRowAt(inWindow, transform)
+        val outsideMessages = history.outsideWindowMessages.updatedRowAt(outside, transform)
+        if (messages === history.messages && outsideMessages === history.outsideWindowMessages) return@synchronized
+        state.value = history.copy(messages = messages, outsideWindowMessages = outsideMessages)
+    }
+
+    private fun List<ChatMessage>.updatedRowAt(index: Int, transform: (ChatMessage) -> ChatMessage): List<ChatMessage> {
+        if (index < 0) return this
+        val before = this[index]
+        val after = transform(before)
+        return if (after == before) this else toMutableList().also { it[index] = after }
     }
 
     fun readInbox(chatId: Long, messageId: Long) = synchronized(lock) {

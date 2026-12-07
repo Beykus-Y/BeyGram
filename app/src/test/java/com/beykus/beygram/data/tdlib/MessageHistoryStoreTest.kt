@@ -13,6 +13,7 @@ import com.beykus.beygram.domain.model.MessageSpecialContent
 import com.beykus.beygram.domain.model.UnreadMarkCounts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
@@ -299,6 +300,53 @@ class MessageHistoryStoreTest {
         history.finishLoad(1L, listOf(event), hasOlder = false)
         history.put(event)
         assertEquals("Создана тема", history.observe(1L).value.messages.single().serviceText)
+    }
+
+    @Test fun updatingOneWindowReusesTheUntouchedListAndPreservesRowOrder() {
+        val store = MessageHistoryStore()
+        store.put(message(1L))
+        store.put(message(2L))
+        store.recordOutsideWindow(1L, listOf(message(5L)))
+        val flow = store.observe(1L)
+        val original = flow.value
+
+        store.update(1L, 2L) { it.copy(isEdited = true) }
+        val edited = flow.value
+        assertSame(original.outsideWindowMessages, edited.outsideWindowMessages)
+        assertSame(original.messages.first(), edited.messages.first())
+        assertEquals(listOf(1L, 2L), edited.messages.map { it.id })
+        assertTrue(edited.messages.last().isEdited)
+
+        store.update(1L, 5L) { it.copy(isEdited = true) }
+        assertSame(edited.messages, flow.value.messages)
+        assertTrue(flow.value.outsideWindowMessages.single().isEdited)
+    }
+
+    @Test fun updateKeepsBothCopiesOfAMessageCurrent() {
+        val store = MessageHistoryStore()
+        store.put(message(1L).copy(text = "inside"))
+        store.recordOutsideWindow(1L, listOf(message(1L).copy(text = "outside")))
+        store.update(1L, 1L) { it.copy(text = it.text + " updated") }
+        val history = store.observe(1L).value
+        assertEquals("inside updated", history.messages.single().text)
+        assertEquals("outside updated", history.outsideWindowMessages.single().text)
+    }
+
+    @Test fun noOpPreservesTheEmittedInstanceButStillProtectsAgainstAnInFlightPage() {
+        val store = MessageHistoryStore()
+        store.put(message(1L).copy(isEdited = true))
+        store.beginLoad(1L)
+        val requestVersion = store.version()
+        val flow = store.observe(1L)
+        val original = flow.value
+
+        store.update(1L, 42L) { error("Unknown ID must not call the transform") }
+        assertEquals(requestVersion, store.version())
+        store.update(1L, 1L) { it.copy() }
+        assertSame(original, flow.value)
+        assertTrue(store.version() > requestVersion)
+        store.finishLoad(1L, listOf(message(1L)), hasOlder = false, requestVersion = requestVersion)
+        assertTrue(flow.value.messages.single().isEdited)
     }
 
     @Test fun outsideWindowCommentsTakeUpdatesWithoutJoiningTheWindow() {
