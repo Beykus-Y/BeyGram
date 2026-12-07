@@ -8,7 +8,6 @@ import android.widget.Magnifier
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,7 +17,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -45,8 +43,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso.pressBack
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
@@ -78,7 +76,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
-import androidx.test.espresso.Espresso.pressBack
 import com.github.takahirom.roborazzi.captureRoboImage
 
 /**
@@ -148,11 +145,11 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
     }
 
     @Test
-    @Config(qualifiers = "en-rUS-w320dp-h780dp-xhdpi")
+    @Config(qualifiers = "en-rUS-w320dp-h780dp-xhdpi", fontScale = 1.35f)
     fun anchoredSelectedBubbleKeepsItsNaturalGeometryWithoutInnerScrollingAndDismisses() {
         val text = List(5) { "Selected text wraps on a narrow display" }
             .joinToString("\n")
-        open(privateChat(), textMessage(text), fontScale = 1.35f, captureSourceGeometry = true)
+        open(privateChat(), textMessage(text), captureSourceGeometry = true)
 
         val sourceBubble = requireNotNull(sourceBubbleBounds)
         val sourceTime = requireNotNull(sourceTimeBounds)
@@ -445,7 +442,6 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         message: ChatMessage,
         capabilities: MessageCapabilities? = capabilities(),
         withReactionCatalog: Boolean = false,
-        fontScale: Float = 1f,
         captureSourceGeometry: Boolean = false
     ) {
         reset()
@@ -460,9 +456,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
             replyLabel = context.getString(R.string.message_action_reply)
             copyTextLabel = context.getString(R.string.message_action_copy_text)
             val design = remember { designFor(style, GlassQuality.Balanced, NavigationPlacement.Pinned) }
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-              BeyGramTheme(design = design) {
+            BeyGramTheme(design = design) {
                 Box(Modifier.fillMaxSize().padding(top = 180.dp)) {
                     MessageBubble(
                         message = message,
@@ -513,7 +507,6 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                         )
                     )
                 }
-              }
             }
         }
         compose.waitForIdle()

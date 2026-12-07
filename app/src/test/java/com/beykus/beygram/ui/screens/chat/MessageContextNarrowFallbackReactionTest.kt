@@ -211,7 +211,7 @@ class MessageContextNarrowFallbackReactionTest {
 
         compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
         val copyDescription = RuntimeEnvironment.getApplication().getString(R.string.message_action_copy_text)
-        compose.onNode(hasContentDescription(copyDescription) and hasAnyAncestor(isPopup()), useUnmergedTree = true)
+        compose.onNode(hasText(copyDescription) and hasAnyAncestor(isPopup()), useUnmergedTree = true)
             .assertIsDisplayed()
 
         // This footer lies below the deliberately short history viewport. It remains in the outer timeline row,
