@@ -29,11 +29,14 @@ import com.beykus.beygram.data.lyrics.KineticSpeech
 import com.beykus.beygram.data.speech.SpeechError
 import com.beykus.beygram.data.speech.SpeechException
 import com.beykus.beygram.data.speech.SpeechService
+import com.beykus.beygram.data.speech.SpeechSettings
 import com.beykus.beygram.domain.lyrics.LyricsDocument
 import com.beykus.beygram.domain.lyrics.LyricsLoadState
 import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.SpeechLyricAlignment
+import com.beykus.beygram.domain.lyrics.YandexLocalAnalysisPolicy
+import com.beykus.beygram.domain.music.TrackAudioSource
 import com.beykus.beygram.domain.music.TrackIdentity
 import com.beykus.beygram.domain.lyrics.lyricsAudioUsePolicy
 import com.beykus.beygram.ui.components.TextButton
@@ -71,6 +74,41 @@ internal fun canOfferKineticSpeechAction(
     hasCompatibleModel: Boolean,
 ): Boolean = speechEnabled && analysisAllowed && durationMs > 0L && hasCompatibleModel
 
+/** The single local action offered for one track, or null when no safe action exists. */
+internal data class KineticSpeechOffer(
+    @param:StringRes val label: Int,
+    val original: LyricsDocument?,
+    val missingNoText: Boolean,
+)
+
+internal fun kineticSpeechOffer(
+    track: TrackIdentity,
+    lyrics: LyricsLoadState,
+    settings: SpeechSettings,
+    analysisAllowed: Boolean,
+    hasCompatibleModel: Boolean,
+): KineticSpeechOffer? {
+    if (!canOfferKineticSpeechAction(
+            speechEnabled = settings.enabled,
+            analysisAllowed = analysisAllowed,
+            durationMs = track.durationMs,
+            hasCompatibleModel = hasCompatibleModel,
+        )
+    ) return null
+    val original = (lyrics as? LyricsLoadState.Ready)?.takeUnless { it.isUpgrading }?.document
+    val missing = (lyrics as? LyricsLoadState.Unavailable)?.reason == LyricsUnavailableReasonV2.NoText
+    // A provider track with official lyrics keeps them: local transcription is only the no-text recovery path.
+    if (track.audioSource == TrackAudioSource.YandexMusic && !missing) return null
+    val label = when {
+        missing -> R.string.bg_speech_lyrics_transcribe_audio
+        original == null || original.isInstrumentalTrack -> return null
+        original.hasWordTimings && settings.verifyLyrics -> R.string.bg_speech_lyrics_verify
+        !original.hasWordTimings && settings.alignLyrics -> R.string.bg_speech_lyrics_align
+        else -> return null
+    }
+    return KineticSpeechOffer(label = label, original = original, missingNoText = missing)
+}
+
 @Composable
 internal fun rememberKineticSpeech(
     track: TrackIdentity,
@@ -81,25 +119,23 @@ internal fun rememberKineticSpeech(
     val context = LocalContext.current
     val service = remember(context) { SpeechService.get(context) }
     val settings by service.settings.settings.collectAsStateWithLifecycle()
-    val usePolicy = lyricsAudioUsePolicy(track, hasLocalAudio = hasLocalAudio)
+    val usePolicy = lyricsAudioUsePolicy(
+        track = track,
+        hasLocalAudio = hasLocalAudio,
+        yandexAnalysisConfirmed = YandexLocalAnalysisPolicy.allows(track),
+    )
     val language = settings.language
     val model = service.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
-    if (!canOfferKineticSpeechAction(
-            speechEnabled = settings.enabled,
-            analysisAllowed = usePolicy.canAnalyzeLocally,
-            durationMs = track.durationMs,
-            hasCompatibleModel = model != null,
-        )
-    ) return null
-    val original = (lyrics as? LyricsLoadState.Ready)?.takeUnless { it.isUpgrading }?.document
-    val missing = (lyrics as? LyricsLoadState.Unavailable)?.reason == LyricsUnavailableReasonV2.NoText
-    val action = when {
-        missing && settings.generateLyrics -> R.string.bg_speech_lyrics_generate
-        original == null || original.isInstrumentalTrack -> return null
-        original.hasWordTimings && settings.verifyLyrics -> R.string.bg_speech_lyrics_verify
-        !original.hasWordTimings && settings.alignLyrics -> R.string.bg_speech_lyrics_align
-        else -> return null
-    }
+    val offer = kineticSpeechOffer(
+        track = track,
+        lyrics = lyrics,
+        settings = settings,
+        analysisAllowed = usePolicy.canAnalyzeLocally,
+        hasCompatibleModel = model != null,
+    ) ?: return null
+    val original = offer.original
+    val missing = offer.missingNoText
+    val action = offer.label
     val worker = remember(context) { KineticSpeech(context.applicationContext) }
     val scope = rememberCoroutineScope()
     val state = remember(track, original, action, settings.language) { KineticSpeechUi() }
@@ -109,12 +145,12 @@ internal fun rememberKineticSpeech(
     LaunchedEffect(state, playing) {
         if (playing) state.job?.cancel()
     }
-    LaunchedEffect(state, model, missing, settings.generateLyrics) {
-        if (missing && settings.generateLyrics && model != null && state.missingModelSize == null &&
+    LaunchedEffect(state, model, missing) {
+        if (missing && model != null && state.missingModelSize == null &&
             model.id !in service.models.installed()
         ) {
             state.missingModelSize = model.downloadMiB
-            state.generateAfterDownload = missing
+            state.generateAfterDownload = true
         }
     }
 

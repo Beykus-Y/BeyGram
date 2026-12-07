@@ -15,6 +15,7 @@ import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.lyrics.RichLyricLine
 import com.beykus.beygram.domain.lyrics.SpeechLyricAlignment
 import com.beykus.beygram.domain.lyrics.VocalWord
+import com.beykus.beygram.domain.lyrics.YandexLocalAnalysisPolicy
 import com.beykus.beygram.domain.lyrics.lyricsAudioUsePolicy
 import com.beykus.beygram.domain.lyrics.alignSpeechLyrics
 import com.beykus.beygram.domain.music.TrackIdentity
@@ -25,7 +26,10 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
-internal class KineticSpeech(context: Context) {
+internal class KineticSpeech(
+    context: Context,
+    private val providerAnalysisAllowed: (TrackIdentity) -> Boolean = { YandexLocalAnalysisPolicy.allows(it) },
+) {
     private val speech = SpeechService.get(context)
     private val cache = LyricsDiskCache(File(context.cacheDir, "bg-speech-lyrics-v1"), maxTotalBytes = 8L * 1024 * 1024)
 
@@ -35,7 +39,11 @@ internal class KineticSpeech(context: Context) {
         language: SpeechLanguage,
         progress: (Float) -> Unit,
     ): SpeechLyricAlignment = withContext(Dispatchers.IO) {
-        val policy = lyricsAudioUsePolicy(track, hasLocalAudio = !track.localFilePath.isNullOrBlank())
+        val policy = lyricsAudioUsePolicy(
+            track,
+            hasLocalAudio = !track.localFilePath.isNullOrBlank(),
+            yandexAnalysisConfirmed = providerAnalysisAllowed(track),
+        )
         if (!policy.canAnalyzeLocally) {
             // Defense in depth: UI gating is not the permission boundary for decoding source audio.
             throw SpeechException(SpeechError.PolicyDenied)

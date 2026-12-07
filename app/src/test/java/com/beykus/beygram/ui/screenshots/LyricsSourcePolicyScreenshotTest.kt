@@ -121,6 +121,97 @@ class LyricsSourcePolicyScreenshotTest(private val style: DesignStyle, private v
     }
 
     @Test
+    fun permittedNoTextTrackOffersAudioTranscription() {
+        val actions = KineticSpeechActions(
+            state = KineticSpeechUi(),
+            label = com.beykus.beygram.R.string.bg_speech_lyrics_transcribe_audio,
+            playing = false,
+            start = {},
+            hasOriginal = false,
+            generateAnother = null,
+        )
+        compose.setContent {
+            BeyGramTheme(
+                darkTheme = dark,
+                tokens = if (dark) DarkTokens else LightTokens,
+                design = designFor(style, GlassQuality.Balanced),
+            ) {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize()) {
+                        KineticSpeechControls(actions)
+                        LyricsNoTextWithPolicy(
+                            policy = LyricsAudioUsePolicy(analysisBlock = null, exportBlock = LyricsExportBlockReason.RestrictedCatalog),
+                            actions = actions,
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("There are no lyrics for this track").assertExists()
+        compose.onNodeWithText("Transcribe audio").assertExists()
+        compose.onNodeWithText("Local transcription unavailable").assertDoesNotExist()
+        captureReviewFrame("allowed_yandex")
+    }
+
+    @Test
+    fun permittedTranscriptionShowsProgressAndCancel() {
+        val state = KineticSpeechUi().apply {
+            running = true
+            progress = 0.42f
+        }
+        val actions = KineticSpeechActions(
+            state = state,
+            label = com.beykus.beygram.R.string.bg_speech_lyrics_transcribe_audio,
+            playing = false,
+            start = {},
+            hasOriginal = false,
+            generateAnother = null,
+        )
+        compose.setContent {
+            BeyGramTheme(
+                darkTheme = dark,
+                tokens = if (dark) DarkTokens else LightTokens,
+                design = designFor(style, GlassQuality.Balanced),
+            ) {
+                Surface(Modifier.fillMaxSize()) {
+                    KineticSpeechControls(actions)
+                }
+            }
+        }
+        compose.onNodeWithText("Cancel").assertExists()
+        captureReviewFrame("transcribing")
+    }
+
+    @Test
+    fun permittedTranscriptionFailureKeepsRetryAvailable() {
+        val state = KineticSpeechUi().apply {
+            status = com.beykus.beygram.R.string.bg_speech_lyrics_error
+        }
+        val actions = KineticSpeechActions(
+            state = state,
+            label = com.beykus.beygram.R.string.bg_speech_lyrics_transcribe_audio,
+            playing = false,
+            start = {},
+            hasOriginal = false,
+            generateAnother = null,
+        )
+        compose.setContent {
+            BeyGramTheme(
+                darkTheme = dark,
+                tokens = if (dark) DarkTokens else LightTokens,
+                design = designFor(style, GlassQuality.Balanced),
+            ) {
+                Surface(Modifier.fillMaxSize()) {
+                    KineticSpeechControls(actions)
+                }
+            }
+        }
+        compose.onNodeWithText("Could not analyze the audio.").assertExists()
+        compose.onNodeWithText("Transcribe audio").assertExists()
+        captureReviewFrame("transcription_error")
+    }
+
+    @Test
     fun noTextWithSpeechActionKeepsExactlyOneToolbarControl() {
         val actions = KineticSpeechActions(
             state = KineticSpeechUi(),

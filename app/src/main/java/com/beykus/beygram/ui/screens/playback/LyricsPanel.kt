@@ -122,6 +122,7 @@ import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.lyrics.LyricsTimeline
 import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.RichLyricLine
+import com.beykus.beygram.domain.lyrics.YandexLocalAnalysisPolicy
 import com.beykus.beygram.domain.lyrics.lyricsAudioUsePolicy
 import com.beykus.beygram.domain.lyrics.SyncedLyrics
 import com.beykus.beygram.domain.music.TrackIdentity
@@ -339,6 +340,7 @@ internal fun LyricsPanel(
         lyricsAudioUsePolicy(
             track = trackIdentity,
             hasLocalAudio = hasCompletedLocalLyricsAudio(player.item, trackIdentity),
+            yandexAnalysisConfirmed = YandexLocalAnalysisPolicy.allows(trackIdentity),
         )
     }
     val currentCanExportLine by rememberUpdatedState(audioUsePolicy.canExportDisplayedLyrics)
