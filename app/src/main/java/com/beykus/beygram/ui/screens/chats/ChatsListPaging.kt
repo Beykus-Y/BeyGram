@@ -35,16 +35,17 @@ internal fun shouldAutoLoadFolderPage(
     lastRequestedRowCount != rowCount
 
 /** Что показывает пустой список серверной папки, пока в ней нет ни одного чата. */
-internal enum class FolderEmptyContent { Loading, Error, Empty }
+internal enum class FolderEmptyContent { Loading, Error, Empty, NoMatches }
 
 /**
  * Пустая папка не означает «чатов нет»: пока TDLib не ответил, или пока есть ещё страницы, показываем загрузку.
  * «Пусто» — только когда папка полностью загружена и страниц больше нет.
  */
-internal fun folderEmptyContent(load: TelegramFolderLoadState): FolderEmptyContent = when {
+internal fun folderEmptyContent(load: TelegramFolderLoadState, filtered: Boolean = false): FolderEmptyContent = when {
     load.loading -> FolderEmptyContent.Loading
     load.error -> FolderEmptyContent.Error
     !load.loadedOnce || load.hasMore -> FolderEmptyContent.Loading
+    filtered -> FolderEmptyContent.NoMatches
     else -> FolderEmptyContent.Empty
 }
 
