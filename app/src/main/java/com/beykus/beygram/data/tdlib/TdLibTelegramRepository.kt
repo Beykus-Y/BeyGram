@@ -2125,7 +2125,7 @@ class TdLibTelegramRepository private constructor(
             Client.create(
                 /* updateHandler          = */ Client.ResultHandler { update ->
                     try {
-                        handleUpdate(update)
+                        handleUpdate(update, IncomingTextTiming.callback(accountId, update))
                     } finally {
                         // TDLib owns the SQLite database until native close finishes.
                         // Never release on logout, screen disposal, or a Close request.
@@ -2225,7 +2225,7 @@ class TdLibTelegramRepository private constructor(
             if (restoredReady) handleAuthorizationState(TdApi.AuthorizationStateReady())
             // The native dispatch/replay monitor makes the handoff atomic for
             // this one account. Events before attachment are buffered.
-            secondary.observeFullUpdates(::handleUpdate)
+            secondary.observeFullUpdates { update -> handleUpdate(update) }
             } catch (error: Throwable) {
                 // If startup replay is corrupt/overflowed, this constructor
                 // can throw before an instance is returned to the coordinator.
@@ -2957,7 +2957,7 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
     // Обработка обновлений TDLib
     // =========================================================================
 
-    private fun handleUpdate(update: TdApi.Object) {
+    private fun handleUpdate(update: TdApi.Object, incomingTextTiming: IncomingTextTimingKey? = null) {
         when (update) {
             is TdApi.UpdateMessageIsPinned -> {
                 invalidatePins(update.chatId)
@@ -3206,8 +3206,9 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
             }
             is TdApi.UpdateScopeNotificationSettings -> handleScopeNotificationSettings(NotificationScope.ofScope(update.scope), update.notificationSettings)
             is TdApi.UpdateNewMessage         -> {
+                incomingTextTiming?.let(IncomingTextTiming::handler)
                 reportBotChannel.onNewMessage(update.message)
-                handleNewMessage(update.message)
+                handleNewMessage(update.message, incomingTextTiming)
                 offerToTriggerWords(update.message)
                 offerToWave(update.message)
                 conversationEffects.uploadStarted(update.message)
@@ -3984,10 +3985,13 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
         }
     }
 
-    private fun handleNewMessage(message: TdApi.Message) {
+    private fun handleNewMessage(message: TdApi.Message, timing: IncomingTextTimingKey?) {
         // TDLib keeps scheduled messages in a separate queue; only delivered messages belong to the chat history.
         if (message.schedulingState == null) {
-            messageHistory.put(message.toChatMessage())
+            messageHistory.put(
+                message.toChatMessage(),
+                beforePublish = timing?.let { key -> { IncomingTextTiming.publish(key) } }
+            )
             putForumMessage(message)
             conversationActions.hydrateReply(message)
             // Our own sends are stored when TDLib confirms them, not while they are still pending.

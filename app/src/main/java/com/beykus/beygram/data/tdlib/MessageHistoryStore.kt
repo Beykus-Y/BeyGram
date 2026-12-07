@@ -91,7 +91,7 @@ internal class MessageHistoryStore(private val maxCachedChats: Int = 16, maxStat
         states.removeIfIdleLocked(chatId)
     }
 
-    fun put(message: ChatMessage, replaces: Long? = null) = synchronized(lock) {
+    fun put(message: ChatMessage, replaces: Long? = null, beforePublish: (() -> Unit)? = null) = synchronized(lock) {
         markChanged(message.chatId, message.id)
         if (replaces != null && replaces != message.id) retire(message.chatId, listOf(replaces))
         val state = flow(message.chatId)
@@ -106,13 +106,15 @@ internal class MessageHistoryStore(private val maxCachedChats: Int = 16, maxStat
         val replacements = if (replaces != null && replaces != message.id) {
             (history.recentReplacements + MessageIdReplacement(replaces, message.id)).takeLast(MAX_ID_REPLACEMENTS)
         } else history.recentReplacements
-        state.value = history.copy(
+        val next = history.copy(
             messages = merge(message.chatId, history.messages, listOf(message)),
             liveArrivals = arrivals,
             liveArrivalSequence = arrival?.sequence ?: history.liveArrivalSequence,
             recentReplacements = replacements,
             outsideWindowMessages = history.outsideWindowMessages.map { if (it.id == message.id) message else it }
         )
+        beforePublish?.invoke()
+        state.value = next
         keepCached(message.chatId)
     }
 

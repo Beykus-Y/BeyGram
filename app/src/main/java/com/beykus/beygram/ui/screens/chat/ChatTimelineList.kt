@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.MessageAnimationConfig
+import com.beykus.beygram.data.tdlib.IncomingTextTiming
 import com.beykus.beygram.deeplink.MessageEntityLink
 import com.beykus.beygram.domain.model.*
 import com.beykus.beygram.domain.repository.ConversationRepository
@@ -258,6 +259,12 @@ internal fun ChatTimelineList(
                     // store their layout; the rectangle is computed when something reads it.
                     val bubblePosition: (LayoutCoordinates) -> Unit = { coordinates ->
                         bubbleCoordinates[message.id] = coordinates
+                        if (!message.isOutgoing && IncomingTextTiming.hasPendingLayout() && coordinates.isAttached) {
+                            val visible = coordinates.boundsInWindow()
+                            if (visible.width > 0f && visible.height > 0f) {
+                                IncomingTextTiming.layout(accountId, chat.id, message.id)
+                            }
+                        }
                         val inActionMenu = actionsId == message.id
                         if (inActionMenu || launch != null) {
                             // The scene lifts the whole bubble, not the slice that the timeline clip leaves on
