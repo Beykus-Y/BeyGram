@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
@@ -61,7 +63,18 @@ class DictationComposerSelectionUiTest {
 
         val field = compose.onNode(hasSetTextAction(), useUnmergedTree = true)
         field.performTouchInput { click() }
-        field.performTextInputSelection(TextRange(end, start))
+        // The accessibility SetSelection test action normalizes endpoints. Extend the actual
+        // focused field selection backwards with keys instead, as a keyboard user would.
+        field.performTextInputSelection(TextRange(end))
+        field.assertIsFocused()
+        field.performKeyInput {
+            keyDown(Key.ShiftLeft)
+            repeat(end - start) {
+                keyDown(Key.DirectionLeft)
+                keyUp(Key.DirectionLeft)
+            }
+            keyUp(Key.ShiftLeft)
+        }
         compose.runOnIdle {
             assertEquals(TextRange(end, start), cursor.selectionFor(draft))
             recording = true
