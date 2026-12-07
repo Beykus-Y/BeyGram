@@ -206,6 +206,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
@@ -290,13 +292,13 @@ internal const val BUBBLE_MAX_DECODE_DIMENSION = 1536
  */
 private object DecodedImageCache {
     const val MAX_CACHED_DIMENSION = BUBBLE_MAX_DECODE_DIMENSION
-    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+    private val cache = object : LruCache<Any, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
 
-    fun get(key: String): Bitmap? = cache.get(key)
+    fun get(key: Any): Bitmap? = cache.get(key)
 
-    fun put(key: String, bitmap: Bitmap) {
+    fun put(key: Any, bitmap: Bitmap) {
         cache.put(key, bitmap)
     }
 }
@@ -314,6 +316,32 @@ private object MinithumbnailCache {
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private val MediaDecodeDispatcher = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(4)
+private val albumThumbnailFlights = AlbumThumbnailDecodeFlights<AlbumThumbnailKey, Bitmap>(
+    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + MediaDecodeDispatcher)
+)
+
+private suspend fun sharedAlbumBitmap(path: String, source: AlbumThumbnailSource, dimension: Int): Bitmap? {
+    val file = File(path)
+    fun versionKey(): AlbumThumbnailKey? = runCatching {
+        val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+        if (!attrs.isRegularFile || attrs.size() <= 0) null
+        else AlbumThumbnailKey(source, path, attrs.size(), attrs.lastModifiedTime(), dimension)
+    }.getOrNull()
+    val key = versionKey() ?: return null
+    return albumThumbnailFlights.await(key) {
+        DecodedImageCache.get(key) ?: runCatching {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), imageSizeListener(dimension))
+        }.getOrNull()?.takeIf { versionKey() == key }?.also { DecodedImageCache.put(key, it) }
+    }
+}
+
+private fun imageSizeListener(maxDimension: Int) = ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
+    val longest = maxOf(info.size.width, info.size.height)
+    if (longest > maxDimension) decoder.setTargetSize(
+        (info.size.width.toLong() * maxDimension / longest).toInt().coerceAtLeast(1),
+        (info.size.height.toLong() * maxDimension / longest).toInt().coerceAtLeast(1)
+    )
+}
 
 /**
  * Decode still artwork normally. Telegram GIFs are often MP4 animations: their thumbnails can be
@@ -331,27 +359,31 @@ internal fun LocalMediaImage(
     fallbackMinithumbnail: ByteArray? = null,
     /** False decodes only the first frame, so an animated image never starts an AnimatedImageDrawable. */
     animate: Boolean = true,
+    cacheDecodedBitmap: Boolean = true,
+    sharedAlbumImage: AlbumThumbnailSource? = null,
     /** Shown until the first decode, and under the drawable while it fades in. Null keeps the spinner. */
-    placeholder: (@Composable () -> Unit)? = null
+    placeholder: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // A still frame has its own cache key, so it can never be taken for the animated drawable.
     val cacheKey = "$path#$maxDimension#$allowVideoFrame#$fallbackVideoPath" + (if (animate) "" else "#still")
     var failed by remember(cacheKey) { mutableStateOf(false) }
-    val cacheable = maxDimension <= DecodedImageCache.MAX_CACHED_DIMENSION
+    val withinBudget = maxDimension <= DecodedImageCache.MAX_CACHED_DIMENSION
+    val share = sharedAlbumImage?.takeIf { cacheDecodedBitmap && withinBudget && !animate && !allowVideoFrame }
+    val cacheable = cacheDecodedBitmap && withinBudget && share == null
     val cached = remember(cacheKey) { if (cacheable) DecodedImageCache.get(cacheKey)?.let { BitmapDrawable(context.resources, it) } else null }
-    val loaded by produceState<Drawable?>(cached, cacheKey) {
+    val loaded by produceState<Drawable?>(cached, cacheKey, share, cacheable) {
+        if (share != null) {
+            val bitmap = withContext(MediaDecodeDispatcher) { sharedAlbumBitmap(path, share, maxDimension) }
+            failed = bitmap == null
+            value = bitmap?.let { BitmapDrawable(context.resources, it) }
+            return@produceState
+        }
         if (cached != null) { failed = false; value = cached; return@produceState }
         val result = withContext(MediaDecodeDispatcher) {
             val still = runCatching {
                 val source = ImageDecoder.createSource(File(path))
-                val sizeListener = ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
-                    val longest = maxOf(info.size.width, info.size.height)
-                    if (longest > maxDimension) decoder.setTargetSize(
-                        (info.size.width.toLong() * maxDimension / longest).toInt().coerceAtLeast(1),
-                        (info.size.height.toLong() * maxDimension / longest).toInt().coerceAtLeast(1)
-                    )
-                }
+                val sizeListener = imageSizeListener(maxDimension)
                 if (animate) ImageDecoder.decodeDrawable(source, sizeListener)
                 else BitmapDrawable(context.resources, ImageDecoder.decodeBitmap(source, sizeListener))
             }.getOrNull()
@@ -447,14 +479,14 @@ internal suspend fun decodePendingVideoNotePoster(path: String): ImageBitmap? =
 
 /** Минипревью TDLib: крошечный JPEG, растянутый на весь кадр, поэтому выглядит размытым. Декодирование идёт вне UI-потока, результат кэшируется. */
 @Composable
-internal fun MinithumbnailImage(data: ByteArray, modifier: Modifier = Modifier) {
-    val cached = remember(data) { MinithumbnailCache.get(data) }
-    val bitmap by produceState(cached, data) {
+internal fun MinithumbnailImage(data: ByteArray, modifier: Modifier = Modifier, cacheDecodedBitmap: Boolean = true) {
+    val cached = remember(data, cacheDecodedBitmap) { if (cacheDecodedBitmap) MinithumbnailCache.get(data) else null }
+    val bitmap by produceState(cached, data, cacheDecodedBitmap) {
         // Переиспользованная строка не должна показывать минипревью предыдущего сообщения, пока идёт декодирование.
         value = cached
         if (cached != null) return@produceState
         val decoded = withContext(Dispatchers.Default) { runCatching { BitmapFactory.decodeByteArray(data, 0, data.size)?.asImageBitmap() }.getOrNull() }
-        if (decoded != null) MinithumbnailCache.put(data, decoded)
+        if (cacheDecodedBitmap && decoded != null) MinithumbnailCache.put(data, decoded)
         value = decoded
     }
     bitmap?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier) }
@@ -465,14 +497,14 @@ internal fun MinithumbnailImage(data: ByteArray, modifier: Modifier = Modifier) 
  * Blur is a no-op below API 31.
  */
 @Composable
-internal fun SoftMinithumbnail(data: ByteArray, modifier: Modifier = Modifier) {
-    MinithumbnailImage(data, modifier.blur(12.dp, BlurredEdgeTreatment.Rectangle))
+internal fun SoftMinithumbnail(data: ByteArray, modifier: Modifier = Modifier, cacheDecodedBitmap: Boolean = true) {
+    MinithumbnailImage(data, modifier.blur(12.dp, BlurredEdgeTreatment.Rectangle), cacheDecodedBitmap)
 }
 
 /** Soft minithumbnail as a [LocalMediaImage] placeholder slot, or null when there is no minithumbnail. */
-internal fun softMinithumbnailSlot(data: ByteArray?): (@Composable () -> Unit)? {
+internal fun softMinithumbnailSlot(data: ByteArray?, cacheDecodedBitmap: Boolean = true): (@Composable () -> Unit)? {
     if (data == null) return null
-    val slot: @Composable () -> Unit = { SoftMinithumbnail(data, Modifier.fillMaxSize()) }
+    val slot: @Composable () -> Unit = { SoftMinithumbnail(data, Modifier.fillMaxSize(), cacheDecodedBitmap) }
     return slot
 }
 
