@@ -1,5 +1,6 @@
 package com.beykus.beygram.data.yandex
 
+import com.beykus.beygram.data.music.provider.ProviderResult
 import org.json.JSONObject
 
 /**
@@ -30,4 +31,22 @@ internal fun parsePlaylistHeader(root: JSONObject): YandexPlaylistHeader? {
     }
     val trackCount = result.optInt("trackCount", trackIds.size).coerceAtLeast(trackIds.size)
     return YandexPlaylistHeader(kind = kind, revision = revision, trackCount = trackCount, trackIds = trackIds)
+}
+
+/** A revision and server index belong to the same signed-in account that read them, not the next session. */
+internal suspend fun changeVersionedYandexPlaylist(
+    expectedGeneration: Long,
+    readHeader: suspend (Long) -> ProviderResult<YandexPlaylistHeader>,
+    operation: (YandexPlaylistHeader) -> JSONObject?,
+    write: suspend (Long, Long, JSONObject) -> ProviderResult<YandexChangeOutcome>,
+): YandexChangeOutcome {
+    val header = when (val result = readHeader(expectedGeneration)) {
+        is ProviderResult.Failure -> return YandexChangeOutcome.Failed(result.failure)
+        is ProviderResult.Success -> result.value
+    }
+    val op = operation(header) ?: return YandexChangeOutcome.RevisionConflict
+    return when (val result = write(expectedGeneration, header.revision, op)) {
+        is ProviderResult.Failure -> YandexChangeOutcome.Failed(result.failure)
+        is ProviderResult.Success -> result.value
+    }
 }
