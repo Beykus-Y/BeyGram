@@ -27,9 +27,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
@@ -148,28 +148,28 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
 
     @Test
     @Config(qualifiers = "en-rUS-w320dp-h780dp-xhdpi")
-    fun selectedLongBubbleKeepsItsMeasuredBoundsAndDoesNotBecomeAnInnerScrollViewport() {
+    fun overheightSelectedBubbleKeepsItsTimelineGeometryInsteadOfShrinkingIntoAnInnerScroller() {
         val text = List(5) { "Selected text wraps on a narrow display" }
             .joinToString("\n")
         open(privateChat(), textMessage(text), fontScale = 1.35f, captureSourceGeometry = true)
 
         val sourceBubble = requireNotNull(sourceBubbleBounds)
         val sourceTime = requireNotNull(sourceTimeBounds)
-        val selectedBubble = compose.onNode(
-            hasTestTag("message-bubble:1") and hasAnyAncestor(isPopup()), useUnmergedTree = true
-        ).fetchSemanticsNode().boundsInRoot
-        val selectedTime = compose.onNode(
-            hasText("18:41") and hasAnyAncestor(isPopup()), useUnmergedTree = true
-        ).fetchSemanticsNode().boundsInRoot
-        // The passive selected copy must use the same natural bubble measurement as the timeline row; its timestamp
-        // remains in the same bottom-relative position instead of being pushed by an unbounded scroll measurement.
-        assertEquals(sourceBubble.width, selectedBubble.width, 1f)
-        assertEquals(sourceBubble.height, selectedBubble.height, 1f)
-        assertEquals(sourceTime.bottom - sourceBubble.top, selectedTime.bottom - selectedBubble.top, 2f)
-        assertTrue("the selected timestamp remains inside the bubble", selectedTime.bottom <= selectedBubble.bottom)
+        // This message is too tall for the popup's menu + bubble layout. Keep the original row and timestamp in the
+        // LazyColumn instead of displaying a shorter duplicate whose text can only be reached by inner scrolling.
         compose.onNode(
-            hasTestTag("message-context-selected-bubble-viewport") and hasScrollAction(), useUnmergedTree = true
+            hasTestTag("message-bubble:1") and hasAnyAncestor(isPopup()), useUnmergedTree = true
         ).assertDoesNotExist()
+        val sourceAfter = compose.onNodeWithTag("message-bubble:1", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val timeAfter = compose.onNodeWithText("18:41", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(sourceBubble.width, sourceAfter.width, 1f)
+        assertEquals(sourceBubble.height, sourceAfter.height, 1f)
+        assertEquals(sourceTime.bottom - sourceBubble.top, timeAfter.bottom - sourceAfter.top, 2f)
+        compose.onNodeWithText(quoteLabel).assertIsDisplayed()
+        val innerScroll = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
+            hasAnyAncestor(isPopup()) and hasAnyDescendant(hasTestTag("message-bubble:1"))
+        compose.onNode(innerScroll, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test fun aVideoNoteKeepsItsSquareFrameWhenLiftedIntoTheContextScene() {
