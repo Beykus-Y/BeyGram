@@ -329,7 +329,7 @@ internal fun ChatComposerSection(
     val busy = sending || inlineSending || editBusy || attachments.sending || textQueueWriting
     val dictationAction = dictation.start?.takeIf {
         !dictationActive && !busy && !editing && !attachments.active && !hidingComposerForLaunch
-    }
+    }?.let { start -> { beginHandsFreeDictation(dictationLockedState, start) } }
     val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({ replyHeader?.invoke() })
     val fieldText = if (editing) editText else draft
     val fieldEntities = if (editing) editEntities else draftEntities
@@ -568,8 +568,7 @@ internal fun ChatComposerSection(
                             ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
                         ) == VoiceNoteCaptureRoute.SharedPcmDictation
                     ) {
-                        dictationLockedState.value = true
-                        checkNotNull(dictation.startVoiceNote).invoke()
+                        beginHandsFreeDictation(dictationLockedState, checkNotNull(dictation.startVoiceNote))
                     } else {
                         startRecording()
                         if (recordingMode == ComposerRecordingMode.Voice) audioNote.lock() else videoNote.lock()
@@ -684,4 +683,10 @@ private fun ReadOnlyChatBar(message: String) {
             Text(message, color = palette.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
         }
     }
+}
+
+/** A recorder started without a held pointer must expose the same live preview as a swipe-locked recorder. */
+internal fun beginHandsFreeDictation(locked: MutableState<Boolean>, start: () -> Unit) {
+    locked.value = true
+    start()
 }
