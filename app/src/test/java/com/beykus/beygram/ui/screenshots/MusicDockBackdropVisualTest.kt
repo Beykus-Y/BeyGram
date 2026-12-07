@@ -13,10 +13,12 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.fetchSemanticsNode
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
@@ -25,6 +27,7 @@ import com.beykus.beygram.navigation.MainTab
 import com.beykus.beygram.navigation.TabVisibility
 import com.beykus.beygram.ui.components.MainTabDockTag
 import com.beykus.beygram.ui.components.MainTabsScaffold
+import com.beykus.beygram.ui.components.MusicRootTabsScaffold
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.screens.music.MusicHomeSource
 import com.beykus.beygram.ui.screens.music.MyMusicShell
@@ -37,8 +40,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.awt.image.BufferedImage
+import java.io.File
+import javax.imageio.ImageIO
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 
-/** The dock must sample the root Music/Chats viewport, not substitute a dark tint over an empty reserved slot. */
+/** The dock must sample the root Music/Chats viewport rather than an empty strip or dark fallback. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "en-rUS-w360dp-h780dp-xhdpi", application = Application::class)
@@ -59,17 +68,7 @@ class MusicDockBackdropVisualTest {
             var sourceColor by backdropColor
             BeyGramTheme(darkTheme = true, design = design) {
                 val stateHolder = rememberSaveableStateHolder()
-                MainTabsScaffold(
-                    key = "synthetic-root-visual",
-                    selected = selected,
-                    visibility = TabVisibility(musicVisible = true),
-                    onSelect = { selected = it },
-                    stateHolder = stateHolder,
-                    contentUnderDock = true,
-                    player = { _, _ ->
-                        if (selected == MainTab.Chats && hasPlayer) SyntheticMiniPlayer()
-                    },
-                ) {
+                val content: @Composable () -> Unit = {
                     when (selected) {
                         MainTab.Music -> MyMusicShell(
                             showSourceSwitch = false,
@@ -89,6 +88,27 @@ class MusicDockBackdropVisualTest {
                         else -> Box(Modifier.fillMaxSize().background(sourceColor))
                     }
                 }
+                if (selected == MainTab.Music) {
+                    // This is the same production root wrapper, including under-dock and player routing.
+                    MusicRootTabsScaffold(
+                        key = "synthetic-root-visual",
+                        visibility = TabVisibility(musicVisible = true),
+                        onSelect = { selected = it },
+                        stateHolder = stateHolder,
+                        content = content,
+                    )
+                } else {
+                    MainTabsScaffold(
+                        key = "synthetic-root-visual",
+                        selected = selected,
+                        visibility = TabVisibility(musicVisible = true),
+                        onSelect = { selected = it },
+                        stateHolder = stateHolder,
+                        contentUnderDock = true,
+                        player = { _, _ -> if (hasPlayer) SyntheticMiniPlayer() },
+                        content = content,
+                    )
+                }
             }
         }
 
@@ -106,6 +126,7 @@ class MusicDockBackdropVisualTest {
             }
             compose.waitForIdle()
             val first = captureDock()
+            if (miniPlayerActive) assertMiniPlayerClearsDockOnce()
             captureReview("${rootTab.name.lowercase()}-${if (miniPlayerActive) "player" else "idle"}-teal")
 
             compose.runOnIdle { backdropColor.value = alternateColor }
@@ -122,29 +143,57 @@ class MusicDockBackdropVisualTest {
 
     @Composable
     private fun SyntheticMiniPlayer() {
-        Box(Modifier.fillMaxWidth().height(52.dp).background(Color(0xFF6573B8)))
+        Box(
+            Modifier.fillMaxWidth().height(52.dp).background(Color(0xFF6573B8))
+                .testTag(SyntheticMiniPlayerTag)
+        )
     }
 
-    private fun captureDock() = compose.onNodeWithTag(MainTabDockTag).captureToImage().toPixelMap()
+    /** Use the repository's stable root Roborazzi capture, then crop only the dock's rendered pixels. */
+    private fun captureDock(): BufferedImage {
+        val file = File.createTempFile("music-dock-root-", ".png")
+        return try {
+            compose.onRoot().captureRoboImage(file)
+            val rootImage = checkNotNull(ImageIO.read(file)) { "Robolectric root screenshot was not readable" }
+            val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            val dockBounds = compose.onNodeWithTag(MainTabDockTag).fetchSemanticsNode().boundsInRoot
+            val scaleX = rootImage.width / rootBounds.width
+            val scaleY = rootImage.height / rootBounds.height
+            val left = floor((dockBounds.left - rootBounds.left) * scaleX).toInt().coerceIn(0, rootImage.width - 1)
+            val top = floor((dockBounds.top - rootBounds.top) * scaleY).toInt().coerceIn(0, rootImage.height - 1)
+            val right = ceil((dockBounds.right - rootBounds.left) * scaleX).toInt().coerceIn(left + 1, rootImage.width)
+            val bottom = ceil((dockBounds.bottom - rootBounds.top) * scaleY).toInt().coerceIn(top + 1, rootImage.height)
+            rootImage.getSubimage(left, top, right - left, bottom - top)
+        } finally {
+            file.delete()
+        }
+    }
 
-    private fun meanColorDistance(
-        first: androidx.compose.ui.graphics.PixelMap,
-        second: androidx.compose.ui.graphics.PixelMap,
-    ): Float {
-        assertTrue(
-            "dock captures have the same dimensions",
-            first.width == second.width && first.height == second.height,
-        )
+    private fun meanColorDistance(first: BufferedImage, second: BufferedImage): Float {
+        assertTrue("dock captures have the same dimensions", first.width == second.width && first.height == second.height)
         var total = 0f
         for (y in 2 until first.height - 2) {
             for (x in 2 until first.width - 2) {
-                val a = first[x, y]
-                val b = second[x, y]
-                total += kotlin.math.abs(a.red - b.red) + kotlin.math.abs(a.green - b.green) +
-                    kotlin.math.abs(a.blue - b.blue)
+                val a = first.getRGB(x, y)
+                val b = second.getRGB(x, y)
+                total += abs(((a shr 16) and 0xff) - ((b shr 16) and 0xff)) +
+                    abs(((a shr 8) and 0xff) - ((b shr 8) and 0xff)) +
+                    abs((a and 0xff) - (b and 0xff))
             }
         }
-        return total / ((first.width - 4) * (first.height - 4) * 3)
+        return total / ((first.width - 4) * (first.height - 4) * 3 * 255f)
+    }
+
+    private fun assertMiniPlayerClearsDockOnce() {
+        val player = compose.onNodeWithTag(SyntheticMiniPlayerTag).fetchSemanticsNode().boundsInRoot
+        val dock = compose.onNodeWithTag(MainTabDockTag).fetchSemanticsNode().boundsInRoot
+        val density = compose.activity.resources.displayMetrics.density
+        val gap = dock.top - player.bottom
+        val expected = 8.dp.value * density
+        assertTrue(
+            "MusicGlassScaffold/root player should apply shared dock clearance once: gap=$gap px",
+            abs(gap - expected) <= density,
+        )
     }
 
     private fun captureReview(name: String) {
@@ -152,9 +201,13 @@ class MusicDockBackdropVisualTest {
             java.lang.Boolean.getBoolean("roborazzi.test.record") ||
             java.lang.Boolean.getBoolean("roborazzi.test.compare")
         ) {
-            compose.onNodeWithTag(MainTabDockTag).captureRoboImage(
-                "build/outputs/roborazzi/review/music-dock-backdrop-$name.png"
-            )
+            val file = File("build/outputs/roborazzi/review/music-dock-backdrop-$name.png")
+            file.parentFile?.mkdirs()
+            compose.onRoot().captureRoboImage(file)
         }
+    }
+
+    private companion object {
+        const val SyntheticMiniPlayerTag = "synthetic-root-mini-player"
     }
 }

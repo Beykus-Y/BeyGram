@@ -142,6 +142,7 @@ import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.usesGlassPanels
 import com.beykus.beygram.ui.components.MainTabsScaffold
 import com.beykus.beygram.ui.components.MainTabsHost
+import com.beykus.beygram.ui.components.MusicRootTabsScaffold
 import com.beykus.beygram.ui.components.LocalMainTabTransitionOrigin
 import com.beykus.beygram.ui.components.LocalBackgroundMediaDownload
 import com.beykus.beygram.ui.components.BeyGramDialog
@@ -3676,14 +3677,15 @@ GlobalSearchScreen(
                                 )
                             }
                             if (musicTabVisible) {
-                                MainTabsScaffold(
-                                    "${selectedAccountId}:${MainTab.Music.route.name}", MainTab.Music,
-                                    tabVisibility, selectTab, tabStateHolder,
-                                    // The dock samples the Music viewport like it does Chats. MusicGlassScaffold
-                                    // applies this dock's clearance to its own mini-player, keeping it above the bar.
-                                    contentUnderDock = true,
-                                    player = { _, _ -> }
-                                ) { content() }
+                                // The shared production wrapper keeps this route's under-dock choice aligned with its
+                                // synthetic visual fixture. MusicGlassScaffold applies the measured clearance once.
+                                MusicRootTabsScaffold(
+                                    key = "${selectedAccountId}:${MainTab.Music.route.name}",
+                                    visibility = tabVisibility,
+                                    onSelect = selectTab,
+                                    stateHolder = tabStateHolder,
+                                    content = content,
+                                )
                             } else content()
                         }
                         AppRoute.MusicSettings -> MusicSettingsScreen(
