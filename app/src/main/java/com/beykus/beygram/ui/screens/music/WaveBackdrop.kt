@@ -10,7 +10,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -38,11 +37,11 @@ private val TAU: Float = (2 * PI).toFloat()
 @Composable
 internal fun WaveBackdrop(color: Color, secondary: Color, modifier: Modifier) {
     val mediaMotion = rememberMotionSpec(MotionToken.MediaExpand)
-    val phase = if (mediaMotion.isInstant) {
-        0f
+    val phaseState = if (mediaMotion.isInstant) {
+        null
     } else {
         val transition = rememberInfiniteTransition(label = "wave-backdrop")
-        val animated by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = TAU,
             animationSpec = infiniteRepeatable(
@@ -51,10 +50,11 @@ internal fun WaveBackdrop(color: Color, secondary: Color, modifier: Modifier) {
             ),
             label = "wave-backdrop-phase",
         )
-        animated
     }
     val path = remember { Path() }
     Canvas(modifier) {
+        // The animation invalidates drawing, not the composition of the backdrop.
+        val phase = phaseState?.value ?: 0f
         val w: Float = size.width
         val h = size.height
         for (band in 0 until 3) {
