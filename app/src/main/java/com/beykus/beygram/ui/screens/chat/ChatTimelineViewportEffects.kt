@@ -98,13 +98,16 @@ internal fun ChatTimelineOpeningEffects(
             if (arrived && newest?.isOutgoing == true && localSend) scrollPosition.readBoundaryChecked = true
             else return@LaunchedEffect
         }
-        // The list is newest-first, so the row that was at the bottom before this arrival is now one index lower, with the same key.
+        // A new history can arrive before lazy layout catches up. The index and its key must come from the same layout,
+        // not from the new timeline snapshot, which may have inserted another row at that index.
         val firstIndex = listState.firstVisibleItemIndex
         val firstOffset = listState.firstVisibleItemScrollOffset
-        val atBottomPosition = firstIndex == 0 && firstOffset <= bottomThresholdPx
-        val previousKey = scrollPosition.previousFirstKey
-        val wasAtBottom = atBottomPosition ||
-            (previousKey != null && firstOffset <= bottomThresholdPx && items.getOrNull(firstIndex)?.key == previousKey)
+        val nearBottomOffset = firstOffset <= bottomThresholdPx
+        val atBottomPosition = firstIndex == 0 && nearBottomOffset
+        val measuredFirstKey = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstIndex }?.key as? String
+        val wasAtBottom = wasAtChatBottomForArrival(
+            atBottomPosition, nearBottomOffset, measuredFirstKey, scrollPosition.previousFirstKey
+        )
         val follow = newest != null && shouldFollowNewest(
             wasAtBottom, listState.isScrollInProgress, newest.isOutgoing, localSend, history.hasNewerMessages
         )

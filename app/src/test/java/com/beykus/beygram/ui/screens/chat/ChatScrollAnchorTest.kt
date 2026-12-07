@@ -105,6 +105,25 @@ class ChatScrollAnchorTest {
         assertNull(chatScrollAnchorOf(items, "message:999", 2, 19, bottomThresholdPx = 48, nowMs = 7L))
     }
 
+    @Test fun incomingBurstFollowsMeasuredPreviousBottomDespiteAnotherInsertion() {
+        val previousBottom = row(50)
+        val measured = listOf(row(60), previousBottom, row(40))
+        val nextSnapshot = listOf(row(70)) + measured
+        val visibleIndex = 1
+
+        // This is the row the old implementation tested, even though layout still shows message 50.
+        assertFalse(nextSnapshot[visibleIndex].key == previousBottom.key)
+        val wasAtBottom = wasAtChatBottomForArrival(false, true, measured[visibleIndex].key, previousBottom.key)
+        assertTrue(shouldFollowNewest(wasAtBottom, userScrolling = false, newestOutgoing = false,
+            localSendPending = false, hasNewerMessages = false))
+    }
+
+    @Test fun unmeasuredOrScrolledPastPreviousBottomDoesNotMatch() {
+        assertFalse(wasAtChatBottomForArrival(false, true, null, "message:50"))
+        assertFalse(wasAtChatBottomForArrival(false, true, "message:40", "message:50"))
+        assertFalse(wasAtChatBottomForArrival(false, false, "message:50", "message:50"))
+    }
+
     @Test fun incomingWhileReadingHistoryDoesNotFollow() {
         assertFalse(shouldFollowNewest(wasAtBottom = false, userScrolling = false, newestOutgoing = false, localSendPending = false, hasNewerMessages = false))
     }
