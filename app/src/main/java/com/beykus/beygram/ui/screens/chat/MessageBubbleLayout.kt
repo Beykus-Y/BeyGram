@@ -276,8 +276,15 @@ internal fun BubbleMeta(
                     )
                     Spacer(Modifier.width(3.dp))
                 }
-                Text(memoryPrefix + (if (message.isEdited) stringResource(R.string.chat_edited) + " · " else "") + message.time + status,
-                    color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                // Let the fixed-size trailing status measure first. An edited or offline label at
+                // large font sizes can otherwise consume the entire row and squeeze the icon away.
+                val reserveTrailingStatus = message.isOutgoing &&
+                    (message.sendState == MessageSendState.Sent || message.sendState == MessageSendState.Sending)
+                Text(
+                    memoryPrefix + (if (message.isEdited) stringResource(R.string.chat_edited) + " · " else "") + message.time + status,
+                    color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                    modifier = if (reserveTrailingStatus) Modifier.weight(1f, fill = false) else Modifier,
+                )
                 statusIcon()
             }
         }
