@@ -22,6 +22,7 @@ import androidx.test.espresso.Espresso.pressBack
 import com.beykus.beygram.data.appearance.AppearanceConfig
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
+import com.beykus.beygram.data.appearance.NavigationPlacement
 import com.beykus.beygram.data.appearance.ThemeMode
 import com.beykus.beygram.data.media.VideoMessageSettingsStore
 import com.beykus.beygram.data.presence.LastSeenSettingsStore
@@ -36,9 +37,12 @@ import com.beykus.beygram.domain.model.AuthState
 import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.repository.TelegramRepository
+import com.beykus.beygram.navigation.MainTab
 import com.beykus.beygram.navigation.MainTabPreferences
 import com.beykus.beygram.navigation.TabVisibility
+import com.beykus.beygram.ui.components.DefaultNavigationDockGap
 import com.beykus.beygram.ui.components.MainTabDockTag
+import com.beykus.beygram.ui.components.MainTabPageTagPrefix
 import com.beykus.beygram.ui.components.MainTabRailTag
 import com.beykus.beygram.ui.screens.music.MusicPlayerLocalInsetTag
 import com.beykus.beygram.ui.screens.music.MusicPlayerMainDockInsetTag
@@ -60,6 +64,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -127,6 +133,128 @@ abstract class MusicTabRouteCases {
         tab(app.getString(R.string.tabs_chats)).performClick()
         tab(app.getString(R.string.tabs_chats)).assertIsSelected()
         compose.onNodeWithText(chat.title).assertIsDisplayed()
+    }
+
+    @Test fun hiddenMusicStillOpensFromSettingsAndBackReturnsThere() {
+        assumeTrue(javaClass.simpleName == "MusicTabPhoneRoutesUiTest")
+        showApp(musicEnabled = false)
+        tab(app.getString(R.string.tabs_settings)).performClick()
+        compose.onNodeWithText(app.getString(R.string.settings_music_title)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Synthetic music title").assertIsDisplayed()
+        tab(app.getString(R.string.settings_music_title)).assertDoesNotExist()
+        pressBack()
+        compose.waitForIdle()
+        tab(app.getString(R.string.tabs_settings)).assertIsSelected()
+    }
+
+    @Test fun musicTabUsesTheSharedEdgeToEdgeSlideAndKeepsDockAndPlayer() {
+        assumeTrue(javaClass.simpleName == "MusicTabPhoneRoutesUiTest")
+        // Floating placement exercises the measured mini-player gap from #1637/#1645.
+        showApp(
+            musicEnabled = true,
+            appearance = AppearanceConfig(navigationPlacement = NavigationPlacement.Floating),
+        )
+        tab(app.getString(R.string.tabs_chats)).performClick()
+        compose.onNodeWithText(chat.title).assertIsDisplayed()
+        val rootWidth = compose.onRoot().fetchSemanticsNode().size.width.toFloat()
+        val dockBefore = compose.onNodeWithTag(MainTabDockTag).fetchSemanticsNode()
+        val dockX = dockBefore.positionInRoot.x
+        val dockY = dockBefore.positionInRoot.y
+
+        compose.mainClock.autoAdvance = false
+        tab(app.getString(R.string.settings_music_title)).performClick()
+        compose.mainClock.advanceTimeBy(120L)
+        compose.waitForIdle()
+
+        val musicX = positionX(pageTag(MainTab.Music))
+        val chatsX = positionX(pageTag(MainTab.Chats))
+        assertTrue("Music must enter from the trailing edge like the other tabs, x=$musicX", musicX > 0f)
+        assertTrue(
+            "Chats must slide out edge-to-edge, not with the shorter push parallax, x=$chatsX",
+            chatsX < -rootWidth * 0.4f,
+        )
+        assertDockStable(dockBefore.id, dockX, dockY)
+
+        compose.mainClock.advanceTimeBy(500L)
+        compose.waitForIdle()
+        tab(app.getString(R.string.settings_music_title)).assertIsSelected()
+        compose.onNodeWithText("Synthetic music title").assertIsDisplayed()
+        assertMusicNavigationOwnership()
+        val player = compose.onNodeWithTag(MusicPlayerMainDockInsetTag, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val dock = compose.onNodeWithTag(MainTabDockTag).fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            "The page-owned mini-player keeps the shared dock gap",
+            with(compose.density) { DefaultNavigationDockGap.toPx() },
+            dock.top - player.bottom,
+            1f,
+        )
+
+        compose.mainClock.autoAdvance = true
+        pressBack()
+        compose.waitForIdle()
+        tab(app.getString(R.string.tabs_chats)).assertIsSelected()
+        compose.onNodeWithText(chat.title).assertIsDisplayed()
+    }
+
+    @Test fun musicDockReverseAndRapidSwitchKeepOneStationaryHost() {
+        assumeTrue(javaClass.simpleName == "MusicTabPhoneRoutesUiTest")
+        showApp(musicEnabled = true)
+        tab(app.getString(R.string.tabs_chats)).performClick()
+        compose.onNodeWithText(chat.title).assertIsDisplayed()
+        val dockBefore = compose.onNodeWithTag(MainTabDockTag).fetchSemanticsNode()
+        val dockX = dockBefore.positionInRoot.x
+        val dockY = dockBefore.positionInRoot.y
+
+        compose.mainClock.autoAdvance = false
+        tab(app.getString(R.string.settings_music_title)).performClick()
+        compose.mainClock.advanceTimeBy(80L)
+        tab(app.getString(R.string.tabs_chats)).performClick()
+        compose.mainClock.advanceTimeBy(60L)
+        compose.waitForIdle()
+
+        assertTrue(
+            "Music must retreat toward the trailing edge on the reverse slide, x=${positionX(pageTag(MainTab.Music))}",
+            positionX(pageTag(MainTab.Music)) > 0f,
+        )
+        assertTrue(
+            "Chats must return from the leading edge on the reverse slide, x=${positionX(pageTag(MainTab.Chats))}",
+            positionX(pageTag(MainTab.Chats)) < 0f,
+        )
+        assertDockStable(dockBefore.id, dockX, dockY)
+
+        compose.mainClock.advanceTimeBy(500L)
+        compose.waitForIdle()
+        tab(app.getString(R.string.tabs_chats)).assertIsSelected()
+
+        // Interrupt a fresh Music slide with Calls before the first transition settles.
+        tab(app.getString(R.string.settings_music_title)).performClick()
+        compose.mainClock.advanceTimeBy(60L)
+        tab(app.getString(R.string.tabs_calls)).performClick()
+        compose.mainClock.advanceTimeBy(60L)
+        assertDockStable(dockBefore.id, dockX, dockY)
+
+        compose.mainClock.advanceTimeBy(500L)
+        compose.waitForIdle()
+        tab(app.getString(R.string.tabs_calls)).assertIsSelected()
+        assertEquals(
+            0,
+            compose.onAllNodesWithTag(pageTag(MainTab.Music), useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
+    }
+
+    private fun pageTag(tab: MainTab): String = "$MainTabPageTagPrefix-${tab.name}"
+
+    private fun positionX(tag: String): Float =
+        compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
+
+    private fun assertDockStable(dockId: Int, x: Float, y: Float) {
+        val dock = compose.onNodeWithTag(MainTabDockTag).fetchSemanticsNode()
+        assertEquals(1, compose.onAllNodesWithTag(MainTabDockTag).fetchSemanticsNodes().size)
+        assertEquals(dockId, dock.id)
+        assertEquals(x, dock.positionInRoot.x, 1f)
+        assertEquals(y, dock.positionInRoot.y, 1f)
     }
 
     @Test fun musicDockKeepsDefaultLightMaterial() = captureMusicDock(

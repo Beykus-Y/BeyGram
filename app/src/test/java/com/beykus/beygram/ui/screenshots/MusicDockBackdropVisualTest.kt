@@ -25,9 +25,10 @@ import com.beykus.beygram.data.appearance.NavigationPlacement
 import com.beykus.beygram.navigation.MainTab
 import com.beykus.beygram.navigation.TabVisibility
 import com.beykus.beygram.ui.components.MainTabDockTag
-import com.beykus.beygram.ui.components.MainTabsScaffold
-import com.beykus.beygram.ui.components.MusicRootTabsScaffold
+import com.beykus.beygram.ui.components.MainTabsHost
 import com.beykus.beygram.ui.design.designFor
+import com.beykus.beygram.ui.motion.MotionToken
+import com.beykus.beygram.ui.motion.rememberMotionSpec
 import com.beykus.beygram.ui.screens.music.MusicHomeSource
 import com.beykus.beygram.ui.screens.music.MyMusicShell
 import com.beykus.beygram.ui.theme.BeyGramTheme
@@ -67,8 +68,20 @@ class MusicDockBackdropVisualTest {
             var sourceColor by backdropColor
             BeyGramTheme(darkTheme = true, design = design) {
                 val stateHolder = rememberSaveableStateHolder()
-                val content: @Composable () -> Unit = {
-                    when (selected) {
+                MainTabsHost(
+                    accountId = "synthetic-root-visual",
+                    selected = selected,
+                    visibility = TabVisibility(musicVisible = true),
+                    onSelect = { selected = it },
+                    stateHolder = stateHolder,
+                    tabMotion = rememberMotionSpec(MotionToken.TabSelect),
+                    tabDirection = 1,
+                    // Music keeps its player inside MusicGlassScaffold, exactly as the production root does.
+                    player = { _, _ ->
+                        if (selected != MainTab.Music && hasPlayer) SyntheticMiniPlayer()
+                    },
+                ) { page ->
+                    when (page) {
                         MainTab.Music -> MyMusicShell(
                             showSourceSwitch = false,
                             selectedSource = MusicHomeSource.Telegram,
@@ -83,30 +96,8 @@ class MusicDockBackdropVisualTest {
                                 Box(Modifier.fillMaxWidth().height(1200.dp).background(sourceColor))
                             }
                         }
-                        MainTab.Chats -> Box(Modifier.fillMaxSize().background(sourceColor))
                         else -> Box(Modifier.fillMaxSize().background(sourceColor))
                     }
-                }
-                if (selected == MainTab.Music) {
-                    // This is the same production root wrapper, including under-dock and player routing.
-                    MusicRootTabsScaffold(
-                        key = "synthetic-root-visual",
-                        visibility = TabVisibility(musicVisible = true),
-                        onSelect = { selected = it },
-                        stateHolder = stateHolder,
-                        content = content,
-                    )
-                } else {
-                    MainTabsScaffold(
-                        key = "synthetic-root-visual",
-                        selected = selected,
-                        visibility = TabVisibility(musicVisible = true),
-                        onSelect = { selected = it },
-                        stateHolder = stateHolder,
-                        contentUnderDock = true,
-                        player = { _, _ -> if (hasPlayer) SyntheticMiniPlayer() },
-                        content = content,
-                    )
                 }
             }
         }

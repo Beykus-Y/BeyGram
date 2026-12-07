@@ -55,7 +55,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import com.beykus.beygram.ui.components.TextButton
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -133,7 +132,6 @@ import com.beykus.beygram.playback.LocalPlaybackAccountId
 import com.beykus.beygram.playback.EqualizerRuntime
 import com.beykus.beygram.playback.EqualizerStore
 import com.beykus.beygram.ui.components.MainTabRail
-import com.beykus.beygram.ui.components.MainNavigationRailMinWidthDp
 import com.beykus.beygram.ui.components.LocalRailCreateChat
 import com.beykus.beygram.ui.components.LocalWindowLayout
 import com.beykus.beygram.ui.components.WindowNavigation
@@ -317,7 +315,7 @@ private val playerBarHostRoutes = setOf(
 )
 
 /** Корни нижнего меню: переход между ними — переключение вкладки, а не push или pop. */
-private val tabRootRoutes = MainTab.entries.filter { it != MainTab.Music }.mapTo(HashSet()) { it.route }
+private val tabRootRoutes = MainTab.entries.mapTo(HashSet()) { it.route }
 
 /** Экраны чатов делят одну панель на широком экране, поэтому переход между ними там не анимируется. */
 private val chatSlotRoutes = setOf(AppRoute.Chats, AppRoute.Chat, AppRoute.MessageThread)
@@ -1059,6 +1057,9 @@ internal fun BeyGramAppContent(
         tabVisibility = visibility
         tabPreferences.save(visibility)
     }
+    // Music is a dock root only while its optional tab is visible. A hidden Music opened from Settings keeps the
+    // ordinary pushed route and its own Back destination.
+    val musicTabInDock = tabVisibility.isVisible(MainTab.Music)
     val tabStateHolder = rememberSaveableStateHolder()
     // Поиск, папка и позиция списка живут выше раскладки: телефон, две панели, поворот и
     // складка переиспользуют одно состояние, а не создают список заново. Ключ аккаунта
@@ -1114,10 +1115,10 @@ internal fun BeyGramAppContent(
         // A second tap on the active Chats tab brings its list back to the top instead of reopening the same screen.
         if (tab == MainTab.Chats && routeName == MainTab.Chats.route.name) chatsScreenState.requestScrollToTop()
         else if (tab == MainTab.Music) {
-            if (routeName != AppRoute.MyMusic.name) {
-                myMusicReturnRouteName = AppRoute.Chats.name
-                openTab(tab, AppRoute.Chats)
-            }
+            // A dock tap always makes Chats the Back destination, exactly like the other roots, even when Music is
+            // already open after being entered from Settings.
+            myMusicReturnRouteName = AppRoute.Chats.name
+            if (routeName != AppRoute.MyMusic.name) openTab(tab, AppRoute.Chats)
         } else openTab(tab, AppRoute.Chats)
     }
     val openNotifications: (AppRoute) -> Unit = { returnTo ->
@@ -1816,10 +1817,10 @@ internal fun BeyGramAppContent(
     // Направление перехода берётся из порядка открытия экранов: назад — pop, новый экран — push, вкладки — сдвиг по порядку панели.
     // Keep back-stack direction local to the active account. A route visited in another account
     // must not turn a new screen into a backwards transition after switching accounts.
-    val routeHistory = remember(selectedAccountId) {
+    val routeHistory = remember(selectedAccountId, musicTabInDock) {
         NavigationHistory(
             initial = route,
-            isRoot = { it in tabRootRoutes },
+            isRoot = { isTabRoot(it, musicTabInDock) },
             rootIndex = { MainTab.entries.indexOfFirst { tab -> tab.route == it } }
         )
     }
@@ -2109,6 +2110,37 @@ internal fun BeyGramAppContent(
                 myMusicReturnRouteName = AppRoute.Settings.name
                 routeName = AppRoute.MyMusic.name
             }
+        )
+    }
+    // The same Music page feeds the shared phone tab host and the wide/hidden standalone route. The host owns the dock,
+    // so only the standalone page asks the mini-player to keep its own system bottom inset.
+    val musicTabContent: @Composable (Boolean) -> Unit = { miniPlayerBottomInset ->
+        MyMusicScreen(
+            accountId = selectedAccountId,
+            telegram = repository,
+            onBack = { routeName = myMusicReturnRouteName },
+            onSearch = { providerFirst ->
+                musicSearchReturnRouteName = AppRoute.MyMusic.name
+                musicSearchFocusOnOpen = true
+                musicSearchProviderFirst = providerFirst
+                routeName = AppRoute.MusicSearch.name
+            },
+            onOpenPlaylist = { playlistId ->
+                musicPlaylistReturnRouteName = AppRoute.MyMusic.name
+                musicPlaylistId = playlistId
+                musicPlaylistAccountId = selectedAccountId
+                routeName = AppRoute.MusicPlaylist.name
+            },
+            onProviderSignIn = {
+                musicSignInReturnRouteName = AppRoute.MyMusic.name
+                routeName = AppRoute.MusicAccountSignIn.name
+            },
+            onOpenCollection = ::openMusicCollection,
+            onOpenSettings = {
+                musicSettingsReturnRouteName = AppRoute.MyMusic.name
+                routeName = AppRoute.MusicSettings.name
+            },
+            miniPlayerBottomInset = miniPlayerBottomInset
         )
     }
     // Fallback while an individual chat is loading; keep its saved state separate from the outgoing main-tab slot.
@@ -3283,7 +3315,7 @@ GlobalSearchScreen(
                                     } else baseRouteTransitionSpec()
                                 }
                             }
-                        val currentFrame = RouteTransitionFrame(route, routeTwoPane)
+                        val currentFrame = RouteTransitionFrame(route, routeTwoPane, musicTabInDock)
                         if (usesSharedPhoneTabs(currentFrame)) {
                             phoneTabsVisited = true
                             lastMountedMainTabName = MainTab.entries.first { it.route == route }.name
@@ -3308,8 +3340,8 @@ GlobalSearchScreen(
                                         MainTab.Calls -> callsTabContent()
                                         MainTab.Contacts -> contactsTabContent()
                                         MainTab.Settings -> settingsTabContent()
-                                        // Music keeps its existing route slot and return origin.
-                                        MainTab.Music -> Unit
+                                        // Music shares the dock's viewport and transition; its mini-player stays in the page.
+                                        MainTab.Music -> musicTabContent(false)
                                     }
                                 }
                             }
@@ -3317,7 +3349,7 @@ GlobalSearchScreen(
                         AnimatedContent(
                             targetState = currentFrame,
                             modifier = Modifier.fillMaxSize().clipToBounds(),
-                            // Phones: all four roots share one stable chrome slot; the inner viewport owns their slide.
+                            // Phones: all dock roots share one stable chrome slot; the inner viewport owns their slide.
                             // Threads keep the chat slot; on wide screens preserve the existing list/detail slot.
                             contentKey = ::routeHostContentKey,
                             transitionSpec = routeTransitionSpec,
@@ -3642,51 +3674,24 @@ GlobalSearchScreen(
                             providerFirst = musicSearchProviderFirst
                         )
                         AppRoute.MyMusic -> {
-                            val musicTabVisible = tabVisibility.isVisible(MainTab.Music)
-                            // Phone Music is nested above the bottom tab dock, which owns navigationBars.
-                            // Wide layouts use a side rail instead, so the mini-player keeps its own bottom inset.
-                            val musicPlayerNeedsLocalBottomInset = !musicTabVisible ||
-                                LocalConfiguration.current.screenWidthDp >= MainNavigationRailMinWidthDp
-                            val content: @Composable () -> Unit = {
-                                MyMusicScreen(
-                                    accountId = selectedAccountId,
-                                    telegram = repository,
-                                    onBack = { routeName = myMusicReturnRouteName },
-                                    onSearch = { providerFirst ->
-                                        musicSearchReturnRouteName = AppRoute.MyMusic.name
-                                        musicSearchFocusOnOpen = true
-                                        musicSearchProviderFirst = providerFirst
-                                        routeName = AppRoute.MusicSearch.name
-                                    },
-                                    onOpenPlaylist = { playlistId ->
-                                        musicPlaylistReturnRouteName = AppRoute.MyMusic.name
-                                        musicPlaylistId = playlistId
-                                        musicPlaylistAccountId = selectedAccountId
-                                        routeName = AppRoute.MusicPlaylist.name
-                                    },
-                                    onProviderSignIn = {
-                                        musicSignInReturnRouteName = AppRoute.MyMusic.name
-                                        routeName = AppRoute.MusicAccountSignIn.name
-                                    },
-                                    onOpenCollection = ::openMusicCollection,
-                                    onOpenSettings = {
-                                        musicSettingsReturnRouteName = AppRoute.MyMusic.name
-                                        routeName = AppRoute.MusicSettings.name
-                                    },
-                                    miniPlayerBottomInset = musicPlayerNeedsLocalBottomInset
-                                )
+                            if (musicTabInDock && !routeTwoPane) {
+                                // The shared phone host renders this root so Music uses the same dock and tab slide as
+                                // Chats, Calls, Contacts and Settings. The opaque screen slot stays empty here.
+                                Box(Modifier.fillMaxSize())
+                            } else {
+                                // Wide layouts use the rail, and a hidden Music tab keeps the ordinary pushed route.
+                                // Both own the mini-player's system bottom inset themselves.
+                                val content: @Composable () -> Unit = { musicTabContent(true) }
+                                if (musicTabInDock) {
+                                    MusicRootTabsScaffold(
+                                        key = "${selectedAccountId}:${MainTab.Music.route.name}",
+                                        visibility = tabVisibility,
+                                        onSelect = selectTab,
+                                        stateHolder = tabStateHolder,
+                                        content = content,
+                                    )
+                                } else content()
                             }
-                            if (musicTabVisible) {
-                                // The shared production wrapper keeps this route's under-dock choice aligned with its
-                                // synthetic visual fixture. MusicGlassScaffold applies the measured clearance once.
-                                MusicRootTabsScaffold(
-                                    key = "${selectedAccountId}:${MainTab.Music.route.name}",
-                                    visibility = tabVisibility,
-                                    onSelect = selectTab,
-                                    stateHolder = tabStateHolder,
-                                    content = content,
-                                )
-                            } else content()
                         }
                         AppRoute.MusicSettings -> MusicSettingsScreen(
                             onBack = { routeName = musicSettingsReturnRouteName },
@@ -4267,7 +4272,9 @@ private fun mergeForumTopics(
 @Immutable
 internal data class RouteTransitionFrame(
     val route: AppRoute,
-    val twoPane: Boolean
+    val twoPane: Boolean,
+    /** Whether the optional Music tab is currently part of the bottom dock. */
+    val musicTabVisible: Boolean = true
 )
 
 internal fun routeContentKey(route: AppRoute, twoPane: Boolean): AppRoute = when {
@@ -4275,6 +4282,10 @@ internal fun routeContentKey(route: AppRoute, twoPane: Boolean): AppRoute = when
     route == AppRoute.MessageThread -> AppRoute.Chat
     else -> route
 }
+
+/** True for a bottom-dock root. Hidden Music keeps its standalone pushed route instead of the shared host. */
+internal fun isTabRoot(route: AppRoute, musicTabVisible: Boolean = true): Boolean =
+    route in tabRootRoutes && (route != AppRoute.MyMusic || musicTabVisible)
 
 internal fun routeTransitionMove(
     initial: RouteTransitionFrame,
@@ -4284,7 +4295,7 @@ internal fun routeTransitionMove(
 
 /** Single-pane root tabs share one outer route slot; only their inner page is animated. */
 internal fun usesSharedPhoneTabs(frame: RouteTransitionFrame): Boolean =
-    !frame.twoPane && frame.route in tabRootRoutes
+    !frame.twoPane && isTabRoot(frame.route, frame.musicTabVisible)
 
 /** Auth routes where the main tab host must never remain mounted. */
 private val phoneAuthRoutes = setOf(
@@ -4303,7 +4314,8 @@ private val phoneAuthRoutes = setOf(
  * this layer.
  */
 internal fun shouldKeepPhoneTabsMounted(frame: RouteTransitionFrame, phoneTabsVisited: Boolean): Boolean =
-    !frame.twoPane && (frame.route in tabRootRoutes || (phoneTabsVisited && frame.route !in phoneAuthRoutes))
+    !frame.twoPane && (isTabRoot(frame.route, frame.musicTabVisible) ||
+        (phoneTabsVisited && frame.route !in phoneAuthRoutes))
 
 /** True when the persistent single-pane [MainTabsHost] is covered by an overlay route (Chat, Profile, etc.). */
 val LocalMainTabsCovered = androidx.compose.runtime.compositionLocalOf { false }
