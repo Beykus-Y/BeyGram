@@ -15,8 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.fetchSemanticsNode
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -193,12 +191,11 @@ class MusicDockBackdropVisualTest {
     private fun assertMiniPlayerClearsDockOnce() {
         val player = compose.onNodeWithTag(SyntheticMiniPlayerTag).fetchSemanticsNode().boundsInRoot
         val dock = compose.onNodeWithTag(MainTabDockTag).fetchSemanticsNode().boundsInRoot
-        val density = compose.activity.resources.displayMetrics.density
         val gap = dock.top - player.bottom
-        val expected = 8.dp.value * density
+        val expected = with(compose.density) { 8.dp.toPx() }
         assertTrue(
             "MusicGlassScaffold/root player should apply shared dock clearance once: gap=$gap px",
-            abs(gap - expected) <= density,
+            abs(gap - expected) <= 1f,
         )
     }
 
