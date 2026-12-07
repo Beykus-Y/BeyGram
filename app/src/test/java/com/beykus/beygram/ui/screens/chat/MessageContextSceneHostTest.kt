@@ -181,11 +181,12 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         assertEquals(sourceBubble.height, sourceAfter.height, 1f)
         assertEquals(sourceTime.bottom - sourceBubble.top, timeAfter.bottom - sourceAfter.top, 2f)
         compose.onNodeWithText(quoteLabel).assertIsDisplayed()
-        val innerBubbleScroll = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
-            hasAnyAncestor(popupBubbleMatcher)
-        compose.onAllNodes(innerBubbleScroll, useUnmergedTree = true).assertCountEquals(0)
-        compose.onNode(popupBubbleMatcher and SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy), useUnmergedTree = true)
-            .assertDoesNotExist()
+        val scrollAction = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy)
+        // The regression lived on the wrapping Box, not only inside the copied bubble.
+        val scrollAroundBubble = scrollAction and hasAnyAncestor(isPopup()) and (
+            popupBubbleMatcher or hasAnyAncestor(popupBubbleMatcher) or hasAnyDescendant(popupBubbleMatcher)
+        )
+        compose.onAllNodes(scrollAroundBubble, useUnmergedTree = true).assertCountEquals(0)
         pressBack()
         compose.waitForIdle()
         compose.onNode(popupBubbleMatcher, useUnmergedTree = true).assertDoesNotExist()
