@@ -682,7 +682,11 @@ private class DocumentBuffer(
             return
         }
         val file = spoolFile ?: return
-        spoolOutput?.flush()
+        val spool = spoolOutput
+        if (spool != null) {
+            spool.close()
+            spoolOutput = null
+        }
         FileInputStream(file).use { input ->
             val buffer = ByteArray(64 * 1024)
             while (true) {
