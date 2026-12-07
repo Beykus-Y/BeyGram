@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.beykus.beygram.BuildConfig
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -14,6 +15,19 @@ import kotlin.random.Random
 /** The timer may wake up during Retry-After; only an explicit settings change can override it. */
 internal fun canAttemptAnalyticsSync(nowMillis: Long, nextAttemptAt: Long, forced: Boolean): Boolean =
     forced || nowMillis >= nextAttemptAt
+
+/** Laziness lets the caller publish the job for cancellation before the background read starts. */
+internal fun CoroutineScope.restoredAnalyticsRetry(
+    readDeadline: () -> Long,
+    clock: () -> Long,
+    retry: suspend () -> Unit,
+): Job = launch(start = CoroutineStart.LAZY) {
+    val remainingMs = (readDeadline() - clock()).coerceAtLeast(0L)
+    if (remainingMs > 0) {
+        delay(remainingMs)
+        retry()
+    }
+}
 
 /**
  * Фоновая синхронизация аналитики. Не просит ни кода, ни бота и не ждёт входа в Telegram:
@@ -52,10 +66,13 @@ object AnalyticsSync {
         this.scope = scope
         // The throttle survives process death. Wake once at the persisted deadline; a 30-minute
         // periodic check alone would delay a retry or incorrectly bypass a long Retry-After.
-        val remainingMs = (installedStore.nextAttemptAt - System.currentTimeMillis()).coerceAtLeast(0L)
-        if (remainingMs > 0L) {
-            retryJob = scope.launch { delay(remainingMs); sync() }
-        }
+        val restoredRetry = scope.restoredAnalyticsRetry(
+            readDeadline = { installedStore.nextAttemptAt },
+            clock = System::currentTimeMillis,
+            retry = { sync() },
+        )
+        retryJob = restoredRetry
+        restoredRetry.start()
         scope.launch {
             while (true) {
                 sync()
