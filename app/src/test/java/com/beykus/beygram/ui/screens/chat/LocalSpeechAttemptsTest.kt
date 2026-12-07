@@ -61,7 +61,7 @@ class LocalSpeechAttemptsTest {
         runCurrent()
         attempts.close()
         checkNotNull(callback).invoke(LocalSpeechState.NeedsModel(4))
-        attempts.start(1L) { restarted = true }
+        attempts.start(1L) { _, _ -> restarted = true }
         runCurrent()
 
         assertFalse(restarted)
