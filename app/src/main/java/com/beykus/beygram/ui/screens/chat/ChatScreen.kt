@@ -1067,15 +1067,12 @@ fun ChatScreen(
     }
     // Editing a translated message must not leave the old translation under the new source text.
     LaunchedEffect(messages) {
-        val changed = translationLanguages.keys.filter { id ->
-            val current = messages.firstOrNull { it.id == id }
-            current == null || translationSources[id] != (current.text to current.entities)
-        }
+        val changed = changedTranslationSourceIds(messages, translationLanguages.keys, translationSources)
         if (changed.isNotEmpty()) {
             changed.forEach { translationJobs.remove(it)?.cancel() }
             translationStates = translationStates.filterKeys { it.first !in changed }
-            translationLanguages = translationLanguages - changed.toSet()
-            translationSources = translationSources - changed.toSet()
+            translationLanguages = translationLanguages - changed
+            translationSources = translationSources - changed
         }
     }
     fun closeEdit() { editId = null; editText = ""; editError = null }
