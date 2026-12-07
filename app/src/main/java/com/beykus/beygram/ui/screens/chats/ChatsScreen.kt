@@ -1009,10 +1009,13 @@ fun ChatsScreen(
             if (regularChats.isEmpty() && pinnedChats.isEmpty()) {
                 item(key = "empty_state") {
                     when {
-                        activeFolderId != null && folderLoad.loading -> Box(Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = palette.accent)
-                        }
-                        activeFolderId != null && query.isBlank() && selectedFilter == ChatFilter.All -> when (folderEmptyContent(folderLoad)) {
+                        activeFolderId != null -> when (
+                            folderEmptyContent(
+                                folderLoad,
+                                filtered = query.isNotBlank() || selectedFilter != ChatFilter.All,
+                                pagingStalled = folderPagingStalled,
+                            )
+                        ) {
                             FolderEmptyContent.Loading -> Box(Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = palette.accent)
                             }
@@ -1022,6 +1025,8 @@ fun ChatsScreen(
                                     modifier = Modifier.errorAnnouncement())
                                 TextButton(onClick = { onFolderLoadMore(activeFolderId) }) { Text(stringResource(R.string.common_retry)) }
                             }
+                            FolderEmptyContent.ManualLoadMore -> Unit // The footer owns the only load-more button.
+                            FolderEmptyContent.NoMatches -> EmptyState(selectedFilter, query)
                             FolderEmptyContent.Empty ->
                                 Text(stringResource(R.string.chat_folder_empty), color = palette.textSecondary,
                                     modifier = Modifier.fillMaxWidth().padding(32.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -1080,7 +1085,7 @@ fun ChatsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         // Without rows the empty state shows the error instead, so it is not repeated here.
                         val showFolderError = folderLoad.error && hasFolderRows
-                        if (folderLoad.loading) CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(26.dp))
+                        if (folderLoad.loading && hasFolderRows) CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(26.dp))
                         if (showFolderError) Text(stringResource(R.string.chat_folder_load_failed),
                             color = palette.danger, fontSize = 13.sp, modifier = Modifier.errorAnnouncement())
                         // The manual button appears after an error, or when automatic paging got no new rows from a page.
