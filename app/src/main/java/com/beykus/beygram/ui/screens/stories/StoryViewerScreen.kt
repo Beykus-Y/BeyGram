@@ -56,6 +56,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,14 +66,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -1008,31 +1014,38 @@ internal fun StoryDownloadError(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun StoryProgressRow(count: Int, index: Int, progress: () -> Float) {
+internal fun StoryProgressRow(count: Int, index: Int, progress: () -> Float) {
     if (count <= 0) return
     val currentIndex = index.coerceIn(0, count - 1)
-    val currentProgress = progress().coerceIn(0f, 1f)
     val description = stringResource(R.string.stories_progress, currentIndex + 1, count)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp)
             .semantics {
                 contentDescription = description
-                progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(
-                    (currentIndex + currentProgress) / count,
+                // Keep continuous TalkBack progress without reading animated state during composition.
+                progressBarRangeInfo = ProgressBarRangeInfo(
+                    (currentIndex + progress().coerceIn(0f, 1f)) / count,
                     0f..1f
                 )
             },
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         repeat(count) { segment ->
-            val fraction = when {
-                segment < currentIndex -> 1f
-                segment > currentIndex -> 0f
-                else -> currentProgress
+            val track = Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp))
+                .background(Color.White.copy(alpha = 0.34f))
+            val fill = when {
+                segment < currentIndex -> Modifier.background(Color.White)
+                segment > currentIndex -> Modifier
+                else -> Modifier.drawBehind {
+                    // Match the rounded pixel width and start alignment of the former fillMaxWidth child.
+                    val width = (size.width * progress().coerceIn(0f, 1f)).roundToInt().toFloat()
+                    if (width > 0f) {
+                        val left = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
+                        drawRect(Color.White, topLeft = Offset(left, 0f), size = Size(width, size.height))
+                    }
+                }
             }
-            Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.34f))) {
-                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
-            }
+            Box(track.then(fill))
         }
     }
 }
