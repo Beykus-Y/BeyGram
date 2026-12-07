@@ -1,11 +1,14 @@
 package com.beykus.beygram.ui.screens.auth
 
 import android.content.Context
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.beykus.beygram.R
@@ -43,8 +46,9 @@ class LoginModeAccessibilityUiTest {
             }
         }
 
-        val phone = compose.onNodeWithText(context.getString(R.string.auth_phone_mode_phone))
-        val qr = compose.onNodeWithText(context.getString(R.string.auth_phone_mode_qr))
+        val button = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        val phone = compose.onNode(button and hasText(context.getString(R.string.auth_phone_mode_phone)))
+        val qr = compose.onNode(button and hasText(context.getString(R.string.auth_phone_mode_qr)))
         phone.assertIsSelected()
         qr.assertIsNotSelected().performClick()
         qr.assertIsSelected()
