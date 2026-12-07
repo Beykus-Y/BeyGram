@@ -56,6 +56,16 @@ class SettingsSearchTest {
         assertTrue(filterSettingsSearch(listOf(entry("privacy", "Приватность")), "музыка").isEmpty())
     }
 
+    @Test fun communicationHubNameFindsEveryCommunicationDestination() {
+        val indexed = SettingsItem.entries.map { item ->
+            SettingsSearchEntry(value = item, title = item.name, keywords = item.keywords)
+        }
+        assertEquals(
+            SettingsItem.entries.filter { it.page == SettingsPage.Communication }.toSet(),
+            filterSettingsSearch(indexed, "общение").map { it.value }.toSet(),
+        )
+    }
+
     @Test fun everyDestinationBelongsToAHubAndEveryHubHasDestinations() {
         SettingsItem.entries.forEach { item ->
             assertNotEquals("${item.name} must not live on the root", SettingsPage.Root, item.page)

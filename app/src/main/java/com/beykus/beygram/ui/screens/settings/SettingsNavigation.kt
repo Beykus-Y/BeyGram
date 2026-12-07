@@ -23,19 +23,19 @@ internal enum class SettingsPage {
 internal enum class SettingsItem(val page: SettingsPage, val keywords: List<String>) {
     Notifications(
         SettingsPage.Communication,
-        listOf("уведомления", "звонки", "звук", "вибрация", "упоминания", "notifications", "calls", "sound", "vibration"),
+        listOf("общение", "уведомления", "звонки", "звук", "вибрация", "упоминания", "communication", "notifications", "calls", "sound", "vibration"),
     ),
     TriggerWords(
         SettingsPage.Communication,
-        listOf("триггеры", "слова", "упоминания", "trigger", "words", "mentions"),
+        listOf("общение", "триггеры", "слова", "упоминания", "communication", "trigger", "words", "mentions"),
     ),
     Stories(
         SettingsPage.Communication,
-        listOf("истории", "сторис", "чаты", "stories", "chats"),
+        listOf("общение", "истории", "сторис", "чаты", "communication", "stories", "chats"),
     ),
     VideoMessages(
         SettingsPage.Communication,
-        listOf("видеосообщения", "кружки", "видео", "video", "messages", "notes"),
+        listOf("общение", "видеосообщения", "кружки", "видео", "communication", "video", "messages", "notes"),
     ),
     Language(
         SettingsPage.AppearanceSound,
