@@ -224,6 +224,8 @@ class DictationComposerUiTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun idleRecorderExposesDictationAsAnExplicitAccessibilityActionWithoutChangingItsPrimaryAction() {
+        val ui = mutableStateOf(DictationUiState())
+        val locked = mutableStateOf(false)
         var dictated = 0
         var accessibleVoiceStarts = 0
         var modeToggles = 0
@@ -233,7 +235,15 @@ class DictationComposerUiTest {
                     Modifier.width(360.dp).testTag("empty_composer_row"),
                     verticalAlignment = androidx.compose.ui.Alignment.Bottom,
                 ) {
-                    FormattingTextField(
+                    if (ui.value.isActive) DictationVoiceRecordingDock(
+                        ui = ui.value,
+                        locked = locked.value,
+                        modifier = Modifier.weight(1f),
+                        onPause = {},
+                        onResume = {},
+                        onCancel = { ui.value = DictationUiState() },
+                        onUseText = {},
+                    ) else FormattingTextField(
                         value = "",
                         entities = emptyList(),
                         onChange = {},
@@ -246,7 +256,7 @@ class DictationComposerUiTest {
                     Spacer(Modifier.width(8.dp))
                     RecordingControlButton(
                         mode = com.beykus.beygram.data.media.ComposerRecordingMode.Voice,
-                        active = false,
+                        active = ui.value.isActive,
                         canceling = false,
                         enabled = true,
                         onTap = { modeToggles++ },
@@ -256,7 +266,12 @@ class DictationComposerUiTest {
                         onLock = {},
                         onRelease = {},
                         idleActionLabel = "Speak a message",
-                        onIdleAction = { dictated++ },
+                        onIdleAction = {
+                            beginHandsFreeDictation(locked) {
+                                dictated++
+                                ui.value = DictationUiState(phase = DictationPhase.Listening, stableText = "live preview")
+                            }
+                        },
                         idleDictationAvailable = true,
                     )
                 }
@@ -265,8 +280,12 @@ class DictationComposerUiTest {
 
         rule.onNodeWithTag("empty_composer_row").assertHeightIsEqualTo(48.dp)
         val recorder = rule.onNodeWithContentDescription("Start hands-free voice recording")
-        recorder.assertIsDisplayed().performCustomAccessibilityActionWithLabel("Speak a message")
         rule.onNodeWithTag("dictation_recorder_hint", useUnmergedTree = true).assertIsDisplayed()
+        recorder.assertIsDisplayed().performCustomAccessibilityActionWithLabel("Speak a message")
+        rule.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Cancel dictation").performClick()
+        rule.onNodeWithTag("dictation_locked_preview").assertDoesNotExist()
+        rule.onNodeWithText("Message").assertIsDisplayed()
         rule.runOnIdle {
             assertEquals("The explicit action starts text dictation only", 1, dictated)
             assertEquals("The explicit action does not also start a voice recording", 0, accessibleVoiceStarts)
