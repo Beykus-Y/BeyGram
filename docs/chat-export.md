@@ -42,10 +42,10 @@ survives activity recreation (rotation) because the job belongs to the ViewModel
 foreground service and may stop if Android kills the process in the background. The progress dialog therefore
 asks the user to keep BeyGram open.
 
-On cancellation or any error, the exporter closes the stream, deletes the private spool file, and deletes the SAF
-document. If the provider refuses deletion, it truncates the document to zero bytes. All cleanup runs in
-`NonCancellable` context, so it is not skipped when the coroutine is already cancelled. Full history and media are
-never loaded into memory, so a large chat does not cause OOM.
+On cancellation or any error, the exporter closes the stream, deletes the private spool file in a `finally` block,
+and deletes the SAF document. If the provider refuses deletion, it truncates the document to zero bytes. Target
+cleanup runs in `NonCancellable` context, so it is not skipped when the coroutine is already cancelled. Full history
+and media are never loaded into memory, so a large chat does not cause OOM.
 
 An Android process kill cannot execute cleanup. In that case the user-selected document may remain incomplete and
 a private app-cache spool file may remain until Android clears the app cache, which is why the progress dialog
