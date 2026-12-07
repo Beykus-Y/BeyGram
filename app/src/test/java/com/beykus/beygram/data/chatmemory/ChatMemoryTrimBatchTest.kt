@@ -103,6 +103,33 @@ class ChatMemoryTrimBatchTest {
         assertEquals(listOf(6L, 7L, 8L), store.deletedMessages(CHAT, 1L, Long.MAX_VALUE).map { it.messageId })
     }
 
+    @Test
+    fun multiBatchTrimChargesUtf8EditHistoryToItsOwnMessageWithoutDeletingTheNextRow() {
+        observeMessages(1L..9L)
+        val edits = listOf("m", "история".repeat(40), "🙂".repeat(25), "latest")
+        for (text in edits.drop(1)) {
+            // Keep the synthetic seen order deterministic while accumulating real stored versions.
+            store.observe(listOf(observation(4L).copy(snapshot = MemorySnapshot(text, hasAttachment = false))), nowMillis = 4L)
+        }
+        assertEquals(edits.dropLast(1), store.versions(CHAT, 4L).map { it.text })
+        val versionedMessageBytes = 64L + 4L + edits.last().toByteArray(Charsets.UTF_8).size +
+            edits.dropLast(1).sumOf { 64L + it.toByteArray(Charsets.UTF_8).size }
+        val originalBytes = store.usage().bytes
+        assertEquals(8 * MESSAGE_BYTES + versionedMessageBytes, originalBytes)
+        val exactLimit = originalBytes - 3 * MESSAGE_BYTES - versionedMessageBytes
+        var usageReads = 0
+
+        val removed = store.trim(exactLimit, batchSize = 2, onUsageRead = { usageReads++ })
+
+        assertEquals(4, removed)
+        assertEquals(2, usageReads)
+        assertEquals(exactLimit, store.usage().bytes)
+        assertEquals(0, store.usage().versions)
+        assertEquals(emptyList<String>(), store.versions(CHAT, 4L).map { it.text })
+        (1L..4L).forEach { assertNull(store.memorized(CHAT, it)) }
+        (5L..9L).forEach { assertNotNull(store.memorized(CHAT, it)) }
+    }
+
     private fun observeMessages(ids: LongRange) {
         for (id in ids) {
             store.observe(listOf(observation(id)), nowMillis = id)
