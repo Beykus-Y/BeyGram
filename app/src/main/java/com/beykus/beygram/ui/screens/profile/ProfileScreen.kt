@@ -806,11 +806,13 @@ fun ProfileScreen(
                 if (info.canListMembers && info.memberPreview.isNotEmpty()) MembersSection(info, observeFile, downloadFile, onMembers, onOpenUser)
                 chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
                 if (sharedMessages != null) SharedMediaSection(info.id, info.sharedCounts, sharedMessages, observeFile, downloadFile, confirmExport, messageRights, forwardMessage, chats, onContentOpened, onOpenMessage, autoDownloadFile = autoDownloadFile, protectedContent = protectedContent, onOpenMessageEntity = onOpenMessageEntity, loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository)
-                if (isOwnProfile && hiddenTabs.isNotEmpty()) HiddenTabsSection(hiddenTabs, onOpenTab)
-                // A settings-style row in its own card, not a bare accent link that reads as a section header.
-                if (isOwnProfile) Column(Modifier.profileCardSurface().padding(vertical = 4.dp)) {
-                    ProfileLinkRow(Icons.Rounded.Notifications, stringResource(R.string.profile_notifications), onNotifications)
-                }
+            }
+            // Hidden tabs are local navigation, not profile data. Keep their escape hatch available
+            // when the profile is still loading or when its network refresh could not fill in info.
+            if (isOwnProfile && hiddenTabs.isNotEmpty()) HiddenTabsSection(hiddenTabs, onOpenTab)
+            // A settings-style row in its own card, not a bare accent link that reads as a section header.
+            if (isOwnProfile && state.info != null) Column(Modifier.profileCardSurface().padding(vertical = 4.dp)) {
+                ProfileLinkRow(Icons.Rounded.Notifications, stringResource(R.string.profile_notifications), onNotifications)
             }
             // The first read has no profile yet; a spinner says so, where a blank page would look finished.
             if (state.info == null && state.isLoading) Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
