@@ -58,6 +58,7 @@ import com.beykus.beygram.domain.model.MessageCapabilities
 import com.beykus.beygram.domain.model.MessageMedia
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageTextEntity
+import com.beykus.beygram.domain.model.MessageTranslation
 import com.beykus.beygram.domain.model.ReactionOption
 import com.beykus.beygram.domain.model.TextStyleKind
 import com.beykus.beygram.media.bgwave.BgWaveLink
@@ -190,6 +191,24 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         pressBack()
         compose.waitForIdle()
         compose.onNode(popupBubbleMatcher, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun liftedTranslatedBubbleRetainsTranslationAndTimestampPlacement() {
+        val message = textMessage("A long message that wraps across multiple lines in the timeline. ".repeat(3))
+            .copy(time = "18:41")
+        val translated = "The translated text stays beneath the source in the lifted message."
+        val translation = TranslationUiState.Ready(MessageTranslation(translated, "en"))
+        open(privateChat(), message, captureSourceGeometry = true, translation = translation)
+
+        val sourceBubble = requireNotNull(sourceBubbleBounds)
+        val sourceTime = requireNotNull(sourceTimeBounds)
+        val inPopup = hasAnyAncestor(isPopup())
+        compose.onNode(hasText(translated) and inPopup, useUnmergedTree = true).assertIsDisplayed()
+        val liftedBubble = compose.onNode(hasTestTag("message-bubble:1") and inPopup, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val liftedTime = compose.onNode(hasText("18:41") and inPopup, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(sourceTime.bottom - sourceBubble.top, liftedTime.bottom - liftedBubble.top, 5f)
     }
 
     @Test fun aVideoNoteKeepsItsSquareFrameWhenLiftedIntoTheContextScene() {
@@ -454,7 +473,8 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         message: ChatMessage,
         capabilities: MessageCapabilities? = capabilities(),
         withReactionCatalog: Boolean = false,
-        captureSourceGeometry: Boolean = false
+        captureSourceGeometry: Boolean = false,
+        translation: TranslationUiState? = null
     ) {
         reset()
         val file = MutableStateFlow(MediaFileState(id = 1))
@@ -479,6 +499,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                         observeCustomEmoji = { emoji },
                         // The chat screen passes the account exactly for the chats that can carry a BG Wave card.
                         waveAccountId = "acc".takeIf { isWaveChat(chat) },
+                        translation = translation,
                         onActions = { opened = true },
                         // Mirror the chat timeline: the scene anchor is the full measured bubble, not the
                         // clipped slice that boundsInWindow() leaves at the history edges.
@@ -487,6 +508,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                     if (opened) MessageContextSceneHost(
                         chat = chat,
                         message = message,
+                        translation = translation,
                         isRead = true,
                         senderHeader = false,
                         anchorBounds = anchor,
