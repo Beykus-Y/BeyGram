@@ -458,12 +458,12 @@ private fun AlbumMediaTile(
     val openLabel = stringResource(R.string.a11y_media_open, mediaLabel)
     val longPressLabel = stringResource(R.string.a11y_message_actions)
     // Only the progress indicator reads byte counters, through the handle.
-    val fileHandle = rememberMediaFile(media.fileId, observeFile)
+    val accountId = LocalPlaybackAccountId.current
+    val fileHandle = key(accountId) { rememberMediaFile(media.fileId, observeFile) }
     val file by fileHandle.content
     val thumbId = media.thumbnailFileId ?: media.fileId
-    val thumbHandle = rememberMediaFile(thumbId, observeFile)
+    val thumbHandle = key(accountId) { rememberMediaFile(thumbId, observeFile) }
     val thumb by thumbHandle.content
-    val accountId = LocalPlaybackAccountId.current
     val policySettings by remember(context, accountId) {
         AutoDownloadSettingsStore.getInstance(context.applicationContext, accountId).settings
     }.collectAsStateWithLifecycle()
@@ -508,13 +508,9 @@ private fun AlbumMediaTile(
             media.kind == MediaKind.Photo && (media.mimeType == "image/jpeg" || media.mimeType == "image/png")
         val soft = softMinithumbnailSlot(minithumbnail, cacheDecodedBitmap = cacheAlbumPhoto)
         val thumbPath = thumb.localPath
-        val thumbSource = AlbumThumbnailSource(accountId, thumbId).takeIf {
-            cacheAlbumPhoto && accountId.isNotBlank() && thumbId > 0 && !thumb.isDownloading && !thumb.isUploading
-        }
+        val thumbSource = albumThumbnailSource(cacheAlbumPhoto, accountId, thumbId, thumbPath, thumb)
         val imageSource = if (imagePath == thumbPath) thumbSource
-        else AlbumThumbnailSource(accountId, media.fileId).takeIf {
-            cacheAlbumPhoto && accountId.isNotBlank() && media.fileId > 0 && !file.isDownloading && !file.isUploading
-        }
+        else albumThumbnailSource(cacheAlbumPhoto, accountId, media.fileId, imagePath, file)
         // The tile keeps the preview under the original while the original decodes, so it never flashes a spinner.
         val originalPlaceholder: (@Composable () -> Unit)? = if (imagePath != thumbPath && thumbPath != null) {
             val layer: @Composable () -> Unit = {
