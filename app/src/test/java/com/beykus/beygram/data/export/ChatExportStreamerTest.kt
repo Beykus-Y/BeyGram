@@ -350,7 +350,13 @@ class ChatExportStreamerTest {
         val target = RecordingTarget()
         val source = RecordingSource(
             FakeSource(
-                listOf(page(listOf(message(2, 200, "newest ".repeat(100)), message(1, 100, "older ".repeat(100))), 1, true)),
+                listOf(
+                    page(
+                        listOf(message(2, 200, "newest ".repeat(100)), message(1, 100, "older ".repeat(100))),
+                        next = 1L,
+                        more = true
+                    )
+                ),
                 failOnCursor = 1
             )
         )
