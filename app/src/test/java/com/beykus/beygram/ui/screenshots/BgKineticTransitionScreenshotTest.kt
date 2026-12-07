@@ -77,6 +77,7 @@ class BgKineticTransitionScreenshotTest {
                 }
             }
         }
+        compose.mainClock.advanceTimeByFrame()
         waitForCanvas()
         // The first phrase pre-renders the next scene while it is within the look-ahead window.
         // Wait for that real production layer before crossing into the gap, so the transition
