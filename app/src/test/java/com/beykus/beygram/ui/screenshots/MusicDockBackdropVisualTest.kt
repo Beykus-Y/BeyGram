@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.fetchSemanticsNode
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -126,7 +127,12 @@ class MusicDockBackdropVisualTest {
             }
             compose.waitForIdle()
             val first = captureDock()
-            if (miniPlayerActive) assertMiniPlayerClearsDockOnce()
+            if (miniPlayerActive) {
+                assertMiniPlayerClearsDockOnce()
+            } else {
+                // Inactive Music has no bottomBar for MusicGlassScaffold to inset; Chats has no root player slot.
+                compose.onNodeWithTag(SyntheticMiniPlayerTag).assertDoesNotExist()
+            }
             captureReview("${rootTab.name.lowercase()}-${if (miniPlayerActive) "player" else "idle"}-teal")
 
             compose.runOnIdle { backdropColor.value = alternateColor }
