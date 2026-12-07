@@ -421,7 +421,19 @@ internal fun MessageContextPopover(
     val compactFallbackBounds = if (placement.useBottomSheetFallback) {
         computeMessageCompactFallbackBounds(viewportBounds, marginPx, with(density) { 420.dp.roundToPx() })
     } else null
-
+    if (shouldDismissUnusableMessageContext(
+            rootMeasured = rootBounds != null,
+            compactFallback = placement.useBottomSheetFallback,
+            compactBounds = compactFallbackBounds,
+            minWidthPx = with(density) { 48.dp.roundToPx() },
+            // At least one action, its vertical padding and, when present, the fixed reaction strip.
+            minHeightPx = with(density) { (if (showReactionStrip) 112.dp else 56.dp).roundToPx() },
+        )
+    ) {
+        // The pane is measured but has nowhere to render even one action. Unmount the focusable Popup immediately.
+        LaunchedEffect(Unit) { close() }
+        return
+    }
 
     Popup(
         alignment = Alignment.TopStart,
