@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
@@ -35,6 +36,7 @@ import org.robolectric.annotation.Config
 class DictationComposerSelectionUiTest {
     @get:Rule val compose = createComposeRule()
 
+    @OptIn(ExperimentalTestApi::class)
     @Test
     fun identicalDictationReplacementCollapsesSelectionWhenTheDraftReappears() {
         val draft = "Before formatted after"
