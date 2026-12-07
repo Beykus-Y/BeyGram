@@ -105,6 +105,17 @@ internal fun computeMessageContextTransitionBounds(
 internal fun computePopoverMaxHeightPx(viewportBounds: Rect, marginPx: Int): Int =
     (viewportBounds.height - marginPx * 2f).toInt().coerceAtLeast(0)
 
+/** A compact fallback stays centered in the active chat pane and stops above its composer/IME. */
+internal fun computeMessageCompactFallbackBounds(viewportBounds: Rect, marginPx: Int, maxWidthPx: Int): Rect? {
+    val inset = marginPx.toFloat().coerceAtLeast(0f)
+    val width = minOf(viewportBounds.width - inset * 2f, maxWidthPx.toFloat())
+    val top = viewportBounds.top + inset
+    val bottom = viewportBounds.bottom - inset
+    if (width <= 0f || bottom <= top) return null
+    val left = viewportBounds.left + (viewportBounds.width - width) / 2f
+    return Rect(left, top, left + width, bottom)
+}
+
 /**
  * Computes window coordinates for the message context popover within [viewportBounds] (already inset for
  * status bar, navigation bar, IME, top chrome, and split-pane bounds). Falls back to a compact bottom sheet
