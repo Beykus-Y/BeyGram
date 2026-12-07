@@ -659,7 +659,7 @@ object PlaybackEngine {
         speech.start(context, item, media, positionMs, if (preview) 1f else _state.value.voiceSpeed, firstStart, preview) {
             PlaybackSources.register(item.systemMediaId, PlaybackSourceHandle(item, null))
         }
-        armSpeechResumeIfWaiting(item.key)
+        resolveSpeechFocusWait(item.key)
         applySpeechGain()
     }
 
@@ -685,10 +685,7 @@ object PlaybackEngine {
             reconcileFocus()
         }
         val handled = speech.toggle(key)
-        armSpeechResumeIfWaiting(key)
-        if (manualPlay && handled && speechState.value.waitingForFocus) {
-            coexistenceContext?.let { Toast.makeText(it, R.string.speech_waiting_for_focus, Toast.LENGTH_SHORT).show() }
-        }
+        if (handled) resolveSpeechFocusWait(key, tellUserAboutDelay = manualPlay)
         return handled
     }
     fun onAppLocked() {
@@ -752,9 +749,20 @@ object PlaybackEngine {
     private var speechServiceRunning = false
     private var speechServicePending = false
 
-    /** Speech that could not start for lack of focus resumes when the focus is granted, see [onAudioFocusChanged]. */
-    private fun armSpeechResumeIfWaiting(key: String) {
-        if (speechState.value.item?.key == key && speechState.value.waitingForFocus) resumeSpeechOnFocus = key
+    private fun resolveSpeechFocusWait(key: String, tellUserAboutDelay: Boolean = false) {
+        if (speechState.value.item?.key != key || !speechState.value.waitingForFocus) return
+        val message = if (actionFocus == null) {
+            // A hard denial registers no callback. Leave the message paused and let a later Play retry.
+            resumeSpeechOnFocus = null
+            speech.abandonFocusWait()
+            R.string.player_failed
+        } else {
+            resumeSpeechOnFocus = key
+            if (tellUserAboutDelay) R.string.speech_waiting_for_focus else null
+        }
+        if (message != null) {
+            coexistenceContext?.let { Toast.makeText(it, message, Toast.LENGTH_SHORT).show() }
+        }
     }
 
     private val crossfader = TrackCrossfader(
