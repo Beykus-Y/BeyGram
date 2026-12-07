@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.chat
 
+import com.beykus.beygram.domain.model.MediaFileState
 import java.nio.file.attribute.FileTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -7,6 +8,20 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 
 internal data class AlbumThumbnailSource(val accountId: String, val fileId: Int)
+
+internal fun albumThumbnailSource(
+    cacheAllowed: Boolean,
+    accountId: String,
+    fileId: Int,
+    path: String?,
+    state: MediaFileState,
+): AlbumThumbnailSource? {
+    // TDLib fills localPath only on isDownloadingCompleted; downloadPath can be a paused partial prefix.
+    if (!cacheAllowed || accountId.isBlank() || fileId <= 0 || state.id != fileId ||
+        path.isNullOrBlank() || path != state.localPath || state.isDownloading || state.isUploading
+    ) return null
+    return AlbumThumbnailSource(accountId, fileId)
+}
 
 /** Only completed ordinary photos use this still-Bitmap mode. Animated/video-frame decoding has no shared key. */
 internal data class AlbumThumbnailKey(
