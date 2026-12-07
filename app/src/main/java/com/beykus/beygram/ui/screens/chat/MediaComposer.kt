@@ -1880,7 +1880,10 @@ private fun CompactVisualAttachmentTray(
                     }
                 }
                 Box(
-                    modifier = Modifier.animateItem(fadeInSpec = if (reorderMotion.isInstant) null else reorderMotion.animationSpec(), placementSpec = if (reorderMotion.isInstant) null else reorderMotion.animationSpec(), fadeOutSpec = null).size(80.dp).then(if (flightController != null && trackPhoto) Modifier.onGloballyPositioned { flightController.record(item.stagingKey, it) } else Modifier).clip(styledShape(12.dp))
+                    modifier = Modifier.animateItem(fadeInSpec = if (reorderMotion.isInstant) null else reorderMotion.animationSpec(), placementSpec = if (reorderMotion.isInstant) null else reorderMotion.animationSpec(), fadeOutSpec = null)
+                        // The 48 dp corner Remove target must not cover the preview's natural centre tap.
+                        // Widen only the rail item; keep its current height and the full accessible Remove target.
+                        .size(width = 100.dp, height = 80.dp).then(if (flightController != null && trackPhoto) Modifier.onGloballyPositioned { flightController.record(item.stagingKey, it) } else Modifier).clip(styledShape(12.dp))
                         .background(palette.surface2)
                 ) {
                     if (documentTile) {
