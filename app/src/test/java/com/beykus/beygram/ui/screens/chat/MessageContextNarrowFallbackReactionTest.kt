@@ -1,0 +1,210 @@
+package com.beykus.beygram.ui.screens.chat
+
+import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import com.beykus.beygram.R
+import com.beykus.beygram.data.appearance.DesignStyle
+import com.beykus.beygram.data.appearance.GlassQuality
+import com.beykus.beygram.data.appearance.NavigationPlacement
+import com.beykus.beygram.domain.UiText
+import com.beykus.beygram.domain.model.ChatMessage
+import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.CustomEmoji
+import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.model.MessageCapabilities
+import com.beykus.beygram.domain.model.MessageReaction
+import com.beykus.beygram.ui.design.designFor
+import com.beykus.beygram.ui.theme.BeyGramTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * B4 regression through the production host: on a 320 dp pane with a shortened history viewport, an overheight
+ * message cannot be lifted whole. The host must keep it in the scrollable foreground fallback so the chosen footer
+ * reaction is still reachable, instead of dropping the foreground copy and leaving only the compact menu.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "en-rUS-w320dp-h780dp-xhdpi", application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class MessageContextNarrowFallbackReactionTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun chosenFooterReactionIsReachableInTheNarrowScrollableFallback() {
+        val reaction = MessageReaction(emoji = "👍", count = 7, isChosen = true)
+        val message = ChatMessage(
+            id = 1L,
+            chatId = 10L,
+            text = List(42) { index ->
+                "Selected message line $index keeps wrapping inside the narrow context viewport."
+            }.joinToString("\n"),
+            time = "18:41",
+            isOutgoing = false,
+            senderId = 1L,
+            reactions = listOf(reaction),
+        )
+        val chat = ChatPreview(
+            id = 10L, title = "Аня", initials = "А", lastMessage = UiText.Raw(""),
+            lastMessageTime = "18:40", unreadCount = 0, avatarColorArgb = 0xFF3366CC
+        )
+        val file = MutableStateFlow(MediaFileState(id = 1))
+        val emoji = MutableStateFlow<CustomEmoji?>(null)
+        lateinit var sourceAnchor: Rect
+        lateinit var pane: Rect
+        var opened = false
+
+        compose.setContent {
+            val density = LocalDensity.current
+            var openedState by remember { mutableStateOf(false) }
+            var foregroundVisible by remember { mutableStateOf(false) }
+            var anchor by remember { mutableStateOf<Rect?>(null) }
+            var paneBounds by remember { mutableStateOf<Rect?>(null) }
+            val composerBounds = paneBounds?.let { bounds ->
+                with(density) { Rect(bounds.left, bounds.top + 360.dp.toPx(), bounds.right, bounds.bottom) }
+            }
+            val design = remember { designFor(DesignStyle.Default, GlassQuality.Balanced, NavigationPlacement.Pinned) }
+            BeyGramTheme(design = design) {
+                Box(
+                    Modifier.fillMaxSize().onGloballyPositioned { coordinates ->
+                        val bounds = coordinates.mediaScreenBounds()
+                        if (bounds != null) {
+                            pane = bounds
+                            paneBounds = bounds
+                        }
+                    }
+                ) {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        item {
+                            MessageBubble(
+                                message = message,
+                                observeFile = { file },
+                                onDownloadFile = {},
+                                onOpen = {},
+                                onReaction = { _, _ -> },
+                                observeCustomEmoji = { emoji },
+                                onActions = { opened = true; openedState = true },
+                                hideForContextScene = foregroundVisible,
+                                onBubblePositioned = { coordinates ->
+                                    coordinates.messageContextAnchorBounds()?.let { bounds ->
+                                        sourceAnchor = bounds
+                                        anchor = bounds
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    if (openedState) {
+                        MessageContextSceneHost(
+                            chat = chat,
+                            message = message,
+                            isRead = true,
+                            senderHeader = false,
+                            anchorBounds = anchor,
+                            paneBounds = paneBounds,
+                            composerBounds = composerBounds,
+                            quoteMaxLength = 1024,
+                            observeFile = { file },
+                            onDownloadFile = {},
+                            observeCustomEmoji = { emoji },
+                            onQuoteFragment = {},
+                            onCopyFragment = {},
+                            onForegroundVisible = { foregroundVisible = it },
+                            actions = MessageContextCallbacks(
+                                capabilities = MessageCapabilities(canReply = true, canCopy = true, canForward = true),
+                                error = null,
+                                reactionOptions = emptyList(),
+                                chosenReactions = setOf(reaction.option),
+                                canPin = false,
+                                isPinned = false,
+                                onClose = { openedState = false },
+                                onRetry = {},
+                                onReply = {},
+                                onCopy = {},
+                                onEdit = {},
+                                onDelete = {},
+                                onTogglePin = {},
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val composerTop = with(compose.density) { pane.top + 360.dp.toPx() }
+            val viewport = computeMessageContextViewport(
+                pane,
+                pane,
+                Rect(pane.left, composerTop, pane.right, pane.bottom),
+            )
+            assertEquals("fixture uses a 320 dp pane", 320f, with(compose.density) { pane.width.toDp().value }, 0f)
+            assertTrue("the long source message exceeds the shortened history viewport", sourceAnchor.height > viewport.height)
+            assertNull(
+                "the whole bubble cannot fit, so the host must use its scrollable foreground fallback",
+                computeMessageContextScene(sourceAnchor, viewport, 280, 140, 248, 8, false),
+            )
+        }
+
+        compose.onNode(hasTestTag("message-bubble:1"), useUnmergedTree = true).performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.runOnIdle { assertTrue(opened) }
+
+        val popupBubble = hasTestTag("message-bubble:1") and hasAnyAncestor(isPopup())
+        compose.onNode(popupBubble, useUnmergedTree = true).assertIsDisplayed()
+
+        val description = RuntimeEnvironment.getApplication().getString(R.string.chat_reaction_description, "👍", 7)
+        val footerReaction = hasContentDescription(description) and hasAnyAncestor(popupBubble)
+        compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
+        compose.onNode(footerReaction, useUnmergedTree = true)
+            .assertIsSelected()
+            .assertIsNotDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
+
+        val scrollableBubble = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
+            hasAnyAncestor(isPopup()) and hasAnyDescendant(hasTestTag("message-bubble:1"))
+        compose.onNode(scrollableBubble, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> assertTrue(scroll(0f, 50_000f)) }
+        compose.waitForIdle()
+
+        compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
+        compose.onNode(footerReaction, useUnmergedTree = true).assertIsSelected().assertIsDisplayed()
+    }
+}
