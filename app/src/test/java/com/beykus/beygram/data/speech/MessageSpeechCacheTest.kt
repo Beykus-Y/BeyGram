@@ -1,5 +1,6 @@
 package com.beykus.beygram.data.speech
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
@@ -7,8 +8,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class MessageSpeechCacheTest {
     @Test
     fun revokedOwnershipDuringStagingKeepsPreviousTranscript() = runBlocking {
