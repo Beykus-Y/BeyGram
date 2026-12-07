@@ -9,6 +9,7 @@ import com.beykus.beygram.domain.model.MediaKind
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipInputStream
@@ -407,6 +408,7 @@ class ChatExportStreamerTest {
         }
 
         assertNotNull(failure)
+        assertTrue(failure is IOException)
         assertTrue(target.closed)
         assertEquals(1, target.discardCalls)
         assertTrue(spool.listFiles().isNullOrEmpty())
