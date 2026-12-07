@@ -22,10 +22,17 @@
     <string name="coexistence_duck_volume">Уровень приглушённой музыки</string>
     <string name="coexistence_selection">%1$s · %2$s</string>
     <string name="coexistence_percent">%1$s · %2$d%%</string>
-    <string name="coexistence_pause_lane">Приостановить %1$s</string>
-    <string name="coexistence_play_lane">Воспроизвести %1$s</string>
     <string name="coexistence_silent">Беззвучно</string>
     <string name="miniplayer_section_voice">Голосовое</string>
     <string name="miniplayer_section_video_note">Кружок</string>
     <string name="miniplayer_section_music">Музыка</string>
+    <string name="miniplayer_play_voice">Воспроизвести голосовое</string>
+    <string name="miniplayer_pause_voice">Приостановить голосовое</string>
+    <string name="miniplayer_stop_voice">Остановить голосовое</string>
+    <string name="miniplayer_play_video_note">Воспроизвести кружок</string>
+    <string name="miniplayer_pause_video_note">Приостановить кружок</string>
+    <string name="miniplayer_stop_video_note">Остановить кружок</string>
+    <string name="miniplayer_play_music">Воспроизвести музыку</string>
+    <string name="miniplayer_pause_music">Приостановить музыку</string>
+    <string name="miniplayer_stop_music">Остановить музыку</string>
 </resources>

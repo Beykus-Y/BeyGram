@@ -20,12 +20,19 @@
     <string name="coexistence_request_duck">Absenken anfragen</string>
     <string name="coexistence_request_pause">Pause anfragen</string>
     <string name="coexistence_duck_volume">Lautstärke bei Absenkung</string>
-    <string name="coexistence_pause_lane">%1$s pausieren</string>
-    <string name="coexistence_play_lane">%1$s abspielen</string>
     <string name="coexistence_selection">%1$s · %2$s</string>
     <string name="coexistence_percent">%1$s · %2$d%%</string>
     <string name="coexistence_silent">Stumm</string>
     <string name="miniplayer_section_voice">Sprachnachricht</string>
     <string name="miniplayer_section_video_note">Videonachricht</string>
     <string name="miniplayer_section_music">Musik</string>
+    <string name="miniplayer_play_voice">Sprachnachricht abspielen</string>
+    <string name="miniplayer_pause_voice">Sprachnachricht pausieren</string>
+    <string name="miniplayer_stop_voice">Sprachnachricht stoppen</string>
+    <string name="miniplayer_play_video_note">Videonachricht abspielen</string>
+    <string name="miniplayer_pause_video_note">Videonachricht pausieren</string>
+    <string name="miniplayer_stop_video_note">Videonachricht stoppen</string>
+    <string name="miniplayer_play_music">Musik abspielen</string>
+    <string name="miniplayer_pause_music">Musik pausieren</string>
+    <string name="miniplayer_stop_music">Musik stoppen</string>
 </resources>
