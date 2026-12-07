@@ -295,11 +295,9 @@ class VideoNoteProcessor(private val context: Context) {
             MediaMetadataRetriever().let { retriever ->
                 try {
                     retriever.setDataSource(file.absolutePath)
-                    val duration = info.durationMs.coerceAtLeast(1L)
-                    listOf(0L, duration / 2, (duration * 9 / 10).coerceAtLeast(1L))
-                        .count { positionMs ->
-                            retriever.getFrameAtTime(positionMs * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) != null
-                        }
+                    countDecodableProbeFrames(info.durationMs) { positionUs ->
+                        retriever.getFrameAtTime(positionUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }
                 } finally {
                     retriever.release()
                 }
@@ -376,6 +374,23 @@ class VideoNoteProcessor(private val context: Context) {
         VideoQualityPreset.Custom -> TargetProfile(customSide, customVideoBitrateKbps * 1_000, customAudioBitrateKbps * 1_000)
     }
 
+}
+
+/**
+ * Counts how many of the three fixed #1228 probe positions decode. The retriever hands out a fresh bitmap for each
+ * call and the probe only needs the presence of a frame, so the bitmap is released immediately after the check
+ * instead of being left to the garbage collector. Positions and the decode option stay unchanged.
+ */
+internal fun countDecodableProbeFrames(durationMs: Long, frameAt: (positionUs: Long) -> Bitmap?): Int {
+    val duration = durationMs.coerceAtLeast(1L)
+    return listOf(0L, duration / 2, (duration * 9 / 10).coerceAtLeast(1L)).count { positionMs ->
+        val frame = frameAt(positionMs * 1_000L) ?: return@count false
+        try {
+            true
+        } finally {
+            frame.recycle()
+        }
+    }
 }
 
 /**
