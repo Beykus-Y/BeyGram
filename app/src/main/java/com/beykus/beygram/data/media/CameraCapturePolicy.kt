@@ -22,6 +22,22 @@ internal fun cameraVideoLimitSeconds(requested: Int): Int =
 /** A front camera without a flash unit can only light the scene with the screen; the shutter UI hides the flash button then. */
 internal fun cameraFlashAvailable(hasFlashUnit: Boolean): Boolean = hasFlashUnit
 
+/**
+ * CameraX resets exposure compensation when the last use case is unbound, which happens on every
+ * Photo/Video or camera rebind here. Restore the user's index only inside the range the bound
+ * camera currently reports; a different or narrower camera gets it clamped, and a camera without
+ * adjustable exposure exposes no control. The source is always CameraX metadata, never a lens table.
+ */
+internal fun cameraExposureIndexForBinding(
+    supported: Boolean,
+    range: IntRange,
+    preferredIndex: Int?,
+): Int? {
+    if (!supported || range.first >= range.last) return null
+    val neutral = 0.coerceIn(range)
+    return (preferredIndex ?: neutral).coerceIn(range)
+}
+
 /** Clamps a pinch gesture to the range CameraX reports for the currently bound lens. */
 internal fun cameraZoomTarget(current: Float, scale: Float, min: Float?, max: Float?): Float {
     val lower = min?.takeIf { it.isFinite() && it > 0f } ?: 1f

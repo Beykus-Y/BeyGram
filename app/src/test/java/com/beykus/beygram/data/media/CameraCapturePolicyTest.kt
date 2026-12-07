@@ -80,6 +80,22 @@ class CameraCapturePolicyTest {
     }
 
     @Test
+    fun photoToVideoRebindRestoresTheUsersExposureInsideTheSameCameraRange() {
+        // CameraX clears EV when the last binding is removed; the controller re-applies this value.
+        assertEquals(4, cameraExposureIndexForBinding(true, -12..12, preferredIndex = 4))
+        assertEquals(0, cameraExposureIndexForBinding(true, -12..12, preferredIndex = null))
+        assertEquals(-1, cameraExposureIndexForBinding(true, -6..-1, preferredIndex = null))
+    }
+
+    @Test
+    fun restoredExposureIsClampedToTheBoundCameraAndHiddenWhenUnsupported() {
+        assertEquals(2, cameraExposureIndexForBinding(true, -2..2, preferredIndex = 7))
+        assertEquals(-2, cameraExposureIndexForBinding(true, -2..2, preferredIndex = -7))
+        assertEquals(null, cameraExposureIndexForBinding(false, -3..3, preferredIndex = 2))
+        assertEquals(null, cameraExposureIndexForBinding(true, 2..2, preferredIndex = 2))
+    }
+
+    @Test
     fun zoomStaysInsideTheCameraRange() {
         assertEquals(2f, cameraZoomTarget(1f, 2f, 1f, 4f), 0.001f)
         assertEquals(4f, cameraZoomTarget(3f, 2f, 1f, 4f), 0.001f)
