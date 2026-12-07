@@ -25,15 +25,34 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Identifies one attempt, including separate previews of the same track. */
+internal class PreviewRequestToken
+
 /** What the short preview player is doing. Only one preview is active at a time. */
 internal sealed interface ProviderPreviewState {
     data object Idle : ProviderPreviewState
 
-    data class Loading(val track: ProviderTrack) : ProviderPreviewState
+    sealed interface Active : ProviderPreviewState {
+        val track: ProviderTrack
+        val token: PreviewRequestToken
+    }
 
-    data class Playing(val track: ProviderTrack, val durationMs: Long) : ProviderPreviewState
+    data class Loading(override val track: ProviderTrack, override val token: PreviewRequestToken) : Active
+
+    data class Playing(
+        override val track: ProviderTrack,
+        val durationMs: Long,
+        override val token: PreviewRequestToken,
+    ) : Active
 
     data class Failed(val track: ProviderTrack, val failure: MusicProviderFailure) : ProviderPreviewState
+}
+
+/** A rendered strip can outlive its request until Compose observes completion or a replacement. */
+internal fun ProviderPreviewState.trackForBarAction(token: PreviewRequestToken, requiresPlaying: Boolean): ProviderTrack? {
+    val active = this as? ProviderPreviewState.Active ?: return null
+    if (active.token !== token || (requiresPlaying && active !is ProviderPreviewState.Playing)) return null
+    return active.track
 }
 
 /**
@@ -60,7 +79,11 @@ internal object ProviderPreview {
     private var focus: AudioFocusRequest? = null
     private var audioManager: AudioManager? = null
 
-    private data class Request(val provider: YandexMusicProvider, val owner: ProviderPreviewOwner)
+    private data class Request(
+        val provider: YandexMusicProvider,
+        val owner: ProviderPreviewOwner,
+        val token: PreviewRequestToken = PreviewRequestToken(),
+    )
     private data class PausedMain(val request: Request, val wasPlaying: Boolean)
 
     private var activeRequest: Request? = null
@@ -103,7 +126,7 @@ internal object ProviderPreview {
             if (wasPlaying) PlaybackEngine.pause()
         }
         activeRequest = request
-        _state.value = ProviderPreviewState.Loading(track)
+        _state.value = ProviderPreviewState.Loading(track, request.token)
         load = scope.launch {
             val result = withContext(Dispatchers.IO) {
                 provider.specialAudio(track.trackId, ProviderSpecialAudio.SMART_PREVIEW)
@@ -120,6 +143,22 @@ internal object ProviderPreview {
     fun stop(resume: Boolean = true) {
         _state.value = ProviderPreviewState.Idle
         cancelActive(resume = resume)
+    }
+
+    fun stopFromBar(token: PreviewRequestToken) {
+        if (barActionTrack(token, requiresPlaying = false) != null) stop()
+    }
+
+    fun playFullFromBar(token: PreviewRequestToken, play: (ProviderTrack) -> Unit) {
+        val track = barActionTrack(token, requiresPlaying = true) ?: return
+        stop(resume = false)
+        play(track)
+    }
+
+    private fun barActionTrack(token: PreviewRequestToken, requiresPlaying: Boolean): ProviderTrack? {
+        val track = _state.value.trackForBarAction(token, requiresPlaying) ?: return null
+        val request = activeRequest ?: return null
+        return track.takeIf { request.token === token && acceptCallback(request) }
     }
 
     /** A sign-out or a new provider login must not resume a queue paused by a previous preview. */
@@ -183,7 +222,7 @@ internal object ProviderPreview {
         created.setOnPreparedListener { media ->
             if (player !== media || !acceptCallback(preview)) return@setOnPreparedListener
             _positionMs.value = 0L
-            _state.value = ProviderPreviewState.Playing(track, media.duration.coerceAtLeast(0).toLong())
+            _state.value = ProviderPreviewState.Playing(track, media.duration.coerceAtLeast(0).toLong(), preview.token)
             media.start()
             startTicker(media, media.duration.coerceAtLeast(0).toLong(), preview)
         }
