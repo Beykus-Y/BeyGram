@@ -37,6 +37,18 @@ class KineticSpeechOfferTest {
     }
 
     @Test
+    fun localNoTextStillRespectsTheExperimentalGenerateToggle() {
+        val local = track(source = TrackAudioSource.LocalFile)
+        assertNull(kineticSpeechOffer(local, noText(), settings(), analysisAllowed = true, hasCompatibleModel = true))
+        assertEquals(
+            R.string.bg_speech_lyrics_transcribe_audio,
+            kineticSpeechOffer(
+                local, noText(), settings(generateLyrics = true), analysisAllowed = true, hasCompatibleModel = true,
+            )?.label,
+        )
+    }
+
+    @Test
     fun yandexTrackWithOfficialLyricsKeepsThemAndOffersNoLocalAction() {
         val offer = kineticSpeechOffer(
             track = track(),
