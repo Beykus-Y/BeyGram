@@ -5,45 +5,55 @@ import android.os.PowerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 /**
  * Measures silence at the start and end of downloaded music in the background. Files are measured one at a time,
  * and not while the battery saver is on. Measuring uses no network, because the file is already downloaded. Secret, view-once and streamed media are never measured.
- * Every file is measured once and then answered from [SilenceEdgeStore].
+ * Every complete version of a file is measured once and then answered from [SilenceEdgeStore].
  */
 internal object SilenceAnalyzer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** One measurement at a time, so requests from quick track changes never decode in parallel. */
-    private val gate = Mutex()
+    private val queue = SilenceMeasurementQueue(scope)
 
-    /** Measures the items that are complete public music files and have no stored result yet. Never blocks the caller. */
+    /**
+     * Measures the items that are complete public music files and have no stored result yet. Only a cheap file-length
+     * check runs before queueing; decoding never blocks the caller.
+     */
     fun request(context: Context, items: List<PlaybackItem>) {
         val app = context.applicationContext
-        val candidates = items.filter { isMeasurable(it) }
-        if (candidates.isEmpty()) return
-        scope.launch {
-            gate.withLock {
-                SilenceEdgeStore.warm(app)
-                for (item in candidates) {
-                    val file = File(item.path)
-                    if (!file.isFile) continue
-                    val key = cacheKey(item)
-                    val length = file.length()
-                    // Only the complete file: a partial download has fewer bytes than the message says it has.
-                    if (!isCompleteCopy(item, length)) continue
-                    if (SilenceEdgeStore.lookup(key, length) != null) continue
-                    // A closed gate only postpones the work: the next queue change asks again.
-                    if (!allowedInBackground(app)) return@launch
-                    // A null result is a failed or timed-out decode. It is not stored, so a later request tries again.
-                    val edges = SilenceEdgeDecoder.analyze(file.path) ?: continue
-                    SilenceEdgeStore.put(app, key, edges, length, System.currentTimeMillis())
-                }
-            }
+        val tasks = items.mapNotNull { item ->
+            if (!isMeasurable(item)) return@mapNotNull null
+            // Only a complete file has a stable version: a partial download has fewer bytes than the message says.
+            val length = completeFileLength(item) ?: return@mapNotNull null
+            val key = cacheKey(item)
+            // Once the store is warm, a stored version needs neither a task nor a background coroutine.
+            if (SilenceEdgeStore.lookup(key, length) != null) return@mapNotNull null
+            MeasurementTask(app, item.path, key, length)
+        }
+        queue.submit(tasks)
+    }
+
+    /** One queued version of one complete file. The file is checked again right before decoding. */
+    private class MeasurementTask(
+        private val app: Context,
+        private val path: String,
+        override val key: String,
+        override val fileLength: Long
+    ) : SilenceMeasurementTask {
+        override suspend fun measure() {
+            SilenceEdgeStore.warm(app)
+            if (SilenceEdgeStore.lookup(key, fileLength) != null) return
+            // A closed gate only postpones the work: the next queue change asks again.
+            if (!allowedInBackground(app)) return
+            val file = File(path)
+            // The file was replaced or removed after it was queued; a new request carries the new version.
+            if (!file.isFile || file.length() != fileLength) return
+            // A null result is a failed or timed-out decode. It is not stored, so a later request tries again.
+            val edges = SilenceEdgeDecoder.analyze(path) ?: return
+            SilenceEdgeStore.put(app, key, edges, fileLength, System.currentTimeMillis())
         }
     }
 
@@ -62,13 +72,6 @@ internal object SilenceAnalyzer {
         if (item.fileId == null) item.key else "${item.accountId}:${item.fileId}"
 
     /**
-     * A Telegram file is complete when its size matches the message. A provider copy is downloaded under its final name
-     * only after the last byte, so any non-empty copy is complete.
-     */
-    private fun isCompleteCopy(item: PlaybackItem, length: Long): Boolean =
-        if (item.fileId == null) length > 0L else item.sizeBytes > 0L && length == item.sizeBytes
-
-    /**
      * The stored measurement of a complete file. Null when the item is not measurable, the file is partial or changed,
      * or it has not been measured yet. Reads only memory and one file length, so it is cheap enough for playback.
      */
@@ -81,6 +84,11 @@ internal object SilenceAnalyzer {
     /** Lengths of files that are known to be complete. A finished file never changes, so the disk is asked once. */
     private val completeLengths = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    /**
+     * The length of a complete file version, or null while it is partial or missing. A Telegram file is complete when
+     * its size matches the message. A provider copy is downloaded under its final name only after the last byte, so
+     * any non-empty copy is complete.
+     */
     private fun completeFileLength(item: PlaybackItem): Long? {
         if (item.fileId == null) return File(item.path).length().takeIf { it > 0L }
         if (item.sizeBytes <= 0L) return null
