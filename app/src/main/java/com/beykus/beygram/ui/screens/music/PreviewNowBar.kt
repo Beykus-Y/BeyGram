@@ -61,10 +61,11 @@ internal fun PreviewNowBar(modifier: Modifier = Modifier) {
             positionMs = positionMs,
             durationMs = preview.durationMs,
             loading = false,
-            onStop = { ProviderPreview.stop() },
+            onStop = { ProviderPreview.stopFromBar(preview.token) },
             onFull = {
-                ProviderPreview.stop(resume = false)
-                ProviderArtwork.playTracks(context, listOf(preview.track), 0)
+                ProviderPreview.playFullFromBar(preview.token) { track ->
+                    ProviderArtwork.playTracks(context, listOf(track), 0)
+                }
             },
             modifier = modifier,
         )
@@ -73,7 +74,7 @@ internal fun PreviewNowBar(modifier: Modifier = Modifier) {
             positionMs = 0L,
             durationMs = 0L,
             loading = true,
-            onStop = { ProviderPreview.stop() },
+            onStop = { ProviderPreview.stopFromBar(preview.token) },
             onFull = null,
             modifier = modifier,
         )
