@@ -83,6 +83,15 @@ class SettingsSearchTest {
         )
     }
 
+    @Test fun localizedDictationQueriesFindTheExistingBgSpeechDestination() {
+        val indexed = SettingsItem.entries.map { item ->
+            SettingsSearchEntry(item, if (item == SettingsItem.Speech) "BG Speech" else item.name, item.keywords)
+        }
+        listOf("диктовка", "голосовой ввод", "voice typing", "Spracheingabe", "dictado", "dictee").forEach { query ->
+            assertEquals(query, listOf(SettingsItem.Speech), filterSettingsSearch(indexed, query).map { it.value })
+        }
+    }
+
     @Test fun everyDestinationBelongsToAHubAndEveryHubHasDestinations() {
         SettingsItem.entries.forEach { item ->
             assertNotEquals("${item.name} must not live on the root", SettingsPage.Root, item.page)
