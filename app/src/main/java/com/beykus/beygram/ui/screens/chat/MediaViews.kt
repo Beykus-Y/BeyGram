@@ -293,7 +293,7 @@ internal const val BUBBLE_MAX_DECODE_DIMENSION = 1536
 private object DecodedImageCache {
     const val MAX_CACHED_DIMENSION = BUBBLE_MAX_DECODE_DIMENSION
     private val cache = object : LruCache<Any, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+        override fun sizeOf(key: Any, value: Bitmap): Int = value.allocationByteCount
     }
 
     fun get(key: Any): Bitmap? = cache.get(key)
