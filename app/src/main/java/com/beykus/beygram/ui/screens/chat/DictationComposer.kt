@@ -457,7 +457,11 @@ internal fun DictationVoiceRecordingDock(
                 Text(
                     stringResource(dictationStatus(ui)),
                     color = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
-                    style = type.labelMedium,
+                    // Use the existing compact type token for wrapped recovery copy, not a
+                    // fixed-dp font size. Accessibility font scaling still applies.
+                    style = if (failed && compactTextAction) {
+                        type.labelSmall.copy(letterSpacing = type.labelMedium.letterSpacing)
+                    } else type.labelMedium,
                     maxLines = if (failed) 3 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).testTag("dictation_voice_status").statusAnnouncement(),
