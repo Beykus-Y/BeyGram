@@ -9,8 +9,33 @@ class CameraCapturePolicyTest {
     @Test
     fun zoomShortcutsFollowTheCapabilitiesOfTheBoundCamera() {
         assertEquals(listOf(0.5f, 1f, 2f, 3f), cameraZoomShortcuts(0.5f, 8f))
-        assertEquals(listOf(1f, 2f), cameraZoomShortcuts(0.6f, 2.8f))
+        assertEquals(listOf(0.6f, 1f, 2f), cameraZoomShortcuts(0.6f, 2.8f))
         assertEquals(emptyList<Float>(), cameraZoomShortcuts(1f, 1f))
+    }
+
+    @Test
+    fun separateRearCamerasMapToOneScaleAndResumeDefaultAtOne() {
+        val base = requireNotNull(cameraZoomRange(1f, 1f, 5f))
+        val wide = requireNotNull(cameraZoomRange(0.62f, 1f, 4f))
+        val tele = requireNotNull(cameraZoomRange(2.4f, 1f, 4f))
+        assertTrue(cameraZoomCanJoin(base, wide))
+        assertTrue(cameraZoomCanJoin(base, tele))
+        assertEquals(1f, wide.toLocal(0.62f), 0.001f)
+        assertEquals(1f, tele.toLocal(2.4f), 0.001f)
+        val candidates = listOf(wide, tele)
+        assertEquals(0, cameraZoomAlternateIndex(base, candidates, 0.8f))
+        assertEquals(-1, cameraZoomAlternateIndex(base, candidates, 1f))
+        assertEquals(-1, cameraZoomAlternateIndex(base, candidates, 2f))
+        assertEquals(1, cameraZoomAlternateIndex(base, candidates, 2.4f))
+    }
+
+    @Test
+    fun missingMetadataAndGapsDoNotInventLensChoices() {
+        val base = requireNotNull(cameraZoomRange(1f, 1f, 5f))
+        assertFalse(cameraZoomCanJoin(base, requireNotNull(cameraZoomRange(1f, 1f, 8f))))
+        assertFalse(cameraZoomCanJoin(base, requireNotNull(cameraZoomRange(0.5f, 1f, 1.5f))))
+        assertEquals(null, cameraZoomRange(Float.NaN, 1f, 4f))
+        assertEquals(-1, cameraZoomAlternateIndex(base, emptyList(), 3f))
     }
 
     @Test

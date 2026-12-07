@@ -46,9 +46,8 @@ class CameraZoomScreenshotTest {
                 CameraZoomControls(
                     ratios = listOf(1f, 2f, 3f),
                     current = ratio.floatValue,
-                    availableCameras = emptyList(),
-                    selectedCamera = null,
-                    onSelectCamera = {},
+                    range = 1f..3f,
+                    onSetZoom = { ratio.floatValue = it },
                     onZoomBy = {},
                     onSelect = { ratio.floatValue = it },
                 )
@@ -81,9 +80,8 @@ class CameraZoomScreenshotTest {
                 CameraZoomControls(
                     ratios = listOf(1f, 2f, 3f),
                     current = ratio.floatValue,
-                    availableCameras = emptyList(),
-                    selectedCamera = null,
-                    onSelectCamera = {},
+                    range = 1f..3f,
+                    onSetZoom = { ratio.floatValue = it },
                     onZoomBy = { zoomBy *= it },
                     onSelect = { ratio.floatValue = it },
                 )
