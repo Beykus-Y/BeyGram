@@ -66,6 +66,37 @@ class CallsScreenRetryTest {
         assertEquals(listOf("", "", ""), requests.toList())
     }
 
+    @Test
+    fun anEmptyPageWithACursorCanContinueToOlderCalls() {
+        val requests = CopyOnWriteArrayList<String>()
+        val app = RuntimeEnvironment.getApplication()
+        compose.setContent {
+            BeyGramTheme {
+                CallsScreen(
+                    loadCalls = { offset ->
+                        requests += offset
+                        when (offset) {
+                            "" -> Result.success(CallHistoryPage(emptyList(), "older-calls"))
+                            "older-calls" -> Result.success(CallHistoryPage(listOf(call(4L, "Older call")), ""))
+                            else -> error("Unexpected call-history cursor")
+                        }
+                    },
+                    observeFile = { MutableStateFlow(MediaFileState(it)) },
+                    downloadFile = {},
+                )
+            }
+        }
+
+        val more = compose.onNodeWithText(app.getString(R.string.calls_show_more)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.calls_empty)).assertDoesNotExist()
+        assertEquals(listOf(""), requests.toList())
+        more.performClick()
+
+        compose.onNodeWithText("Older call").assertIsDisplayed()
+        more.assertDoesNotExist()
+        assertEquals(listOf("", "older-calls"), requests.toList())
+    }
+
     private fun call(id: Long, name: String) = CallRecord(
         messageId = id, chatId = 1L, title = name, photo = null, avatarColorArgb = 0L,
         isVideo = false, isOutgoing = false, status = CallStatus.Answered, durationSeconds = 60,

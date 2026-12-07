@@ -139,7 +139,12 @@ fun CallsScreen(
                 TextButton(onClick = { load(currentFailure.offset) }) { Text(stringResource(R.string.common_retry)) }
             }
             calls.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = topInset).padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.calls_empty), color = palette.textSecondary)
+                // A page can contain no displayable calls without being the end of the history.
+                if (nextOffset.isNotEmpty()) {
+                    TextButton(onClick = { load(nextOffset) }) { Text(stringResource(R.string.calls_show_more)) }
+                } else {
+                    Text(stringResource(R.string.calls_empty), color = palette.textSecondary)
+                }
             }
             else -> Box(
                 // The history is one group card, as a settings list is; the rows inside carry no glass of their own.
