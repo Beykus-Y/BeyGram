@@ -38,12 +38,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import com.beykus.beygram.ui.components.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -62,6 +65,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.DropdownMenu
 import com.beykus.beygram.ui.components.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -96,6 +100,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.data.appearance.DesignStyle
@@ -388,14 +393,11 @@ private fun CameraChrome(
                                 boundVideoProfile = controller.boundVideoProfile,
                                 videoLimitSeconds = controller.videoLimitSeconds,
                                 estimatedVideoSeconds = controller.videoBudget?.estimatedSeconds,
-                                availableCameras = controller.availableCameras,
-                                selectedCamera = controller.selectedCamera,
                                 onSelectPhotoMode = controller::selectPhotoMode,
                                 onNextTimer = controller::nextTimer,
                                 onCyclePhotoFlash = controller::cyclePhotoFlash,
                                 onSelectCompactVideo = controller::selectCompactVideo,
                                 onSetVideoLimit = controller::setVideoLimit,
-                                onSelectCamera = controller::selectCamera
                             )
                             Spacer(Modifier.height(8.dp))
                         }
@@ -479,6 +481,9 @@ private fun CameraChrome(
                 CameraZoomControls(
                     ratios = if (controller.ready) controller.zoomShortcuts else emptyList(),
                     current = controller.zoomRatio,
+                    availableCameras = if (controller.cameraChoiceEnabled) controller.availableCameras else emptyList(),
+                    selectedCamera = controller.selectedCamera,
+                    onSelectCamera = controller::selectCamera,
                     onZoomBy = controller::zoomBy,
                     onSelect = { ratio -> controller.animateZoomTo(ratio, zoomMotion.animationSpec()) },
                 )
@@ -601,14 +606,11 @@ internal fun CameraQuickSettingsPanel(
     boundVideoProfile: CameraCaptureController.VideoProfile?,
     videoLimitSeconds: Int,
     estimatedVideoSeconds: Int?,
-    availableCameras: List<CameraCaptureController.CameraChoice>,
-    selectedCamera: CameraCaptureController.CameraChoice?,
     onSelectPhotoMode: (CameraPhotoMode) -> Unit,
     onNextTimer: () -> Unit,
     onCyclePhotoFlash: () -> Unit,
     onSelectCompactVideo: (Boolean) -> Unit,
     onSetVideoLimit: (Int) -> Unit,
-    onSelectCamera: (CameraCaptureController.CameraChoice) -> Unit
 ) {
     val design = LocalDesignSystem.current
     val surface = MaterialTheme.colorScheme.surface
@@ -648,16 +650,6 @@ internal fun CameraQuickSettingsPanel(
                 CameraVideoProfileChips(compactVideo, boundVideoProfile, onSelectCompactVideo)
                 CameraDurationChips(videoLimitSeconds, onSetVideoLimit)
                 CameraVideoStorageEstimate(estimatedVideoSeconds, videoLimitSeconds)
-            }
-            if (availableCameras.size > 1) {
-                Text(stringResource(R.string.camera_choice_group_title), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelMedium)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    availableCameras.forEach { cameraChoice ->
-                        val label = stringResource(R.string.camera_number, cameraChoice.number)
-                        CameraValueChip(label, cameraChoice == selectedCamera, label) { onSelectCamera(cameraChoice) }
-                    }
-                }
             }
             Text(stringResource(R.string.camera_limit_summary), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
@@ -838,48 +830,130 @@ internal fun CameraVideoProfileChips(
     }
 }
 
-/** The current zoom owns one readout; a matching selected preset already displays it. */
+/**
+ * One anchored readout for the current ratio; camera numbers and scale presets are
+ * separate options of that control. A CameraX ID is not a measured physical lens.
+ */
 @Composable
 internal fun CameraZoomControls(
     ratios: List<Float>,
     current: Float,
+    availableCameras: List<CameraCaptureController.CameraChoice>,
+    selectedCamera: CameraCaptureController.CameraChoice?,
+    onSelectCamera: (CameraCaptureController.CameraChoice) -> Unit,
     onZoomBy: (Float) -> Unit,
     onSelect: (Float) -> Unit,
 ) {
     val currentLabel = stringResource(R.string.recorder_zoom_value, current)
-    val ratioLabels = ratios.map { stringResource(R.string.recorder_zoom_value, it) }
+    val chooseCamera = availableCameras.size > 1
+    val hasOptions = chooseCamera || ratios.isNotEmpty()
+    val currentCameraLabel = selectedCamera?.let { stringResource(R.string.camera_number, it.number) }
+    val description = stringResource(R.string.camera_zoom_menu)
+    val zoomIn = stringResource(R.string.camera_zoom_in)
+    val zoomOut = stringResource(R.string.camera_zoom_out)
     val zoomBy by rememberUpdatedState(onZoomBy)
-    Row(
-        Modifier.pointerInput(Unit) {
-            val dragDistance = 180.dp.toPx()
-            detectVerticalDragGestures { change, amount ->
-                change.consume()
-                zoomBy(exp(-amount / dragDistance))
-            }
-        },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (currentLabel !in ratioLabels) {
+    var expanded by remember(hasOptions) { mutableStateOf(false) }
+    val shape = styledShape(24.dp)
+    val colors = MaterialTheme.colorScheme
+    val foreground = if (expanded) colors.onPrimary else colors.onSurface
+    val background = if (expanded) colors.primary else colors.surface.copy(alpha = 0.94f)
+
+    Box {
+        Row(
+            Modifier.width(124.dp).defaultMinSize(minHeight = 48.dp)
+                .clip(shape).background(background)
+                .then(if (hasOptions) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
+                .pointerInput(Unit) {
+                    val dragDistance = 180.dp.toPx()
+                    detectVerticalDragGestures { change, amount ->
+                        change.consume()
+                        zoomBy(exp(-amount / dragDistance))
+                    }
+                }
+                .semantics(mergeDescendants = true) {
+                    contentDescription = description
+                    stateDescription = listOfNotNull(currentLabel, currentCameraLabel).joinToString(", ")
+                    if (ratios.isNotEmpty()) {
+                        customActions = listOf(
+                            CustomAccessibilityAction(zoomIn) { zoomBy(1.5f); true },
+                            CustomAccessibilityAction(zoomOut) { zoomBy(1f / 1.5f); true }
+                        )
+                    }
+                }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                currentLabel,
-                color = Color.White, fontSize = 12.sp,
-                modifier = Modifier.background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                currentLabel, color = foreground, fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clearAndSetSemantics { },
             )
+            if (hasOptions) {
+                Icon(
+                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null, modifier = Modifier.size(18.dp), tint = foreground,
+                )
+            }
         }
-        if (ratios.isNotEmpty()) CameraZoomChips(ratios, current, onSelect)
+        DropdownMenu(
+            expanded = expanded && hasOptions,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.widthIn(min = 176.dp, max = 248.dp),
+        ) {
+            if (chooseCamera) {
+                CameraZoomMenuHeader(stringResource(R.string.camera_choice_group_title))
+                Column(Modifier.selectableGroup()) {
+                    availableCameras.forEach { camera ->
+                        val label = stringResource(R.string.camera_number, camera.number)
+                        CameraZoomMenuOption(label, camera == selectedCamera) {
+                            expanded = false
+                            onSelectCamera(camera)
+                        }
+                    }
+                }
+            }
+            if (ratios.isNotEmpty()) {
+                CameraZoomMenuHeader(stringResource(R.string.camera_zoom_presets))
+                Column(Modifier.selectableGroup()) {
+                    ratios.forEach { ratio ->
+                        val label = stringResource(R.string.recorder_zoom_value, ratio)
+                        CameraZoomMenuOption(label, currentLabel == label) {
+                            expanded = false
+                            onSelect(ratio)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-internal fun CameraZoomChips(ratios: List<Float>, current: Float, onSelect: (Float) -> Unit) {
-    val currentLabel = stringResource(R.string.recorder_zoom_value, current)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ratios.forEach { ratio ->
-            val display = stringResource(R.string.recorder_zoom_value, ratio)
-            CameraValueChip(display, currentLabel == display, display) { onSelect(ratio) }
-        }
+private fun CameraZoomMenuHeader(label: String) {
+    Text(
+        label, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
+    )
+}
+
+@Composable
+private fun CameraZoomMenuOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = styledShape(16.dp)
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp)
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(shape).background(if (selected) colors.primaryContainer else Color.Transparent)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            label, color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.clearAndSetSemantics { },
+        )
     }
 }
 
@@ -1015,9 +1089,10 @@ private fun CameraValueChip(text: String, selected: Boolean, description: String
     val colors = MaterialTheme.colorScheme
     val background = if (selected) colors.primary else colors.surfaceVariant.copy(alpha = 0.96f)
     val foreground = if (selected) colors.onPrimary else colors.onSurfaceVariant
+    val shape = styledShape(24.dp)
     Box(
         Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp)
-            .background(background, styledShape(24.dp))
+            .clip(shape).background(background)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = description }
             .padding(horizontal = 16.dp, vertical = 10.dp),

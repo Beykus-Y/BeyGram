@@ -22,6 +22,8 @@
     <string name="camera_switch_state_back">Основная камера</string>
     <string name="camera_switch_state_front">Фронтальная камера</string>
     <string name="camera_preview_description">Видоискатель камеры</string>
+    <string name="camera_zoom_menu">Управление масштабом</string>
+    <string name="camera_zoom_presets">Быстрый масштаб</string>
     <string name="camera_zoom_in">Приблизить</string>
     <string name="camera_zoom_out">Отдалить</string>
 
