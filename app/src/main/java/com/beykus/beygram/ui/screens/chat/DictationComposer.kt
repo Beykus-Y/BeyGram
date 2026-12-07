@@ -424,17 +424,6 @@ internal fun DictationVoiceRecordingDock(
         val previewScale = fontScale.coerceAtLeast(1f)
         val boundedHeight = maxHeight.value.isFinite()
         val failed = ui.phase == DictationPhase.Failed
-        // A stopped recorder no longer needs its meter/timer. Give that space to the explanation,
-        // but reserve the full action row before allowing the error to wrap in a short composer.
-        val statusLineHeight = with(LocalDensity.current) {
-            (type.labelMedium.lineHeight.takeIf { it.isSpecified } ?: 16.sp).toDp()
-        }
-        val controlsAndPadding = 48.dp + design.spacing.xxs * 2 + design.spacing.xs * 2
-        val statusLines = when {
-            !failed -> 1
-            !boundedHeight -> 3
-            else -> ((maxHeight - controlsAndPadding) / statusLineHeight).toInt().coerceIn(1, 3)
-        }
         val previewLines = when {
             !locked || !ui.hasLiveText || maxHeight < maxOf(150.dp, 68.dp + 36.dp * previewScale) -> 0
             maxHeight < 150.dp + 56.dp * (previewScale - 1f) -> 1
@@ -452,9 +441,12 @@ internal fun DictationVoiceRecordingDock(
                 withStyle(SpanStyle(color = palette.textSecondary, fontStyle = FontStyle.Italic)) { append(ui.draftText) }
             }
         }
-        Column(Modifier.fillMaxWidth()) {
+        val status: @Composable () -> Unit = {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = design.spacing.md, vertical = design.spacing.xs),
+                Modifier.fillMaxWidth().padding(
+                    horizontal = if (failed) design.spacing.xs else design.spacing.md,
+                    vertical = if (failed) 0.dp else design.spacing.xs,
+                ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(design.spacing.sm),
             ) {
@@ -466,7 +458,7 @@ internal fun DictationVoiceRecordingDock(
                     stringResource(dictationStatus(ui)),
                     color = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
                     style = type.labelMedium,
-                    maxLines = statusLines,
+                    maxLines = if (failed) 3 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).testTag("dictation_voice_status").statusAnnouncement(),
                 )
@@ -474,9 +466,9 @@ internal fun DictationVoiceRecordingDock(
                     CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), color = palette.accent, strokeWidth = 2.dp)
                 }
             }
+        }
+        val preview: @Composable (Modifier) -> Unit = { previewSpace ->
             if (previewLines > 0) {
-                // In a bounded composer, measure the status and the controls before allocating the preview.
-                val previewSpace = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
                 val previewScroll = rememberScrollState()
                 val lineHeight = type.bodyMedium.lineHeight.takeIf { it.isSpecified } ?: 20.sp
                 val previewHeight = with(LocalDensity.current) { lineHeight.toDp() } * previewLines
@@ -495,6 +487,19 @@ internal fun DictationVoiceRecordingDock(
                         .testTag("dictation_locked_preview").verticalScroll(previewScroll)
                         .padding(horizontal = design.spacing.md),
                 )
+            }
+        }
+        Column(Modifier.fillMaxWidth()) {
+            if (failed && boundedHeight) {
+                // Outer Column measures the non-weighted 48 dp recovery row first. The error and
+                // any partial transcript only use the remaining height, even with nonlinear fonts.
+                Column(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+                    status()
+                    preview(Modifier.weight(1f, fill = false))
+                }
+            } else {
+                status()
+                preview(if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier)
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = design.spacing.xs, vertical = design.spacing.xxs),
