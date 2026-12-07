@@ -120,6 +120,8 @@ import com.beykus.beygram.data.media.cameraVideoLimitSeconds
 import com.beykus.beygram.security.AppLockManager
 import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.motion.MotionToken
+import com.beykus.beygram.ui.motion.fadeEnter
+import com.beykus.beygram.ui.motion.fadeExit
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import kotlin.math.exp
 import java.io.File
@@ -201,6 +203,9 @@ internal fun CameraCaptureScreen(
     }
     LaunchedEffect(controller, controller.mode, controller.videoLimitSeconds, audioGranted) {
         controller.refreshVideoBudget(audioGranted)
+    }
+    LaunchedEffect(controller.recording, controller.startingRecording) {
+        if (controller.recording || controller.startingRecording) settingsExpanded = false
     }
     DisposableEffect(controller) {
         onDispose { controller.dispose() }
@@ -346,6 +351,8 @@ private fun CameraChrome(
     onRequestAudio: () -> Unit,
     onClose: () -> Unit
 ) {
+    val recording = controller.recording || controller.startingRecording
+    val settingsMotion = rememberMotionSpec(MotionToken.PickerSwitch)
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             CameraIconControl(Icons.Rounded.Close, stringResource(R.string.camera_close_description), onClose)
@@ -356,32 +363,19 @@ private fun CameraChrome(
                     stringResource(if (controller.flashEnabled) R.string.camera_torch_off else R.string.camera_torch_on),
                     controller::toggleFlash
                 )
-                Spacer(Modifier.width(4.dp))
-            }
-            if (!controller.recording && !controller.startingRecording) {
-                CameraIconControl(
-                    if (settingsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.Tune,
-                    stringResource(if (settingsExpanded) R.string.camera_settings_close else R.string.camera_settings_open),
-                    { onSettingsExpandedChange(!settingsExpanded) }
-                )
-                Spacer(Modifier.width(4.dp))
-            }
-            if (controller.canSwitchCamera) {
-                CameraSwitchControl(
-                    enabled = controller.cameraSwitchEnabled,
-                    recording = controller.cameraSwitchBlockedByRecording,
-                    front = controller.frontCamera,
-                    onSwitch = controller::switchCamera
-                )
             }
         }
         Spacer(Modifier.weight(1f))
         CameraChromeBottomLayout(
             modifier = Modifier.padding(horizontal = 16.dp),
             onContentTopChanged = onBottomControlsTopChanged,
-            panel = if (!controller.recording && !controller.startingRecording) {
+            panel = if (!recording) {
                 {
-                    AnimatedVisibility(visible = settingsExpanded) {
+                    AnimatedVisibility(
+                        visible = settingsExpanded,
+                        enter = settingsMotion.fadeEnter(),
+                        exit = settingsMotion.fadeExit()
+                    ) {
                         Column {
                             CameraQuickSettingsPanel(
                                 mode = controller.mode,
@@ -409,72 +403,127 @@ private fun CameraChrome(
                 }
             } else null
         ) {
-            if (controller.mode == CameraCaptureMode.Video && !audioGranted) {
-                Text(
-                    stringResource(R.string.camera_permission_audio_missing),
-                    color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(bottom = 6.dp)
-                )
-            }
-            if (controller.recording || controller.startingRecording) {
-                val elapsed = (controller.elapsedMs / 1000L).toInt()
-                Text(
-                    stringResource(R.string.camera_recording_time, duration(elapsed), duration(controller.videoLimitSeconds)),
-                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.errorAnnouncement()
-                )
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { cameraRecordingProgress(controller.videoLimitSeconds, controller.elapsedMs) },
-                    modifier = Modifier.width(220.dp).height(4.dp),
-                    color = Color(0xFFFF5A5F),
-                    trackColor = Color.White.copy(alpha = 0.25f)
-                )
-                if (controller.cameraSwitchBlockedByRecording) {
+            CameraCaptureDock(
+                settings = {
+                    if (!recording) {
+                        CameraSettingsToggle(settingsExpanded) { onSettingsExpandedChange(!settingsExpanded) }
+                    }
+                },
+                shutter = { CameraShutter(controller) },
+                switchCamera = {
+                    if (controller.canSwitchCamera) {
+                        CameraSwitchControl(
+                            enabled = controller.cameraSwitchEnabled,
+                            recording = controller.cameraSwitchBlockedByRecording,
+                            front = controller.frontCamera,
+                            onSwitch = controller::switchCamera
+                        )
+                    }
+                }
+            ) {
+                error?.let { message ->
+                    Row(
+                        Modifier.fillMaxWidth().background(Color(0xCC8A1F1F), RoundedCornerShape(12.dp)).padding(start = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(message, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f).errorAnnouncement())
+                        CameraIconControl(Icons.Rounded.Close, stringResource(R.string.common_close), onDismissError)
+                    }
+                }
+                if (controller.mode == CameraCaptureMode.Video && !audioGranted) {
+                    Text(
+                        stringResource(R.string.camera_permission_audio_missing),
+                        color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                }
+                if (recording) {
+                    val elapsed = (controller.elapsedMs / 1000L).toInt()
+                    Text(
+                        stringResource(R.string.camera_recording_time, duration(elapsed), duration(controller.videoLimitSeconds)),
+                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.errorAnnouncement()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { cameraRecordingProgress(controller.videoLimitSeconds, controller.elapsedMs) },
+                        modifier = Modifier.width(220.dp).height(4.dp),
+                        color = Color(0xFFFF5A5F),
+                        trackColor = Color.White.copy(alpha = 0.25f)
+                    )
+                    if (controller.cameraSwitchBlockedByRecording) {
+                        Spacer(Modifier.height(8.dp))
+                        CameraSwitchRecordingHint(recording = controller.recording)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (controller.mode == CameraCaptureMode.Photo && controller.photoBusy) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        TextButton(onClick = controller::cancelPhoto) { Text(stringResource(R.string.camera_photo_cancel), color = Color.White) }
+                    }
                     Spacer(Modifier.height(8.dp))
-                    CameraSwitchRecordingHint(recording = controller.recording)
                 }
-                Spacer(Modifier.height(10.dp))
-            }
-            if (controller.mode == CameraCaptureMode.Photo && controller.photoBusy) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                    TextButton(onClick = controller::cancelPhoto) { Text(stringResource(R.string.camera_photo_cancel), color = Color.White) }
+                if (!recording) {
+                    ModeSwitch(controller, audioGranted, onRequestAudio)
+                    CameraCaptureSummary(controller)
+                    Spacer(Modifier.height(6.dp))
+                } else {
+                    Text(
+                        stringResource(R.string.camera_recording_description),
+                        color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(8.dp))
-            }
-            if (!controller.recording && !controller.startingRecording) {
-                ModeSwitch(controller, audioGranted, onRequestAudio)
-                CameraCaptureSummary(controller)
-                Spacer(Modifier.height(6.dp))
-            } else {
-                Text(
-                    stringResource(R.string.camera_recording_description),
-                    color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp
+                val zoomMotion = rememberMotionSpec(MotionToken.MicroFeedback)
+                CameraZoomControls(
+                    ratios = if (controller.ready) controller.zoomShortcuts else emptyList(),
+                    current = controller.zoomRatio,
+                    onZoomBy = controller::zoomBy,
+                    onSelect = { ratio -> controller.animateZoomTo(ratio, zoomMotion.animationSpec()) },
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
             }
-            val zoomMotion = rememberMotionSpec(MotionToken.MicroFeedback)
-            CameraZoomControls(
-                ratios = if (controller.ready) controller.zoomShortcuts else emptyList(),
-                current = controller.zoomRatio,
-                onZoomBy = controller::zoomBy,
-                onSelect = { ratio -> controller.animateZoomTo(ratio, zoomMotion.animationSpec()) },
-            )
-            Spacer(Modifier.height(6.dp))
-            CameraShutter(controller)
             Spacer(Modifier.height(8.dp))
-            error?.let { message ->
-                Row(
-                    Modifier.fillMaxWidth().background(Color(0xCC8A1F1F), RoundedCornerShape(12.dp)).padding(start = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(message, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f).errorAnnouncement())
-                    CameraIconControl(Icons.Rounded.Close, stringResource(R.string.common_close), onDismissError)
-                }
-            }
         }
     }
+}
+
+/**
+ * Primary controls are stable at the bottom of the viewfinder. Equal side slots center the
+ * shutter even if settings are hidden during recording or there is no second camera.
+ */
+@Composable
+internal fun CameraCaptureDock(
+    settings: @Composable () -> Unit,
+    shutter: @Composable () -> Unit,
+    switchCamera: @Composable () -> Unit,
+    controlsAbove: @Composable ColumnScope.() -> Unit
+) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.weight(1f, fill = false).fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = controlsAbove
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.weight(1f).height(48.dp), contentAlignment = Alignment.Center) { settings() }
+            shutter()
+            Box(Modifier.weight(1f).height(48.dp), contentAlignment = Alignment.Center) { switchCamera() }
+        }
+    }
+}
+
+@Composable
+internal fun CameraSettingsToggle(expanded: Boolean, onToggle: () -> Unit) {
+    CameraIconControl(
+        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.Tune,
+        stringResource(if (expanded) R.string.camera_settings_close else R.string.camera_settings_open),
+        onToggle
+    )
 }
 
 /**
@@ -574,7 +623,11 @@ internal fun CameraQuickSettingsPanel(
                 style = MaterialTheme.typography.titleSmall)
             if (mode == CameraCaptureMode.Photo) {
                 if (photoModes.isNotEmpty()) CameraPhotoModeChips(photoModes, photoMode, onSelectPhotoMode)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     CameraPill(
                         icon = { tint -> Icon(Icons.Rounded.Timer, null, tint = tint, modifier = Modifier.size(20.dp)) },
                         text = when (timerSeconds) {
@@ -676,7 +729,7 @@ private fun CameraIconControl(
     enabled: Boolean = true,
     state: String? = null
 ) {
-    val shape = CircleShape
+    val shape = styledShape(24.dp)
     Box(
         Modifier.size(48.dp).clip(shape)
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
@@ -775,7 +828,11 @@ internal fun CameraVideoProfileChips(
 ) {
     val autoLabel = cameraVideoProfileLabel(compact, boundProfile)
     val compactLabel = stringResource(R.string.camera_video_compact)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         CameraValueChip(autoLabel, !compact, autoLabel) { onSelectCompact(false) }
         CameraValueChip(compactLabel, compact, compactLabel) { onSelectCompact(true) }
     }
