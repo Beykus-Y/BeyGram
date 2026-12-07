@@ -55,7 +55,10 @@ internal object KaraokePlayback {
     private val _state = MutableStateFlow(KaraokeUiState())
     val state: StateFlow<KaraokeUiState> = _state.asStateFlow()
 
-    /** Karaoke files in use, by player key. Rows keep their alternate file for the lifetime of the process. */
+    /**
+     * Downloaded copies by player key. A copy is active only while the current row's path is that file, so the map
+     * may keep a row's file across a queue without claiming that the original is the instrumental.
+     */
     private val enabled = LinkedHashMap<String, File>()
     private var job: Job? = null
     private var generation: Long? = null
@@ -70,20 +73,34 @@ internal object KaraokePlayback {
         }
     }
 
-    /** Toggles the current track, when the service reports a karaoke file for it. [onFailure] runs on the main thread. */
-    fun toggle(context: Context, onFailure: (MusicProviderFailure) -> Unit = {}) {
+    /**
+     * Selects vocals or the instrumental for the row [key] that the control was drawn for. A tap from a stale control
+     * of another row, or a repeated tap on the mode already playing, changes nothing. [onFailure] runs on the main thread.
+     */
+    fun setInstrumental(
+        context: Context,
+        key: String,
+        instrumental: Boolean,
+        onFailure: (MusicProviderFailure) -> Unit = {},
+    ) {
         val playback = PlaybackEngine.state.value
-        val key = playback.item?.key ?: return
+        val state = _state.value
+        val action = karaokeSwitchAction(
+            playback = playback,
+            requestedKey = key,
+            instrumental = instrumental,
+            files = enabled,
+            loading = state.loading && state.trackKey == key,
+        )
+        if (action == KaraokeSwitch.None) return
         val track = ProviderTracks.byKey(key) ?: return
         if (ProviderSpecialAudio.KARAOKE !in track.specialAudio) return
-        if (_state.value.loading) return
-        if (enabled.containsKey(key)) {
-            job?.cancel()
-            job = null
-            disable(key)
-        } else {
-            job?.cancel()
-            enable(context.applicationContext, key, track, onFailure)
+        job?.cancel()
+        job = null
+        when (action) {
+            KaraokeSwitch.None -> Unit
+            KaraokeSwitch.Disable -> disable(key)
+            KaraokeSwitch.Enable -> enable(context.applicationContext, key, track, onFailure)
         }
     }
 
@@ -119,7 +136,7 @@ internal object KaraokePlayback {
         }
         val track = key?.let(ProviderTracks::byKey)
         val available = track != null && ProviderSpecialAudio.KARAOKE in track.specialAudio
-        val enabledHere = key != null && enabled.containsKey(key)
+        val enabledHere = key != null && playingKaraokeFile(playback, key, enabled) != null
         // A gain belongs to the karaoke file of one row; a different row or the original must not inherit it.
         if (enhancerKey != null && (enhancerKey != key || !enabledHere)) releaseLoudness()
         if (current.trackKey == key) {
@@ -213,7 +230,7 @@ internal object KaraokePlayback {
 
     private fun disable(key: String) {
         val now = PlaybackEngine.state.value
-        if (now.item?.key == key) {
+        if (playingKaraokeFile(now, key, enabled) != null) {
             PlaybackEngine.replaceCurrentSource("", now.positionMs, now.intentPlaying || now.playing)
         }
         releaseLoudness()
@@ -250,13 +267,15 @@ internal object KaraokePlayback {
      */
     private fun applyLoudness(gainMb: Int, key: String, retries: Int = 3) {
         if (gainMb <= 0) return
-        if (enabled[key] == null) return
+        if (playingKaraokeFile(PlaybackEngine.state.value, key, enabled) == null) return
         val session = PlaybackEngine.currentAudioSessionId()
         if (session == null || session <= 0) {
             if (retries > 0) {
                 scope.launch {
                     delay(250)
-                    if (enabled[key] != null) applyLoudness(gainMb, key, retries - 1)
+                    if (playingKaraokeFile(PlaybackEngine.state.value, key, enabled) != null) {
+                        applyLoudness(gainMb, key, retries - 1)
+                    }
                 }
             }
             return

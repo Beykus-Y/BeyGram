@@ -253,7 +253,7 @@ internal fun PlayerProviderTrackMenuItems(key: String, onDismiss: () -> Unit, on
             },
             onClick = {
                 onDismiss()
-                KaraokePlayback.toggle(context) {
+                KaraokePlayback.setInstrumental(context, track.key, instrumental = !enabled) {
                     Toast.makeText(context, R.string.music_provider_karaoke_failed, Toast.LENGTH_SHORT).show()
                 }
             }
