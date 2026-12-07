@@ -62,6 +62,15 @@ internal fun chatScrollAnchorOf(
     )
 }
 
+/** Use the measured row key when lazy layout has already preserved the previous bottom row at a nonzero index. */
+internal fun wasAtChatBottomForArrival(
+    atBottomPosition: Boolean,
+    nearBottomOffset: Boolean,
+    measuredFirstKey: String?,
+    previousBottomKey: String?,
+): Boolean = atBottomPosition ||
+    (nearBottomOffset && measuredFirstKey != null && measuredFirstKey == previousBottomKey)
+
 /** Decide if a newly arrived newest message should move the list to the bottom. */
 internal fun shouldFollowNewest(wasAtBottom: Boolean, userScrolling: Boolean, newestOutgoing: Boolean, localSendPending: Boolean, hasNewerMessages: Boolean): Boolean =
     !hasNewerMessages && ((newestOutgoing && localSendPending) || (wasAtBottom && !userScrolling))
