@@ -45,7 +45,7 @@ class FocusOrderAudioManagerShadow : ShadowAudioManager() {
     @Implementation(minSdk = 26)
     override fun requestAudioFocus(request: android.media.AudioFocusRequest): Int {
         val app = RuntimeEnvironment.getApplication() as Application
-        FocusOrderProbe.serviceWasStartedAtFocusRequest = shadowOf(app).nextStartedService != null
+        FocusOrderProbe.serviceWasStartedAtFocusRequest = shadowOf(app).peekNextStartedService() != null
         return super.requestAudioFocus(request)
     }
 }
@@ -186,6 +186,20 @@ class PlaybackEngineFocusTest {
     }
 
     @Test
+    fun explicitStopClearsPlayWhenReadyBeforeTheNextSilentRestore() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+
+        engine.togglePlayPauseFromUi()
+        assertTrue(player.playWhenReady)
+
+        engine.stopAll()
+
+        assertFalse(player.playWhenReady)
+        assertFalse(engine.state.value.intentPlaying)
+    }
+
+    @Test
     fun foregroundPlayWithDeniedFocusLeavesExistingPausedServiceAlone() = withRestoredMusic { context, player ->
         val audio = shadowOf(context.getSystemService(AudioManager::class.java))
         val app = shadowOf(context)
@@ -211,7 +225,7 @@ class PlaybackEngineFocusTest {
 
     @Test
     @Config(shadows = [FocusOrderAudioManagerShadow::class])
-    fun resumedButNotTopNewQueueKeepsDevFocusBeforeServiceOrder() = withRestoredMusic { context, player ->
+    fun deniedNonTopNewQueueDoesNotStartServiceAndGrantedFreshPlayStartsOnce() = withRestoredMusic { context, player ->
         val audio = shadowOf(context.getSystemService(AudioManager::class.java))
         val app = shadowOf(context)
         assertTrue(field("foreground").getBoolean(engine))
@@ -220,14 +234,49 @@ class PlaybackEngineFocusTest {
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
         val current = engine.state.value.item!!
 
-        engine.playQueue(context, listOf(
+        val queue = listOf(
             current.copy(key = "background-focus-first", title = "First"),
             current.copy(key = "background-focus-second", title = "Second"),
-        ), 0)
+        )
+        engine.playQueue(context, queue, 0)
 
         assertFalse(player.playWhenReady)
+        assertFalse(engine.state.value.intentPlaying)
         assertEquals(false, FocusOrderProbe.serviceWasStartedAtFocusRequest)
+        assertNull(app.nextStartedService)
+        assertNull(app.nextStoppedService)
+
+        // Re-selecting the same item calls togglePlayPause instead of the fresh startQueue path.
+        // Pick a different item so both halves exercise the scope of this fix.
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.playQueue(context, queue, 1)
+
+        assertTrue(player.playWhenReady)
+        assertEquals(queue[1].key, engine.state.value.item?.key)
         assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+        assertNull(app.nextStartedService)
+        assertNull(app.nextStoppedService)
+    }
+
+    @Test
+    fun deniedNonTopNewSingleLeavesAnExistingPausedServiceAlone() = withRestoredMusic { context, player ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val app = shadowOf(context)
+        val current = engine.state.value.item!!
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.togglePlayPauseFromUi()
+        assertTrue(player.playWhenReady)
+        assertEquals(PlaybackService::class.java.name, app.nextStartedService?.component?.className)
+        engine.pause()
+        assertNull(app.nextStoppedService)
+
+        engine.setTopResumedActivity(false)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        engine.play(context, current.copy(key = "denied-non-top-single", title = "New single"))
+
+        assertFalse(player.playWhenReady)
+        assertFalse(engine.state.value.intentPlaying)
+        assertNull(app.nextStartedService)
         assertNull(app.nextStoppedService)
     }
 

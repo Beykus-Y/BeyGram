@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import com.beykus.beygram.R
 import com.beykus.beygram.ui.accessibility.statusAnnouncement
@@ -395,6 +397,9 @@ internal fun DictationLiveSurface(
 private val DictationCompactSurfaceBelow = 300.dp
 private val DictationMinimalSurfaceBelow = 220.dp
 
+/** Minimum dock width for the labelled "to draft" action, scaled with the user's font size. */
+private val DictationVoiceTextActionMin = 240.dp
+
 /** Compact active recorder content used by the production composer while shared-PCM dictation is opted in. */
 @Composable
 internal fun DictationVoiceRecordingDock(
@@ -412,6 +417,11 @@ internal fun DictationVoiceRecordingDock(
     BoxWithConstraints(modifier.fillMaxWidth().testTag("dictation_voice_recording_dock")) {
         // In landscape or above an open IME, preserve the transport and explicit actions before the optional text.
         val showLockedPreview = locked && ui.hasLiveText && maxHeight >= 150.dp
+        // A labelled text action needs more room as the user's font grows. Below that room, keep the same 48 dp action
+        // as an icon with an explicit accessibility label instead of clipping/overlapping the pause and cancel controls.
+        val compactTextAction = maxWidth < DictationVoiceTextActionMin * LocalDensity.current.fontScale
+        val canUseText = ui.canFinish || ui.canInsertPartial
+        val useTextLabel = stringResource(R.string.bg_speech_finish_and_use_text)
         val annotated = remember(ui.stableText, ui.draftText, palette.textPrimary, palette.textSecondary) {
             buildAnnotatedString {
                 withStyle(SpanStyle(color = palette.textPrimary)) { append(ui.stableText) }
@@ -477,17 +487,38 @@ internal fun DictationVoiceRecordingDock(
                     onClick = onCancel,
                 )
                 Spacer(Modifier.weight(1f))
-                MaterialTextButton(
-                    onClick = onUseText,
-                    enabled = ui.canFinish || ui.canInsertPartial,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_use_text"),
-                    // Keep the text choice discoverable while leaving the composer's send control as the visual
-                    // primary action. The 48 dp target remains unchanged for touch and accessibility.
-                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
-                        contentColor = palette.textSecondary,
-                    ),
-                ) {
-                    Text(stringResource(R.string.bg_speech_to_draft), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (compactTextAction) {
+                    Box(
+                        Modifier.size(48.dp)
+                            .testTag("dictation_use_text")
+                            .clickable(enabled = canUseText, role = Role.Button, onClick = onUseText)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = useTextLabel
+                                if (!canUseText) disabled()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Description,
+                            contentDescription = null,
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                } else {
+                    MaterialTextButton(
+                        onClick = onUseText,
+                        enabled = canUseText,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_use_text"),
+                        // Keep the text choice discoverable while leaving the composer's send control as the visual
+                        // primary action. The 48 dp target remains unchanged for touch and accessibility.
+                        colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                            contentColor = palette.textSecondary,
+                        ),
+                    ) {
+                        Text(stringResource(R.string.bg_speech_to_draft), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
