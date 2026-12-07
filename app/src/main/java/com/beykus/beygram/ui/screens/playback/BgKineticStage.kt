@@ -537,6 +537,7 @@ internal fun BgKineticStage(
                             key("next-${scene.index}") {
                                 KineticWorldSceneLayer(
                                     scene = scene,
+                                    testTag = "bg-kinetic-transition-next-ready",
                                     placement = placement,
                                     camera = cameraPoseState,
                                     position = position,

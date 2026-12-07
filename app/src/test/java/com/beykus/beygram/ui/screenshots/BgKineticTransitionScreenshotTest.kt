@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.MutableLongState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -79,6 +78,12 @@ class BgKineticTransitionScreenshotTest {
             }
         }
         waitForCanvas()
+        // The first phrase pre-renders the next scene while it is within the look-ahead window.
+        // Wait for that real production layer before crossing into the gap, so the transition
+        // cannot legitimately fall back to a single new scene because preparation was late.
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("bg-kinetic-transition-next-ready")).fetchSemanticsNodes().isNotEmpty()
+        }
         // Finish the initial backdrop fade once, then keep every later frame deterministic.
         compose.mainClock.advanceTimeBy(1_000)
         advanceTo(position, 3_100)
