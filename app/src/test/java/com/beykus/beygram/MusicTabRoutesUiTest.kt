@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -138,14 +139,26 @@ abstract class MusicTabRouteCases {
     @Test fun hiddenMusicStillOpensFromSettingsAndBackReturnsThere() {
         assumeTrue(javaClass.simpleName == "MusicTabPhoneRoutesUiTest")
         showApp(musicEnabled = false)
-        tab(app.getString(R.string.settings_title)).performClick()
-        compose.onNodeWithText(app.getString(R.string.settings_music_title)).performClick()
+        val settings = app.getString(R.string.settings_title)
+        val appearance = app.getString(R.string.settings_page_appearance)
+        val music = app.getString(R.string.settings_music_title)
+        tab(settings).performClick()
+        compose.onNodeWithText(appearance).performScrollTo().performClick()
+        compose.onNodeWithText(music).performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Synthetic music title").assertIsDisplayed()
-        tab(app.getString(R.string.settings_music_title)).assertDoesNotExist()
+        tab(music).assertDoesNotExist()
+
         pressBack()
         compose.waitForIdle()
-        tab(app.getString(R.string.settings_title)).assertIsSelected()
+        tab(settings).assertIsSelected()
+        compose.onNodeWithText(music).assertExists()
+
+        pressBack()
+        compose.waitForIdle()
+        tab(settings).assertIsSelected()
+        compose.onNodeWithText(appearance).assertExists()
+        compose.onNodeWithText(music).assertDoesNotExist()
     }
 
     @Test fun musicTabUsesTheSharedEdgeToEdgeSlideAndKeepsDockAndPlayer() {
