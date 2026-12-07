@@ -75,6 +75,8 @@ import com.beykus.beygram.data.media.camera.CameraSessionSupport
 import com.beykus.beygram.data.media.camera.CameraUseArbiter
 import com.beykus.beygram.data.media.camera.CameraVideoTake
 import com.beykus.beygram.data.media.camera.CameraVideoTakeSlot
+import com.beykus.beygram.data.media.camera.CameraVideoShutterState
+import com.beykus.beygram.data.media.camera.cameraVideoShutterState
 import com.beykus.beygram.data.media.camera.cameraUseArbiter
 import com.beykus.beygram.data.media.camera.selectCameraSession
 import kotlinx.coroutines.CoroutineScope
@@ -653,10 +655,18 @@ internal class CameraCaptureController(
         boundZoom = null
     }
 
+    private var videoTakeFinalizing by mutableStateOf(false)
+    val videoShutterState: CameraVideoShutterState
+        get() = cameraVideoShutterState(ready, recording || startingRecording, videoTakeFinalizing)
+
     /** Shutter in photo mode: starts a countdown or cancels a running one. */
     fun shutter() {
         if (mode == CameraCaptureMode.Video) {
-            if (recording || startingRecording) stopRecording() else startRecording()
+            when (videoShutterState) {
+                CameraVideoShutterState.Start -> startRecording()
+                CameraVideoShutterState.Stop -> stopRecording()
+                CameraVideoShutterState.WaitingForPreview, CameraVideoShutterState.Finalizing -> Unit
+            }
             return
         }
         if (countdown > 0) {
@@ -1292,6 +1302,7 @@ internal class CameraCaptureController(
     private fun stopRecording(discard: Boolean = false) {
         val take = activeTake ?: return
         if (!take.requestStop(discard)) return
+        videoTakeFinalizing = true
         clockJob?.cancel()
         clockJob = null
         runCatching { activeRecording?.stop() }.onFailure {
@@ -1331,6 +1342,7 @@ internal class CameraCaptureController(
 
     private fun finishVideo(take: CameraVideoTake, event: VideoRecordEvent.Finalize) {
         if (!videoTakes.finish(take)) return
+        videoTakeFinalizing = false
         val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
         clockJob?.cancel()
         clockJob = null

@@ -43,3 +43,19 @@ internal class CameraVideoTakeSlot {
         return true
     }
 }
+
+/** Preview must be ready to start a new take, not to stop the one already owned. */
+internal enum class CameraVideoShutterState(val enabled: Boolean) {
+    WaitingForPreview(false), Start(true), Stop(true), Finalizing(false),
+}
+
+internal fun cameraVideoShutterState(
+    ready: Boolean,
+    takeActive: Boolean,
+    takeFinalizing: Boolean,
+): CameraVideoShutterState = when {
+    takeFinalizing -> CameraVideoShutterState.Finalizing
+    takeActive -> CameraVideoShutterState.Stop
+    ready -> CameraVideoShutterState.Start
+    else -> CameraVideoShutterState.WaitingForPreview
+}

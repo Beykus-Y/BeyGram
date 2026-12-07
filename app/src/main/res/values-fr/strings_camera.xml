@@ -11,6 +11,7 @@
     <string name="camera_capture_description">Prendre une photo</string>
     <string name="camera_record_start_description">Démarrer l’enregistrement vidéo</string>
     <string name="camera_record_stop_description">Arrêter l’enregistrement</string>
+    <string name="camera_record_finalizing">Finalisation de l’enregistrement vidéo</string>
     <string name="camera_recording_description">Enregistrement d’une vidéo</string>
     <string name="camera_recording_time">%1$s / %2$s</string>
     <string name="camera_settings_title">Réglages de l’appareil photo</string>

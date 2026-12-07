@@ -40,6 +40,28 @@ class CameraCoreRegressionTest {
     }
 
     @Test
+    fun videoCanStopDuringPreparationEvenIfPreviewDropsAndCannotRestartBeforeFinalize() {
+        val slot = CameraVideoTakeSlot()
+        val take = CameraVideoTake(File("preview-gap.mp4"), false)
+        fun shutter(ready: Boolean) = cameraVideoShutterState(ready, slot.active != null, slot.active?.stopping == true)
+
+        assertEquals(CameraVideoShutterState.WaitingForPreview, shutter(false))
+        assertEquals(CameraVideoShutterState.Start, shutter(true))
+        assertTrue(slot.start(take))
+        assertFalse(take.started)
+        assertEquals(CameraVideoShutterState.Stop, shutter(false))
+        assertTrue(shutter(false).enabled)
+
+        assertTrue(take.requestStop(discard = false))
+        assertFalse(take.markStarted())
+        assertEquals(CameraVideoShutterState.Finalizing, shutter(false))
+        assertFalse(shutter(true).enabled)
+        assertTrue(slot.finish(take))
+        assertEquals(CameraVideoShutterState.WaitingForPreview, shutter(false))
+        assertEquals(CameraVideoShutterState.Start, shutter(true))
+    }
+
+    @Test
     fun fastPauseResumeWaitsForFinalizeAndRejectsLateStart() {
         val takes = CameraVideoTakeSlot()
         val previous = CameraVideoTake(File("discarded.mp4"), true)
