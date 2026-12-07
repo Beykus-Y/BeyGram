@@ -8,6 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -58,11 +59,16 @@ internal class SpeechModelStore(
                     for (artifact in artifacts) {
                         val compressed = File(temporary, "${artifact.name}.gz")
                         val scope = coroutineContext
-                        source.read(model, artifact) { input ->
-                            writeVerified(input, compressed, artifact.compressedBytes, artifact.compressedSha256) { count ->
-                                scope.ensureActive()
-                                checkNetwork(unmeteredOnly)
-                                progress((downloaded + count).toFloat() / total * 0.95f)
+                        readSpeechDownloadArtifact(checkCurrentNetwork = {
+                            scope.ensureActive()
+                            checkNetwork(unmeteredOnly)
+                        }) {
+                            source.read(model, artifact) { input ->
+                                writeVerified(input, compressed, artifact.compressedBytes, artifact.compressedSha256) { count ->
+                                    scope.ensureActive()
+                                    checkNetwork(unmeteredOnly)
+                                    progress((downloaded + count).toFloat() / total * 0.95f)
+                                }
                             }
                         }
                         GZIPInputStream(compressed.inputStream()).use { input ->
@@ -155,7 +161,8 @@ internal class SpeechModelStore(
     ) {
         val digest = MessageDigest.getInstance("SHA-256")
         var count = 0L
-        file.outputStream().use { output ->
+        val output = writeSpeechStaging { file.outputStream() }
+        Closeable { writeSpeechStaging(output::close) }.use {
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 val read = input.read(buffer)
@@ -163,10 +170,10 @@ internal class SpeechModelStore(
                 count += read
                 if (count > bytes) throw SpeechException(SpeechError.Integrity)
                 digest.update(buffer, 0, read)
-                output.write(buffer, 0, read)
+                writeSpeechStaging { output.write(buffer, 0, read) }
                 progress(count)
             }
-            output.fd.sync()
+            writeSpeechStaging { output.fd.sync() }
         }
         if (count != bytes || digest.digest().hex() != sha256) throw SpeechException(SpeechError.Integrity)
     }
@@ -183,3 +190,20 @@ internal class SpeechModelStore(
 
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 }
+
+/** An interrupted read may fail before the next progress callback can check the active network. */
+internal inline fun <T> readSpeechDownloadArtifact(checkCurrentNetwork: () -> Unit, read: () -> T): T =
+    try {
+        read()
+    } catch (failure: IOException) {
+        checkCurrentNetwork()
+        throw SpeechException(SpeechError.Download, failure)
+    }
+
+/** Keep local staging failures distinct from exceptions thrown by the source or its stream. */
+internal inline fun <T> writeSpeechStaging(write: () -> T): T =
+    try {
+        write()
+    } catch (failure: IOException) {
+        throw SpeechException(SpeechError.Storage, failure)
+    }
