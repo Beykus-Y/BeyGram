@@ -890,10 +890,10 @@ private fun PlayerDetails(
     Spacer(Modifier.height(14.dp))
     PlayerActions(player, onOpenQueue, onOpenLyrics, onOpenEqualizer)
     Spacer(Modifier.height(10.dp))
-    // The wave slot keeps its height while BG Beat moves between analysing, ready and a track change, so the column
-    // does not jump. Disabled BG Beat and an item that cannot be analysed take no space.
+    // Reserve the wave slot only for analysis or a waveform. Stale empty states from the previous item must not
+    // introduce an empty row while the UI waits for BG Beat to publish the new item's state.
     val bgBeatState by BgBeatManager.getInstance(LocalContext.current).uiState.collectAsStateWithLifecycle()
-    val reserveWaveSlot = bgBeatPlayerSlotReserved(bgBeatState, player.item.key)
+    val reserveWaveSlot = bgBeatPlayerSlotReserved(bgBeatState)
     Box(
         modifier = Modifier
             .fillMaxWidth()
