@@ -1010,7 +1010,11 @@ fun ChatsScreen(
                 item(key = "empty_state") {
                     when {
                         activeFolderId != null -> when (
-                            folderEmptyContent(folderLoad, filtered = query.isNotBlank() || selectedFilter != ChatFilter.All)
+                            folderEmptyContent(
+                                folderLoad,
+                                filtered = query.isNotBlank() || selectedFilter != ChatFilter.All,
+                                pagingStalled = folderPagingStalled,
+                            )
                         ) {
                             FolderEmptyContent.Loading -> Box(Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = palette.accent)
@@ -1021,6 +1025,7 @@ fun ChatsScreen(
                                     modifier = Modifier.errorAnnouncement())
                                 TextButton(onClick = { onFolderLoadMore(activeFolderId) }) { Text(stringResource(R.string.common_retry)) }
                             }
+                            FolderEmptyContent.ManualLoadMore -> Unit // The footer owns the only load-more button.
                             FolderEmptyContent.NoMatches -> EmptyState(selectedFilter, query)
                             FolderEmptyContent.Empty ->
                                 Text(stringResource(R.string.chat_folder_empty), color = palette.textSecondary,

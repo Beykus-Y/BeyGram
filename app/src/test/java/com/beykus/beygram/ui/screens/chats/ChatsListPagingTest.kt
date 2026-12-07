@@ -46,6 +46,13 @@ class ChatsListPagingTest {
         assertEquals(FolderEmptyContent.NoMatches, folderEmptyContent(loaded.copy(hasMore = false), filtered = true))
     }
 
+    @Test fun stalledPageOffersManualLoadInsteadOfPretendingToLoad() {
+        assertEquals(FolderEmptyContent.ManualLoadMore, folderEmptyContent(loaded, filtered = true, pagingStalled = true))
+        assertEquals(FolderEmptyContent.Loading, folderEmptyContent(loaded.copy(loading = true), filtered = true, pagingStalled = true))
+        assertEquals(FolderEmptyContent.Error, folderEmptyContent(loaded.copy(error = true), filtered = true, pagingStalled = true))
+        assertEquals(FolderEmptyContent.NoMatches, folderEmptyContent(loaded.copy(hasMore = false), filtered = true, pagingStalled = true))
+    }
+
     @Test fun emptyContentWaitsUntilTheFolderIsAnswered() {
         assertEquals(FolderEmptyContent.Loading, folderEmptyContent(TelegramFolderLoadState()))
         assertEquals(FolderEmptyContent.Loading, folderEmptyContent(loaded))
