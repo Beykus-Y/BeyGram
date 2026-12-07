@@ -1475,10 +1475,10 @@ object PlaybackEngine {
                 startPlaybackService()
                 target.play()
             }
-        } else {
-            // Keep the existing lifecycle/order outside the top app. On Android 15 the focus request
-            // may be refused in background unless an already-running media service makes it eligible.
-            playPrimary(target)
+        } else if (requestPrimaryFocus()) {
+            // Keep the accepted non-top ordering without starting a service for a denied request.
+            // An existing media service may make a background focus request eligible on Android 15.
+            target.play()
             startPlaybackService()
         }
         startProgress()
@@ -1547,9 +1547,8 @@ object PlaybackEngine {
                 startPlaybackService()
                 target.play()
             }
-        } else {
-            // Keep the existing lifecycle/order outside the top app.
-            playPrimary(target)
+        } else if (requestPrimaryFocus()) {
+            target.play()
             startPlaybackService()
         }
         startProgress()
@@ -3423,6 +3422,9 @@ object PlaybackEngine {
         PlaybackSources.clearExcept(speechState.value.item?.systemMediaId)
         exo?.let {
             crossfader.cancel(it)
+            // ExoPlayer.stop() retains playWhenReady. Clear it on an explicit close/handoff so
+            // a later silent restore cannot inherit the previous session's play intent.
+            it.playWhenReady = false
             it.stop()
             it.clearMediaItems()
         }
