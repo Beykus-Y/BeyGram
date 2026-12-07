@@ -1,20 +1,27 @@
 package com.beykus.beygram.data.lyrics
 
 import com.beykus.beygram.domain.lyrics.LyricsFetchResult
+import com.beykus.beygram.domain.lyrics.LyricsLoadState
+import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.music.TrackIdentity
 import com.beykus.beygram.playback.PlaybackItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import java.nio.charset.StandardCharsets
 
 class EmbeddedTagsLyricsSourceTest {
@@ -43,6 +50,44 @@ class EmbeddedTagsLyricsSourceTest {
         assertEquals(LyricsSyncMode.LineSynced, result.document.syncMode)
         assertEquals("Tag line one", result.document.lines[0].text)
         assertFalse(result.document.attribution.isExternalLookup)
+    }
+
+    @Test
+    fun aLocalReadErrorIsReportedWithoutCachingTheTrackAsHavingNoLyrics() = runBlocking {
+        val file = tempFolder.newFile("temporarily-unreadable.mp3").apply { writeBytes(ByteArray(32)) }
+        val track = TrackIdentity.fromPlaybackItem(
+            PlaybackItem("local|embedded|error", MediaKind.Audio, file.absolutePath, "Fixture", 30),
+        )
+        val reads = AtomicInteger()
+        val source = EmbeddedTagsLyricsSource { _ ->
+            if (reads.incrementAndGet() == 1) throw IOException("Fixture read failed")
+            "Recovered local lyrics"
+        }
+        val repo = LyricsRepository(listOf(source))
+        val settings = LyricsSourceSettings(externalLookupEnabled = false)
+
+        assertEquals(
+            LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed),
+            repo.observeLyrics(track, settings).toList().last(),
+        )
+        val recovered = repo.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
+        assertEquals("Recovered local lyrics", recovered.document.plainText)
+        assertEquals(2, reads.get())
+    }
+
+    @Test
+    fun aCancelledReadDoesNotBecomeAReportedFailureOrMiss() {
+        val file = tempFolder.newFile("cancelled.mp3").apply { writeBytes(ByteArray(32)) }
+        val track = TrackIdentity.fromPlaybackItem(
+            PlaybackItem("local|embedded|cancelled", MediaKind.Audio, file.absolutePath, "Fixture", 30),
+        )
+        val cancelled = CancellationException("Track changed")
+        val source = EmbeddedTagsLyricsSource { _ -> throw cancelled }
+
+        val observed = assertThrows(CancellationException::class.java) {
+            runBlocking { source.fetch(track) }
+        }
+        assertEquals(cancelled.message, observed.message)
     }
 
     @Test

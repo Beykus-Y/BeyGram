@@ -11,9 +11,11 @@ import com.beykus.beygram.domain.lyrics.RichLyricLine
 import com.beykus.beygram.domain.music.ExternalMetadataPolicy
 import com.beykus.beygram.domain.music.MetadataLookupDecision
 import com.beykus.beygram.domain.music.TrackIdentity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
@@ -22,7 +24,10 @@ import java.nio.charset.StandardCharsets
  * Reads embedded lyrics from local/downloaded audio files off the UI thread with strict byte bounds
  * (never scans the full audio file). Supports ID3v2 USLT frames (MP3) and FLAC Vorbis comments.
  */
-class EmbeddedTagsLyricsSource : LyricsSource {
+class EmbeddedTagsLyricsSource internal constructor(
+    private val readTag: ((File) -> String?)?,
+) : LyricsSource {
+    constructor() : this(null)
 
     override val id: LyricsSourceId = LyricsSourceId.EmbeddedTags
     override val isExternalNetwork: Boolean = false
@@ -36,7 +41,17 @@ class EmbeddedTagsLyricsSource : LyricsSource {
         val file = File(path)
         if (!file.isFile || file.length() < 16L) return@withContext LyricsFetchResult.NotFound
 
-        val rawLyrics = runCatching { extractFromFile(file) }.getOrNull()?.trim()
+        val rawLyrics = try {
+            (if (readTag != null) readTag(file) else extractFromFile(file))?.trim()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IOException) {
+            // The file may disappear or become unavailable between the probe and opening it.
+            // This is a failed read, not a confirmed absence of lyrics or a negative-cache hit.
+            return@withContext LyricsFetchResult.Unavailable(retryable = true)
+        } catch (_: Exception) {
+            return@withContext LyricsFetchResult.Unavailable(retryable = false)
+        }
         if (rawLyrics.isNullOrEmpty()) return@withContext LyricsFetchResult.NotFound
 
         val (syncMode, parsedLines) = KaraokeTagParser.parse(rawLyrics) ?: EnhancedLrcParser.parse(rawLyrics)
