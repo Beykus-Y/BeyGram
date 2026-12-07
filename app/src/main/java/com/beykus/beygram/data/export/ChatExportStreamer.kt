@@ -9,10 +9,13 @@ import com.beykus.beygram.domain.model.ChatExportTarget
 import java.io.BufferedOutputStream
 import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FilterOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.OutputStreamWriter
+import java.io.RandomAccessFile
 import java.io.Writer
 import java.time.Instant
 import java.util.zip.ZipEntry
@@ -34,21 +37,30 @@ internal const val CHAT_EXPORT_MAX_TOTAL_DOWNLOAD_BYTES = 100L * 1024 * 1024
 
 /**
  * A media export walks the history once and holds its document in memory while the document stays under this size.
- * A larger document is rendered again after the media entries, which fetches the history a second time.
+ * A larger document can use an anonymous spool before falling back to a second document render.
  */
 internal const val CHAT_EXPORT_DOCUMENT_BUFFER_BYTES = 16 * 1024 * 1024
 
 /**
- * Streams one format directly into [target]. Nothing is written to the app cache: when media is requested
- * the target is a ZIP containing the message document and a `media/` folder, and the document is held in memory
- * only up to [documentBufferBytes]. A failed or cancelled export closes the stream and calls
- * [ChatExportTarget.discard], so an incomplete file is removed or truncated.
+ * Resource budget for the optional anonymous document spool, not a limit on the exported document.
+ */
+internal const val CHAT_EXPORT_DOCUMENT_SPOOL_BYTES = 100L * 1024 * 1024
+
+/**
+ * Streams one format directly into [target]. When media is requested the target is a ZIP containing the message
+ * document and a `media/` folder; the document is held in memory only up to [documentBufferBytes]. A larger document
+ * can spill to an anonymous descriptor opened and unlinked in [documentSpoolDirectory] (private app storage)
+ * before any plaintext is written. If it cannot be created, written or kept within [documentSpoolBytes], only
+ * the document is rendered again after the media, as before. A failed or cancelled export closes the descriptor
+ * and calls [ChatExportTarget.discard], so an incomplete target is removed or truncated.
  */
 internal class ChatExportStreamer(
     private val target: ChatExportTarget,
     private val source: ChatExportPageSource,
     private val mediaProvider: ChatExportMediaProvider,
-    private val documentBufferBytes: Int = CHAT_EXPORT_DOCUMENT_BUFFER_BYTES
+    private val documentBufferBytes: Int = CHAT_EXPORT_DOCUMENT_BUFFER_BYTES,
+    private val documentSpoolDirectory: File? = null,
+    private val documentSpoolBytes: Long = CHAT_EXPORT_DOCUMENT_SPOOL_BYTES
 ) {
     suspend fun export(
         chat: ChatExportChat,
@@ -138,33 +150,37 @@ internal class ChatExportStreamer(
                 ChatExportProgress(phase = ChatExportPhase.Media, bytesWritten = counting.bytesWritten, totalMessages = totalMessages)
             )
             // One walk of the history copies each media file when its message is reached and renders the document
-            // alongside. The document entry still follows the media entries, as before.
-            val rendered = DocumentBuffer(documentBufferBytes)
-            val renderWriter = BufferedWriter(OutputStreamWriter(rendered, Charsets.UTF_8))
-            val renderedStats = writeDocument(
-                renderWriter, chat, request, linkedMedia, mediaStats, counting, onProgress, totalMessages
-            ) { message ->
-                copyMedia(zip, message, linkedMedia, mediaStats, counting, onProgress, totalMessages)
+            // alongside. The document entry still follows the media entries, as before. The anonymous spool is
+            // optional: when it cannot retain the document, the old document-only second pass still applies.
+            val rendered = DocumentBuffer(documentBufferBytes, documentSpoolDirectory, documentSpoolBytes)
+            try {
+                val renderWriter = BufferedWriter(OutputStreamWriter(rendered, Charsets.UTF_8))
+                val renderedStats = writeDocument(
+                    renderWriter, chat, request, linkedMedia, mediaStats, counting, onProgress, totalMessages
+                ) { message ->
+                    copyMedia(zip, message, linkedMedia, mediaStats, counting, onProgress, totalMessages)
+                }
+                renderWriter.flush()
+                zip.putNextEntry(ZipEntry("messages.${request.format.extension}"))
+                val documentStats = if (rendered.overflowed) {
+                    val entryWriter = BufferedWriter(OutputStreamWriter(zip, Charsets.UTF_8))
+                    val stats = writeDocument(
+                        entryWriter, chat, request, linkedMedia, mediaStats, counting, onProgress, totalMessages
+                    ) { }
+                    entryWriter.flush()
+                    stats
+                } else {
+                    rendered.writeTo(zip)
+                    renderedStats
+                }
+                zip.closeEntry()
+                zip.finish()
+                zip.close()
+                closed = true
+                return documentStats
+            } finally {
+                rendered.close()
             }
-            renderWriter.flush()
-            zip.putNextEntry(ZipEntry("messages.${request.format.extension}"))
-            val documentStats = if (rendered.overflowed) {
-                // Too large to keep in memory: render it again into the entry. The media is already archived, so nothing is copied twice.
-                val entryWriter = BufferedWriter(OutputStreamWriter(zip, Charsets.UTF_8))
-                val stats = writeDocument(
-                    entryWriter, chat, request, linkedMedia, mediaStats, counting, onProgress, totalMessages
-                ) { }
-                entryWriter.flush()
-                stats
-            } else {
-                rendered.writeTo(zip)
-                renderedStats
-            }
-            zip.closeEntry()
-            zip.finish()
-            zip.close()
-            closed = true
-            return documentStats
         } finally {
             if (!closed) runCatching { zip.close() }
         }
@@ -595,30 +611,107 @@ internal class CountingOutputStream(output: OutputStream) : FilterOutputStream(o
 }
 
 /**
- * Keeps the rendered document in memory while it stays within [limit] bytes. Past the limit the bytes are dropped and
- * [overflowed] is set, so the caller renders the document again instead of holding all of it.
+ * Keeps a single render in memory or on a descriptor with no directory entry. Losing the optional spool must
+ * not limit export size or catch an error from the source, ZIP target, or coroutine cancellation.
  */
-private class DocumentBuffer(private val limit: Int) : OutputStream() {
-    private var bytes: ByteArrayOutputStream? = ByteArrayOutputStream()
+internal class DocumentBuffer(
+    private val memoryLimit: Int,
+    private val spoolDirectory: File?,
+    private val spoolBytes: Long,
+) : OutputStream() {
+    private val oneByte = ByteArray(1)
+    private var memory: ByteArrayOutputStream? = ByteArrayOutputStream()
+    private var spool: RandomAccessFile? = null
+    private var spooledBytes = 0L
     var overflowed = false
         private set
 
     override fun write(b: Int) {
-        write(byteArrayOf(b.toByte()), 0, 1)
+        oneByte[0] = b.toByte()
+        write(oneByte, 0, 1)
     }
 
     override fun write(b: ByteArray, off: Int, len: Int) {
-        val current = bytes ?: return
-        if (current.size() + len > limit) {
-            overflowed = true
-            bytes = null
+        if (len == 0 || overflowed) return
+        val buffered = memory
+        if (buffered != null && buffered.size().toLong() + len <= memoryLimit) {
+            buffered.write(b, off, len)
             return
         }
-        current.write(b, off, len)
+        val required = spooledBytes + (buffered?.size() ?: 0) + len
+        if (required > spoolBytes) {
+            fallBack()
+            return
+        }
+        try {
+            val output = spool ?: openAnonymousSpool().also { spool = it }
+            if (buffered != null) {
+                // The existing in-memory buffer is bounded; writeTo avoids allocating another copy.
+                buffered.writeTo(object : OutputStream() {
+                    override fun write(value: Int) = output.write(value)
+                    override fun write(bytes: ByteArray, offset: Int, length: Int) =
+                        output.write(bytes, offset, length)
+                })
+                memory = null
+            }
+            output.write(b, off, len)
+            spooledBytes = required
+        } catch (_: IOException) {
+            fallBack()
+        } catch (_: SecurityException) {
+            fallBack()
+        }
     }
 
-    /** Writes the document kept so far. Nothing is written after an overflow. */
-    fun writeTo(output: OutputStream) {
-        bytes?.writeTo(output)
+    private fun openAnonymousSpool(): RandomAccessFile {
+        val directory = spoolDirectory ?: throw IOException("No private export spool")
+        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
+            throw IOException("Private export spool is unavailable")
+        }
+        val file = File.createTempFile("chat-export-", ".tmp", directory)
+        var descriptor: RandomAccessFile? = null
+        var unlinked = false
+        try {
+            val opened = RandomAccessFile(file, "rw")
+            descriptor = opened
+            // POSIX keeps the inode alive for the open descriptor only. Never write before unlink succeeds.
+            if (!file.delete()) throw IOException("Could not unlink private export spool")
+            unlinked = true
+            return opened
+        } finally {
+            if (!unlinked) {
+                runCatching { descriptor?.close() }
+                runCatching { file.delete() } // At worst, only an empty name ever existed.
+            }
+        }
+    }
+
+    private fun fallBack() {
+        overflowed = true
+        close()
+    }
+
+    suspend fun writeTo(output: OutputStream) {
+        val buffered = memory
+        if (buffered != null) {
+            buffered.writeTo(output)
+            return
+        }
+        val input = checkNotNull(spool)
+        input.seek(0)
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+        }
+    }
+
+    override fun close() {
+        val descriptor = spool
+        spool = null
+        memory = null
+        runCatching { descriptor?.close() }
     }
 }

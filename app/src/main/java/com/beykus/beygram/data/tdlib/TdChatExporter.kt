@@ -17,6 +17,7 @@ import com.beykus.beygram.domain.model.ChatExportRequest
 import com.beykus.beygram.domain.model.ChatExportSummary
 import com.beykus.beygram.domain.model.ChatExportTarget
 import com.beykus.beygram.domain.model.MediaKind
+import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
@@ -35,7 +36,9 @@ import org.drinkless.tdlib.TdApi
  */
 internal class TdChatExporter(
     private val requests: TdRequests,
-    private val map: (TdApi.Message) -> ChatExportMessage
+    private val map: (TdApi.Message) -> ChatExportMessage,
+    /** Private app-cache directory used only when one export document outgrows the in-memory buffer. */
+    private val documentSpoolDirectory: File
 ) {
     suspend fun export(
         chatId: Long,
@@ -70,7 +73,8 @@ internal class TdChatExporter(
                 ChatExportStreamer(
                     target = target,
                     source = TdChatExportPageSource(requests, chatId, map),
-                    mediaProvider = TdChatExportMediaProvider(requests)
+                    mediaProvider = TdChatExportMediaProvider(requests),
+                    documentSpoolDirectory = documentSpoolDirectory
                 ).export(
                     chat = ChatExportChat(chat.id, chat.title.ifBlank { "Chat" }, chat.exportKind()),
                     request = request,

@@ -1,8 +1,9 @@
 # Chat export (#379)
 
 The chat overflow menu offers **Export chat**. The export is written to a document chosen through Android's
-Storage Access Framework (`CreateDocument`). BeyGram never writes plaintext export data into shared Downloads,
-the app cache, or a private temporary file.
+Storage Access Framework (`CreateDocument`). BeyGram never writes plaintext export data into shared Downloads or
+external storage. A document that outgrows the in-memory buffer spills into a bounded private app-cache file, which
+is deleted on success, failure or cancellation.
 
 ## What is exported
 
@@ -29,9 +30,10 @@ the app cache, or a private temporary file.
 
 The TDLib source pages history with `GetChatHistory` from newest to oldest, 100 messages per request. Pages are
 never accumulated: each message is serialized immediately into the target stream, and media bytes are copied
-with a 64 KB buffer. When media is requested the history is walked twice (media first, then the document), so a
-large export does not need a temporary plaintext copy; the UI receives progress after every page and every media
-file and can cancel the job.
+with a 64 KB buffer. When media is requested the same walk copies each media file and renders the document entry
+alongside it. A document up to 16 MiB stays in memory; a larger one continues into a private app-cache spool of at
+most 100 MiB, so the history is still walked once and the document entry remains last in the ZIP. The UI receives
+progress after every page and every media file and can cancel the job.
 
 ## Background behaviour
 
@@ -40,15 +42,16 @@ survives activity recreation (rotation) because the job belongs to the ViewModel
 foreground service and may stop if Android kills the process in the background. The progress dialog therefore
 asks the user to keep BeyGram open.
 
-On cancellation or any error, the exporter closes the stream and deletes the SAF document. If the provider refuses
-deletion, it truncates the document to zero bytes. All cleanup runs in `NonCancellable` context, so it is not
-skipped when the coroutine is already cancelled. Full history and media are never loaded into memory, so a large
-chat does not cause OOM.
+On cancellation or any error, the exporter closes the stream, deletes the private spool file in a `finally` block,
+and deletes the SAF document. If the provider refuses deletion, it truncates the document to zero bytes. Target
+cleanup runs in `NonCancellable` context, so it is not skipped when the coroutine is already cancelled. Full history
+and media are never loaded into memory, so a large chat does not cause OOM.
 
-An Android process kill cannot execute cleanup. In that case the user-selected document may remain incomplete,
-which is why the progress dialog explicitly asks the user to keep BeyGram open. BeyGram creates no plaintext
-export copy in its cache or private storage; the only export artifact is the SAF document the user chose.
-Downloaded media may stay in TDLib's normal media cache, as it does after any other media view.
+An Android process kill cannot execute cleanup. In that case the user-selected document may remain incomplete and
+a private app-cache spool file may remain until Android clears the app cache, which is why the progress dialog
+explicitly asks the user to keep BeyGram open. The spool is never written to shared or external storage; the only
+export artifact the user chooses is the SAF document. Downloaded media may stay in TDLib's normal media cache, as
+it does after any other media view.
 
 ## Multi-account isolation
 
