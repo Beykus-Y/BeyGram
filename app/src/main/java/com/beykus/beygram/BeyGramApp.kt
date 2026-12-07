@@ -3678,7 +3678,11 @@ GlobalSearchScreen(
                             if (musicTabVisible) {
                                 MainTabsScaffold(
                                     "${selectedAccountId}:${MainTab.Music.route.name}", MainTab.Music,
-                                    tabVisibility, selectTab, tabStateHolder, player = { _, _ -> }
+                                    tabVisibility, selectTab, tabStateHolder,
+                                    // The dock samples the Music viewport like it does Chats. MusicGlassScaffold
+                                    // applies this dock's clearance to its own mini-player, keeping it above the bar.
+                                    contentUnderDock = true,
+                                    player = { _, _ -> }
                                 ) { content() }
                             } else content()
                         }
