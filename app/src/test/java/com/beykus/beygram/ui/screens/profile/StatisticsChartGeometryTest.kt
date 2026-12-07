@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.profile
 
+import android.app.Application
 import com.beykus.beygram.domain.model.ChannelChartId
 import com.beykus.beygram.domain.model.ChannelChartKind
 import com.beykus.beygram.domain.model.ChannelChartPoint
@@ -16,7 +17,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
 class StatisticsChartGeometryTest {
     @Test
     fun repeatedDrawsAtTheSameSizeReuseThePreparedPaths() {
