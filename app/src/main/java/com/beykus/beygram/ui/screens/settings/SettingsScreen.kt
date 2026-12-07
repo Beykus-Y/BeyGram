@@ -74,6 +74,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.BuildConfig
+import com.beykus.beygram.LocalMainTabsCovered
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.settings.ChatListStorySettingsStore
@@ -138,8 +139,11 @@ fun SettingsScreen(
 
     var query by rememberSaveable { mutableStateOf("") }
     var page by rememberSaveable { mutableStateOf(SettingsPage.Root) }
-    BackHandler(enabled = query.isNotEmpty()) { query = "" }
-    BackHandler(enabled = query.isEmpty() && page != SettingsPage.Root) { page = SettingsPage.Root }
+    // The phone host preserves this settings page beneath pushed routes; it must not consume
+    // Back while one of those routes (for example Music opened from this page) is on top.
+    val covered = LocalMainTabsCovered.current
+    BackHandler(enabled = !covered && query.isNotEmpty()) { query = "" }
+    BackHandler(enabled = !covered && query.isEmpty() && page != SettingsPage.Root) { page = SettingsPage.Root }
 
     val openItem: (SettingsItem) -> Unit = { item ->
         when (item) {
