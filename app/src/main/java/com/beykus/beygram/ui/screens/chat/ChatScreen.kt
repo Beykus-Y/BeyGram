@@ -1097,9 +1097,7 @@ fun ChatScreen(
         if (hidingComposerForLaunch) return
         val before = if (editMessage != null) editText else draft
         val result = edit(before, composerCursor.selectionFor(before))
-        if (result.text == before && result.insertedEntity == null) return
-        // The field adopts this selection when the new text reaches it, so the cursor stays after the inserted emoji.
-        composerCursor.update(result.text, result.selection)
+        if (!composerCursor.applyEdit(before, result)) return
         if (editMessage != null) {
             editEntities = result.entitiesAfter(before, editEntities)
             editText = result.text

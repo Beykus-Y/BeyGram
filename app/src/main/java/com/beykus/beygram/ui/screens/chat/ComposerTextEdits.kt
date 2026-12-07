@@ -37,6 +37,14 @@ internal class ComposerCursor {
         input.value = Input(text, selection, composing)
     }
 
+    /** Adopt the edit's selection, and report whether the backing text/entities must be written. */
+    fun applyEdit(before: String, edit: ComposerTextEdit): Boolean {
+        val changesDraft = edit.text != before || edit.insertedEntity != null
+        // An identical dictation replacement still consumes the selection but preserves existing formatting.
+        if (changesDraft || edit.replaced?.collapsed == false) update(edit.text, edit.selection)
+        return changesDraft
+    }
+
     fun suggestionSelection(text: String): TextRange? =
         input.value?.takeIf { it.text == text && !it.composing }?.selection
 

@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
@@ -18,6 +21,7 @@ import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.TextStyleKind
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +32,50 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = Application::class, qualifiers = "en-rUS-w360dp-h780dp-xhdpi")
 class DictationComposerSelectionUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun identicalDictationReplacementCollapsesSelectionWhenTheDraftReappears() {
+        val draft = "Before formatted after"
+        val start = draft.indexOf("formatted")
+        val end = start + "formatted".length
+        val bold = MessageTextEntity(start, end - start, TextStyleKind.Bold)
+        val cursor = ComposerCursor()
+        var recording by mutableStateOf(false)
+        compose.setContent {
+            BeyGramTheme {
+                if (!recording) {
+                    FormattingTextField(
+                        value = draft,
+                        entities = listOf(bold),
+                        onChange = { error("Identical replacement must not rewrite the draft") },
+                        onEntitiesChange = { error("Identical replacement must not rewrite formatting") },
+                        placeholder = "Message",
+                        locked = false,
+                        isError = false,
+                        cursor = cursor,
+                    )
+                }
+            }
+        }
+
+        val field = compose.onNode(hasSetTextAction(), useUnmergedTree = true)
+        field.performTouchInput { click() }
+        field.performTextInputSelection(TextRange(end, start))
+        compose.runOnIdle {
+            assertEquals(TextRange(end, start), cursor.selectionFor(draft))
+            recording = true
+        }
+        field.assertDoesNotExist()
+        compose.runOnIdle {
+            val edit = insertDictationText(draft, cursor.selectionFor(draft), "formatted")
+            assertEquals(draft, edit.text)
+            assertFalse(cursor.applyEdit(draft, edit))
+            recording = false
+        }
+
+        field.assertTextEquals(draft)
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(end)))
+    }
 
     @Test
     fun dictationUsesSelectionFromTheFocusedMultilineComposerField() {
