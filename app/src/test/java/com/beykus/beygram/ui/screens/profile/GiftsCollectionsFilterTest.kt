@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.profile
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.GiftCatalogItem
@@ -101,6 +103,80 @@ class GiftsCollectionsFilterTest {
         compose.onNodeWithText(context.getString(R.string.gifts_tab_shop)).performClick()
         compose.onNodeWithText(context.getString(R.string.gifts_catalog_title)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.gifts_send)).assertIsDisplayed()
+    }
+
+    @Test
+    fun hidingTheLastSavedGiftKeepsTheFilterAndItsNextPage() =
+        verifySavedFilterMutation(wasSaved = true)
+
+    @Test
+    fun showingTheLastUnsavedGiftKeepsTheFilterAndItsNextPage() =
+        verifySavedFilterMutation(wasSaved = false)
+
+    private fun verifySavedFilterMutation(wasSaved: Boolean) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val filter = if (wasSaved) ReceivedGiftFilter.Saved else ReceivedGiftFilter.Unsaved
+        val filterLabel = context.getString(
+            if (wasSaved) R.string.gifts_received_filter_saved else R.string.gifts_received_filter_unsaved
+        )
+        val changeLabel = context.getString(
+            if (wasSaved) R.string.gifts_action_hide_profile else R.string.gifts_action_show_profile
+        )
+        val original = sampleGift("moving", "Moving Gift").copy(isSaved = wasSaved)
+        val older = sampleGift("older", "Older Gift").copy(isSaved = wasSaved)
+        val pages = mutableListOf<Pair<ReceivedGiftFilter, String>>()
+        val mutations = mutableListOf<Pair<String, Boolean>>()
+        compose.setContent {
+            BeyGramTheme(darkTheme = false) {
+                GiftsScreen(
+                    accountId = "own-filter-mutation",
+                    title = "Gifts",
+                    profileId = 1L,
+                    profileTitle = "Me",
+                    isSelf = true,
+                    initialTab = GiftsScreenTab.Received,
+                    load = {
+                        Result.success(GiftsInfo(
+                            balance = StarBalance(0L), catalog = emptyList(), received = listOf(original),
+                            receivedNextOffset = "", collections = emptyList(), isPremium = false,
+                            receivedUnavailable = false, collectionsUnavailable = false, textMaxLength = 128,
+                        ))
+                    },
+                    toggleGiftSaved = { id, saved ->
+                        mutations += id to saved
+                        Result.success(Unit)
+                    },
+                    loadReceivedPage = { _, selected, _, offset ->
+                        pages += selected to offset
+                        when (offset) {
+                            "" -> Result.success(ReceivedGiftsPage(listOf(original), "next-page"))
+                            "next-page" -> Result.success(ReceivedGiftsPage(listOf(older), ""))
+                            else -> error("Unexpected gift cursor")
+                        }
+                    },
+                    send = { _, _, _ -> error("Filtering gifts must not send") },
+                    onOpenStars = {},
+                    onBack = {},
+                )
+            }
+        }
+
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText(filterLabel))
+        compose.onNodeWithText(filterLabel).performClick()
+        list.performScrollToNode(hasText(original.name))
+        compose.onNodeWithText(original.name).performClick()
+        compose.onNodeWithText(changeLabel).performClick()
+        compose.onNodeWithText(original.name).assertDoesNotExist()
+        assertEquals(listOf(original.id to !wasSaved), mutations)
+        assertEquals(listOf(filter to ""), pages)
+
+        val loadMore = context.getString(R.string.gifts_received_more)
+        list.performScrollToNode(hasText(loadMore))
+        compose.onNodeWithText(loadMore).performClick()
+        list.performScrollToNode(hasText(older.name))
+        compose.onNodeWithText(older.name).assertIsDisplayed()
+        assertEquals(listOf(filter to "", filter to "next-page"), pages)
     }
 
     @Test

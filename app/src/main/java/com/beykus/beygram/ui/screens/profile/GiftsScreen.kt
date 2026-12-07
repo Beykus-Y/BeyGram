@@ -654,7 +654,7 @@ fun GiftsScreen(
                                         .errorAnnouncement()
                                 )
                             }
-                        } else if (gifts.received.isEmpty() && !loadingReceivedFilter) {
+                        } else if (gifts.received.isEmpty() && !loadingReceivedFilter && receivedNextOffset.isBlank()) {
                             item("received_empty") {
                                 Text(
                                     stringResource(R.string.gifts_received_empty),
@@ -694,6 +694,9 @@ fun GiftsScreen(
                                     }
                                 }
                             }
+                        }
+                        // A successful Save/Hide can remove the last visible row without exhausting this filter.
+                        if (!gifts.receivedUnavailable) {
                             if (receivedNextOffset.isNotBlank()) item("received_more") {
                                 TextButton(
                                     onClick = ::requestMoreReceived,
@@ -935,11 +938,12 @@ fun GiftsScreen(
                                 val nextSaved = !g.isSaved
                                 info = info?.let { current ->
                                     current.copy(
-                                        received = current.received.map { item ->
-                                            if (item.id.isNotBlank() && item.id == g.id) {
-                                                item.copy(isSaved = nextSaved)
-                                            } else {
-                                                item
+                                        received = current.received.mapNotNull { item ->
+                                            if (item.id.isBlank() || item.id != g.id) return@mapNotNull item
+                                            when {
+                                                receivedFilter == ReceivedGiftFilter.Saved && !nextSaved -> null
+                                                receivedFilter == ReceivedGiftFilter.Unsaved && nextSaved -> null
+                                                else -> item.copy(isSaved = nextSaved)
                                             }
                                         }
                                     )
