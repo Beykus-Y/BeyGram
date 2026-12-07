@@ -29,6 +29,18 @@ class MessageContextMenuPolicyTest {
     }
 
     @Test
+    fun onlyAMeasuredUnusableFallbackDismissesInsteadOfKeepingAnEmptyModal() {
+        val usable = Rect(300f, 20f, 532f, 150f)
+        val tooShortForReactionsAndOneAction = Rect(300f, 20f, 532f, 100f)
+        assertFalse(shouldDismissUnusableMessageContext(false, true, null, 48, 112))
+        assertTrue(shouldDismissUnusableMessageContext(true, true, null, 48, 112))
+        assertTrue(shouldDismissUnusableMessageContext(true, true, tooShortForReactionsAndOneAction, 48, 112))
+        assertFalse(shouldDismissUnusableMessageContext(true, true, tooShortForReactionsAndOneAction, 48, 56))
+        assertFalse(shouldDismissUnusableMessageContext(true, true, usable, 48, 112))
+        assertFalse(shouldDismissUnusableMessageContext(true, false, null, 48, 112))
+    }
+
+    @Test
     fun compactFallbackAdaptsToNarrowPanesAndRejectsAnUnusableViewport() {
         assertEquals(
             Rect(312f, 42f, 498f, 178f),
