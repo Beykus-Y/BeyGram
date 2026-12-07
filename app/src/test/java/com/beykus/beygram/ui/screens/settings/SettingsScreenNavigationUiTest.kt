@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -75,6 +77,27 @@ class SettingsScreenNavigationUiTest {
         compose.onNodeWithContentDescription(app.getString(R.string.common_back)).performClick()
         compose.onNodeWithText(app.getString(R.string.app_lock_title)).assertDoesNotExist()
         compose.onNodeWithText(app.getString(R.string.settings_page_privacy)).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w320dp-h400dp-xhdpi")
+    fun aSettingsHubStartsAtItsFirstRowWithoutLosingTheRootScrollPosition() {
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(2f, 2f)) {
+                BeyGramTheme { SettingsScreenUnderTest(mutableListOf()) }
+            }
+        }
+
+        val search = compose.onNodeWithContentDescription(app.getString(R.string.settings_search_placeholder))
+        val privacyHub = compose.onNodeWithText(app.getString(R.string.settings_page_privacy))
+        privacyHub.performScrollTo()
+        search.assertIsNotDisplayed()
+        privacyHub.performClick()
+
+        compose.onNodeWithText(app.getString(R.string.account_security_title)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(app.getString(R.string.common_back)).performClick()
+        privacyHub.assertIsDisplayed()
+        search.assertIsNotDisplayed()
     }
 
     @Test fun everySettingsDestinationIsReachableThroughItsHub() {
