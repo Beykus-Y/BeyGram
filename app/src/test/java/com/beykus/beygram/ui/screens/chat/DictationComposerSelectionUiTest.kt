@@ -52,6 +52,7 @@ class DictationComposerSelectionUiTest {
                         placeholder = "Message",
                         locked = false,
                         isError = false,
+                        modifier = Modifier.testTag("composer"),
                         cursor = cursor,
                     )
                 }
