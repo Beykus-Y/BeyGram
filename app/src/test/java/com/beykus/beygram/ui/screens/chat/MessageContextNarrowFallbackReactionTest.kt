@@ -22,7 +22,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -204,7 +203,8 @@ class MessageContextNarrowFallbackReactionTest {
             .assertIsDisplayed()
 
         compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
-        compose.onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.message_action_copy_text))
+        val copyDescription = RuntimeEnvironment.getApplication().getString(R.string.message_action_copy_text)
+        compose.onNode(hasContentDescription(copyDescription) and hasAnyAncestor(isPopup()), useUnmergedTree = true)
             .assertIsDisplayed()
     }
 }
