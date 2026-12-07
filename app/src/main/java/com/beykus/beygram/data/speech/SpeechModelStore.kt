@@ -58,11 +58,16 @@ internal class SpeechModelStore(
                     for (artifact in artifacts) {
                         val compressed = File(temporary, "${artifact.name}.gz")
                         val scope = coroutineContext
-                        source.read(model, artifact) { input ->
-                            writeVerified(input, compressed, artifact.compressedBytes, artifact.compressedSha256) { count ->
-                                scope.ensureActive()
-                                checkNetwork(unmeteredOnly)
-                                progress((downloaded + count).toFloat() / total * 0.95f)
+                        readSpeechDownloadArtifact(checkCurrentNetwork = {
+                            scope.ensureActive()
+                            checkNetwork(unmeteredOnly)
+                        }) {
+                            source.read(model, artifact) { input ->
+                                writeVerified(input, compressed, artifact.compressedBytes, artifact.compressedSha256) { count ->
+                                    scope.ensureActive()
+                                    checkNetwork(unmeteredOnly)
+                                    progress((downloaded + count).toFloat() / total * 0.95f)
+                                }
                             }
                         }
                         GZIPInputStream(compressed.inputStream()).use { input ->
@@ -183,3 +188,12 @@ internal class SpeechModelStore(
 
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 }
+
+/** An interrupted read may fail before the next progress callback can check the active network. */
+internal inline fun <T> readSpeechDownloadArtifact(checkCurrentNetwork: () -> Unit, read: () -> T): T =
+    try {
+        read()
+    } catch (failure: IOException) {
+        checkCurrentNetwork()
+        throw SpeechException(SpeechError.Download, failure)
+    }
