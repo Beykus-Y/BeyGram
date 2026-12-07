@@ -419,6 +419,7 @@ internal fun DictationVoiceRecordingDock(
         // in a short locked dock; if even that will not fit, keep the transport and explicit actions reachable.
         val fontScale = LocalDensity.current.fontScale
         val previewScale = fontScale.coerceAtLeast(1f)
+        val boundedHeight = maxHeight.value.isFinite()
         val previewLines = when {
             !locked || !ui.hasLiveText || maxHeight < maxOf(150.dp, 68.dp + 36.dp * previewScale) -> 0
             maxHeight < 150.dp + 56.dp * (previewScale - 1f) -> 1
@@ -458,7 +459,7 @@ internal fun DictationVoiceRecordingDock(
             }
             if (previewLines > 0) {
                 // In a bounded composer, measure the status and the controls before allocating the preview.
-                val previewSpace = if (maxHeight.value.isFinite()) Modifier.weight(1f, fill = false) else Modifier
+                val previewSpace = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
                 Text(
                     annotated,
                     color = palette.textPrimary,
