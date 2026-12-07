@@ -3,10 +3,12 @@ package com.beykus.beygram.data.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -66,30 +68,21 @@ internal class StoryMediaPreparer(private val context: Context) {
             }
         }
         try {
-            val crop = storyCropRect(bitmap.width, bitmap.height)
-            if (crop.width <= 0 || crop.height <= 0) {
-                throw UserMessageException(UiText.Res(R.string.stories_media_prepare_failed))
-            }
-            val cropped = Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width, crop.height)
+            val scaled = renderStoryPhotoBitmap(bitmap, STORY_PHOTO_WIDTH, STORY_PHOTO_HEIGHT)
             try {
-                val scaled = Bitmap.createScaledBitmap(cropped, STORY_PHOTO_WIDTH, STORY_PHOTO_HEIGHT, true)
-                try {
-                    val output = File(uploadRoot(source), STORY_PHOTO_NAME)
-                    writePhoto(scaled, output)
-                    OutgoingMedia(
-                        path = output.absolutePath,
-                        fileName = output.name,
-                        mimeType = "image/jpeg",
-                        kind = MediaKind.Photo,
-                        width = STORY_PHOTO_WIDTH,
-                        height = STORY_PHOTO_HEIGHT,
-                        size = output.length()
-                    )
-                } finally {
-                    if (scaled !== cropped) scaled.recycle()
-                }
+                val output = File(uploadRoot(source), STORY_PHOTO_NAME)
+                writePhoto(scaled, output)
+                OutgoingMedia(
+                    path = output.absolutePath,
+                    fileName = output.name,
+                    mimeType = "image/jpeg",
+                    kind = MediaKind.Photo,
+                    width = STORY_PHOTO_WIDTH,
+                    height = STORY_PHOTO_HEIGHT,
+                    size = output.length()
+                )
             } finally {
-                if (cropped !== bitmap) cropped.recycle()
+                if (scaled !== bitmap) scaled.recycle()
             }
         } finally {
             bitmap.recycle()
@@ -282,4 +275,25 @@ internal class StoryMediaPreparer(private val context: Context) {
         const val STORY_PHOTO_NAME = "story.jpg"
         const val STORY_VIDEO_NAME = "story.mp4"
     }
+}
+
+/** Filter the same central source rectangle directly into the final raster, without allocating a crop bitmap. */
+internal fun renderStoryPhotoBitmap(source: Bitmap, width: Int, height: Int): Bitmap {
+    val crop = storyCropRect(source.width, source.height)
+    if (crop.width <= 0 || crop.height <= 0) {
+        throw UserMessageException(UiText.Res(R.string.stories_media_prepare_failed))
+    }
+    // The platform transforms an Ultra HDR gainmap separately from the base pixels. Preserve its original
+    // two-step transform rather than assuming crop and scaling commute on the gainmap's own integer grid.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && source.hasGainmap()) {
+        val intermediate = Bitmap.createBitmap(source, crop.left, crop.top, crop.width, crop.height)
+        var scaled: Bitmap? = null
+        try {
+            return Bitmap.createScaledBitmap(intermediate, width, height, true).also { scaled = it }
+        } finally {
+            if (intermediate !== source && intermediate !== scaled) intermediate.recycle()
+        }
+    }
+    val scale = Matrix().apply { setScale(width.toFloat() / crop.width, height.toFloat() / crop.height) }
+    return Bitmap.createBitmap(source, crop.left, crop.top, crop.width, crop.height, scale, true)
 }
