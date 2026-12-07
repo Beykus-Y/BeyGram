@@ -55,4 +55,12 @@ class PlayerSeekFractionTest {
         assertEquals(0f, seekBarFraction(-5_000L, durationMs), 0f)
         assertEquals(1f, seekBarFraction(999_000L, durationMs), 0f)
     }
+
+    @Test
+    fun accessiblePositionKeepsAFractionalEnd() {
+        assertEquals(1_500L, accessibleSeekPositionMs(1_500L, 1_500L))
+        assertEquals(800L, accessibleSeekPositionMs(800L, 800L))
+        assertEquals(1_000L, accessibleSeekPositionMs(1_499L, 1_500L))
+        assertEquals(1_500L, accessibleSeekPositionMs(2_000L, 1_500L))
+    }
 }

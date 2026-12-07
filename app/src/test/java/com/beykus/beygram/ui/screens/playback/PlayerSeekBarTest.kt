@@ -53,17 +53,18 @@ class PlayerSeekBarTest {
     private fun SeekBarHost(
         smooth: MutableLongState,
         override: MutableState<Float?>,
+        durationMs: Long = 10_000L,
         onSeek: (Float) -> Unit = {}
     ) {
         BeyGramTheme {
             PlayerSeekBar(
                 position = PlaybackPositionUi(
                     positionMs = 0L,
-                    durationMs = 10_000L,
+                    durationMs = durationMs,
                     fraction = 0f,
                     bufferedFraction = 0f
                 ),
-                fallbackDurationSeconds = 10,
+                fallbackDurationSeconds = (durationMs / 1_000L).toInt(),
                 contentLabel = label,
                 dragging = null,
                 overrideFraction = override.value,
@@ -134,5 +135,41 @@ class PlayerSeekBarTest {
             assertEquals(true, setProgress(0.35f))
         }
         compose.runOnIdle { assertEquals(0.35f, seeked!!, 0f) }
+    }
+
+    @Test
+    fun fractionalDurationReportsFullProgressAtTheEnd() {
+        val smooth = mutableLongStateOf(1_500L)
+        val override = mutableStateOf<Float?>(null)
+        compose.setContent { SeekBarHost(smooth, override, durationMs = 1_500L) }
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription(label)
+            .assert(state(stateText("0:01", "0:01")))
+            .assert(progress(1f))
+    }
+
+    @Test
+    fun subSecondTrackReachesFullProgressAtTheEnd() {
+        val smooth = mutableLongStateOf(800L)
+        val override = mutableStateOf<Float?>(null)
+        compose.setContent { SeekBarHost(smooth, override, durationMs = 800L) }
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription(label)
+            .assert(state(stateText("0:00", "0:00")))
+            .assert(progress(1f))
+    }
+
+    @Test
+    fun explicitSeekKeepsItsExactFraction() {
+        val smooth = mutableLongStateOf(250L)
+        val override = mutableStateOf<Float?>(0.12345f)
+        compose.setContent { SeekBarHost(smooth, override, durationMs = 1_000L) }
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription(label)
+            .assert(state(stateText("0:00", "0:01")))
+            .assert(progress(0.12345f))
     }
 }

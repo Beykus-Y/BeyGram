@@ -1574,6 +1574,17 @@ internal fun seekBarFraction(positionMs: Long, durationMs: Long, overrideFractio
     return (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 }
 
+/**
+ * Position exposed to TalkBack and to the time labels. It advances in whole seconds so ordinary playback stays out of
+ * composition, but the exact end is kept: a track whose duration is 1500 ms (or shorter than one second) must report a
+ * full bar when it really reaches the end instead of the last whole second.
+ */
+internal fun accessibleSeekPositionMs(positionMs: Long, durationMs: Long): Long {
+    if (durationMs <= 0L) return 0L
+    val clamped = positionMs.coerceIn(0L, durationMs)
+    return if (clamped >= durationMs) durationMs else clamped / 1_000L * 1_000L
+}
+
 @Composable
 internal fun PlayerSeekBar(
     position: PlaybackPositionUi,
@@ -1593,11 +1604,13 @@ internal fun PlayerSeekBar(
     val enabled = duration > 0L
     // The thumb moves every frame, but the accessible value and the label only need whole seconds. This derived state
     // keeps the composition still between seconds; the drawn fill below reads smoothMs inside the draw lambda.
-    val playedSecond by remember(smoothMs) { derivedStateOf { smoothMs.value / 1_000L } }
-    // Milliseconds, not a fraction round-trip: the same value as PlayerTimeRow shows, so the text cannot land on the
-    // previous second through float rounding.
-    val playedMs = overrideFraction?.let { (it.coerceIn(0f, 1f) * duration).toLong() } ?: (playedSecond * 1_000L)
-    val played = seekBarFraction(playedMs, duration)
+    val playedMs by remember(smoothMs, duration) {
+        derivedStateOf { accessibleSeekPositionMs(smoothMs.value, duration) }
+    }
+    // An explicit drag or pending seek keeps its exact fraction; only the text goes through milliseconds for the clock.
+    val override = overrideFraction?.coerceIn(0f, 1f)
+    val shownMs = override?.let { (it * duration).toLong() } ?: playedMs
+    val played = override ?: seekBarFraction(playedMs, duration)
     val buffered = if (duration > 0L) position.bufferedFraction.coerceIn(0f, 1f) else 0f
     val trackHeightDp by animateDpAsState(
         targetValue = if (dragging != null) 6.dp else 4.dp,
@@ -1611,7 +1624,7 @@ internal fun PlayerSeekBar(
     )
     val stateText = stringResource(
         R.string.player_progress_a11y,
-        playbackClock(playedMs.coerceIn(0L, duration)),
+        playbackClock(shownMs.coerceIn(0L, duration)),
         playbackClock(duration)
     )
     val density = LocalDensity.current
@@ -1776,10 +1789,13 @@ private fun PlayerTimeRow(
     val palette = beyGramPalette()
     val fallbackDurationMs = (fallbackDurationSeconds.coerceAtLeast(0) * 1000L)
     val duration = position.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
-    // Whole seconds only, so the labels recompose once a second even though the playhead moves every frame.
-    val playedSecond by remember(smoothMs) { derivedStateOf { smoothMs.value / 1_000L } }
+    // Whole seconds only, so the labels recompose once a second even though the playhead moves every frame. The exact
+    // end is kept for the same reason as in PlayerSeekBar: the accessible text and the bar describe one position.
+    val playedMs by remember(smoothMs, duration) {
+        derivedStateOf { accessibleSeekPositionMs(smoothMs.value, duration) }
+    }
     // While the thumb is dragged or settling, the labels show the target time, not the old position.
-    val shownMs = overrideFraction?.let { (it * duration).toLong() } ?: (playedSecond * 1_000L)
+    val shownMs = overrideFraction?.coerceIn(0f, 1f)?.let { (it * duration).toLong() } ?: playedMs
     val timeStyle = remember { TextStyle(fontSize = 12.sp, fontFeatureSettings = "tnum") }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
