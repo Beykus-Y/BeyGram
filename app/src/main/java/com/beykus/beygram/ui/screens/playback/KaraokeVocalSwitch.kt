@@ -65,17 +65,13 @@ internal fun KaraokeVocalSwitch(
         unavailable = here && state.failure != null,
         compact = compact,
         onSelectVocals = {
-            if (here && state.enabled) {
-                KaraokePlayback.toggle(context) { failure ->
-                    Toast.makeText(context, R.string.music_provider_karaoke_failed, Toast.LENGTH_SHORT).show()
-                }
+            KaraokePlayback.setInstrumental(context, trackKey, instrumental = false) { failure ->
+                Toast.makeText(context, R.string.music_provider_karaoke_failed, Toast.LENGTH_SHORT).show()
             }
         },
         onSelectInstrumental = {
-            if (!(here && state.enabled)) {
-                KaraokePlayback.toggle(context) { failure ->
-                    Toast.makeText(context, R.string.music_provider_karaoke_failed, Toast.LENGTH_SHORT).show()
-                }
+            KaraokePlayback.setInstrumental(context, trackKey, instrumental = true) { failure ->
+                Toast.makeText(context, R.string.music_provider_karaoke_failed, Toast.LENGTH_SHORT).show()
             }
         },
         modifier = modifier,
