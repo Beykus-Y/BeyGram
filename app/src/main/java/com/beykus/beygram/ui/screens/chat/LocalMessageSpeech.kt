@@ -78,12 +78,12 @@ internal fun ChatMessage.canTranscribeLocally(): Boolean =
 internal class LocalMessageSpeech(
     context: Context,
     private val account: String,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     private val service: SpeechService,
 ) {
     private val cache = MessageSpeechCache(context.applicationContext)
-    private val jobs = mutableMapOf<Long, Job>()
-    val states = MutableStateFlow<Map<Long, LocalSpeechState>>(emptyMap())
+    private val attempts = LocalSpeechAttempts(scope)
+    val states = attempts.states
 
     fun run(
         message: ChatMessage,
@@ -93,12 +93,11 @@ internal class LocalMessageSpeech(
         downloadFile: (Int) -> Unit,
         retry: Boolean = false,
     ) {
-        if (!message.canTranscribeLocally() || jobs.containsKey(message.id)) return
+        if (!message.canTranscribeLocally()) return
         val media = message.media ?: return
         val previousFailure = states.value[message.id] as? LocalSpeechState.Failed
         val repairModel = retry && previousFailure?.reason == SpeechError.Integrity
-        update(message.id, LocalSpeechState.Pending(null))
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        attempts.start(message.id) { publish ->
             try {
                 if (!service.isSupported()) throw SpeechException(SpeechError.Unsupported)
                 val model = service.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
@@ -106,66 +105,110 @@ internal class LocalMessageSpeech(
                 val key = MessageSpeechKey(account, message.chatId, message.id, media.fileId, language, model.revision)
                 val cached = if (persist && !retry) cache.read(key) else null
                 if (cached != null) {
-                    update(message.id, LocalSpeechState.Ready(cached))
-                    return@launch
+                    publish(LocalSpeechState.Ready(cached))
+                    return@start
                 }
                 if (repairModel || model.id !in service.models.installed()) {
                     if (!retry) {
-                        update(message.id, LocalSpeechState.NeedsModel(model.downloadMiB))
-                        return@launch
+                        publish(LocalSpeechState.NeedsModel(model.downloadMiB))
+                        return@start
                     }
                     var lastPercent = -1
                     service.models.download(model, service.settings.settings.value.unmeteredOnly) { fraction ->
                         val percent = (fraction * 100).toInt()
                         if (percent != lastPercent) {
                             lastPercent = percent
-                            update(message.id, LocalSpeechState.Pending(fraction, LocalSpeechPhase.DownloadingModel))
+                            publish(LocalSpeechState.Pending(fraction, LocalSpeechPhase.DownloadingModel))
                         }
                     }
                 }
                 val file = observeFile(media.fileId)
                 val path = file.value.localPath ?: run {
-                    update(message.id, LocalSpeechState.Pending(null, LocalSpeechPhase.DownloadingInput))
+                    publish(LocalSpeechState.Pending(null, LocalSpeechPhase.DownloadingInput))
                     if (!file.value.isDownloading) downloadFile(media.fileId)
                     withTimeoutOrNull(120_000L) { file.first { it.localPath != null || it.error != null }.localPath }
                         ?: throw SpeechException(SpeechError.InvalidAudio)
                 }
-                update(message.id, LocalSpeechState.Pending(null))
+                publish(LocalSpeechState.Pending(null))
                 var lastProgress = -1
                 val result = service.recognize(language, progress = { fraction ->
                     val step = (fraction * 20).toInt()
                     if (step > lastProgress) {
                         lastProgress = step
-                        update(message.id, LocalSpeechState.Pending(fraction))
+                        publish(LocalSpeechState.Pending(fraction))
                     }
                 }) { decodeSpeechAudio(path) }
                 if (persist) cache.save(key, result)
-                update(message.id, LocalSpeechState.Ready(result))
+                publish(LocalSpeechState.Ready(result))
             } catch (cancelled: CancellationException) {
-                update(message.id, null)
+                publish(null)
                 throw cancelled
             } catch (failure: SpeechException) {
-                update(message.id, LocalSpeechState.Failed(failure.reason))
+                publish(LocalSpeechState.Failed(failure.reason))
             } catch (_: Exception) {
-                update(message.id, LocalSpeechState.Failed(SpeechError.Recognition))
-            } finally {
-                jobs.remove(message.id)
+                publish(LocalSpeechState.Failed(SpeechError.Recognition))
             }
         }
-        jobs[message.id] = job
+    }
+
+    fun cancel(messageId: Long) = attempts.cancel(messageId)
+
+    fun close() = attempts.close()
+}
+
+/** A cancelled native job can finish its cleanup after the user has already started the same message again. */
+internal class LocalSpeechAttempts(private val scope: CoroutineScope) {
+    private val lock = Any()
+    private val jobs = mutableMapOf<Long, Job>()
+    private var closed = false
+    private val mutableStates = MutableStateFlow<Map<Long, LocalSpeechState>>(emptyMap())
+    val states: StateFlow<Map<Long, LocalSpeechState>> = mutableStates
+
+    fun start(messageId: Long, block: suspend ((LocalSpeechState?) -> Unit) -> Unit) {
+        val job = synchronized(lock) {
+            if (closed || messageId in jobs) return
+            lateinit var attempt: Job
+            attempt = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    block { state ->
+                        synchronized(lock) {
+                            if (jobs[messageId] === attempt) update(messageId, state)
+                        }
+                    }
+                } finally {
+                    synchronized(lock) {
+                        if (jobs[messageId] === attempt) jobs.remove(messageId)
+                    }
+                }
+            }
+            jobs[messageId] = attempt
+            update(messageId, LocalSpeechState.Pending(null))
+            attempt
+        }
         job.start()
     }
 
     fun cancel(messageId: Long) {
-        jobs[messageId]?.cancel()
+        val old = synchronized(lock) {
+            val active = jobs.remove(messageId) ?: return
+            update(messageId, null)
+            active
+        }
+        old.cancel()
     }
 
     fun close() {
-        jobs.values.toList().forEach { it.cancel() }
-        states.value = emptyMap()
+        val old = synchronized(lock) {
+            closed = true
+            val active = jobs.values.toList()
+            jobs.clear()
+            mutableStates.value = emptyMap()
+            active
+        }
+        old.forEach { it.cancel() }
     }
 
     private fun update(messageId: Long, state: LocalSpeechState?) {
-        states.update { if (state == null) it - messageId else it + (messageId to state) }
+        mutableStates.update { if (state == null) it - messageId else it + (messageId to state) }
     }
 }
