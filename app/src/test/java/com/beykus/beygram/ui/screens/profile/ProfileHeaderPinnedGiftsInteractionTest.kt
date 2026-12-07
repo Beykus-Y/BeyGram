@@ -25,10 +25,16 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.domain.model.GiftCollectibleDetails
+import com.beykus.beygram.domain.model.GiftVisual
+import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.ReceivedGiftItem
+import com.beykus.beygram.domain.model.StickerFileFormat
 import com.beykus.beygram.ui.theme.BeyGramTheme
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +50,14 @@ class ProfileHeaderPinnedGiftsInteractionTest {
     fun collapsedHeaderRemovesPinnedGiftsFromHitTestingAndTalkBackAndRestoresWhenExpanded() {
         var collapse by mutableFloatStateOf(0f)
         var rowClicks by mutableIntStateOf(0)
+        val fileObservations = AtomicInteger(0)
+        val fileAccess = GiftFileAccess(
+            observeFile = { id ->
+                fileObservations.incrementAndGet()
+                MutableStateFlow(MediaFileState(id))
+            },
+            downloadFile = {},
+        )
         val gift = ReceivedGiftItem(
             id = "g1",
             senderName = "Alice",
@@ -57,6 +71,7 @@ class ProfileHeaderPinnedGiftsInteractionTest {
             isUpgraded = true,
             wasRefunded = false,
             isPinned = true,
+            visual = GiftVisual(91, StickerFileFormat.Tgs, null, 40, 40),
             collectible = GiftCollectibleDetails(
                 number = 7,
                 symbol = null,
@@ -100,59 +115,62 @@ class ProfileHeaderPinnedGiftsInteractionTest {
                     ) {
                         Text("Underlying row")
                     }
-                    ProfileHeaderPinnedGifts(
-                        gifts = listOf(gift),
-                        emojiStatusUpgradedGiftId = null,
-                        frame = {
-                            ProfileSceneFrame(
-                                collapse = collapse,
-                                travelPx = 300f,
-                                stageHeightPx = 320f * density,
-                                stageBottomPx = 320f * density,
-                                titleRect = SceneRect(20f, 200f, 340f, 234f),
-                                statusRect = SceneRect(20f, 238f, 340f, 258f),
-                                badgesRect = SceneRect(20f, 258f, 340f, 258f),
-                                photoWidthPx = 360f * density,
-                                photoHeightPx = 320f * density,
-                                revealEnabled = true,
-                                canToggleReveal = collapse == 0f,
-                                avatarRect = SceneRect(124f, 64f, 236f, 176f),
-                                layerScale = 1f,
-                                layerSidePx = 360f * density,
-                                clipTopPx = 56f * density,
-                                parallaxPx = 0f,
-                                displayedBottomPx = 258f
-                            )
-                        },
-                        reveal = { 0f },
-                        preset = ProfileSceneDensity.Balanced,
-                        reduceMotion = false,
-                        stageTopLocalPx = 64f * density,
-                        toolbarBottomLocalPx = 56f * density
-                    )
+                    ProvideGiftFileAccess(fileAccess) {
+                        ProfileHeaderPinnedGifts(
+                            gifts = listOf(gift),
+                            emojiStatusUpgradedGiftId = null,
+                            frame = {
+                                ProfileSceneFrame(
+                                    collapse = collapse,
+                                    travelPx = 300f,
+                                    stageHeightPx = 320f * density,
+                                    stageBottomPx = 320f * density,
+                                    titleRect = SceneRect(20f, 200f, 340f, 234f),
+                                    statusRect = SceneRect(20f, 238f, 340f, 258f),
+                                    badgesRect = SceneRect(20f, 258f, 340f, 258f),
+                                    photoWidthPx = 360f * density,
+                                    photoHeightPx = 320f * density,
+                                    revealEnabled = true,
+                                    canToggleReveal = collapse == 0f,
+                                    avatarRect = SceneRect(124f, 64f, 236f, 176f),
+                                    layerScale = 1f,
+                                    layerSidePx = 360f * density,
+                                    clipTopPx = 56f * density,
+                                    parallaxPx = 0f,
+                                    displayedBottomPx = 258f
+                                )
+                            },
+                            reveal = { 0f },
+                            preset = ProfileSceneDensity.Balanced,
+                            reduceMotion = false,
+                            stageTopLocalPx = 64f * density,
+                            toolbarBottomLocalPx = 56f * density
+                        )
+                    }
                 }
             }
         }
 
-        // At collapse = 0: gift is displayed, has click action, and intercepts clicks at its slot.
-        compose.onNodeWithContentDescription("Crystal Star #7")
-            .assertIsDisplayed()
-            .assertHasClickAction()
+        val giftNode = compose.onNodeWithContentDescription("Crystal Star #7")
+        giftNode.assertIsDisplayed().assertHasClickAction()
+        val initialNodeId = giftNode.fetchSemanticsNode().id
+        val initialObservations = fileObservations.get()
+        assertTrue(initialObservations > 0)
 
-        // Collapse header to 1.0: gift disappears from semantics & hit-testing; tap hits underlying row.
-        compose.runOnIdle { collapse = 1f }
-        compose.waitForIdle()
-        compose.onNodeWithContentDescription("Crystal Star #7").assertDoesNotExist()
-        compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(slotCenterX, slotCenterY)) }
-        compose.runOnIdle { assertEquals(1, rowClicks) }
+        // Cross the threshold several times. Invisible gifts must not intercept taps or
+        // expose accessibility actions, and the same visual/observers must survive.
+        repeat(3) {
+            compose.runOnIdle { collapse = 1f }
+            giftNode.assertDoesNotExist()
+            compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(slotCenterX, slotCenterY)) }
+            compose.runOnIdle { assertEquals(it + 1, rowClicks) }
 
-        // Expand back to 0: gift is restored, accessible, and clickable again (opens detail sheet).
-        compose.runOnIdle { collapse = 0f }
-        compose.waitForIdle()
-        compose.onNodeWithContentDescription("Crystal Star #7")
-            .assertIsDisplayed()
-            .assertHasClickAction()
-            .performClick()
+            compose.runOnIdle { collapse = 0f }
+            giftNode.assertIsDisplayed().assertHasClickAction()
+            assertEquals(initialNodeId, giftNode.fetchSemanticsNode().id)
+            assertEquals(initialObservations, fileObservations.get())
+        }
+        giftNode.performClick()
         compose.onNodeWithText("Crystal Star").assertIsDisplayed()
     }
 }
