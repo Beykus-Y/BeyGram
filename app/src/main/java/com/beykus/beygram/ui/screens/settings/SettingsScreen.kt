@@ -407,6 +407,7 @@ private fun settingsSearchEntries(includeSpeech: Boolean): List<SettingsSearchEn
                 value = item,
                 title = item.title(),
                 keywords = item.keywords,
+                section = item.page.title(),
             )
         }
 

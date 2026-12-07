@@ -23,19 +23,19 @@ internal enum class SettingsPage {
 internal enum class SettingsItem(val page: SettingsPage, val keywords: List<String>) {
     Notifications(
         SettingsPage.Communication,
-        listOf("общение", "уведомления", "звонки", "звук", "вибрация", "упоминания", "communication", "notifications", "calls", "sound", "vibration"),
+        listOf("уведомления", "звонки", "звук", "вибрация", "упоминания", "notifications", "calls", "sound", "vibration"),
     ),
     TriggerWords(
         SettingsPage.Communication,
-        listOf("общение", "триггеры", "слова", "упоминания", "communication", "trigger", "words", "mentions"),
+        listOf("триггеры", "слова", "упоминания", "trigger", "words", "mentions"),
     ),
     Stories(
         SettingsPage.Communication,
-        listOf("общение", "истории", "сторис", "чаты", "communication", "stories", "chats"),
+        listOf("истории", "сторис", "чаты", "stories", "chats"),
     ),
     VideoMessages(
         SettingsPage.Communication,
-        listOf("общение", "видеосообщения", "кружки", "видео", "communication", "video", "messages", "notes"),
+        listOf("видеосообщения", "кружки", "видео", "video", "messages", "notes"),
     ),
     Language(
         SettingsPage.AppearanceSound,
@@ -117,17 +117,18 @@ internal enum class SettingsItem(val page: SettingsPage, val keywords: List<Stri
     ),
 }
 
-/** One indexed settings row. [value] is the destination; [title] is already localized by the screen. */
+/** One indexed settings row. [value] is the destination; [title] and [section] are already localized by the screen. */
 internal data class SettingsSearchEntry<T>(
     val value: T,
     val title: String,
     val keywords: List<String> = emptyList(),
+    val section: String = "",
 )
 
 /**
- * Case- and diacritic-insensitive settings search. Every word in [query] must match the title or a keyword.
- * Section names are intentionally not part of the haystack: searching "данные" must find the storage item, not
- * every item of the "Данные и сеть" hub.
+ * Case- and diacritic-insensitive settings search. Every word in [query] must match the title or a keyword. When a
+ * query matches no row directly, it is matched against the hub name, so "Kommunikation" in German or "Données" in
+ * French still finds the whole hub without adding every localized hub name as a keyword.
  */
 internal fun <T> filterSettingsSearch(
     entries: List<SettingsSearchEntry<T>>,
@@ -135,7 +136,7 @@ internal fun <T> filterSettingsSearch(
 ): List<SettingsSearchEntry<T>> {
     val terms = normalizeSettingsSearchText(query).split(' ').filter { it.isNotEmpty() }
     if (terms.isEmpty()) return entries
-    return entries.filter { entry ->
+    val direct = entries.filter { entry ->
         val haystack = normalizeSettingsSearchText(
             buildString {
                 append(entry.title)
@@ -146,6 +147,12 @@ internal fun <T> filterSettingsSearch(
             }
         )
         terms.all { term -> haystack.contains(term) }
+    }
+    if (direct.isNotEmpty()) return direct
+    // A hub name is a broader match than a destination, so it is only used when no destination matched directly.
+    return entries.filter { entry ->
+        val section = normalizeSettingsSearchText(entry.section)
+        terms.all { term -> section.contains(term) }
     }
 }
 

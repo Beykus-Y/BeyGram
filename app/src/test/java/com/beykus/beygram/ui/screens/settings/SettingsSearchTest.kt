@@ -58,11 +58,28 @@ class SettingsSearchTest {
 
     @Test fun communicationHubNameFindsEveryCommunicationDestination() {
         val indexed = SettingsItem.entries.map { item ->
-            SettingsSearchEntry(value = item, title = item.name, keywords = item.keywords)
+            SettingsSearchEntry(
+                value = item,
+                title = item.name,
+                keywords = item.keywords,
+                section = if (item.page == SettingsPage.Communication) "Общение" else "",
+            )
         }
         assertEquals(
             SettingsItem.entries.filter { it.page == SettingsPage.Communication }.toSet(),
             filterSettingsSearch(indexed, "общение").map { it.value }.toSet(),
+        )
+    }
+
+    @Test fun hubNameIsAFallbackForLocalizedSectionNames() {
+        val entries = listOf(
+            SettingsSearchEntry(value = "alpha", title = "Alpha", section = "Kommunikation"),
+            SettingsSearchEntry(value = "beta", title = "Beta", section = "Kommunikation"),
+            SettingsSearchEntry(value = "gamma", title = "Gamma", section = "Daten"),
+        )
+        assertEquals(
+            listOf("alpha", "beta"),
+            filterSettingsSearch(entries, "kommunikation").map { it.value },
         )
     }
 
