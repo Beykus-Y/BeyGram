@@ -17,7 +17,7 @@ set(BGMEDIA_BUILD_DESKTOP OFF CACHE BOOL "" FORCE)
 set(BGMEDIA_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 
 # Pinned commit of BG Media dev (fallback when the submodule is absent). Keep equal to the third_party/bg-media pointer.
-set(BGMEDIA_PINNED_COMMIT "5ef4ed3276503b1add632f2a5ee5aae909e0be67")
+set(BGMEDIA_PINNED_COMMIT "14e6aa0a9d8e03dae622c2e7faf428aff47c1b58")
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/bg-media/CMakeLists.txt")
     set(BGMEDIA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/bg-media")
