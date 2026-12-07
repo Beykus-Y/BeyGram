@@ -194,6 +194,12 @@ internal class SpeechPlayback(
         scheduleIdleRelease()
     }
 
+    fun abandonFocusWait() {
+        current.value = current.value.copy(waitingForFocus = false)
+        onActivityChanged(null)
+        if (player != null) scheduleIdleRelease()
+    }
+
     fun setGain(gain: Float) {
         lastGain = gain
         player?.volume = gain
