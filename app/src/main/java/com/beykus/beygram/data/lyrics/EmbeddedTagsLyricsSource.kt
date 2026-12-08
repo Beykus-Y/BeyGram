@@ -109,19 +109,29 @@ class EmbeddedTagsLyricsSource internal constructor(
         if (tagSize <= 0) return null
 
         // The shared index only covers tags inside the same 512 KiB window the legacy reader scans. It stores offsets,
-        // not payload, so the USLT body is still read (and decoded) only here.
+        // not payload, so the USLT body is still read (and decoded) only here. A hit is valid only for this open
+        // handle; any read uncertainty resets the position and falls through to the legacy reader below.
         if (tagSize <= MAX_ID3_READ_BYTES) {
-            val index = Id3v2FrameIndexCache.indexFor(file)
+            val index = Id3v2FrameIndexCache.indexFor(raf, file)
             if (index != null && index.version == majorVersion && index.tagSize == tagSize) {
+                var readFailed = false
                 for (frame in index.all("USLT")) {
                     if (frame.size <= 4) continue
-                    val body = ByteArray(frame.size)
-                    raf.seek(frame.offset)
-                    raf.readFully(body)
+                    val body = try {
+                        ByteArray(frame.size).also {
+                            raf.seek(frame.offset)
+                            raf.readFully(it)
+                        }
+                    } catch (_: IOException) {
+                        readFailed = true
+                        break
+                    }
                     decodeUsltFrame(body, 0, body.size)?.let { return it }
                 }
-                return null
+                // A complete, verified index with no readable USLT is the same answer as the legacy scan.
+                if (!readFailed) return null
             }
+            raf.seek(10L)
         }
 
         val bytesToRead = minOf(tagSize, MAX_ID3_READ_BYTES)

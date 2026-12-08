@@ -9,10 +9,14 @@ import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.ui.screens.playback.loadTrackArtwork
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -50,7 +54,7 @@ class Id3v2FrameIndexTest {
 
         val found = fetchLyrics(file)
         assertEquals("Tag line one", found.document.lines.first().text)
-        val index = requireNotNull(Id3v2FrameIndexCache.indexFor(file))
+        val index = requireNotNull(indexFor(file))
         assertEquals(3, index.version)
         assertNotNull(index.first("APIC"))
         assertEquals(1, index.all("USLT").size)
@@ -73,7 +77,7 @@ class Id3v2FrameIndexTest {
 
         val found = fetchLyrics(file)
         assertEquals("Тег строка", found.document.lines.single().text)
-        val index = requireNotNull(Id3v2FrameIndexCache.indexFor(file))
+        val index = requireNotNull(indexFor(file))
         assertEquals(4, index.version)
         assertNotNull(index.first("APIC"))
         assertEquals(1, index.all("USLT").size)
@@ -110,6 +114,90 @@ class Id3v2FrameIndexTest {
     }
 
     @Test
+    fun accountScopedEntriesRepeatWithoutCrossingAccounts() = runBlocking {
+        val legacy = accountFile("tdlib/files/legacy.mp3")
+        val secondary = accountFile("tdlib-accounts/a-secondary/files/secondary.mp3")
+        writeTaggedMp3(legacy, version = 3, cover = byteArrayOf(9, 9, 9, 9), lyrics = "[00:01.00]Legacy line")
+        writeTaggedMp3(secondary, version = 3, cover = byteArrayOf(9, 9, 9, 9), lyrics = "[00:01.00]Second line")
+        secondary.setLastModified(legacy.lastModified())
+
+        assertEquals(legacy.length(), secondary.length())
+        assertEquals("account:legacy", Id3FileScope.of(legacy))
+        assertEquals("account:a-secondary", Id3FileScope.of(secondary))
+
+        assertEquals("Legacy line", fetchLyrics(legacy).document.lines.single().text)
+        assertEquals("Second line", fetchLyrics(secondary).document.lines.single().text)
+        // Repeats inside each scope are cache hits and never return the other account's text.
+        assertEquals("Legacy line", fetchLyrics(legacy).document.lines.single().text)
+        assertEquals("Second line", fetchLyrics(secondary).document.lines.single().text)
+        assertEquals(2, Id3v2FrameIndexCache.parseCountForTest)
+    }
+
+    @Test
+    fun atomicReplacementWithSameLengthAndMtimeRejectsStaleHandleOffsets() = runBlocking {
+        val file = tempFolder.newFile("replaced.mp3")
+        writeTaggedMp3(
+            file,
+            version = 3,
+            cover = png(3, 0xFF336699.toInt()),
+            lyrics = "[00:01.00]First line",
+            coverFirst = true,
+        )
+        val length = file.length()
+        val mtime = file.lastModified()
+
+        RandomAccessFile(file, "r").use { oldHandle ->
+            val oldIndex = requireNotNull(indexFor(oldHandle, file))
+            val oldUslt = requireNotNull(oldIndex.first("USLT"))
+
+            val replacement = tempFolder.newFile("replacement.mp3")
+            writeTaggedMp3(
+                replacement,
+                version = 3,
+                cover = png(2, 0xFF993366.toInt()),
+                lyrics = "[00:01.00]Other line",
+                coverFirst = false,
+            )
+            // The smaller cover and different frame order still fit in the same file length.
+            assertTrue(replacement.length() <= length)
+            RandomAccessFile(replacement, "rw").use { it.setLength(length) }
+            assertEquals(length, replacement.length())
+            replacement.setLastModified(mtime)
+            Files.move(
+                replacement.toPath(),
+                file.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+            assertEquals(length, file.length())
+            assertEquals(mtime, file.lastModified())
+
+            RandomAccessFile(file, "r").use { newHandle ->
+                val newIndex = requireNotNull(indexFor(newHandle, file))
+                assertNotSame(oldIndex, newIndex)
+                val newUslt = requireNotNull(newIndex.first("USLT"))
+                newHandle.seek(newUslt.offset)
+                val newBody = ByteArray(newUslt.size).also { newHandle.readFully(it) }
+                assertTrue(String(newBody, StandardCharsets.UTF_8).contains("Other line"))
+            }
+
+            // The old handle still points at the old inode: it must be indexed against its own frame headers.
+            val oldAgain = requireNotNull(indexFor(oldHandle, file))
+            val oldAgainUslt = requireNotNull(oldAgain.first("USLT"))
+            oldHandle.seek(oldAgainUslt.offset)
+            val oldBody = ByteArray(oldAgainUslt.size).also { oldHandle.readFully(it) }
+            assertTrue(String(oldBody, StandardCharsets.UTF_8).contains("First line"))
+            assertEquals(oldUslt.offset, oldAgainUslt.offset)
+        }
+
+        // Public readers keep the exact cover and text of the replacement file.
+        val artwork = requireNotNull(loadTrackArtwork(null, file.absolutePath))
+        assertEquals(2, artwork.width)
+        assertEquals(2, artwork.height)
+        assertEquals("Other line", fetchLyrics(file).document.lines.single().text)
+    }
+
+    @Test
     fun extendedHeaderKeepsLegacyLyricsAndArtworkBehaviour() = runBlocking {
         val file = tempFolder.newFile("extended-header.mp3")
         writeTaggedMp3(
@@ -142,8 +230,8 @@ class Id3v2FrameIndexTest {
             fetchLyrics(indexed).document.lines.single().text,
             fetchLyrics(legacy).document.lines.single().text,
         )
-        assertNotNull(Id3v2FrameIndexCache.indexFor(indexed))
-        assertNull(Id3v2FrameIndexCache.indexFor(legacy))
+        assertNotNull(indexFor(indexed))
+        assertNull(indexFor(legacy))
     }
 
     @Test
@@ -156,10 +244,23 @@ class Id3v2FrameIndexTest {
                 cover = byteArrayOf(1, 2, 3),
                 lyrics = "[00:01.00]Line $index",
             )
-            assertNotNull(Id3v2FrameIndexCache.indexFor(file))
+            assertNotNull(indexFor(file))
         }
 
         assertTrue(Id3v2FrameIndexCache.sizeForTest() <= 8)
+    }
+
+    private fun indexFor(file: File): Id3v2FrameIndex? =
+        RandomAccessFile(file, "r").use { Id3v2FrameIndexCache.indexFor(it, file) }
+
+    private fun indexFor(input: RandomAccessFile, file: File): Id3v2FrameIndex? =
+        Id3v2FrameIndexCache.indexFor(input, file)
+
+    private fun accountFile(relativePath: String): File {
+        val file = File(tempFolder.root, relativePath)
+        file.parentFile.mkdirs()
+        file.createNewFile()
+        return file
     }
 
     private suspend fun fetchLyrics(file: File): LyricsFetchResult.Found {
@@ -182,6 +283,7 @@ class Id3v2FrameIndexTest {
         flags: Int = 0,
         extendedHeader: Boolean = false,
         invalidTrailingFrame: Boolean = false,
+        coverFirst: Boolean = true,
     ) {
         val tagBody = ByteArrayOutputStream().apply {
             if (extendedHeader) {
@@ -190,8 +292,13 @@ class Id3v2FrameIndexTest {
                 write(byteArrayOf(0, 0, 0, 6, 0, 0, 0, 0, 0, 0))
             }
             writeFrame(version, "TIT2", byteArrayOf(3) + "Fixture".toByteArray(StandardCharsets.UTF_8))
-            writeFrame(version, "APIC", apicBody(cover))
-            writeFrame(version, "USLT", usltBody(lyrics, encoding))
+            if (coverFirst) {
+                writeFrame(version, "APIC", apicBody(cover))
+                writeFrame(version, "USLT", usltBody(lyrics, encoding))
+            } else {
+                writeFrame(version, "USLT", usltBody(lyrics, encoding))
+                writeFrame(version, "APIC", apicBody(cover))
+            }
             if (invalidTrailingFrame) {
                 // A non-alphanumeric frame id keeps this tag on the legacy readers after APIC and USLT were seen.
                 writeFrame(version, "\u0001BAD", byteArrayOf(0x55))
@@ -269,9 +376,9 @@ class Id3v2FrameIndexTest {
         (value and 0x7F).toByte(),
     )
 
-    private fun png(side: Int): ByteArray {
+    private fun png(side: Int, color: Int = 0xFF336699.toInt()): ByteArray {
         val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(0xFF336699.toInt())
+        bitmap.eraseColor(color)
         return ByteArrayOutputStream().use { output ->
             assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
             output.toByteArray()

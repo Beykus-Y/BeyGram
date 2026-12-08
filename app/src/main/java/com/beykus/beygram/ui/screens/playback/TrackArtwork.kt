@@ -139,12 +139,18 @@ private fun embeddedCover(path: String): Bitmap? {
     if (!file.isFile) return null
     return RandomAccessFile(file, "r").use { input ->
         if (input.length() < 20) return null
-        // A shared index has already located APIC for the same file version; no second frame walk is needed.
-        val indexed = Id3v2FrameIndexCache.indexFor(file)
+        // A shared index has already located APIC for the same file version. Reuse is allowed only after the index
+        // has been checked against this exact open handle. If anything is uncertain, reset and run the old reader.
+        val indexed = Id3v2FrameIndexCache.indexFor(input, file)
         if (indexed != null) {
-            val frame = indexed.first("APIC") ?: return null
-            return readEmbeddedCover(input, frame)
+            val frame = indexed.first("APIC")
+            if (frame != null) {
+                val cover = runCatching { readEmbeddedCover(input, frame) }.getOrNull()
+                if (cover != null) return cover
+            }
         }
+        // A miss or an uncertain indexed read always restarts the legacy reader from the file header.
+        input.seek(0L)
 
         val header = ByteArray(10)
         input.readFully(header)
