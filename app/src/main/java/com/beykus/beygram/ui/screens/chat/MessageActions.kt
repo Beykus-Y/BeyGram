@@ -382,12 +382,9 @@ internal fun MessageContextPopover(
     } else null
     val overheightFallback = anchoredScene == null && foreground != null &&
         foregroundText != null && capabilities?.canCopy == true
-    val scene = anchoredScene ?: if (overheightFallback) {
-        computeScrollableMessageContextScene(
-            anchorBounds, sceneViewport, preferredSceneMenuHeight, minPopoverHeightPx,
-            menuWidth, gapPx, isOutgoing, reactionWidth, reactionHeight
-        )
-    } else null
+    // The overheight fallback keeps the source row in the timeline. No lifted copy is drawn, so the card must not
+    // reserve half of a short pane for a synthetic message: use the whole safe pane instead.
+    val scene = anchoredScene
     // When the measured source bubble cannot fit next to the menu, keep the original timeline row in place. A
     // reduced-height duplicate changes line wrapping and timestamp geometry; an inner scroll is not a faithful bubble.
     val showForeground = anchoredScene != null
@@ -400,7 +397,7 @@ internal fun MessageContextPopover(
         onDispose { if (showForeground) reportForeground(false) }
     }
 
-    val placement = scene?.menu ?: computeMessagePopoverPlacement(
+    val anchoredPlacement = scene?.menu ?: computeMessagePopoverPlacement(
         anchorBounds = anchorBounds,
         viewportBounds = viewportBounds,
         menuWidthPx = menuWidth,
@@ -410,6 +407,10 @@ internal fun MessageContextPopover(
         isOutgoing = isOutgoing,
         minPopoverHeightPx = minPopoverHeightPx
     )
+    val compactCard = overheightFallback || anchoredPlacement.useBottomSheetFallback
+    val placement = if (compactCard) {
+        PopoverPlacement(0, 0, placedAbove = false, useBottomSheetFallback = true)
+    } else anchoredPlacement
 
     val maxCardHeightPx = computePopoverMaxHeightPx(viewportBounds, marginPx)
     val effectiveMaxHeightPx = if (!placement.useBottomSheetFallback && placement.maxHeightPx != null) {
@@ -421,13 +422,17 @@ internal fun MessageContextPopover(
     val compactFallbackBounds = if (placement.useBottomSheetFallback) {
         computeMessageCompactFallbackBounds(viewportBounds, marginPx, with(density) { 420.dp.roundToPx() })
     } else null
+    // A quick-reaction row is only useful when it leaves a whole action visible below it. In a shorter card the
+    // action wins; the message's own reaction chips stay untouched in the original timeline row.
+    val inlineStripMinimumPx = with(density) { 56.dp.roundToPx() + 56.dp.roundToPx() + 1.dp.roundToPx() }
+    val showInlineReactionStrip = showReactionStrip && effectiveMaxHeightPx >= inlineStripMinimumPx
     if (shouldDismissUnusableMessageContext(
             rootMeasured = rootBounds != null,
             compactFallback = placement.useBottomSheetFallback,
             compactBounds = compactFallbackBounds,
             minWidthPx = with(density) { 48.dp.roundToPx() },
-            // At least one action, its vertical padding and, when present, the fixed reaction strip.
-            minHeightPx = with(density) { (if (showReactionStrip) 112.dp else 56.dp).roundToPx() },
+            // At least one action, its vertical padding and, when it fits, the fixed reaction strip.
+            minHeightPx = if (showInlineReactionStrip) inlineStripMinimumPx else with(density) { 56.dp.roundToPx() },
         )
     ) {
         // The pane is measured but has nowhere to render even one action. Unmount the focusable Popup immediately.
@@ -552,7 +557,7 @@ internal fun MessageContextPopover(
                         return@Column
                     }
 
-                    if (showReactionStrip && scene?.reactionBounds == null) {
+                    if (showInlineReactionStrip && scene?.reactionBounds == null) {
                         reactionStrip()
                         HorizontalDivider(color = palette.divider)
                     }
