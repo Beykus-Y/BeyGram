@@ -421,13 +421,16 @@ internal fun MessageContextPopover(
     val compactFallbackBounds = if (placement.useBottomSheetFallback) {
         computeMessageCompactFallbackBounds(viewportBounds, marginPx, with(density) { 420.dp.roundToPx() })
     } else null
+    // When both rows cannot fit at once, keep the strip and actions in a single bounded scroll area.
+    val scrollCompactCard = showReactionStrip && compactFallbackBounds != null &&
+        compactFallbackBounds.height < with(density) { 112.dp.toPx() }
     if (shouldDismissUnusableMessageContext(
             rootMeasured = rootBounds != null,
             compactFallback = placement.useBottomSheetFallback,
             compactBounds = compactFallbackBounds,
             minWidthPx = with(density) { 48.dp.roundToPx() },
-            // At least one action, its vertical padding and, when present, the fixed reaction strip.
-            minHeightPx = with(density) { (if (showReactionStrip) 112.dp else 56.dp).roundToPx() },
+            // At least one action, including its vertical padding.
+            minHeightPx = with(density) { 56.dp.roundToPx() },
         )
     ) {
         // The pane is measured but has nowhere to render even one action. Unmount the focusable Popup immediately.
@@ -529,7 +532,10 @@ internal fun MessageContextPopover(
                 MessageContextSurface(reactionModifier, CircleShape, reactionStrip)
             }
             val cardContent: @Composable () -> Unit = {
-                Column(Modifier.fillMaxWidth()) {
+                val contentModifier = Modifier.fillMaxWidth()
+                Column(
+                    if (scrollCompactCard) contentModifier.verticalScroll(rememberScrollState()) else contentModifier
+                ) {
                     if (selectedText != null && selection != null) {
                         val fragment = remember(selection, selection.value.selection, quoteMaxLength) {
                             selectedMessageQuote(selection.source, selection.value.selection, selection.entities, quoteMaxLength)
@@ -552,7 +558,7 @@ internal fun MessageContextPopover(
                         return@Column
                     }
 
-                    if (showReactionStrip && scene?.reactionBounds == null) {
+                    if (showReactionStrip && !scrollCompactCard && scene?.reactionBounds == null) {
                         reactionStrip()
                         HorizontalDivider(color = palette.divider)
                     }
@@ -591,11 +597,11 @@ internal fun MessageContextPopover(
                                     canReport = onReport != null
                                 )
                             }
+                            val actionsModifier = Modifier.fillMaxWidth()
                             Column(
-                                Modifier
-                                    .fillMaxWidth()
+                                (if (scrollCompactCard) actionsModifier else actionsModifier
                                     .weight(1f, fill = false)
-                                    .verticalScroll(rememberScrollState())
+                                    .verticalScroll(rememberScrollState()))
                                     .padding(vertical = 4.dp)
                             ) {
                                 planned.primary.forEach { id ->
@@ -714,6 +720,11 @@ internal fun MessageContextPopover(
                             Spacer(Modifier.width(12.dp))
                             Text(stringResource(R.string.message_title), color = palette.textSecondary, fontSize = 14.sp)
                         }
+                    }
+                    if (scrollCompactCard) {
+                        // Show an action immediately; quick reactions remain reachable at the end of the same list.
+                        HorizontalDivider(color = palette.divider)
+                        reactionStrip()
                     }
                 }
             }
