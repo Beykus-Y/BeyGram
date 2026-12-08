@@ -1,9 +1,12 @@
 package com.beykus.beygram.ui.screens.auth
 
 import android.content.Context
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
@@ -26,6 +29,39 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = com.beykus.beygram.BeyGramApplication::class, qualifiers = "ru-w360dp-h720dp-xhdpi")
 class LoginModeAccessibilityUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun asynchronousQrFailureIsAnnouncedAndCanBeRetried() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val state = mutableStateOf<AuthState>(AuthState.WaitingForPhone)
+        var requests = 0
+        compose.setContent {
+            BeyGramTheme {
+                LoginPhoneScreen(
+                    authState = state.value,
+                    connectionState = TelegramConnectionState.Connected,
+                    onBack = {},
+                    onContinue = { error("QR retry must not submit a phone number") },
+                    onReconnect = {},
+                    onProxySettings = {},
+                    onQrLogin = { requests++; state.value = AuthState.Loading },
+                    onCancelQrLogin = {},
+                )
+            }
+        }
+
+        val button = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        val qr = compose.onNode(button and hasText(context.getString(R.string.auth_phone_mode_qr)))
+        qr.performClick().assertIsSelected()
+        compose.onNodeWithText(context.getString(R.string.auth_qr_requesting)).assertExists()
+
+        compose.runOnIdle { state.value = AuthState.ConnectionTimeout }
+        compose.onNodeWithText(context.getString(R.string.auth_qr_timeout))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
+        compose.onNodeWithText(context.getString(R.string.auth_qr_retry)).performClick()
+        compose.runOnIdle { assertEquals(2, requests) }
+        compose.onNodeWithText(context.getString(R.string.auth_qr_requesting)).assertExists()
+    }
 
     @Test
     fun selectedModeChangesOnQrEntryAndReturnsOnBack() {
