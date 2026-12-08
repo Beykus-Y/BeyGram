@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -825,10 +826,10 @@ internal fun CameraVideoProfileChips(
 ) {
     val autoLabel = cameraVideoProfileLabel(compact, boundProfile)
     val compactLabel = stringResource(R.string.camera_video_compact)
-    Row(
-        Modifier.horizontalScroll(rememberScrollState()),
+    FlowRow(
+        Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         CameraValueChip(autoLabel, !compact, autoLabel) { onSelectCompact(false) }
         CameraValueChip(compactLabel, compact, compactLabel) { onSelectCompact(true) }
@@ -992,10 +993,10 @@ internal fun CameraPhotoFlashChip(mode: CameraPhotoFlash, onCycle: () -> Unit) {
 
 @Composable
 private fun CameraDurationChips(videoLimitSeconds: Int, onSetVideoLimit: (Int) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    FlowRow(
+        Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         cameraVideoLimitOptions.forEach { seconds ->
             val selected = videoLimitSeconds == cameraVideoLimitSeconds(seconds)
