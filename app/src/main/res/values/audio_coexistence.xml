@@ -8,6 +8,7 @@
     <string name="coexistence_external_note">Реакция на запрос зависит от Android и внешнего плеера.</string>
     <string name="coexistence_recording_note">Звук из динамика может попасть в запись через микрофон.</string>
     <string name="coexistence_reset">Сбросить настройки</string>
+    <string name="coexistence_reset_warning">Громкость музыки и речи, а также действия при воспроизведении и записи вернутся к настройкам по умолчанию.</string>
     <string name="coexistence_record_voice">Запись голосового сообщения</string>
     <string name="coexistence_record_circle">Запись кружка</string>
     <string name="coexistence_play_voice">Воспроизведение голосового сообщения</string>
