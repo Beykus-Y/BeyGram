@@ -99,10 +99,24 @@ internal fun cameraZoomRebindAllowed(
 ): Boolean = !front && ready && !captureBusy && (mode == CameraCaptureMode.Video || standardPhotoMode)
 
 /** These are verified range points, not labels for physical lenses. */
-internal fun cameraZoomShortcuts(min: Float, max: Float): List<Float> =
-    if (!min.isFinite() || !max.isFinite() || min <= 0f || max <= min) emptyList()
-    else (listOf(min) + listOf(1f, 2f, 3f).filter { it in min..max })
-        .distinctBy { kotlin.math.round(it.toDouble() * 10) }.sorted()
+internal fun cameraZoomShortcuts(
+    min: Float,
+    max: Float,
+    availableAlternates: List<CameraZoomRange> = emptyList(),
+): List<Float> {
+    if (!min.isFinite() || !max.isFinite() || min <= 0f || max <= min) return emptyList()
+    val range = min..max
+    val native = availableAlternates
+        .filter { it.intrinsic in it.global && it.intrinsic in range }
+        .map { it.intrinsic }
+        .sorted()
+    // Keep the main 1× anchor. For other labels, prefer the actual native point over a
+    // rounded duplicate: choosing the generic 2× instead of 2.04× can miss the lens handoff.
+    return (listOf(1f) + native + listOf(min, 2f, 3f))
+        .filter { it in range }
+        .distinctBy { kotlin.math.round(it.toDouble() * 10) }
+        .sorted()
+}
 
 
 internal fun cameraRemainingSeconds(limitSeconds: Int, elapsedMs: Long): Int {
