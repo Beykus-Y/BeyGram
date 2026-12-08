@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory
 import java.io.RandomAccessFile
 import android.util.LruCache
 import androidx.compose.animation.Crossfade
+import com.beykus.beygram.data.music.id3.Id3v2FrameIndexCache
+import com.beykus.beygram.data.music.id3.Id3v2FramePosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -137,6 +139,19 @@ private fun embeddedCover(path: String): Bitmap? {
     if (!file.isFile) return null
     return RandomAccessFile(file, "r").use { input ->
         if (input.length() < 20) return null
+        // A shared index has already located APIC for the same file version. Reuse is allowed only after the index
+        // has been checked against this exact open handle. If anything is uncertain, reset and run the old reader.
+        val indexed = Id3v2FrameIndexCache.indexFor(input, file)
+        if (indexed != null) {
+            val frame = indexed.first("APIC")
+            if (frame != null) {
+                val cover = runCatching { readEmbeddedCover(input, frame) }.getOrNull()
+                if (cover != null) return cover
+            }
+        }
+        // A miss or an uncertain indexed read always restarts the legacy reader from the file header.
+        input.seek(0L)
+
         val header = ByteArray(10)
         input.readFully(header)
         if (header[0].toInt() != 73 || header[1].toInt() != 68 || header[2].toInt() != 51) return null
@@ -172,30 +187,42 @@ private fun embeddedCover(path: String): Bitmap? {
                 if (size > MAX_EMBEDDED_BYTES || size < 8) return null
                 val bytes = ByteArray(size.toInt())
                 input.readFully(bytes)
-                val encoding = bytes[0].toInt() and 255
-                if (encoding !in 0..3) return null
-                var pos = 1
-                // MIME string, followed by picture type, description and the image data.
-                while (pos < bytes.size && bytes[pos].toInt() != 0) pos++
-                if (pos + 2 >= bytes.size) return null
-                pos += 2
-                val unit = if (encoding == 1 || encoding == 2) 2 else 1
-                while (pos + unit <= bytes.size) {
-                    val endOfDescription = if (unit == 1) bytes[pos].toInt() == 0
-                        else bytes[pos].toInt() == 0 && bytes[pos + 1].toInt() == 0
-                    pos += unit
-                    if (endOfDescription) break
-                }
-                if (pos >= bytes.size) return null
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, pos, bytes.size - pos, bounds)
-                if (bounds.outWidth !in 1..20000 || bounds.outHeight !in 1..20000) return null
-                return BitmapFactory.decodeByteArray(bytes, pos, bytes.size - pos, bounds.finishSampling())
+                return decodeApicFrame(bytes)
             }
             input.seek(input.filePointer + size)
         }
         null
     }
+}
+
+private fun readEmbeddedCover(input: RandomAccessFile, frame: Id3v2FramePosition): Bitmap? {
+    if (frame.size > MAX_EMBEDDED_BYTES || frame.size < 8) return null
+    val bytes = ByteArray(frame.size)
+    input.seek(frame.offset)
+    input.readFully(bytes)
+    return decodeApicFrame(bytes)
+}
+
+private fun decodeApicFrame(bytes: ByteArray): Bitmap? {
+    val encoding = bytes[0].toInt() and 255
+    if (encoding !in 0..3) return null
+    var pos = 1
+    // MIME string, followed by picture type, description and the image data.
+    while (pos < bytes.size && bytes[pos].toInt() != 0) pos++
+    if (pos + 2 >= bytes.size) return null
+    pos += 2
+    val unit = if (encoding == 1 || encoding == 2) 2 else 1
+    while (pos + unit <= bytes.size) {
+        val endOfDescription = if (unit == 1) bytes[pos].toInt() == 0
+            else bytes[pos].toInt() == 0 && bytes[pos + 1].toInt() == 0
+        pos += unit
+        if (endOfDescription) break
+    }
+    if (pos >= bytes.size) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, pos, bytes.size - pos, bounds)
+    if (bounds.outWidth !in 1..20000 || bounds.outHeight !in 1..20000) return null
+    return BitmapFactory.decodeByteArray(bytes, pos, bytes.size - pos, bounds.finishSampling())
 }
 
 /**
