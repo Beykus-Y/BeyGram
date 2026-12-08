@@ -1109,6 +1109,16 @@ fun ChatScreen(
     // When the user has explicitly enabled dictation, the existing voice-record gesture uses DictationSession's
     // single AudioRecord capture. Its bounded PCM tap feeds TinyASR while the same PCM can be encoded as OGG/Opus.
     // AudioNoteRecorder (MediaRecorder) remains the normal route when dictation is disabled and is never run beside it.
+    // The all-messages feed keeps forumTopicId 0 while the reply chooses the destination topic. Keep the full
+    // owner so a late result cannot land in a reply/topic selected after dictation began.
+    val dictationOwner = DictationDraftOwner(
+        accountId = accountId,
+        chatId = chat.id,
+        topicId = forumTopicId,
+        sendTopicId = sendForumTopicId,
+        replyToMessageId = replyId,
+        editMessageId = editMessage?.id,
+    )
     val dictation = rememberChatDictation(
         service = speech.service,
         language = speech.settings.language,
@@ -1124,10 +1134,10 @@ fun ChatScreen(
             pcmCaptureUnavailable = true
             error = context.getString(R.string.voice_recorder_start_failed)
         },
-        onStartRequested = { composerCursor.captureDictationTarget(draft) },
+        onStartRequested = { composerCursor.captureDictationTarget(dictationOwner, draft) },
         onTargetAbandoned = composerCursor::clearDictationTarget,
         onText = { recognized ->
-            val selection = composerCursor.consumeDictationSelection(draft)
+            val selection = composerCursor.consumeDictationSelection(dictationOwner, draft)
             if (recognized.isNotBlank() && editMessage == null && selection != null) {
                 editComposerText { text, _ -> insertDictationText(text, selection, recognized) }
                 replyFocusRequest++
