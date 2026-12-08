@@ -18,6 +18,7 @@ import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.playback.PlaybackOrigin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -178,6 +179,7 @@ class LyricsRepositoryTest {
         assertEquals(listOf("acc1", "acc1", "acc2"), calls)
         repo.clearAccountCacheOffMain("acc1")
         val afterClear = launch { repo.observeLyrics(publicTelegramTrack(), settings).toList() }
+        val otherAccountPeer = launch { repo.observeLyrics(publicTelegramTrack("acc2"), settings).toList() }
         runCurrent()
         assertEquals(listOf("acc1", "acc1", "acc2", "acc1"), calls)
 
@@ -186,9 +188,52 @@ class LyricsRepositoryTest {
         assertEquals(1, cancellations)
         retry.cancelAndJoin()
         otherAccount.cancelAndJoin()
+        runCurrent()
+        assertEquals(2, cancellations)
+        otherAccountPeer.cancelAndJoin()
         afterClear.cancelAndJoin()
         runCurrent()
         assertEquals(4, cancellations)
+    }
+
+    @Test
+    fun completedOldLookupCannotReplaceRetriedLyricsInMemoryOrOnDisk() = runBlocking {
+        val oldStarted = CompletableDeferred<Unit>()
+        val finishOld = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val source = object : LyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                val lyric = if (calls.incrementAndGet() == 1) {
+                    oldStarted.complete(Unit)
+                    finishOld.await()
+                    "Old lyric"
+                } else {
+                    "Fresh lyric"
+                }
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.LineSynced, lyric, false), 0.95f)
+            }
+        }
+        val disk = LyricsDiskCache(tempFolder.root)
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val track = publicTelegramTrack()
+        val repo = LyricsRepository(listOf(source), diskCache = disk, now = { 100_000L })
+        val old = async { repo.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready }
+        oldStarted.await()
+        val retry = repo.observeLyrics(track, settings, forceRefresh = true).toList().last() as LyricsLoadState.Ready
+        assertEquals("Fresh lyric", retry.document.lines.single().text)
+        finishOld.complete(Unit)
+        assertEquals("Old lyric", old.await().document.lines.single().text)
+
+        val memoryHit = repo.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
+        val diskRepo = LyricsRepository(emptyList(), diskCache = disk, now = { 100_000L })
+        val diskHit = diskRepo.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
+        assertEquals("Fresh lyric", memoryHit.document.lines.single().text)
+        assertEquals("Fresh lyric", diskHit.document.lines.single().text)
+        assertEquals(2, calls.get())
     }
 
     @Test
