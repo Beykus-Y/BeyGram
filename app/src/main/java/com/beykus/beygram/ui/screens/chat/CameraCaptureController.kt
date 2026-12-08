@@ -9,6 +9,7 @@ import android.util.Log
 import android.util.Range
 import android.view.Choreographer
 import android.view.Surface
+import android.view.View
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -103,6 +104,7 @@ import java.util.UUID
 internal class CameraCaptureController(
     private val context: Context,
     private val lifecycleOwner: LifecycleOwner,
+    private val hostView: View,
     private val scope: CoroutineScope,
     private val onPhoto: (File) -> Unit,
     private val onVideo: (file: File, hasAudio: Boolean) -> Unit,
@@ -304,7 +306,7 @@ internal class CameraCaptureController(
             cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) &&
                 cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
         }.getOrDefault(false)
-        // The PreviewView needs one layout pass before its display rotation is known.
+        // Allow the initial view to lay out before starting the first camera session.
         previewView.post { if (!closing && provider === cameraProvider) bindCurrentMode() }
     }
 
@@ -818,7 +820,7 @@ internal class CameraCaptureController(
         clearScreenFlash()
         forgetPreviewObserver()
         previewRecovery.failed = false
-        val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
+        val rotation = attachmentCameraTargetRotation(hostView, previewView)
         val requestAt = requestedAtNs.takeIf { it > 0 } ?: SystemClock.elapsedRealtimeNanos()
         requestedAtNs = 0
         try {
@@ -1497,3 +1499,7 @@ internal class CameraCaptureController(
         private const val AUTO_STOP_HEADROOM_MS = 1_000L
     }
 }
+
+/** A just-replaced PreviewView can still be detached at the next bind. Its host stays on the correct display. */
+internal fun attachmentCameraTargetRotation(host: View, preview: View): Int =
+    host.display?.rotation ?: preview.display?.rotation ?: Surface.ROTATION_0

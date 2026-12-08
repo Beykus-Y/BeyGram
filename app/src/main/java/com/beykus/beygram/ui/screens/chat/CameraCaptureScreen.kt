@@ -88,6 +88,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -145,6 +146,7 @@ internal fun CameraCaptureScreen(
     onVideo: (File, Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val design = LocalDesignSystem.current
@@ -164,10 +166,11 @@ internal fun CameraCaptureScreen(
     val cameraPreviewDescription = stringResource(R.string.camera_preview_description)
     val currentPhoto by rememberUpdatedState(onPhoto)
     val currentVideo by rememberUpdatedState(onVideo)
-    val controller = remember(context, lifecycleOwner) {
+    val controller = remember(context, lifecycleOwner, hostView) {
         CameraCaptureController(
             context = context,
             lifecycleOwner = lifecycleOwner,
+            hostView = hostView,
             scope = scope,
             onPhoto = { currentPhoto(it) },
             onVideo = { file, hasAudio -> currentVideo(file, hasAudio) },
