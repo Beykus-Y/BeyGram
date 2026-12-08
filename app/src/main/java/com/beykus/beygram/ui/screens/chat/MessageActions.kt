@@ -558,7 +558,7 @@ internal fun MessageContextPopover(
                         return@Column
                     }
 
-                    if (showReactionStrip && scene?.reactionBounds == null) {
+                    if (showReactionStrip && !scrollCompactCard && scene?.reactionBounds == null) {
                         reactionStrip()
                         HorizontalDivider(color = palette.divider)
                     }
@@ -720,6 +720,11 @@ internal fun MessageContextPopover(
                             Spacer(Modifier.width(12.dp))
                             Text(stringResource(R.string.message_title), color = palette.textSecondary, fontSize = 14.sp)
                         }
+                    }
+                    if (scrollCompactCard) {
+                        // Show an action immediately; quick reactions remain reachable at the end of the same list.
+                        HorizontalDivider(color = palette.divider)
+                        reactionStrip()
                     }
                 }
             }

@@ -101,6 +101,7 @@ class MessageContextNarrowFallbackReactionTest {
         var opened = false
         var foregroundReported = false
         var copied = false
+        var pickedReaction = false
 
         compose.setContent {
             val density = LocalDensity.current
@@ -159,10 +160,10 @@ class MessageContextNarrowFallbackReactionTest {
                             onCopyFragment = {},
                             onForegroundVisible = { foregroundVisible = it; foregroundReported = it },
                             actions = MessageContextCallbacks(
-                                capabilities = MessageCapabilities(canReply = true, canCopy = true, canForward = true),
+                                capabilities = MessageCapabilities(canReply = !shortCard, canCopy = true, canForward = true),
                                 error = null,
                                 reactionOptions = if (shortCard) listOf(reaction.option) else emptyList(),
-                                onQuickReaction = if (shortCard) { _ -> } else null,
+                                onQuickReaction = if (shortCard) { _ -> pickedReaction = true } else null,
                                 chosenReactions = setOf(reaction.option),
                                 canPin = false,
                                 isPinned = false,
@@ -225,20 +226,27 @@ class MessageContextNarrowFallbackReactionTest {
         val copyDescription = RuntimeEnvironment.getApplication().getString(R.string.message_action_copy_text)
         val copyAction = compose.onNode(hasText(copyDescription) and hasAnyAncestor(isPopup()))
         if (shortCard) {
+            copyAction.assertIsDisplayed().performClick()
+            compose.runOnIdle { assertTrue("The primary action is immediately accessible", copied) }
+
             val scroller = compose.onNode(
                 SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
                     SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and
                     hasAnyAncestor(isPopup()),
             )
-            val before = scroller.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            val range = scroller.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            val before = range.value()
             scroller.performSemanticsAction(SemanticsActions.ScrollBy) { scroll ->
-                scroll(0f, with(compose.density) { 112.dp.toPx() })
+                scroll(0f, range.maxValue() - before)
             }
             compose.waitForIdle()
             val after = scroller.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
             assertTrue("The compact card, not the message, scrolls: $before to $after", after > before)
-            copyAction.assertIsDisplayed().performClick()
-            compose.runOnIdle { assertTrue("Copy remains actionable with quick reactions above it", copied) }
+            val quickReaction = RuntimeEnvironment.getApplication()
+                .getString(R.string.chat_reaction_remove_description, "👍")
+            compose.onNode(hasContentDescription(quickReaction) and hasAnyAncestor(isPopup()))
+                .assertIsDisplayed().performClick()
+            compose.runOnIdle { assertTrue("The quick reaction remains accessible after scrolling", pickedReaction) }
             return
         }
         compose.onNode(hasText(copyDescription) and hasAnyAncestor(isPopup()), useUnmergedTree = true)
