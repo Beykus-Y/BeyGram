@@ -49,7 +49,9 @@ class VideoNoteProcessor(private val context: Context) {
     ): List<OutgoingMedia> {
         val verified = inspectGpuOutput(result.file)
         require(result == verified) { "GPU result contract does not match the finalized file" }
-        val info = withContext(Dispatchers.IO) { metadata(result.file) }
+        // The inspection above already reopened the finalized source and read these fields. Reopening it
+        // with an identical metadata retriever cannot produce new evidence for the outgoing record.
+        val info = validatedGpuMetadata(verified)
         withContext(Dispatchers.IO) { check(outputDirectory.mkdirs() || outputDirectory.isDirectory) { "Cannot create GPU upload directory" } }
         val output = File(outputDirectory, "video-note-1.mp4")
         return try {
@@ -364,7 +366,6 @@ class VideoNoteProcessor(private val context: Context) {
         }
     }.getOrDefault(false)
 
-    private data class VideoMetadata(val width: Int, val height: Int, val durationMs: Long)
     private data class TargetProfile(val side: Int, val videoBitrate: Int, val audioBitrate: Int)
 
     private fun VideoMessageSettings.targetProfile(): TargetProfile = when (preset) {
@@ -375,6 +376,17 @@ class VideoNoteProcessor(private val context: Context) {
     }
 
 }
+
+/** The source fields the outgoing record needs, or what a metadata retriever reads from the file. */
+internal data class VideoMetadata(val width: Int, val height: Int, val durationMs: Long)
+
+/**
+ * The validated GPU result already carries the source metadata read during inspection. Rebuild the record
+ * fields from that result instead of setting up an identical retriever on the same finalized file again.
+ * The helper deliberately takes no file, so it cannot reopen the source.
+ */
+internal fun validatedGpuMetadata(result: VideoNoteCaptureResult): VideoMetadata =
+    VideoMetadata(result.width, result.height, result.durationMs)
 
 /**
  * Counts how many of the three fixed #1228 probe positions decode. The retriever hands out a fresh bitmap for each
@@ -444,7 +456,7 @@ internal const val VIDEO_NOTE_MAX_MS = 60_000L
 private const val THUMBNAIL_SIDE = 320
 private const val THUMBNAIL_QUALITY = 85
 /** Кадр берётся не с нулевой секунды: первые миллисекунды после старта кодировщика часто чёрные. */
-private const val THUMBNAIL_TIME_US = 200_000L
+internal const val THUMBNAIL_TIME_US = 200_000L
 private const val MASK_BLACK_MAX_CHANNEL = 24
 
 /**
