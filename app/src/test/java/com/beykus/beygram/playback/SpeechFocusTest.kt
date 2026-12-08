@@ -5,6 +5,9 @@ import android.media.AudioManager
 import androidx.test.core.app.ApplicationProvider
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.MediaKind
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -35,6 +38,7 @@ class SpeechFocusTest {
     private val audio get() = shadowOf(context.getSystemService(AudioManager::class.java))
     private val voice = PlaybackItem("speech-focus-voice", MediaKind.Voice, "", "", 30)
     private val owner = Any()
+    private var localFixture: File? = null
 
     @Before
     fun setUp() {
@@ -51,7 +55,10 @@ class SpeechFocusTest {
     }
 
     @After
-    fun tearDown() = resetSingletonFocus()
+    fun tearDown() {
+        resetSingletonFocus()
+        localFixture?.delete()
+    }
 
     @Test
     fun speechWithContinuePolicyStillRequestsMayDuckFocus() {
@@ -154,6 +161,71 @@ class SpeechFocusTest {
         assertFalse(field("focusQueued").getBoolean(engine))
     }
 
+
+    @Test
+    fun freshManualVoiceTapWithDelayedFocusReportsWaitingOnceAndStillPlaysOnGain() {
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val item = localSpeechFixture(voice)
+        val toastCount = ShadowToast.shownToastCount()
+        engine.toggle(context, item)
+
+        assertEquals("fresh toggle must enter the real speech session", item.key, engine.speechState.value.item?.key)
+        assertTrue(engine.speechState.value.waitingForFocus)
+        assertEquals(item.key, field("resumeSpeechOnFocus").get(engine))
+        assertEquals(context.getString(R.string.speech_waiting_for_focus), ShadowToast.getTextOfLatestToast())
+        assertEquals(toastCount + 1, ShadowToast.shownToastCount())
+
+        change(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(engine.speechState.value.intentPlaying)
+        assertFalse(engine.speechState.value.waitingForFocus)
+        assertEquals(toastCount + 1, ShadowToast.shownToastCount())
+    }
+
+    @Test
+    fun programmaticSpeechStartWithDelayedFocusWaitsWithoutTheManualToast() {
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val circle = localSpeechFixture(voice.copy(key = "speech-focus-circle", kind = MediaKind.VideoNote))
+        val toastCount = ShadowToast.shownToastCount()
+        engine.play(context, circle)
+
+        assertEquals("programmatic play must enter the real speech session", circle.key, engine.speechState.value.item?.key)
+        assertTrue(engine.speechState.value.waitingForFocus)
+        assertEquals(circle.key, field("resumeSpeechOnFocus").get(engine))
+        assertEquals(toastCount, ShadowToast.shownToastCount())
+
+        change(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(engine.speechState.value.intentPlaying)
+        assertFalse(engine.speechState.value.waitingForFocus)
+        assertEquals(toastCount, ShadowToast.shownToastCount())
+    }
+
+    @Test
+    fun grantedFreshManualSpeechDoesNotDisplayAWaitToast() {
+        val toastCount = ShadowToast.shownToastCount()
+        val item = localSpeechFixture(voice)
+        engine.toggle(context, item)
+
+        assertEquals("fresh toggle must enter the real speech session", item.key, engine.speechState.value.item?.key)
+        assertTrue(engine.speechState.value.intentPlaying)
+        assertFalse(engine.speechState.value.waitingForFocus)
+        assertEquals(toastCount, ShadowToast.shownToastCount())
+    }
+
+    // Real local PCM keeps the media source valid; the test asserts focus and play intent, not rendered audio.
+    private fun localSpeechFixture(item: PlaybackItem): PlaybackItem {
+        engine.setActiveAccount(item.accountId)
+        val file = File.createTempFile("speech-focus-fixture-", ".wav", context.cacheDir)
+        localFixture = file
+        val pcmBytes = 16_000
+        val wav = ByteBuffer.allocate(44 + pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
+        wav.put("RIFF".toByteArray()).putInt(36 + pcmBytes).put("WAVE".toByteArray())
+        wav.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+        wav.putInt(8_000).putInt(16_000).putShort(2).putShort(16)
+        wav.put("data".toByteArray()).putInt(pcmBytes)
+        file.writeBytes(wav.array())
+        return item.copy(path = file.absolutePath, mimeType = "audio/wav", secret = true)
+    }
+
     /** A waiting message that is stopped releases its queued request, and the service is no longer wanted. */
     @Test
     fun stoppedWaitingSpeechReleasesQueuedFocus() {
@@ -236,6 +308,7 @@ class SpeechFocusTest {
         field("systemFocusGain").setFloat(engine, 1f)
         field("actionFocus").set(engine, null)
         field("coexistenceContext").set(engine, null)
+        field("activeAccountId").set(engine, null)
         (field("recordingOwners").get(engine) as MutableMap<*, *>).clear()
     }
 
