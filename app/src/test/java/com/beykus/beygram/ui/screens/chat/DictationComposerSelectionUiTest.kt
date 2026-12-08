@@ -38,6 +38,8 @@ import org.robolectric.annotation.Config
 class DictationComposerSelectionUiTest {
     @get:Rule val compose = createComposeRule()
 
+    private val owner = DictationDraftOwner("account", 1L, 0L, 0L, null, null)
+
     @Test
     fun identicalDictationReplacementCollapsesSelectionWhenTheDraftReappears() {
         val draft = "Before formatted after"
@@ -76,12 +78,12 @@ class DictationComposerSelectionUiTest {
         })
         compose.runOnIdle {
             assertEquals(TextRange(start, end), cursor.selectionFor(draft))
-            cursor.captureDictationTarget(draft)
+            cursor.captureDictationTarget(owner, draft)
             recording = true
         }
         field.assertDoesNotExist()
         compose.runOnIdle {
-            val edit = insertDictationText(draft, checkNotNull(cursor.consumeDictationSelection(draft)), "formatted")
+            val edit = insertDictationText(draft, checkNotNull(cursor.consumeDictationSelection(owner, draft)), "formatted")
             assertEquals(draft, edit.text)
             assertFalse(cursor.applyEdit(draft, edit))
             recording = false

@@ -23,30 +23,43 @@ internal data class ComposerTextEdit(
     }
 }
 
+/** Identifies the chat/topic/reply/edit target a dictation started in. */
+internal data class DictationDraftOwner(
+    val accountId: String,
+    val chatId: Long,
+    val topicId: Long,
+    val sendTopicId: Long,
+    val replyToMessageId: Long?,
+    val editMessageId: Long?,
+)
+
 /**
  * Shares the composer field's selection with the emoji panel, which edits the text from outside the field. It is a
  * holder observed only by the suggestions panel, so cursor moves do not recompose the chat screen.
  */
 internal class ComposerCursor {
     private data class Input(val text: String, val selection: TextRange, val composing: Boolean)
+    private data class DictationTarget(val owner: DictationDraftOwner, val text: String, val selection: TextRange)
 
     private val input = mutableStateOf<Input?>(null)
-    private var dictationTarget: Pair<String, TextRange>? = null
+    private var dictationTarget: DictationTarget? = null
 
     /** Snapshot before the recorder or microphone permission UI takes focus from the field. */
-    fun captureDictationTarget(text: String) {
-        dictationTarget = text to selectionFor(text)
+    fun captureDictationTarget(owner: DictationDraftOwner, text: String) {
+        dictationTarget = DictationTarget(owner, text, selectionFor(text))
     }
 
     fun clearDictationTarget() {
         dictationTarget = null
     }
 
-    fun consumeDictationSelection(text: String): TextRange? {
+    fun consumeDictationSelection(owner: DictationDraftOwner, text: String): TextRange? {
         val target = dictationTarget ?: return null
         clearDictationTarget()
+        // A late final result must not follow the user into another chat/topic/reply/edit target.
+        if (target.owner != owner) return null
         // An account-side draft update during recording must never be overwritten using old offsets.
-        return if (target.first == text) target.second else TextRange(text.length)
+        return if (target.text == text) target.selection else TextRange(text.length)
     }
 
     /** Called by the field on every value change, including cursor moves. */
