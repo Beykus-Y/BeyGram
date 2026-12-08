@@ -45,7 +45,10 @@ internal fun FormattingTextField(value: String, entities: List<MessageTextEntity
     trailingAction: (@Composable () -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
     embedded: Boolean = false) {
-    var field by remember { mutableStateOf(TextFieldValue(value)) }
+    // The recorder temporarily replaces this field. On return, use its remembered composer selection.
+    var field by remember {
+        mutableStateOf(TextFieldValue(value, cursor?.selectionFor(value) ?: TextRange.Zero))
+    }
     // Text set from outside keeps the cursor an outside edit chose (see [ComposerCursor]); otherwise it goes to the end.
     val current = if (field.text == value) field else TextFieldValue(value, cursor?.selectionFor(value) ?: TextRange(value.length))
     var format by remember { mutableStateOf(false) }
