@@ -426,8 +426,13 @@ internal fun DictationVoiceRecordingDock(
         val previewScale = fontScale.coerceAtLeast(1f)
         val boundedHeight = maxHeight.value.isFinite()
         val failed = ui.phase == DictationPhase.Failed
+        val reserveLivePreview = locked && (
+            ui.phase == DictationPhase.Listening || ui.phase == DictationPhase.Paused ||
+                ui.phase == DictationPhase.Finalizing
+            )
         val previewLines = when {
-            !locked || !ui.hasLiveText || maxHeight < maxOf(150.dp, 68.dp + 36.dp * previewScale) -> 0
+            !locked || (!reserveLivePreview && !ui.hasLiveText) ||
+                maxHeight < maxOf(150.dp, 68.dp + 36.dp * previewScale) -> 0
             maxHeight < 150.dp + 56.dp * (previewScale - 1f) -> 1
             else -> 2
         }
@@ -490,21 +495,26 @@ internal fun DictationVoiceRecordingDock(
                 val previewScroll = rememberScrollState()
                 val lineHeight = type.bodyMedium.lineHeight.takeIf { it.isSpecified } ?: 20.sp
                 val previewHeight = with(LocalDensity.current) { lineHeight.toDp() } * previewLines
-                // The old maxLines/ellipsis kept the first words forever. Follow the newest line within
-                // the same one- or two-line space, without resizing the composer or its actions.
-                LaunchedEffect(previewScroll) {
-                    snapshotFlow { previewScroll.maxValue }.collectLatest { maximum ->
-                        if (maximum != Int.MAX_VALUE) previewScroll.scrollTo(maximum)
-                    }
-                }
-                Text(
-                    annotated,
-                    color = palette.textPrimary,
-                    style = type.bodyMedium,
-                    modifier = previewSpace.fillMaxWidth().heightIn(max = previewHeight)
-                        .testTag("dictation_locked_preview").verticalScroll(previewScroll)
-                        .padding(horizontal = design.spacing.md),
+                // A height cap alone still lets each new line resize the bottom composer.
+                val slot = previewSpace.fillMaxWidth().then(
+                    if (reserveLivePreview) Modifier.height(previewHeight) else Modifier.heightIn(max = previewHeight)
                 )
+                if (!ui.hasLiveText) {
+                    Spacer(slot)
+                } else {
+                    LaunchedEffect(previewScroll) {
+                        snapshotFlow { previewScroll.maxValue }.collectLatest { maximum ->
+                            if (maximum != Int.MAX_VALUE) previewScroll.scrollTo(maximum)
+                        }
+                    }
+                    Text(
+                        annotated,
+                        color = palette.textPrimary,
+                        style = type.bodyMedium,
+                        modifier = slot.testTag("dictation_locked_preview").verticalScroll(previewScroll)
+                            .padding(horizontal = design.spacing.md),
+                    )
+                }
             }
         }
         Column(Modifier.fillMaxWidth()) {

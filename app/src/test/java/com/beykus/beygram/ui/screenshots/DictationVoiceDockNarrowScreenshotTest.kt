@@ -259,6 +259,43 @@ class DictationVoiceDockNarrowScreenshotTest {
         }
     }
 
+    @Test
+    fun lockedDockKeepsTheSameHeightBeforeWordsAcrossPartialRevisionsAndOnFinish() {
+        val spoken = mutableStateOf("")
+        val phase = mutableStateOf(DictationPhase.Listening)
+        compose.setContent {
+            BeyGramTheme {
+                NarrowVoiceDockScene(
+                    stableText = spoken.value,
+                    draftText = "",
+                    phase = phase.value,
+                    onUseText = { phase.value = DictationPhase.Finalizing },
+                )
+            }
+        }
+
+        val row = compose.onNodeWithTag("dictation_composer_row")
+        val before = row.fetchSemanticsNode().boundsInRoot
+        val preview = compose.onNodeWithTag("dictation_locked_preview")
+        preview.assertDoesNotExist()
+
+        compose.runOnIdle { spoken.value = "Hello" }
+        preview.assertIsDisplayed()
+        assertEquals("first words must not resize the composer", before, row.fetchSemanticsNode().boundsInRoot)
+
+        compose.runOnIdle { spoken.value = "Previous words of the transcript. ".repeat(12) + "Last line." }
+        assertEquals("a multi-line partial must not resize the composer", before, row.fetchSemanticsNode().boundsInRoot)
+
+        compose.runOnIdle { spoken.value = "" }
+        preview.assertDoesNotExist()
+        assertEquals("an empty revision keeps the text slot", before, row.fetchSemanticsNode().boundsInRoot)
+
+        compose.runOnIdle { spoken.value = "Final memo" }
+        compose.onNodeWithTag("dictation_use_text").performClick()
+        compose.onNodeWithTag("dictation_finalizing").assertIsDisplayed()
+        assertEquals("finishing does not shift the locked controls", before, row.fetchSemanticsNode().boundsInRoot)
+    }
+
     private fun SemanticsNodeInteraction.assertInside(row: androidx.compose.ui.geometry.Rect) {
         assertIsDisplayed()
         val bounds = fetchSemanticsNode().boundsInRoot
@@ -274,6 +311,7 @@ private fun NarrowVoiceDockScene(
     modifier: Modifier = Modifier,
     stableText: String = "Please send the revised proposal before the end of the day",
     phase: DictationPhase = DictationPhase.Listening,
+    draftText: String = "and include the budget table",
     failure: Int? = null,
     onCancel: () -> Unit = {},
     onUseText: () -> Unit,
@@ -292,7 +330,7 @@ private fun NarrowVoiceDockScene(
                         elapsedMs = 41_000,
                         level = 0.6f,
                         stableText = stableText,
-                        draftText = "and include the budget table",
+                        draftText = draftText,
                     ),
                     locked = true,
                     modifier = Modifier.weight(1f),
