@@ -90,6 +90,9 @@ internal fun ChatTimelineOpeningEffects(
         // A message sent while the chat opens drops the boundary: the list goes to the bottom and the boundary is not placed.
         val arrived = scrollPosition.seenNewestId != 0L && newest != null && newest.id != scrollPosition.seenNewestId
         scrollPosition.seenNewestId = newest?.id ?: 0L
+        val newestRowKey = items.firstOrNull()?.key
+        val previousTimelineBottomKey = scrollPosition.lastArrivalRowKey
+        scrollPosition.lastArrivalRowKey = newestRowKey
         // The opening position belongs to the restore effect above until it has finished: following here would undo it.
         if (!arrived && !scrollPosition.anchorRestored) return@LaunchedEffect
         val now = System.currentTimeMillis()
@@ -106,7 +109,8 @@ internal fun ChatTimelineOpeningEffects(
         val atBottomPosition = firstIndex == 0 && nearBottomOffset
         val measuredFirstKey = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstIndex }?.key as? String
         val wasAtBottom = wasAtChatBottomForArrival(
-            atBottomPosition, nearBottomOffset, measuredFirstKey, scrollPosition.previousFirstKey
+            isMeasuredBottomForArrival(atBottomPosition, arrived, measuredFirstKey, previousTimelineBottomKey, newestRowKey),
+            nearBottomOffset, measuredFirstKey, scrollPosition.previousFirstKey
         )
         val follow = newest != null && shouldFollowNewest(
             wasAtBottom, listState.isScrollInProgress, newest.isOutgoing, localSend, history.hasNewerMessages
@@ -115,6 +119,11 @@ internal fun ChatTimelineOpeningEffects(
             listState.scrollToItemRespectingMotion(0, motionInstant = listScrollInstant)
             if (localSend) scrollPosition.consumeLocalSend()
         }
-        if (atBottomPosition || follow) scrollPosition.previousFirstKey = items.firstOrNull()?.key
+        scrollPosition.previousFirstKey = chatBottomKeyAfterArrival(
+            followed = follow,
+            atBottomPosition = atBottomPosition,
+            measuredFirstKey = measuredFirstKey,
+            newestRowKey = newestRowKey,
+        )
     }
 }

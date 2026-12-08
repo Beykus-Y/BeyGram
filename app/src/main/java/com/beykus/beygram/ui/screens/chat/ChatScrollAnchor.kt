@@ -62,6 +62,16 @@ internal fun chatScrollAnchorOf(
     )
 }
 
+/** Index 0 can still belong to the layout before a skipped arrival. Accept only a known bottom row. */
+internal fun isMeasuredBottomForArrival(
+    atBottomPosition: Boolean,
+    arrived: Boolean,
+    measuredFirstKey: String?,
+    previousTimelineBottomKey: String?,
+    currentTimelineBottomKey: String?,
+): Boolean = atBottomPosition && (!arrived || (measuredFirstKey != null &&
+    (measuredFirstKey == previousTimelineBottomKey || measuredFirstKey == currentTimelineBottomKey)))
+
 /** Use the measured row key when lazy layout has already preserved the previous bottom row at a nonzero index. */
 internal fun wasAtChatBottomForArrival(
     atBottomPosition: Boolean,
@@ -74,3 +84,14 @@ internal fun wasAtChatBottomForArrival(
 /** Decide if a newly arrived newest message should move the list to the bottom. */
 internal fun shouldFollowNewest(wasAtBottom: Boolean, userScrolling: Boolean, newestOutgoing: Boolean, localSendPending: Boolean, hasNewerMessages: Boolean): Boolean =
     !hasNewerMessages && ((newestOutgoing && localSendPending) || (wasAtBottom && !userScrolling))
+
+/**
+ * A skipped arrival only carries a bottom marker when the new bottom itself was measured.
+ * Keeping the previous row after user scrolling would make the next arrival pull the reader back down.
+ */
+internal fun chatBottomKeyAfterArrival(
+    followed: Boolean,
+    atBottomPosition: Boolean,
+    measuredFirstKey: String?,
+    newestRowKey: String?,
+): String? = newestRowKey.takeIf { followed || (atBottomPosition && measuredFirstKey == newestRowKey) }
