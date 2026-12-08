@@ -741,7 +741,8 @@ object PlaybackEngine {
 
     /** The system may deliver a headset event to either the music or the speech session. */
     internal fun handleSpeechMediaButton(intent: Intent): Boolean {
-        if (intent.action != Intent.ACTION_MEDIA_BUTTON) return false
+        // Media3 also encodes its own notification buttons as explicit service intents. Leave those on music.
+        if (intent.action != Intent.ACTION_MEDIA_BUTTON || intent.component != null) return false
         val event = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
             ?: return false
         val play = when (event.keyCode) {

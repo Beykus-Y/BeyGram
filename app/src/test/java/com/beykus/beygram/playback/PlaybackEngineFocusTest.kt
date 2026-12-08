@@ -474,7 +474,10 @@ class PlaybackEngineFocusTest {
 
     @Test
     fun headsetToggleControlsPublicSpeechAndNeverStartsInterruptedMusic() =
-        withMusicInterruptedBySpeech { _, music, voice ->
+        withMusicInterruptedBySpeech { context, music, voice ->
+            val musicNotificationButton = mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                .setClass(context, PlaybackService::class.java)
+            assertFalse(engine.handleSpeechMediaButton(musicNotificationButton))
             assertFalse(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_MEDIA_NEXT)))
             assertTrue(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_HEADSETHOOK)))
             assertEquals(voice.key, engine.speechState.value.item?.key)
