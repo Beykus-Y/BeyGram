@@ -1,6 +1,7 @@
 package com.beykus.beygram.data.yandex
 
 import com.beykus.beygram.data.music.provider.ProviderAlbum
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -145,6 +146,70 @@ class YandexCollectionsTest {
         )
         assertEquals(2, capped.items.size)
         assertTrue(api.parseCollectionEntities(JSONObject("{}"), uid = "1", limit = -1).items.isEmpty())
+    }
+
+    @Test
+    fun collectionLimitVisitsInvalidBeforeValidAndKeepsUnknownWithoutReadingTheTail() {
+        val items = CountingArray(
+            """[
+                {"type":"album_item","data":{"album":{"title":"broken"}}},
+                {"type":"artist_item","data":{"artist":{"id":7,"name":"first"}}},
+                {"type":"menu_item"},
+                {"type":"artist_item","data":{"artist":{"id":8,"name":"unneeded"}}}
+            ]""",
+        )
+        val root = JSONObject().put("result", JSONObject().put("items", items))
+
+        assertEquals(emptyList<YandexCollectionItem>(), api.parseCollectionEntities(root, "1", 0).items)
+        assertEquals(0, items.visits)
+        assertEquals(
+            listOf(YandexCollectionItem.Artist("7", "first", null), YandexCollectionItem.Unknown("menu_item")),
+            api.parseCollectionEntities(root, "1", 2).items,
+        )
+        assertEquals(3, items.visits)
+    }
+
+    @Test
+    fun newReleasesStopAfterTheFirstParsedAlbumAndSkipMalformedOnes() {
+        val items = CountingArray(
+            """[
+                {"album":{"title":"broken"}},
+                {"album":{"id":21,"title":"first"}},
+                {"album":{"id":22,"title":"unneeded"}}
+            ]""",
+        )
+        val root = JSONObject().put("result", JSONObject().put("newReleases", items))
+
+        assertTrue(api.parseNewReleases(root, -1).isEmpty())
+        assertEquals(0, items.visits)
+        assertEquals("21", api.parseNewReleases(root, 1).single().id)
+        assertEquals(2, items.visits)
+    }
+
+    @Test
+    fun groupedWavesDoNotInspectLaterGroupsAfterTheLimit() {
+        val groups = CountingArray(
+            """[
+                {"items":[{"title":"broken"},{"stationId":"s1","header":"first"}]},
+                {"items":[{"stationId":"s2","title":"unneeded"}]}
+            ]""",
+        )
+        val root = JSONObject().put("result", JSONObject().put("waves", groups))
+
+        val first = api.parseCollectionEntities(root, "1", 1).items.single() as YandexCollectionItem.Wave
+        assertEquals("s1", first.stationId)
+        assertEquals("first", first.title)
+        assertEquals(1, groups.visits)
+    }
+
+    private class CountingArray(json: String) : JSONArray(json) {
+        var visits: Int = 0
+            private set
+
+        override fun optJSONObject(index: Int): JSONObject? {
+            visits++
+            return super.optJSONObject(index)
+        }
     }
 
     @Test

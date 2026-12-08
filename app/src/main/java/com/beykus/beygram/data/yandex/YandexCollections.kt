@@ -47,24 +47,19 @@ internal fun YandexApi.parseCollectionEntities(root: JSONObject, uid: String, li
     val cap = limit.coerceAtLeast(0)
     val array = result.optJSONArray("items")
     val items = if (array != null) {
-        (0 until array.length()).mapNotNull { index ->
-            array.optJSONObject(index)?.let { collectionItemOf(it, uid) }
-        }
+        array.objects().mapNotNull { collectionItemOf(it, uid) }
     } else {
         val chartTracks = result.optJSONObject("chart")?.optJSONArray("tracks")
         val waves = result.optJSONArray("waves")
         when {
-            chartTracks != null -> (0 until chartTracks.length()).mapNotNull { i ->
-                val entry = chartTracks.optJSONObject(i) ?: return@mapNotNull null
+            chartTracks != null -> chartTracks.objects().mapNotNull { entry ->
                 val track = entry.optJSONObject("track")?.let { parseTrack(it) } ?: return@mapNotNull null
                 val pos = entry.optJSONObject("chart")?.optInt("position", 0)?.takeIf { it > 0 }
                 YandexCollectionItem.ChartTrack(track, pos)
             }
-            waves != null -> (0 until waves.length()).flatMap { g ->
-                val group = waves.optJSONObject(g) ?: return@flatMap emptyList()
-                val groupItems = group.optJSONArray("items") ?: return@flatMap emptyList()
-                (0 until groupItems.length()).mapNotNull { i ->
-                    val w = groupItems.optJSONObject(i) ?: return@mapNotNull null
+            waves != null -> waves.objects()
+                .flatMap { group -> group.optJSONArray("items")?.objects() ?: emptySequence() }
+                .mapNotNull { w ->
                     val stationId = w.optionalString("stationId") ?: return@mapNotNull null
                     val title = w.optionalString("title") ?: w.optionalString("header") ?: return@mapNotNull null
                     YandexCollectionItem.Wave(
@@ -74,10 +69,9 @@ internal fun YandexApi.parseCollectionEntities(root: JSONObject, uid: String, li
                         coverUrl = coverUrl(w.optionalString("backgroundImageUrl")),
                     )
                 }
-            }
-            else -> emptyList()
+            else -> emptySequence()
         }
-    }.take(cap)
+    }.take(cap).toList()
     return YandexCollectionBlock(title = result.optionalString("title"), items = items)
 }
 
@@ -86,11 +80,16 @@ internal fun YandexApi.parseCollectionEntities(root: JSONObject, uid: String, li
  * Entries whose album does not parse are skipped; a missing array is an empty list.
  */
 internal fun YandexApi.parseNewReleases(root: JSONObject, limit: Int): List<ProviderAlbum> {
-    val array = root.result().optJSONArray("newReleases") ?: JSONArray()
-    return (0 until array.length()).mapNotNull { index ->
-        array.optJSONObject(index)?.optJSONObject("album")?.let { parseAlbum(it) }
-    }.take(limit.coerceAtLeast(0))
+    val array = root.result().optJSONArray("newReleases") ?: return emptyList()
+    return array.objects()
+        .mapNotNull { it.optJSONObject("album")?.let { album -> parseAlbum(album) } }
+        .take(limit.coerceAtLeast(0))
+        .toList()
 }
+
+// The response JSON is already parsed; do not pull objects past the required number of valid models.
+private fun JSONArray.objects(): Sequence<JSONObject> =
+    (0 until length()).asSequence().mapNotNull { optJSONObject(it) }
 
 /** One `/landing/block/{id}/entities` item by its type; null when the item has no type or a known type fails its parser. */
 private fun YandexApi.collectionItemOf(item: JSONObject, uid: String): YandexCollectionItem? {
