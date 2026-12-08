@@ -51,6 +51,31 @@ class ProviderCoversTest {
         assertEquals(18L, directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() })
     }
 
+    @Test fun removeSupersededKeepsUndeletedRegularFileInBudgetSnapshot() {
+        val directory = temporaryFolder.root
+        val urlKey = "a".repeat(40)
+        val keep = cacheFile(directory, urlKey, "keep")
+        val undeleted = cacheFile(directory, urlKey, "undeleted")
+        val vanished = cacheFile(directory, urlKey, "vanished")
+        val deleted = cacheFile(directory, urlKey, "deleted")
+
+        val remaining = ProviderCovers.removeSuperseded(directory, urlKey, keep) { file ->
+            when (file.name) {
+                undeleted.name -> false
+                vanished.name -> {
+                    file.delete()
+                    false
+                }
+                else -> file.delete()
+            }
+        }
+
+        assertEquals(setOf(keep.name, undeleted.name), remaining.map { it.name }.toSet())
+        assertTrue(undeleted.isFile)
+        assertFalse(vanished.exists())
+        assertFalse(deleted.exists())
+    }
+
     @Test fun contentNameIsStableForSameBytesAndChangesForReplacementBytes() {
         val urlKey = "a".repeat(40)
         val bytes = "old cover bytes".toByteArray()

@@ -325,8 +325,15 @@ object ProviderCovers {
     /**
      * Replacing the bytes of one address must not leave an older version that later lookup could return.
      * Returns the surviving files so the caller can enforce the byte budget without listing the directory again.
+     * A superseded file whose delete failed stays in the snapshot while it is still a regular file, so its bytes
+     * remain part of the budget and of the next eviction attempt. The delete strategy is injectable for tests.
      */
-    private fun removeSuperseded(directory: File, urlKey: String, keep: File): List<File> {
+    internal fun removeSuperseded(
+        directory: File,
+        urlKey: String,
+        keep: File,
+        deleteFile: (File) -> Boolean = { it.delete() },
+    ): List<File> {
         val files = directory.listFiles() ?: return emptyList()
         val remaining = ArrayList<File>(files.size)
         for (file in files) {
@@ -334,7 +341,7 @@ object ProviderCovers {
             if (file.absolutePath != keep.absolutePath &&
                 file.name.startsWith("$urlKey-") && CONTENT_FILE_NAME.matches(file.name)
             ) {
-                file.delete()
+                if (!deleteFile(file) && file.isFile) remaining += file
                 continue
             }
             remaining += file
