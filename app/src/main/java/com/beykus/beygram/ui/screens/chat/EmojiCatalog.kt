@@ -241,14 +241,27 @@ internal class RecentEmojiStore(context: Context, private val accountId: String)
         return updated
     }
 
-    /** Local choices stay first, including those made while the explicit history request was in flight. */
-    fun mergeRecovered(history: RecentEmojiHistory): Pair<List<String>, List<Long>> {
+    /**
+     * Snapshot of the current clear boundary. A recovery keeps it and passes it back to [mergeRecovered], so a result
+     * requested before an explicit clear cannot land after it or after a newer explicit import.
+     */
+    fun beginRestore(): Long = restoreEpoch(accountId).get()
+
+    /**
+     * Local choices stay first, including those made while the explicit history request was in flight. A result from
+     * before the last explicit clear is stale and must not resurrect the cleared entries.
+     */
+    fun mergeRecovered(history: RecentEmojiHistory, restoreToken: Long): Pair<List<String>, List<Long>>? {
+        if (restoreToken != restoreEpoch(accountId).get()) return null
         val unicode = (load() + history.unicode).distinct().take(RECENT_EMOJI_LIMIT)
         val custom = (loadCustom() + history.customEmojiIds.filter { it > 0L }).distinct().take(RECENT_CUSTOM_EMOJI_LIMIT)
         return saveBoth(unicode, custom)
     }
 
-    fun clearAll(): Pair<List<String>, List<Long>> = saveBoth(emptyList(), emptyList())
+    fun clearAll(): Pair<List<String>, List<Long>> {
+        restoreEpoch(accountId).incrementAndGet()
+        return saveBoth(emptyList(), emptyList())
+    }
 
     private fun saveBoth(unicode: List<String>, custom: List<Long>): Pair<List<String>, List<Long>> {
         unicodeCache[accountId] = unicode
@@ -286,10 +299,15 @@ internal class RecentEmojiStore(context: Context, private val accountId: String)
         private const val LEGACY_RECENT_KEY = "recent"
         private val unicodeCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
         private val customCache = java.util.concurrent.ConcurrentHashMap<String, List<Long>>()
+        private val restoreEpochs = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>()
+
+        private fun restoreEpoch(accountId: String): java.util.concurrent.atomic.AtomicLong =
+            restoreEpochs.computeIfAbsent(accountId) { java.util.concurrent.atomic.AtomicLong() }
 
         fun clearAccount(context: Context, accountId: String) {
             unicodeCache.remove(accountId)
             customCache.remove(accountId)
+            restoreEpoch(accountId).incrementAndGet()
             val prefs = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             prefs.edit().apply {
                 remove("recent_$accountId")
@@ -304,6 +322,7 @@ internal class RecentEmojiStore(context: Context, private val accountId: String)
         internal fun clearMemoryCache() {
             unicodeCache.clear()
             customCache.clear()
+            restoreEpochs.clear()
         }
     }
 }

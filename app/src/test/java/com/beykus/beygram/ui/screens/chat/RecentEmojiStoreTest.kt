@@ -4,6 +4,7 @@ import android.content.Context
 import com.beykus.beygram.domain.model.RecentEmojiHistory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -29,7 +30,10 @@ class RecentEmojiStoreTest {
         val store = RecentEmojiStore(context, "1")
         store.record("🎉")
         store.record("❤️")
-        val (merged, _) = store.mergeRecovered(RecentEmojiHistory(unicode = listOf("❤️", "🔥", "🎉")))
+        val merged = store.mergeRecovered(
+            RecentEmojiHistory(unicode = listOf("❤️", "🔥", "🎉")),
+            store.beginRestore()
+        )?.first
         // Local order is kept; only unseen recovered entries are appended.
         assertEquals(listOf("❤️", "🎉", "🔥"), merged)
         assertEquals(merged, store.load())
@@ -41,7 +45,10 @@ class RecentEmojiStoreTest {
         store.recordCustom(10L)
         store.recordCustom(20L)
         assertEquals(listOf(20L, 10L), store.loadCustom())
-        assertEquals(listOf(20L, 10L, 30L), store.mergeRecovered(RecentEmojiHistory(customEmojiIds = listOf(10L, 30L))).second)
+        assertEquals(
+            listOf(20L, 10L, 30L),
+            store.mergeRecovered(RecentEmojiHistory(customEmojiIds = listOf(10L, 30L)), store.beginRestore())?.second
+        )
     }
 
     @Test
@@ -55,10 +62,56 @@ class RecentEmojiStoreTest {
         assertTrue(store.loadCustom().isEmpty())
 
         store.record("🔥")
-        val merged = store.mergeRecovered(RecentEmojiHistory(listOf("🎉", "🔥"), listOf(10L)))
+        val merged = store.mergeRecovered(RecentEmojiHistory(listOf("🎉", "🔥"), listOf(10L)), store.beginRestore())
         assertEquals(listOf("🔥", "🎉") to listOf(10L), merged)
         RecentEmojiStore.clearMemoryCache()
-        assertEquals(merged, store.load() to store.loadCustom())
+        assertEquals(listOf("🔥", "🎉") to listOf(10L), store.load() to store.loadCustom())
+    }
+
+    @Test
+    fun recoveryStartedBeforeAnExplicitClearCannotResurrectClearedEntries() {
+        val store = RecentEmojiStore(context, "1")
+        store.record("🎉")
+        store.recordCustom(10L)
+        val restoreToken = store.beginRestore()
+
+        store.clearAll()
+
+        assertNull(store.mergeRecovered(RecentEmojiHistory(listOf("🎉", "🔥"), listOf(10L)), restoreToken))
+        assertTrue(store.load().isEmpty())
+        assertTrue(store.loadCustom().isEmpty())
+        RecentEmojiStore.clearMemoryCache()
+        assertTrue(RecentEmojiStore(context, "1").load().isEmpty())
+        assertTrue(RecentEmojiStore(context, "1").loadCustom().isEmpty())
+    }
+
+    @Test
+    fun lateRecoveryCannotOverwriteANewerExplicitImport() {
+        val store = RecentEmojiStore(context, "1")
+        store.record("🎉")
+        val olderRestore = store.beginRestore()
+
+        store.clearAll()
+        val newerRestore = store.beginRestore()
+        val imported = store.mergeRecovered(RecentEmojiHistory(listOf("🔥")), newerRestore)
+
+        assertEquals(listOf("🔥") to emptyList<Long>(), imported)
+        assertNull(store.mergeRecovered(RecentEmojiHistory(listOf("🎉")), olderRestore))
+        assertEquals(listOf("🔥"), store.load())
+    }
+
+    @Test
+    fun manualChoiceDuringRecoveryStaysFirstAndIsNotDroppedByItsResult() {
+        val store = RecentEmojiStore(context, "1")
+        store.record("🎉")
+        val restoreToken = store.beginRestore()
+
+        store.record("🔥")
+
+        assertEquals(
+            listOf("🔥", "🎉", "❤️") to emptyList<Long>(),
+            store.mergeRecovered(RecentEmojiHistory(listOf("🎉", "❤️")), restoreToken)
+        )
     }
 
     @Test

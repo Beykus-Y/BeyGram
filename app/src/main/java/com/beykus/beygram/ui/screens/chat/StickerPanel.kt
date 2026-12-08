@@ -374,12 +374,14 @@ private fun StickerPanel(
         if (restoringEmoji) return
         restoringEmoji = true
         restoreNotice = null
+        val restoreToken = emojiStore.beginRestore()
         emojiRestoreJob = restoreScope.launch {
             try {
                 val result = conversation.recoverRecentEmoji()
                 ensureActive()
                 result.onSuccess { history ->
-                    val (unicode, custom) = emojiStore.mergeRecovered(history)
+                    val merged = emojiStore.mergeRecovered(history, restoreToken) ?: return@onSuccess
+                    val (unicode, custom) = merged
                     restoreNotice = if (unicode == recentEmoji && custom == recentCustomEmoji) {
                         R.string.emoji_restore_recent_empty
                     } else {
@@ -942,6 +944,7 @@ locked = customEmojiLocked(premium, savedMessages),
             onConfirm = {
                 confirmClearEmoji = false
                 emojiRestoreJob?.cancel()
+                emojiRestoreJob = null
                 restoreNotice = null
                 val (unicode, custom) = emojiStore.clearAll()
                 recentEmoji = unicode
