@@ -1,15 +1,20 @@
 package com.beykus.beygram.ui.screens.music
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -29,8 +34,13 @@ class WaveBackdropDrawPhaseTest {
         val drawnPhases = mutableListOf<Float>()
         var inDraw = false
         var compositionCount = 0
+        lateinit var host: View
         compose.setContent {
-            SideEffect { compositionCount++ }
+            val view = LocalView.current
+            SideEffect {
+                host = view
+                compositionCount++
+            }
             WaveBackdropRibbons(
                 color = Color.Blue,
                 secondary = Color.Cyan,
@@ -48,14 +58,34 @@ class WaveBackdropDrawPhaseTest {
             }
         }
 
-        val initialCompositions = compose.runOnIdle {
-            assertTrue(0f in drawnPhases)
-            phase.floatValue = 1.5f
-            compositionCount
+        // Robolectric can settle Compose layout without drawing the host view at all.
+        // Draw actual AndroidComposeView frames (no direct calls into the phase provider/render helper).
+        val before = compose.runOnIdle { host.renderFrame() }
+        try {
+            val initialCompositions = compose.runOnIdle {
+                assertTrue("The initial frame read phase zero", 0f in drawnPhases)
+                drawnPhases.clear()
+                phase.floatValue = 1.5f
+                compositionCount
+            }
+            compose.mainClock.advanceTimeByFrame()
+            val after = compose.runOnIdle { host.renderFrame() }
+            try {
+                compose.runOnIdle {
+                    assertTrue("The new phase is read by the actual Canvas", 1.5f in drawnPhases)
+                    assertEquals(initialCompositions, compositionCount)
+                    assertFalse("The new phase moves the rendered ribbons", before.sameAs(after))
+                }
+            } finally {
+                after.recycle()
+            }
+        } finally {
+            before.recycle()
         }
-        compose.runOnIdle {
-            assertTrue("Changing the signal actually redraws the ribbons", 1.5f in drawnPhases)
-            assertEquals(initialCompositions, compositionCount)
-        }
+    }
+
+    private fun View.renderFrame(): Bitmap {
+        check(width > 0 && height > 0) { "The Compose host has not been laid out" }
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { draw(Canvas(it)) }
     }
 }
