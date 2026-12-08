@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import com.beykus.beygram.domain.lyrics.LyricWord
 import com.beykus.beygram.domain.lyrics.LyricsAttribution
@@ -73,7 +75,22 @@ class BgKineticTransitionScreenshotTest {
             compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
         }
         capture("bg_kinetic_gap_hold.png")
+
+        // The next phrase is measured by an asynchronous producer and only then cached. A jump
+        // straight to the montage can land before that measurement finishes: the stage then shows
+        // its intentional readable cold-start line and has no outgoing scene to capture. Visit the
+        // montage once to force the measurement, return to the gap, then seek again so the line
+        // change is captured with both scenes already prepared.
         compose.runOnIdle { position.longValue = 3_300 }
+        waitForCanvas()
+        compose.onNodeWithTag("bg-kinetic-canvas").assertTextEquals("Второй кадр")
+        compose.runOnIdle { position.longValue = 3_100 }
+        waitForCanvas()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Первый кадр").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle { position.longValue = 3_300 }
+        waitForCanvas()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Второй кадр").fetchSemanticsNodes().isNotEmpty()
         }
