@@ -470,6 +470,7 @@ internal fun ChatComposerSection(
                     onResume = dictation.resume,
                     onCancel = dictation.cancel,
                     onUseText = dictation.finish,
+                    canceling = recordingCanceling,
                 )
             }
         }

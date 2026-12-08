@@ -413,11 +413,13 @@ internal fun DictationVoiceRecordingDock(
     onResume: () -> Unit,
     onCancel: () -> Unit,
     onUseText: () -> Unit,
+    canceling: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
     val type = androidx.compose.material3.MaterialTheme.typography
     BoxWithConstraints(modifier.fillMaxWidth().testTag("dictation_voice_recording_dock")) {
+        val held = !locked && (ui.phase == DictationPhase.Preparing || ui.phase == DictationPhase.Listening)
         // Scale the text budget, not the fixed 48 dp controls. One line is preferable to losing the transcript
         // in a short locked dock; if even that will not fit, keep the transport and explicit actions reachable.
         val fontScale = LocalDensity.current.fontScale
@@ -443,10 +445,12 @@ internal fun DictationVoiceRecordingDock(
         }
         val status: @Composable () -> Unit = {
             Row(
-                Modifier.fillMaxWidth().padding(
-                    horizontal = if (failed) design.spacing.xs else design.spacing.md,
-                    vertical = if (failed) 0.dp else design.spacing.xs,
-                ),
+                Modifier.fillMaxWidth()
+                    .then(if (held) Modifier.heightIn(min = ComposerButtonSize) else Modifier)
+                    .padding(
+                        horizontal = if (failed) design.spacing.xs else design.spacing.md,
+                        vertical = if (failed) 0.dp else design.spacing.xs,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(design.spacing.sm),
             ) {
@@ -455,8 +459,12 @@ internal fun DictationVoiceRecordingDock(
                     Text(duration((ui.elapsedMs / 1000).toInt()), color = palette.textPrimary, style = type.labelMedium, maxLines = 1)
                 }
                 Text(
-                    stringResource(dictationStatus(ui)),
-                    color = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
+                    stringResource(if (held && canceling) R.string.recorder_release_to_cancel else dictationStatus(ui)),
+                    color = when {
+                        failed -> palette.danger
+                        held && canceling -> palette.warningText
+                        else -> palette.textSecondary
+                    },
                     // Use the existing compact type token for wrapped recovery copy, not a
                     // fixed-dp font size. Accessibility font scaling still applies.
                     style = if (failed && compactTextAction) {
@@ -470,6 +478,12 @@ internal fun DictationVoiceRecordingDock(
                     CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), color = palette.accent, strokeWidth = 2.dp)
                 }
             }
+        }
+        // A held microphone already owns the pointer. Keep one recording row, and show separate
+        // text/voice choices only after release or in the hands-free recorder.
+        if (held) {
+            status()
+            return@BoxWithConstraints
         }
         val preview: @Composable (Modifier) -> Unit = { previewSpace ->
             if (previewLines > 0) {

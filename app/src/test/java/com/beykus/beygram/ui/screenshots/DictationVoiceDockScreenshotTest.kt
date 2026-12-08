@@ -16,6 +16,8 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -27,6 +29,7 @@ import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.media.ComposerRecordingMode
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.designFor
+import com.beykus.beygram.ui.screens.chat.ComposerButtonSize
 import com.beykus.beygram.ui.screens.chat.DictationPhase
 import com.beykus.beygram.ui.screens.chat.DictationUiState
 import com.beykus.beygram.ui.screens.chat.DictationVoiceRecordingDock
@@ -50,7 +53,7 @@ class DictationVoiceDockScreenshotTest(private val style: DesignStyle, private v
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun activeVoiceChoicesStayOneCompactComposer() {
+    fun heldAndHandsFreeUseTheirOwnCompactRecorderLayouts() {
         val paused = style == DesignStyle.LiquidGlass
         val ui = if (paused) {
             DictationUiState(
@@ -78,9 +81,23 @@ class DictationVoiceDockScreenshotTest(private val style: DesignStyle, private v
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription(if (paused) "Resume" else "Pause").assertExists()
-        compose.onNodeWithContentDescription("Cancel dictation").assertExists()
-        compose.onNodeWithText("To draft").assertExists()
+        val dock = compose.onNodeWithTag("dictation_voice_recording_dock").assertIsDisplayed()
+        if (paused) {
+            compose.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Resume").assertExists()
+            compose.onNodeWithContentDescription("Cancel dictation").assertExists()
+            compose.onNodeWithText("To draft").assertExists()
+        } else {
+            // This specimen is held, not hands-free: the pointer still owns the one recording row.
+            dock.assertHeightIsEqualTo(ComposerButtonSize)
+            compose.onNodeWithTag("dictation_voice_status").assertIsDisplayed()
+            compose.onNodeWithTag("dictation_locked_preview").assertDoesNotExist()
+            compose.onNodeWithTag("dictation_live_text").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Pause").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Resume").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Cancel dictation").assertDoesNotExist()
+            compose.onNodeWithText("To draft").assertDoesNotExist()
+        }
         compose.onNodeWithContentDescription("Send voice message").assertExists()
         compose.onNodeWithTag("dictation_audio_send_indicator", useUnmergedTree = true).assertExists()
 
