@@ -1,8 +1,11 @@
 package com.beykus.beygram.ui.screens.chat
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.CustomEmoji
@@ -181,22 +184,34 @@ private fun MessageContextForegroundBubble(
     onDownloadFile: (Int) -> Unit,
     observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>
 ) {
-    MessageBubble(
-        message = message,
-        observeFile = observeFile,
-        onDownloadFile = onDownloadFile,
-        isRead = isRead,
-        onOpen = {},
-        onPlayed = {},
-        onAutoDownloadFile = {},
-        onReaction = { _, _ -> },
-        onMusicPlay = { _, _ -> },
-        animateSpecial = false,
-        observeCustomEmoji = observeCustomEmoji,
-        showSenderHeader = senderHeader,
-        paneInset = false,
-        translation = translation,
-        contextTextSelection = selection,
-        contextScenePassive = true
-    )
+    val bubble: @Composable (Dp) -> Unit = { minHeight ->
+        MessageBubble(
+            message = message,
+            observeFile = observeFile,
+            onDownloadFile = onDownloadFile,
+            isRead = isRead,
+            onOpen = {},
+            onPlayed = {},
+            onAutoDownloadFile = {},
+            onReaction = { _, _ -> },
+            onMusicPlay = { _, _ -> },
+            animateSpecial = false,
+            observeCustomEmoji = observeCustomEmoji,
+            showSenderHeader = senderHeader,
+            paneInset = false,
+            translation = translation,
+            contextTextSelection = selection,
+            // Match the source footer's dimensions without creating another usable bot keyboard.
+            inlineContent = { InlineBotButtonRows(message, enabled = false) {} },
+            contextScenePassive = true,
+            contextBubbleMinHeight = minHeight
+        )
+    }
+    if (message.inlineKeyboard.isEmpty()) {
+        bubble(0.dp)
+    } else {
+        // The popup has the measured source height. TextField can measure slightly shorter than plain
+        // text; pin the shared keyboard/footer to the same bottom edge rather than moving its rows.
+        BoxWithConstraints { bubble(maxHeight) }
+    }
 }

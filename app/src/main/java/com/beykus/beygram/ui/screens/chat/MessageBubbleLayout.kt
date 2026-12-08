@@ -177,8 +177,10 @@ internal fun BubbleLayout(
             placeInline -> maxOf(bodyPlaceable.height, metaTop + metaPlaceable.height)
             else -> bodyPlaceable.height + metaPlaceable.height
         }
-        val footerTop = barTop + barPlaceable.height
-        val height = footerTop + footerPlaceable.height
+        val naturalFooterTop = barTop + barPlaceable.height
+        val contentHeight = naturalFooterTop + footerPlaceable.height
+        val height = maxOf(contentHeight, constraints.minHeight)
+        val footerTop = height - footerPlaceable.height
         val metaLeft = width - metaPlaceable.width - (if (overlayMeta) inset else 0)
         layout(width, height) {
             bodyPlaceable.placeRelative(0, 0)
