@@ -278,7 +278,9 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                                     stickerMedia?.let { stickerMedia ->
                                         { if (selectionMode) onToggleSelection() else callback(stickerMedia) }
                                     }
-                                }, selectionActive = selectionMode, mediaSize = mediaSize, localSpeech = localSpeech)
+                                }, selectionActive = selectionMode, mediaSize = mediaSize, localSpeech = localSpeech,
+                                allowSharedStillPhoto = message.mediaAlbumId == 0L && message.canBeSaved &&
+                                    !message.isViewOnce && message.selfDestruct == null)
                         }
                         message.expiredMediaKind?.let { kind -> ExpiredMediaCard(kind) }
                         // Без текста и ответа под фото нет строки: время уже стоит поверх него.

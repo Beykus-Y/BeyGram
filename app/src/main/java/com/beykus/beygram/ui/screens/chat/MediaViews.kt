@@ -360,6 +360,7 @@ internal fun LocalMediaImage(
     /** False decodes only the first frame, so an animated image never starts an AnimatedImageDrawable. */
     animate: Boolean = true,
     cacheDecodedBitmap: Boolean = true,
+    /** Eligible stills share one bounded decode; every caller still receives its own drawable. */
     sharedAlbumImage: AlbumThumbnailSource? = null,
     /** Shown until the first decode, and under the drawable while it fades in. Null keeps the spinner. */
     placeholder: (@Composable () -> Unit)? = null,
@@ -526,7 +527,8 @@ private fun MediaThumbnailLayer(
     media: MessageMedia,
     thumbnailPath: String?,
     modifier: Modifier,
-    fit: Boolean = false
+    fit: Boolean = false,
+    sharedImage: AlbumThumbnailSource? = null
 ) {
     val minithumbnail = media.minithumbnail
     when {
@@ -535,6 +537,7 @@ private fun MediaThumbnailLayer(
             allowVideoFrame = media.kind == MediaKind.Animation || media.kind == MediaKind.Video,
             fallbackMinithumbnail = minithumbnail,
             animate = false,
+            sharedAlbumImage = sharedImage,
             placeholder = softMinithumbnailSlot(minithumbnail)
         )
         minithumbnail != null -> SoftMinithumbnail(minithumbnail, modifier)
@@ -653,6 +656,8 @@ internal fun MediaPreview(
     selectionActive: Boolean = false,
     mediaSize: DpSize? = null,
     localSpeech: LocalSpeechUi? = null,
+    /** True only for an ordinary saveable single photo; protected content keeps its own decode. */
+    allowSharedStillPhoto: Boolean = false,
 ) {
     // The bubble reads [file] and [thumb] without byte counters; progress is read only in deferred lambdas through the handles.
     val thumbId = media.thumbnailFileId ?: media.fileId
@@ -684,6 +689,20 @@ internal fun MediaPreview(
     val imageFile = if (concealed) null else if (media.mimeType.startsWith("image/")) file.localPath ?: thumb.localPath else if (thumbId != media.fileId) thumb.localPath else null
     // Telegram animations with no usable static thumbnail still have a video frame to display.
     val posterFile = imageFile ?: if (!concealed && media.kind == MediaKind.Animation) file.localPath else null
+    // Reuse #1690's bounded flights for an ordinary still photo: equal account/file/version/size
+    // requests share one immutable decode, including the thumbnail layer and repeated rows.
+    val sharedFileSource = chatSinglePhotoSource(
+        allowSharedStillPhoto, accountId, media.fileId, file.localPath, file, media, viewOnce
+    )
+    val sharedThumbSource = chatSinglePhotoSource(
+        allowSharedStillPhoto, accountId, thumbId, thumb.localPath, thumb, media, viewOnce
+    )
+    val sharedPosterSource = when {
+        posterFile == null -> null
+        posterFile == file.localPath -> sharedFileSource
+        posterFile == thumb.localPath -> sharedThumbSource
+        else -> null
+    }
     LaunchedEffect(thumbId, revealed, thumb.size, file.size, concealed, media.isSecret, media.isSecretChat, media.hasSpoiler, policySettings, policyNetwork) {
         if (concealed || media.isSecretChat) return@LaunchedEffect
         fun request(id: Int, kind: MediaKind, size: Long) = autoDownload(
@@ -838,8 +857,11 @@ internal fun MediaPreview(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
-            } else if (awaitingFile) MediaThumbnailLayer(media, thumb.localPath, Modifier.fillMaxSize(), fit = fit)
-            else if (revealed && posterFile != null) LocalMediaImage(
+            } else if (awaitingFile) {
+                MediaThumbnailLayer(
+                    media, thumb.localPath, Modifier.fillMaxSize(), fit = fit, sharedImage = sharedThumbSource
+                )
+            } else if (revealed && posterFile != null) LocalMediaImage(
                 posterFile, Modifier.fillMaxSize(),
                 maxDimension = decodeDimension,
                 fit = fit,
@@ -847,9 +869,14 @@ internal fun MediaPreview(
                 fallbackVideoPath = if (posterFile != file.localPath) file.localPath else null,
                 fallbackMinithumbnail = media.minithumbnail,
                 animate = autoplay.eligible.value,
+                sharedAlbumImage = sharedPosterSource,
                 // Without a preview or minithumbnail there is nothing to hold, so the spinner stays.
                 placeholder = if (posterFile != thumb.localPath && (thumb.localPath != null || media.minithumbnail != null)) {
-                    val layer: @Composable () -> Unit = { MediaThumbnailLayer(media, thumb.localPath, Modifier.fillMaxSize(), fit = fit) }
+                    val layer: @Composable () -> Unit = {
+                        MediaThumbnailLayer(
+                            media, thumb.localPath, Modifier.fillMaxSize(), fit = fit, sharedImage = sharedThumbSource
+                        )
+                    }
                     layer
                 } else softMinithumbnailSlot(media.minithumbnail)
             )
