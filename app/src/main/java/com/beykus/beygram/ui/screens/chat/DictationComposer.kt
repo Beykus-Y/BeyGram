@@ -423,6 +423,7 @@ internal fun DictationVoiceRecordingDock(
         val fontScale = LocalDensity.current.fontScale
         val previewScale = fontScale.coerceAtLeast(1f)
         val boundedHeight = maxHeight.value.isFinite()
+        val failed = ui.phase == DictationPhase.Failed
         val previewLines = when {
             !locked || !ui.hasLiveText || maxHeight < maxOf(150.dp, 68.dp + 36.dp * previewScale) -> 0
             maxHeight < 150.dp + 56.dp * (previewScale - 1f) -> 1
@@ -440,29 +441,38 @@ internal fun DictationVoiceRecordingDock(
                 withStyle(SpanStyle(color = palette.textSecondary, fontStyle = FontStyle.Italic)) { append(ui.draftText) }
             }
         }
-        Column(Modifier.fillMaxWidth()) {
+        val status: @Composable () -> Unit = {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = design.spacing.md, vertical = design.spacing.xs),
+                Modifier.fillMaxWidth().padding(
+                    horizontal = if (failed) design.spacing.xs else design.spacing.md,
+                    vertical = if (failed) 0.dp else design.spacing.xs,
+                ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(design.spacing.sm),
             ) {
-                DictationLevelMeter(ui.level, ui.phase == DictationPhase.Listening)
-                Text(duration((ui.elapsedMs / 1000).toInt()), color = palette.textPrimary, style = type.labelMedium, maxLines = 1)
+                if (!failed) {
+                    DictationLevelMeter(ui.level, ui.phase == DictationPhase.Listening)
+                    Text(duration((ui.elapsedMs / 1000).toInt()), color = palette.textPrimary, style = type.labelMedium, maxLines = 1)
+                }
                 Text(
                     stringResource(dictationStatus(ui)),
                     color = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
-                    style = type.labelMedium,
-                    maxLines = 1,
+                    // Use the existing compact type token for wrapped recovery copy, not a
+                    // fixed-dp font size. Accessibility font scaling still applies.
+                    style = if (failed && compactTextAction) {
+                        type.labelSmall.copy(letterSpacing = type.labelMedium.letterSpacing)
+                    } else type.labelMedium,
+                    maxLines = if (failed) 3 else 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).statusAnnouncement(),
+                    modifier = Modifier.weight(1f).testTag("dictation_voice_status").statusAnnouncement(),
                 )
                 if (ui.phase == DictationPhase.Finalizing) {
                     CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), color = palette.accent, strokeWidth = 2.dp)
                 }
             }
+        }
+        val preview: @Composable (Modifier) -> Unit = { previewSpace ->
             if (previewLines > 0) {
-                // In a bounded composer, measure the status and the controls before allocating the preview.
-                val previewSpace = if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier
                 val previewScroll = rememberScrollState()
                 val lineHeight = type.bodyMedium.lineHeight.takeIf { it.isSpecified } ?: 20.sp
                 val previewHeight = with(LocalDensity.current) { lineHeight.toDp() } * previewLines
@@ -481,6 +491,19 @@ internal fun DictationVoiceRecordingDock(
                         .testTag("dictation_locked_preview").verticalScroll(previewScroll)
                         .padding(horizontal = design.spacing.md),
                 )
+            }
+        }
+        Column(Modifier.fillMaxWidth()) {
+            if (failed && boundedHeight) {
+                // Outer Column measures the non-weighted 48 dp recovery row first. The error and
+                // any partial transcript only use the remaining height, even with nonlinear fonts.
+                Column(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+                    status()
+                    preview(Modifier.weight(1f, fill = false))
+                }
+            } else {
+                status()
+                preview(if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier)
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = design.spacing.xs, vertical = design.spacing.xxs),
