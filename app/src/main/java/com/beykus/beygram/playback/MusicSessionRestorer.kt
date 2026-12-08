@@ -5,7 +5,6 @@ import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageSendState
 import com.beykus.beygram.domain.repository.TelegramRepository
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -56,11 +55,13 @@ suspend fun resolveMusicOrigins(
 ): List<PlaybackItem?> {
     val semaphore = Semaphore(6)
     return coroutineScope {
-        origins.map { origin ->
-            async {
-                semaphore.withPermit { resolveMusicOrigin(repository, accountId, origin) }
-            }
-        }.awaitAll()
+        // Share successes and nulls only within this resolution, keyed by the complete identity.
+        // Project back onto the original playlist so duplicate entries and gaps keep their positions.
+        val requested = origins.asSequence().filterNotNull().filter { it.accountId == accountId }.distinct()
+        val lookups = requested.associateWith { origin ->
+            async { semaphore.withPermit { resolveMusicOrigin(repository, accountId, origin) } }
+        }
+        origins.map { origin -> origin?.let(lookups::get)?.await() }
     }
 }
 
