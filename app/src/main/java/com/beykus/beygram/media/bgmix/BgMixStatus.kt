@@ -46,6 +46,27 @@ data class BgMixStatus(
     val preparingCount: Int = 0,
 ) {
     companion object {
+        /**
+         * The audible clock is an extra native sample, not a structural status tick. Read only the
+         * selected cursor from the wire snapshot without constructing deck and queue model lists.
+         */
+        internal fun parseMasterPosition(bytes: ByteArray?): Double? {
+            if (bytes == null || bytes.isEmpty()) return null
+            return try {
+                val root = JSONObject(String(bytes, Charsets.UTF_8))
+                val decks = root.optJSONArray("decks") ?: return null
+                val master = decks.optJSONObject(root.optInt("master", 0)) ?: return null
+                val queue = root.optJSONArray("queue")
+                // Match the full parser's refusal of malformed list entries.
+                if ((0 until decks.length()).any { decks.optJSONObject(it) == null } ||
+                    (queue != null && (0 until queue.length()).any { queue.optJSONObject(it) == null })
+                ) return null
+                master.optDouble("positionSeconds", 0.0)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         /** Returns null for malformed input instead of throwing, so one bad tick never stops playback. */
         fun parse(bytes: ByteArray?): BgMixStatus? {
             if (bytes == null || bytes.isEmpty()) return null
