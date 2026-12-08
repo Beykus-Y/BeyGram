@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +47,7 @@ import com.beykus.beygram.ui.motion.scrollToItemRespectingMotion
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
@@ -79,6 +82,7 @@ import com.beykus.beygram.domain.model.StickerSearchPage
 import com.beykus.beygram.domain.model.StickerSetContent
 import com.beykus.beygram.domain.model.StickerSetSummary
 import com.beykus.beygram.domain.repository.ConversationRepository
+import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
@@ -649,7 +653,7 @@ private fun StickerPanel(
         if (view.tab == StickerPanelTab.Emoji && !view.searchActive) {
             restoreNotice?.let { message ->
                 if (message == R.string.emoji_restore_recent_failed) {
-                    PanelNotice(stringResource(message))
+                    EmojiRecoveryFailureNotice(onRetry = ::restoreRecentEmoji)
                 } else {
                     Text(
                         stringResource(message),
@@ -1017,5 +1021,23 @@ locked = customEmojiLocked(premium, savedMessages),
             }
         )
         }
+    }
+}
+
+/** Keep recovery available alongside the error, even outside the Recent shelf. */
+@Composable
+internal fun EmojiRecoveryFailureNotice(onRetry: () -> Unit) {
+    val palette = beyGramPalette()
+    Row(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.emoji_restore_recent_failed),
+            color = palette.danger,
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f).errorAnnouncement(),
+        )
+        TextButton(onClick = onRetry) { Text(stringResource(R.string.common_retry)) }
     }
 }
