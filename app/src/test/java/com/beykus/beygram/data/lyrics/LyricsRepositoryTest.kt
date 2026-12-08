@@ -16,10 +16,16 @@ import com.beykus.beygram.domain.music.TrackIdentity
 import com.beykus.beygram.domain.music.TrackPrivacyFlags
 import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.playback.PlaybackOrigin
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -96,6 +102,93 @@ class LyricsRepositoryTest {
         assertTrue(readyStates[0].isUpgrading)
         assertEquals(LyricsSyncMode.WordSynced, readyStates[1].document.syncMode)
         assertFalse(readyStates[1].isUpgrading)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun concurrentSubscribersShareOriginalLookupAndKeepIndependentEarlyResultsAndCancellation() = runTest {
+        val releaseWords = CompletableDeferred<Unit>()
+        var calls = 0
+        val plain = object : LyricsSource {
+            override val id = LyricsSourceId.EmbeddedTags
+            override val isExternalNetwork = false
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity) =
+                LyricsFetchResult.Found(doc(id, LyricsSyncMode.Plain, "Plain", false), 0.5f)
+        }
+        val words = object : LyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                calls++
+                releaseWords.await()
+                return LyricsFetchResult.Found(doc(id, LyricsSyncMode.WordSynced, "Synced", true), 0.9f)
+            }
+        }
+        val repo = LyricsRepository(listOf(plain, words))
+        val track = publicTelegramTrack()
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val first = mutableListOf<LyricsLoadState>()
+        val second = mutableListOf<LyricsLoadState>()
+        val leaving = launch { repo.observeLyrics(track, settings).toList(first) }
+        val staying = launch { repo.observeLyrics(track, settings).toList(second) }
+        runCurrent()
+
+        assertEquals(1, calls)
+        assertTrue(first.filterIsInstance<LyricsLoadState.Ready>().single().isUpgrading)
+        assertTrue(second.filterIsInstance<LyricsLoadState.Ready>().single().isUpgrading)
+        leaving.cancelAndJoin()
+        releaseWords.complete(Unit)
+        staying.join()
+
+        val final = second.last() as LyricsLoadState.Ready
+        assertEquals(LyricsSyncMode.WordSynced, final.document.syncMode)
+        assertFalse(final.isUpgrading)
+        assertEquals(1, first.filterIsInstance<LyricsLoadState.Ready>().size)
+        assertEquals(1, calls)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun retryAndAccountGenerationNeverJoinOldOriginalLookupAndLastPeerCancelsIt() = runTest {
+        val calls = mutableListOf<String>()
+        var cancellations = 0
+        val source = object : LyricsSource {
+            override val id = LyricsSourceId.LrcLib
+            override val isExternalNetwork = true
+            override fun supports(identity: TrackIdentity) = true
+            override suspend fun fetch(identity: TrackIdentity): LyricsFetchResult {
+                calls += identity.accountId
+                try { awaitCancellation() } finally { cancellations++ }
+            }
+        }
+        val repo = LyricsRepository(listOf(source))
+        val settings = LyricsSourceSettings(externalLookupEnabled = true)
+        val first = launch { repo.observeLyrics(publicTelegramTrack(), settings).toList() }
+        val peer = launch { repo.observeLyrics(publicTelegramTrack(), settings).toList() }
+        runCurrent()
+        assertEquals(listOf("acc1"), calls)
+        first.cancelAndJoin()
+        assertEquals(0, cancellations)
+
+        val retry = launch { repo.observeLyrics(publicTelegramTrack(), settings, forceRefresh = true).toList() }
+        val otherAccount = launch { repo.observeLyrics(publicTelegramTrack("acc2"), settings).toList() }
+        runCurrent()
+        assertEquals(listOf("acc1", "acc1", "acc2"), calls)
+        repo.clearAccountCacheOffMain("acc1")
+        val afterClear = launch { repo.observeLyrics(publicTelegramTrack(), settings).toList() }
+        runCurrent()
+        assertEquals(listOf("acc1", "acc1", "acc2", "acc1"), calls)
+
+        peer.cancelAndJoin()
+        runCurrent()
+        assertEquals(1, cancellations)
+        retry.cancelAndJoin()
+        otherAccount.cancelAndJoin()
+        afterClear.cancelAndJoin()
+        runCurrent()
+        assertEquals(4, cancellations)
     }
 
     @Test

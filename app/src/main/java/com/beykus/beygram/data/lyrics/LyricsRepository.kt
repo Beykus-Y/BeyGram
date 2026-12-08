@@ -11,7 +11,12 @@ import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.music.TrackAudioSource
 import com.beykus.beygram.domain.music.TrackIdentity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -55,6 +60,16 @@ class LyricsRepository(
     }
 
     private val cacheLock = Any()
+
+    private data class OriginalLookup(
+        val identity: TrackIdentity,
+        val storageKey: String,
+        val source: LyricsSource,
+        val generation: Long,
+    )
+
+    private class OriginalFlight(val result: Deferred<LyricsFetchResult>, var subscribers: Int = 1)
+    private val originalInFlight = mutableMapOf<OriginalLookup, OriginalFlight>()
     // Provider Retry-After is a temporary cooldown, never a cached NoText result.
     private val cooldowns = object : LinkedHashMap<String, Long>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > MEMORY_CACHE_LIMIT
@@ -144,7 +159,13 @@ class LyricsRepository(
           coroutineScope {
             eligibleSources.map { source ->
                 async {
-                    val outcome = semaphore.withPermit { source.fetch(identity) }
+                    val outcome = semaphore.withPermit {
+                        if (!forceRefresh && source.id == LyricsSourceId.LrcLib && source.isExternalNetwork) {
+                            fetchSharedOriginal(OriginalLookup(identity, key, source, startedMemGen))
+                        } else {
+                            source.fetch(identity)
+                        }
+                    }
                     val emitDoc: LyricsDocument?
                     val emitUpgrading: Boolean
                     synchronized(stateLock) {
@@ -270,6 +291,28 @@ class LyricsRepository(
         }
     }
 
+    /** Share only the original external LRCLIB call, not each observer's ranking/upgrade or deadline. */
+    private suspend fun fetchSharedOriginal(key: OriginalLookup): LyricsFetchResult {
+        val context = currentCoroutineContext()
+        val flight = synchronized(cacheLock) {
+            originalInFlight[key]?.takeUnless { it.result.isCompleted }?.also { it.subscribers++ }
+                ?: OriginalFlight(CoroutineScope(context.minusKey(Job)).async(start = CoroutineStart.LAZY) {
+                    key.source.fetch(key.identity)
+                }).also { originalInFlight[key] = it }
+        }
+        try {
+            return flight.result.await()
+        } finally {
+            val cancel = synchronized(cacheLock) {
+                if (--flight.subscribers == 0) {
+                    if (originalInFlight[key] === flight) originalInFlight.remove(key)
+                    !flight.result.isCompleted
+                } else false
+            }
+            if (cancel) flight.result.cancel()
+        }
+    }
+
     suspend fun invalidateOffMain(identity: TrackIdentity) {
         invalidateMemory(identity)
         if (diskCache != null) {
@@ -291,6 +334,7 @@ class LyricsRepository(
         val prefix = "$accountId|"
         synchronized(cacheLock) {
             cacheGeneration += 1
+            originalInFlight.clear()
             cooldowns.keys.removeAll { it.startsWith(prefix) }
             val iter = memoryCache.keys.iterator()
             while (iter.hasNext()) {
@@ -317,6 +361,7 @@ class LyricsRepository(
         val negPrefix = "$key|neg|"
         synchronized(cacheLock) {
             memoryCache.remove(key)
+            originalInFlight.keys.removeAll { it.storageKey == key }
             cooldowns.keys.removeAll { it.startsWith(negPrefix) }
             val iter = memoryCache.keys.iterator()
             while (iter.hasNext()) {
@@ -328,6 +373,7 @@ class LyricsRepository(
     private fun clearMemoryCache() {
         synchronized(cacheLock) {
             cacheGeneration += 1
+            originalInFlight.clear()
             memoryCache.clear()
             cooldowns.clear()
         }
