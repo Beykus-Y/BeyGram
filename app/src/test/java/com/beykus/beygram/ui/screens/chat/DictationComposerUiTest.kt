@@ -331,7 +331,7 @@ class DictationComposerUiTest {
     }
 
     @Test
-    fun activeComposerUsesItsStandardArrowForVoiceAndKeepsDraftAsASecondaryAction() {
+    fun heldVoiceKeepsOneRecordingRowAndReleaseRevealsTheExplicitChoices() {
         val ui = mutableStateOf(DictationUiState(phase = DictationPhase.Listening, stableText = "stable phrase", draftText = "provisional"))
         val locked = mutableStateOf(false)
         var voiceSent = false
@@ -358,9 +358,14 @@ class DictationComposerUiTest {
                         onAccessibleStart = {},
                         onCanceling = {},
                         onLock = {},
-                        onRelease = {},
+                        onRelease = { cancel ->
+                            check(!cancel)
+                            locked.value = true
+                            ui.value = ui.value.copy(phase = DictationPhase.Paused)
+                        },
                         activeDescription = "Send voice message",
                         activeIcon = Icons.AutoMirrored.Rounded.Send,
+                        activeEnabled = ui.value.canSendVoice,
                         onActiveClick = { voiceSent = true },
                         activeActionLabel = "Send voice message",
                         onActiveAction = { voiceSent = true },
@@ -370,8 +375,25 @@ class DictationComposerUiTest {
         }
 
         rule.onNodeWithTag("dictation_voice_recording_dock").assertIsDisplayed()
+            .assertHeightIsEqualTo(ComposerButtonSize)
+        rule.onNodeWithTag("dictation_voice_status").assertIsDisplayed()
         rule.onNodeWithTag("dictation_locked_preview").assertDoesNotExist()
-        rule.onNodeWithTag("dictation_live_text").assertDoesNotExist()
+        rule.onNodeWithTag("dictation_pause").assertDoesNotExist()
+        rule.onNodeWithTag("dictation_cancel").assertDoesNotExist()
+        rule.onNodeWithTag("dictation_use_text").assertDoesNotExist()
+
+        rule.onNodeWithTag("recording_control_button", useUnmergedTree = true).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 20L)
+            up()
+        }
+        rule.runOnIdle {
+            assertEquals(DictationPhase.Paused, ui.value.phase)
+            assertTrue("release must not send or insert anything", !voiceSent && !inserted)
+        }
+        rule.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
+        rule.onNodeWithTag("dictation_resume").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Cancel dictation").assertIsDisplayed()
         rule.onNodeWithText("To draft").assertIsDisplayed()
         rule.onNodeWithTag("dictation_audio_send_indicator", useUnmergedTree = true).assertExists()
         rule.onNodeWithContentDescription("Send voice message").assertIsDisplayed().performClick()
@@ -379,12 +401,7 @@ class DictationComposerUiTest {
             assertTrue("voice send remains an explicit action", voiceSent)
             assertTrue("text is not inserted automatically", !inserted)
             voiceSent = false
-            locked.value = true
         }
-        rule.waitForIdle()
-        rule.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Pause").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Cancel dictation").assertIsDisplayed()
         rule.onNodeWithText("To draft").performClick()
         rule.runOnIdle {
             assertTrue("the explicit text action inserts into draft", inserted)
