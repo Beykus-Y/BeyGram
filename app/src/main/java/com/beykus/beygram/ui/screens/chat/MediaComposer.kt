@@ -189,6 +189,9 @@ internal class AttachmentState(
     private val sendExtra: suspend (MessageExtraDraft, MessageSendOptions) -> Result<Unit>,
     internal val mediaLaunchController: ComposerMediaLaunchController? = null,
     private val discardConfirmState: MutableState<Boolean> = mutableStateOf(false),
+    private val preparePickerMedia: suspend (android.net.Uri, Boolean) -> OutgoingMedia = { uri, document ->
+        importer.prepare(uri, document)
+    },
 ) {
     var menuOpen by mutableStateOf(false)
     var cameraOpen by mutableStateOf(false)
@@ -201,6 +204,9 @@ internal class AttachmentState(
     var editorError by mutableStateOf<String?>(null)
         private set
     var importing by mutableStateOf(false)
+    private var visualPickerFailure by mutableStateOf<String?>(null)
+    val canReselectVisualMedia: Boolean
+        get() = visualPickerFailure != null && error == visualPickerFailure && !sending && !importing && !locating
         private set
     var sending by mutableStateOf(false)
         private set
@@ -312,6 +318,7 @@ internal class AttachmentState(
     fun closeMenu() {
         if (sending) return
         menuOpen = false
+        visualPickerFailure = null
         errorState.value = null
     }
 
@@ -329,6 +336,7 @@ internal class AttachmentState(
             return
         }
         menuOpen = false
+        visualPickerFailure = null
         when (action) {
             AttachmentAction.Camera -> openCamera()
             AttachmentAction.PhotoVideo -> pickPhotos()
@@ -393,8 +401,10 @@ internal class AttachmentState(
         errorState.value = failure.userMessage(context, R.string.sticker_picker_send_failed)
     }
 
-    fun prepare(uris: List<android.net.Uri>, asDocument: Boolean) {
+    fun prepare(uris: List<android.net.Uri>, asDocument: Boolean, fromVisualPicker: Boolean = false) {
+        // The picker can be dismissed without a new selection; keep any prior draft and recovery action.
         if (uris.isEmpty() || locating) return
+        visualPickerFailure = null
         if (pending.size + uris.size > MediaLimits.MAX_ATTACHMENTS) {
             errorState.value = context.getString(R.string.composer_too_many_attachments)
             return
@@ -405,7 +415,7 @@ internal class AttachmentState(
             errorState.value = null
             try {
                 for (uri in uris) {
-                    val prepared = importer.prepare(uri, asDocument)
+                    val prepared = preparePickerMedia(uri, asDocument)
                     try { coroutineContext.ensureActive() } catch (cancelled: CancellationException) {
                         importer.discard(prepared)
                         throw cancelled
@@ -420,9 +430,17 @@ internal class AttachmentState(
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { errorState.value = failure.userMessage(context, R.string.composer_prepare_failed) }
+            catch (failure: Exception) {
+                val message = failure.userMessage(context, R.string.composer_prepare_failed)
+                errorState.value = message
+                if (fromVisualPicker) visualPickerFailure = message
+            }
             finally { importing = false }
         }
+    }
+
+    fun reselectVisualMedia() {
+        if (canReselectVisualMedia) pickPhotos()
     }
 
     /** Full-screen camera entry; it hands one cache file back and closes without leaving the chat. */
@@ -1061,6 +1079,7 @@ internal class AttachmentState(
     }
 
     fun discardAll() {
+        visualPickerFailure = null
         if (sending) return
         cancelDiscardConfirmation()
         cancelLocationRequest()
@@ -1280,7 +1299,9 @@ internal fun rememberAttachmentState(
             mediaLaunchController = mediaLaunchController,
             discardConfirmState = discardConfirm)
     }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MediaLimits.MAX_ATTACHMENTS)) { state.prepare(it, false) }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MediaLimits.MAX_ATTACHMENTS)) {
+        state.prepare(it, asDocument = false, fromVisualPicker = true)
+    }
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { state.prepare(it, true) }
     val audio = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { state.prepare(it, false) }
     state.pickPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
@@ -1448,6 +1469,14 @@ internal fun AttachmentPanel(
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     Text(message, fontSize = 13.sp, modifier = Modifier.errorAnnouncement())
+                    if (state.canReselectVisualMedia) {
+                        TextButton(
+                            onClick = state::reselectVisualMedia,
+                            modifier = Modifier.align(Alignment.End).defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.common_retry), color = palette.accent)
+                        }
+                    }
                     if (state.extraSendFailed) {
                         Text(stringResource(R.string.poll_send_retained), color = palette.textSecondary, fontSize = 12.sp)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
