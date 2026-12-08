@@ -204,10 +204,10 @@ internal class AttachmentState(
     var editorError by mutableStateOf<String?>(null)
         private set
     var importing by mutableStateOf(false)
+        private set
     private var visualPickerFailure by mutableStateOf<String?>(null)
     val canReselectVisualMedia: Boolean
         get() = visualPickerFailure != null && error == visualPickerFailure && !sending && !importing && !locating
-        private set
     var sending by mutableStateOf(false)
         private set
     var extra by mutableStateOf<MessageExtraDraft?>(null)
