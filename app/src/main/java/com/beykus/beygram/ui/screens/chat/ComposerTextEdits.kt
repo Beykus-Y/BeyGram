@@ -31,6 +31,23 @@ internal class ComposerCursor {
     private data class Input(val text: String, val selection: TextRange, val composing: Boolean)
 
     private val input = mutableStateOf<Input?>(null)
+    private var dictationTarget: Pair<String, TextRange>? = null
+
+    /** Snapshot before the recorder or microphone permission UI takes focus from the field. */
+    fun captureDictationTarget(text: String) {
+        dictationTarget = text to selectionFor(text)
+    }
+
+    fun clearDictationTarget() {
+        dictationTarget = null
+    }
+
+    fun consumeDictationSelection(text: String): TextRange? {
+        val target = dictationTarget ?: return null
+        clearDictationTarget()
+        // An account-side draft update during recording must never be overwritten using old offsets.
+        return if (target.first == text) target.second else TextRange(text.length)
+    }
 
     /** Called by the field on every value change, including cursor moves. */
     fun update(text: String, selection: TextRange, composing: Boolean = false) {

@@ -6,6 +6,7 @@ import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.TextStyleKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ComposerTextEditsTest {
@@ -18,13 +19,41 @@ class ComposerTextEditsTest {
 
         val reversed = cursor.selectionFor(before)
         assertEquals(TextRange(end, start), reversed)
-        val edit = insertDictationText(before, reversed, "formatted")
+        cursor.captureDictationTarget(before)
+        // Simulate the field's focus-loss callback collapsing the live selection at its end.
+        cursor.update(before, TextRange(end))
+        val captured = checkNotNull(cursor.consumeDictationSelection(before))
+        assertEquals(reversed, captured)
+        val edit = insertDictationText(before, captured, "formatted")
 
         assertEquals(before, edit.text)
         assertEquals(TextRange(start, end), edit.replaced)
         // This return value is the production gate for both text and formatting writes.
         assertFalse(cursor.applyEdit(before, edit))
         assertEquals(TextRange(end), cursor.selectionFor(before))
+        assertNull(cursor.consumeDictationSelection(before))
+    }
+
+    @Test fun dictationNeverReplacesOffsetsFromAnOlderVersionOfTheDraft() {
+        val before = "First draft"
+        val newer = "New draft received"
+        val cursor = ComposerCursor()
+        cursor.update(before, TextRange(11, 6))
+        cursor.captureDictationTarget(before)
+
+        val edit = insertDictationText(newer, checkNotNull(cursor.consumeDictationSelection(newer)), "spoken")
+
+        assertEquals("New draft received spoken", edit.text)
+        assertEquals(TextRange(newer.length), edit.replaced)
+    }
+
+    @Test fun abandoningAnAttemptCannotApplyItToIdenticalTextLater() {
+        val before = "same text"
+        val cursor = ComposerCursor()
+        cursor.update(before, TextRange(4, 0))
+        cursor.captureDictationTarget(before)
+        cursor.clearDictationTarget()
+        assertNull(cursor.consumeDictationSelection(before))
     }
 
     @Test fun customEmojiUsesTheSelectedUtf16OccurrenceEvenWithIdenticalGlyphs() {

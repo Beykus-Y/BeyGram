@@ -76,11 +76,12 @@ class DictationComposerSelectionUiTest {
         })
         compose.runOnIdle {
             assertEquals(TextRange(start, end), cursor.selectionFor(draft))
+            cursor.captureDictationTarget(draft)
             recording = true
         }
         field.assertDoesNotExist()
         compose.runOnIdle {
-            val edit = insertDictationText(draft, cursor.selectionFor(draft), "formatted")
+            val edit = insertDictationText(draft, checkNotNull(cursor.consumeDictationSelection(draft)), "formatted")
             assertEquals(draft, edit.text)
             assertFalse(cursor.applyEdit(draft, edit))
             recording = false

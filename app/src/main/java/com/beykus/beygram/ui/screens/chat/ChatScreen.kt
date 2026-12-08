@@ -908,7 +908,7 @@ fun ChatScreen(
         animationTracker.observe(history)
         composerLaunch.claimCompletedArrivals(history, animationTracker)
     }
-    val composerCursor = remember(chat.id) { ComposerCursor() }
+    val composerCursor = remember(accountId, chat.id, forumTopicId) { ComposerCursor() }
     val hidingComposerForLaunch by remember(composerLaunch, composerDraftState) {
         derivedStateOf { composerLaunch.hidesDraft(editing = editId != null, draft = draft) }
     }
@@ -1127,9 +1127,12 @@ fun ChatScreen(
             pcmCaptureUnavailable = true
             error = context.getString(R.string.voice_recorder_start_failed)
         },
+        onStartRequested = { composerCursor.captureDictationTarget(draft) },
+        onTargetAbandoned = composerCursor::clearDictationTarget,
         onText = { recognized ->
-            if (recognized.isNotBlank()) {
-                editComposerText { text, selection -> insertDictationText(text, selection, recognized) }
+            val selection = composerCursor.consumeDictationSelection(draft)
+            if (recognized.isNotBlank() && editMessage == null && selection != null) {
+                editComposerText { text, _ -> insertDictationText(text, selection, recognized) }
                 replyFocusRequest++
             }
         },

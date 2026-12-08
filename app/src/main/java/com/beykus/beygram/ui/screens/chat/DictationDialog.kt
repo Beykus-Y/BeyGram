@@ -131,6 +131,8 @@ internal fun rememberChatDictation(
     secure: Boolean,
     onPermissionDenied: () -> Unit,
     onCaptureUnavailable: () -> Unit = {},
+    onStartRequested: () -> Unit = {},
+    onTargetAbandoned: () -> Unit = {},
     onText: (String) -> Unit,
     onVoice: (OutgoingMedia) -> Unit,
 ): ChatDictation = key(accountId, chatId, topicId, language) {
@@ -139,6 +141,7 @@ internal fun rememberChatDictation(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val owner = remember { Any() }
     val currentOnText by rememberUpdatedState(onText)
+    val abandonTarget by rememberUpdatedState(onTargetAbandoned)
     val currentOnVoice by rememberUpdatedState(onVoice)
     val currentOnCaptureUnavailable by rememberUpdatedState(onCaptureUnavailable)
     val currentEnabled by rememberUpdatedState(enabled)
@@ -181,13 +184,18 @@ internal fun rememberChatDictation(
         val stillCurrent = permissionRequest.consumeResult()
         val voiceNote = pendingVoiceNoteStart
         pendingVoiceNoteStart = false
-        if (stillCurrent && !granted) onPermissionDenied()
-        else if (stillCurrent && granted && canCapture()) {
+        if (stillCurrent && granted && canCapture()) {
             if (voiceNote) session.startVoiceNote() else session.start()
+        } else if (stillCurrent) {
+            abandonTarget()
+            if (!granted) onPermissionDenied()
         }
     }
     LaunchedEffect(enabled) {
-        if (!enabled) session.cancel()
+        if (!enabled) {
+            abandonTarget()
+            session.cancel()
+        }
     }
     DisposableEffect(lifecycle, session) {
         val observer = LifecycleEventObserver { _, event ->
@@ -201,6 +209,7 @@ internal fun rememberChatDictation(
                 permissionPending = false
                 pendingVoiceNoteStart = false
                 permissionRequest.cancel()
+                if (session.ui.value.phase == DictationPhase.Preparing || !session.ui.value.isActive) abandonTarget()
                 session.stopForLifecycle()
             }
         }
@@ -208,21 +217,34 @@ internal fun rememberChatDictation(
         onDispose {
             lifecycle.removeObserver(observer)
             PlaybackEngine.updateRecording(context, owner, null)
+            abandonTarget()
             session.dispose()
         }
     }
     val setup = session.setup.value
+    val ui = session.ui.value
+    // A failed session can still offer its own partial text. Only keep the target for
+    // that same live recovery action, or for the current setup/permission handoff.
+    LaunchedEffect(ui.phase, ui.canInsertPartial, setup != null, permissionPending) {
+        if ((ui.phase == DictationPhase.Idle && setup == null && !permissionPending) ||
+            (ui.phase == DictationPhase.Failed && !ui.canInsertPartial)
+        ) abandonTarget()
+    }
     if (setup != null) {
         DictationSetupDialog(
             state = setup,
             secure = secure,
             onDownload = session::download,
             onStart = session::confirmStart,
-            onCancel = session::dismissSetup,
+            onCancel = {
+                abandonTarget()
+                session.dismissSetup()
+            },
         )
     }
     fun requestStart(voiceNote: Boolean) {
         if (session.ui.value.isActive || !canCapture() || permissionPending) return
+        onStartRequested()
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             if (voiceNote) session.startVoiceNote() else session.start()
         } else {
@@ -246,7 +268,10 @@ internal fun rememberChatDictation(
         pause = session::pause,
         resume = session::resume,
         finish = session::finish,
-        cancel = session::cancel,
+        cancel = {
+            abandonTarget()
+            session.cancel()
+        },
         sendVoice = session::sendVoice,
         insertPartial = session::commitPartial,
     )
