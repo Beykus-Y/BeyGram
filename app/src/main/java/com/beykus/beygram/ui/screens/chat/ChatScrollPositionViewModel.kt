@@ -31,6 +31,8 @@ internal class ChatScrollPositionViewModel : ViewModel() {
     var localSendAtMs = 0L
     /** Key of the row that was at the bottom of the list before the last arrival, to tell whether the list was at the bottom. */
     var previousFirstKey: String? = null
+    /** Bottom of the last handled timeline, even when its arrival did not move the viewport. */
+    var lastArrivalRowKey: String? = null
 
     fun markLocalSend(nowMs: Long) {
         localSendAtMs = nowMs
@@ -52,5 +54,6 @@ internal class ChatScrollPositionViewModel : ViewModel() {
         anchorRestored = false
         localSendAtMs = 0L
         previousFirstKey = null
+        lastArrivalRowKey = null
     }
 }

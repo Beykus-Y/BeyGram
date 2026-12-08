@@ -118,6 +118,43 @@ class ChatScrollAnchorTest {
             localSendPending = false, hasNewerMessages = false))
     }
 
+    @Test fun nextIncomingDoesNotFollowTheBottomThatWasSkippedWhileScrolling() {
+        val original = row(50)
+        val skipped = row(60)
+        val stillVisible = original.key // Layout has preserved it at index 1.
+        val wasAtBottom = wasAtChatBottomForArrival(false, true, stillVisible, original.key)
+        assertTrue(wasAtBottom)
+        val followed = shouldFollowNewest(wasAtBottom, userScrolling = true, newestOutgoing = false,
+            localSendPending = false, hasNewerMessages = false)
+        assertFalse(followed)
+        val carry = chatBottomKeyAfterArrival(followed, false, stillVisible, skipped.key)
+        val next = row(70)
+        // C can run before or after the lazy list has applied B. Neither stale index should qualify.
+        for (staleIndexZero in listOf(false, true)) {
+            val measuredBottom = isMeasuredBottomForArrival(staleIndexZero, true, stillVisible, skipped.key, next.key)
+            val nextWasAtBottom = wasAtChatBottomForArrival(measuredBottom, true, stillVisible, carry)
+            assertFalse(shouldFollowNewest(nextWasAtBottom, userScrolling = false, newestOutgoing = false,
+                localSendPending = false, hasNewerMessages = false))
+        }
+        // Even before remeasure we must not save the new row as if it were already measured.
+        assertNull(chatBottomKeyAfterArrival(followed, true, original.key, skipped.key))
+    }
+
+    @Test fun measuredReturnToBottomResumesFollowAcrossTwoIncomingRows() {
+        val returned = row(60)
+        val first = row(70)
+        val measuredBottom = isMeasuredBottomForArrival(true, true, returned.key, returned.key, first.key)
+        val wasAtBottom = wasAtChatBottomForArrival(measuredBottom, true, returned.key, null)
+        val followedFirst = shouldFollowNewest(wasAtBottom, userScrolling = false, newestOutgoing = false,
+            localSendPending = false, hasNewerMessages = false)
+        assertTrue(followedFirst)
+        // The first follow advanced the marker; the next remeasure keeps that row visible as another arrives.
+        val afterFirst = chatBottomKeyAfterArrival(followedFirst, false, returned.key, first.key)
+        val secondWasAtBottom = wasAtChatBottomForArrival(false, true, first.key, afterFirst)
+        assertTrue(shouldFollowNewest(secondWasAtBottom, userScrolling = false, newestOutgoing = false,
+            localSendPending = false, hasNewerMessages = false))
+    }
+
     @Test fun unmeasuredOrScrolledPastPreviousBottomDoesNotMatch() {
         assertFalse(wasAtChatBottomForArrival(false, true, null, "message:50"))
         assertFalse(wasAtChatBottomForArrival(false, true, "message:40", "message:50"))
