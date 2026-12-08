@@ -329,9 +329,10 @@ private fun StickerPanel(
     var recentEmoji by remember(emojiStore) { mutableStateOf(emojiStore.peekUnicode().orEmpty()) }
     var recentCustomEmoji by remember(emojiStore) { mutableStateOf(emojiStore.peekCustom().orEmpty()) }
     val restoreScope = rememberCoroutineScope()
-    var emojiRestoreJob by remember { mutableStateOf<Job?>(null) }
-    var restoringEmoji by remember { mutableStateOf(false) }
-    var restoreNotice by remember { mutableStateOf<Int?>(null) }
+    var emojiRestoreJob by remember(emojiStore) { mutableStateOf<Job?>(null) }
+    var restoringEmoji by remember(emojiStore) { mutableStateOf(false) }
+    var restoreNotice by remember(emojiStore) { mutableStateOf<Int?>(null) }
+    var activeRestore by remember(emojiStore) { mutableStateOf<RecentEmojiRestoreToken?>(null) }
     var confirmClearEmoji by remember { mutableStateOf(false) }
 
     LaunchedEffect(stickerUsage, emojiUsage, emojiStore) {
@@ -372,14 +373,18 @@ private fun StickerPanel(
 
     fun restoreRecentEmoji() {
         if (restoringEmoji) return
+        val restoreToken = emojiStore.beginRestore()
+        activeRestore = restoreToken
         restoringEmoji = true
         restoreNotice = null
         emojiRestoreJob = restoreScope.launch {
             try {
                 val result = conversation.recoverRecentEmoji()
                 ensureActive()
+                if (activeRestore != restoreToken) return@launch
                 result.onSuccess { history ->
-                    val (unicode, custom) = emojiStore.mergeRecovered(history)
+                    val merged = emojiStore.mergeRecovered(history, restoreToken) ?: return@onSuccess
+                    val (unicode, custom) = merged
                     restoreNotice = if (unicode == recentEmoji && custom == recentCustomEmoji) {
                         R.string.emoji_restore_recent_empty
                     } else {
@@ -391,7 +396,12 @@ private fun StickerPanel(
                     restoreNotice = R.string.emoji_restore_recent_failed
                 }
             } finally {
-                restoringEmoji = false
+                // A clear or a newer request retires this token; the old job must not reset the new request's state.
+                if (activeRestore == restoreToken) {
+                    activeRestore = null
+                    emojiRestoreJob = null
+                    restoringEmoji = false
+                }
             }
         }
     }
@@ -942,6 +952,9 @@ locked = customEmojiLocked(premium, savedMessages),
             onConfirm = {
                 confirmClearEmoji = false
                 emojiRestoreJob?.cancel()
+                emojiRestoreJob = null
+                activeRestore = null
+                restoringEmoji = false
                 restoreNotice = null
                 val (unicode, custom) = emojiStore.clearAll()
                 recentEmoji = unicode
