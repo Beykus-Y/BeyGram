@@ -114,8 +114,8 @@ internal class CameraCaptureController(
 
     var ready by mutableStateOf(false)
         private set
-    var previewFailed by mutableStateOf(false)
-        private set
+    private val previewRecovery = CameraPreviewRecovery()
+    val previewFailed: Boolean get() = previewRecovery.failed
     var mode by mutableStateOf(CameraCaptureMode.Photo)
         private set
     var frontCamera by mutableStateOf(false)
@@ -276,7 +276,7 @@ internal class CameraCaptureController(
     }
 
     private fun requestCameraProvider(complete: (Result<ProcessCameraProvider>) -> Unit) {
-        previewFailed = false
+        previewRecovery.failed = false
         requestedAtNs = SystemClock.elapsedRealtimeNanos()
         val future = try {
             ProcessCameraProvider.getInstance(context)
@@ -308,7 +308,7 @@ internal class CameraCaptureController(
         val reportedFailure = failure.cause ?: failure
         Log.e("BGCamera", "camera_provider_init_failed type=${reportedFailure.javaClass.simpleName}")
         ready = false
-        previewFailed = true
+        previewRecovery.failed = true
         onError(context.getString(R.string.camera_error_open))
     }
 
@@ -780,8 +780,10 @@ internal class CameraCaptureController(
     }
 
     fun retryPreview() {
-        if (!previewFailed || closing || disposed) return
-        if (provider == null) start() else bindCurrentMode()
+        if (closing || disposed) return
+        previewRecovery.retry {
+            if (provider == null) start() else bindCurrentMode()
+        }
     }
 
     private fun bindCurrentMode() {
@@ -795,7 +797,7 @@ internal class CameraCaptureController(
         }
         if (boundMode == mode && camera != null) return
         if (lease == null) {
-            lease = cameraUseArbiter.tryAcquire()
+            lease = previewRecovery.acquire(cameraUseArbiter)
             if (lease == null) {
                 onError(context.getString(R.string.camera_error_open))
                 return
@@ -810,7 +812,7 @@ internal class CameraCaptureController(
         stopZoomUpdates()
         clearScreenFlash()
         forgetPreviewObserver()
-        previewFailed = false
+        previewRecovery.failed = false
         val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
         val requestAt = requestedAtNs.takeIf { it > 0 } ?: SystemClock.elapsedRealtimeNanos()
         requestedAtNs = 0
@@ -991,7 +993,7 @@ internal class CameraCaptureController(
             if (mode == CameraCaptureMode.Video) {
                 Log.e("BGCamera", "video_camera_open_failed type=${failure.javaClass.simpleName}")
             }
-            previewFailed = true
+            previewRecovery.failed = true
             onError(context.getString(R.string.camera_error_open))
         }
     }
@@ -1237,7 +1239,7 @@ internal class CameraCaptureController(
                     return@arm
                 }
                 closeBinding()
-                previewFailed = true
+                previewRecovery.failed = true
                 onError(context.getString(R.string.camera_preview_timeout))
             }
         }

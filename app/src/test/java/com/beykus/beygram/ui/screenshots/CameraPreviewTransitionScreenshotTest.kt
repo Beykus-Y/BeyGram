@@ -12,8 +12,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import com.beykus.beygram.data.media.camera.CameraUseArbiter
 import com.beykus.beygram.ui.screens.chat.CameraPreviewCurtain
+import com.beykus.beygram.ui.screens.chat.CameraPreviewRecovery
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,5 +47,44 @@ class CameraPreviewTransitionScreenshotTest {
                 compose.onRoot().captureRoboImage("build/outputs/roborazzi/camera_preview_retry.png")
         }
         compose.onNodeWithText("Retry camera").performClick().assertDoesNotExist()
+    }
+
+    @Test
+    fun heldCameraShowsRetryAndOnlyManualRetryAcquiresAfterRelease() {
+        val arbiter = CameraUseArbiter()
+        val recovery = CameraPreviewRecovery()
+        var existingOwner: CameraUseArbiter.Lease? = null
+        var requestedLease: CameraUseArbiter.Lease? = null
+        var bindStarts = 0
+        fun openPreview() {
+            requestedLease = recovery.acquire(arbiter)
+            if (requestedLease != null) bindStarts++
+        }
+
+        compose.setContent {
+            Box(Modifier.size(360.dp, 280.dp).background(Color.DarkGray)) {
+                CameraPreviewCurtain(ready = false, failed = recovery.failed) {
+                    recovery.retry(::openPreview)
+                }
+            }
+        }
+        compose.runOnIdle {
+            existingOwner = requireNotNull(arbiter.tryAcquire())
+            openPreview()
+        }
+        val retry = compose.onNodeWithText("Retry camera").assertExists()
+        retry.performClick().assertExists()
+        compose.runOnIdle {
+            assertEquals(0, bindStarts)
+            assertNull(requestedLease)
+            existingOwner!!.release()
+        }
+        retry.assertExists()
+        compose.runOnIdle { assertEquals(0, bindStarts) }
+        retry.performClick().assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, bindStarts)
+            requireNotNull(requestedLease).release()
+        }
     }
 }
