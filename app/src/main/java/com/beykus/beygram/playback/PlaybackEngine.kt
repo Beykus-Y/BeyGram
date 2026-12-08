@@ -552,8 +552,17 @@ object PlaybackEngine {
         scope,
         canPlay = { !focusSuspended && (focusGain == 0 || focusGranted) },
         onActivityChanged = ::onSpeechActivityChanged,
+        onAudioBecomingNoisy = ::onSpeechAudioBecomingNoisy,
     )
     val speechState = speech.state
+
+    private fun onSpeechAudioBecomingNoisy() {
+        // The music player was already paused by speech and may not see this route broadcast.
+        // Do not resume that interruption over the speaker when the speech listener releases it.
+        invalidateInterruptionResume()
+        resumeMusicOnFocus = false
+        resumeSpeechOnFocus = null
+    }
 
     private fun onSpeechActivityChanged(item: PlaybackItem?) {
         // A terminal player event or privacy stop can close the session without calling stopSpeech().

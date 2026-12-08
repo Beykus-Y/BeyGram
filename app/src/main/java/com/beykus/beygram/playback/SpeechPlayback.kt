@@ -25,6 +25,7 @@ internal class SpeechPlayback(
     private val scope: CoroutineScope,
     private val canPlay: () -> Boolean,
     private val onActivityChanged: (PlaybackItem?) -> Unit,
+    private val onAudioBecomingNoisy: () -> Unit = {},
 ) {
     private val current = MutableStateFlow(PlaybackState())
     val state = current.asStateFlow()
@@ -84,6 +85,15 @@ internal class SpeechPlayback(
         target.volume = lastGain ?: (AudioCoexistenceSettings.state.value.speechPercent / 100f)
         target.setPlaybackSpeed(speed)
         target.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (player === target && !playWhenReady &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+                ) {
+                    // This individual event precedes onEvents, which releases the speech/music owner.
+                    onAudioBecomingNoisy()
+                }
+            }
+
             override fun onEvents(source: Player, events: Player.Events) {
                 if (player !== target) return
                 if (target.playerError != null || target.playbackState == Player.STATE_ENDED) {
