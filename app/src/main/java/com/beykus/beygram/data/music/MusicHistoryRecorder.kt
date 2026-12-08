@@ -1,8 +1,10 @@
 package com.beykus.beygram.data.music
 
+import com.beykus.beygram.domain.model.AuthState
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.playback.PlaybackState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -32,6 +34,17 @@ fun listenThresholdMs(durationMs: Long): Long =
 internal fun restartedFromTheEnd(previousPositionMs: Long, positionMs: Long, durationMs: Long): Boolean =
     durationMs > 0L && durationMs - previousPositionMs <= 5_000L && positionMs < previousPositionMs - 5_000L
 
+/** An authorized selected repository starts one process-owned listener; reconnects do not duplicate it. */
+internal class MusicHistoryStartup {
+    private var recorder: Job? = null
+
+    @Synchronized
+    fun startWhenReady(auth: AuthState, hasRepository: Boolean, start: () -> Job) {
+        if (auth != AuthState.Ready || !hasRepository || recorder?.isActive == true) return
+        recorder = start()
+    }
+}
+
 /**
  * Counts a listen once a music item has really been listened to: it has started and has played for the time [rule]
  * asks for (by default 30 seconds or half of the track). Time is counted while the sound plays, not from the position,
@@ -45,7 +58,10 @@ object MusicHistoryRecorder {
         scope: CoroutineScope,
         repository: MusicLibraryRepository,
         playback: StateFlow<PlaybackState> = PlaybackEngine.state
-    ): Job = scope.launch { observe(repository, playback) }
+    ): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        // Observe the initial state before the first authorized UI play can race the process dispatcher.
+        observe(repository, playback)
+    }
 
     /**
      * Collects playback states until the calling coroutine is cancelled. Counted starts are queued and written one after
