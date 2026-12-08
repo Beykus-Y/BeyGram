@@ -280,20 +280,20 @@ class BgMixPlayer(private val cacheDir: File) {
         }
     }
 
-    private fun measureAudible(h: Long, at: AudioTrack): BgMixAudible? = synchronized(cursorLock) {
-        val timestamp = AudioTimestamp()
-        if (!at.getTimestamp(timestamp)) return@synchronized null
-        val ageNs = System.nanoTime() - timestamp.nanoTime
-        if (ageNs < 0L || ageNs > TIMESTAMP_MAX_AGE_NS) return@synchronized null
-        // Frames the track has presented at this moment: its timestamp, carried forward to now.
-        val presented = timestamp.framePosition + ageNs * SAMPLE_RATE / 1e9
-        if (presented < seekedAtFrames) return@synchronized null
-        val status = BgMixStatus.parse(BgMixNative.nativeStatus(h)) ?: return@synchronized null
-        val deck = status.decks.getOrNull(status.master) ?: return@synchronized null
-        BgMixAudible(
-            cursorSeconds = deck.positionSeconds,
-            bufferedSeconds = (renderedFrames - presented).coerceAtLeast(0.0) / SAMPLE_RATE,
-        )
+    private fun measureAudible(h: Long, at: AudioTrack): BgMixAudible? {
+        val (snapshot, bufferedSeconds) = synchronized(cursorLock) {
+            val timestamp = AudioTimestamp()
+            if (!at.getTimestamp(timestamp)) return null
+            val ageNs = System.nanoTime() - timestamp.nanoTime
+            if (ageNs < 0L || ageNs > TIMESTAMP_MAX_AGE_NS) return null
+            // Frames the track has presented at this moment: its timestamp, carried forward to now.
+            val presented = timestamp.framePosition + ageNs * SAMPLE_RATE / 1e9
+            if (presented < seekedAtFrames) return null
+            BgMixNative.nativeStatus(h) to ((renderedFrames - presented).coerceAtLeast(0.0) / SAMPLE_RATE)
+        }
+        // Capture cursor bytes and the frame counters together, but do not decode under the render lock.
+        val cursorSeconds = BgMixStatus.parseMasterPosition(snapshot) ?: return null
+        return BgMixAudible(cursorSeconds = cursorSeconds, bufferedSeconds = bufferedSeconds)
     }
 
     private fun transport(action: Int) {
