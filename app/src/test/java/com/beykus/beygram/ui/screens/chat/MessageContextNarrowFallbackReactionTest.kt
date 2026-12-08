@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -45,6 +46,7 @@ import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -65,7 +67,20 @@ class MessageContextNarrowFallbackReactionTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun overheightMessageKeepsItsNaturalBubbleInTheNarrowContextFallback() {
+    fun overheightMessageKeepsItsNaturalBubbleInTheNarrowContextFallback() =
+        assertNarrowContextFallback(composerTopDp = 360, quickReaction = false, expectsAction = true)
+
+    @Test
+    @Config(fontScale = 1.35f)
+    fun overheightMessageInLowPaneKeepsFirstActionVisibleAndClickable() =
+        assertNarrowContextFallback(composerTopDp = 128, quickReaction = true, expectsAction = true)
+
+    @Test
+    @Config(fontScale = 1.35f)
+    fun overheightMessageDismissesWhenTheLowPaneCannotHoldOneAction() =
+        assertNarrowContextFallback(composerTopDp = 48, quickReaction = true, expectsAction = false)
+
+    private fun assertNarrowContextFallback(composerTopDp: Int, quickReaction: Boolean, expectsAction: Boolean) {
         val reaction = MessageReaction(emoji = "👍", count = 7, isChosen = true)
         val message = ChatMessage(
             id = 1L,
@@ -88,6 +103,9 @@ class MessageContextNarrowFallbackReactionTest {
         lateinit var pane: Rect
         var opened = false
         var foregroundReported = false
+        var copied = false
+        var replied = false
+        var pickedReaction = false
 
         compose.setContent {
             val density = LocalDensity.current
@@ -96,7 +114,7 @@ class MessageContextNarrowFallbackReactionTest {
             var anchor by remember { mutableStateOf<Rect?>(null) }
             var paneBounds by remember { mutableStateOf<Rect?>(null) }
             val composerBounds = paneBounds?.let { bounds ->
-                with(density) { Rect(bounds.left, bounds.top + 360.dp.toPx(), bounds.right, bounds.bottom) }
+                with(density) { Rect(bounds.left, bounds.top + composerTopDp.dp.toPx(), bounds.right, bounds.bottom) }
             }
             val design = remember { designFor(DesignStyle.Default, GlassQuality.Balanced, NavigationPlacement.Pinned) }
             BeyGramTheme(design = design) {
@@ -148,14 +166,15 @@ class MessageContextNarrowFallbackReactionTest {
                             actions = MessageContextCallbacks(
                                 capabilities = MessageCapabilities(canReply = true, canCopy = true, canForward = true),
                                 error = null,
-                                reactionOptions = emptyList(),
+                                reactionOptions = if (quickReaction) listOf(reaction.option) else emptyList(),
+                                onQuickReaction = if (quickReaction) { _ -> pickedReaction = true } else null,
                                 chosenReactions = setOf(reaction.option),
                                 canPin = false,
                                 isPinned = false,
                                 onClose = { opened = false; openedState = false },
                                 onRetry = {},
-                                onReply = {},
-                                onCopy = {},
+                                onReply = { replied = true },
+                                onCopy = { copied = true },
                                 onEdit = {},
                                 onDelete = {},
                                 onTogglePin = {},
@@ -172,7 +191,7 @@ class MessageContextNarrowFallbackReactionTest {
         val sourceTime = compose.onNodeWithText("18:41", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         compose.runOnIdle {
-            val composerTop = with(compose.density) { pane.top + 360.dp.toPx() }
+            val composerTop = with(compose.density) { pane.top + composerTopDp.dp.toPx() }
             val viewport = computeMessageContextViewport(
                 pane,
                 pane,
@@ -188,6 +207,15 @@ class MessageContextNarrowFallbackReactionTest {
 
         compose.onNode(hasTestTag("message-bubble:1"), useUnmergedTree = true).performTouchInput { longClick() }
         compose.waitForIdle()
+        if (!expectsAction) {
+            compose.runOnIdle {
+                assertFalse("an unusable pane must dismiss the context popup", opened)
+                assertFalse(foregroundReported)
+            }
+            compose.onAllNodes(isPopup()).assertCountEquals(0)
+            compose.onNodeWithTag("message-bubble:1", useUnmergedTree = true).assertIsDisplayed()
+            return
+        }
         compose.runOnIdle { assertTrue(opened) }
 
         assertTrue("an overheight fallback keeps the original timeline row visible", !foregroundReported)
@@ -207,10 +235,31 @@ class MessageContextNarrowFallbackReactionTest {
         compose.onNode(footerReaction, useUnmergedTree = true)
             .assertIsSelected()
 
-        compose.onAllNodes(footerReaction, useUnmergedTree = true).assertCountEquals(1)
         val copyDescription = RuntimeEnvironment.getApplication().getString(R.string.message_action_copy_text)
-        compose.onNode(hasText(copyDescription) and hasAnyAncestor(isPopup()), useUnmergedTree = true)
-            .assertIsDisplayed()
+        // Reply precedes Copy in a real menu. Do not rely on two actions fitting in the short pane.
+        val expectedLabel = if (quickReaction) {
+            RuntimeEnvironment.getApplication().getString(R.string.message_action_reply)
+        } else copyDescription
+        val action = compose.onNode(hasText(expectedLabel) and hasAnyAncestor(isPopup()))
+        action.assertIsDisplayed()
+        val target = action.fetchSemanticsNode().boundsInRoot
+        assertTrue("the action must have a full hit target", target.height >= with(compose.density) { 48.dp.toPx() } - 1f)
+        action.performTouchInput { click() }
+        compose.runOnIdle {
+            assertTrue("the visible action must accept a real tap", if (quickReaction) replied else copied)
+        }
+
+        if (quickReaction) {
+            // The low card cannot hold the optional reaction row above a whole action. The action wins; the message's
+            // own reaction chip stays visible in the untouched timeline row above.
+            val quickReactionDescription = RuntimeEnvironment.getApplication()
+                .getString(R.string.chat_reaction_remove_description, "👍")
+            compose.onAllNodes(
+                hasContentDescription(quickReactionDescription) and hasAnyAncestor(isPopup()),
+                useUnmergedTree = true,
+            ).assertCountEquals(0)
+            compose.runOnIdle { assertFalse(pickedReaction) }
+        }
 
         // This footer lies below the deliberately short history viewport. It remains in the outer timeline row,
         // not an inner bubble scroller; dismiss the modal menu and reach it through normal chat scrolling.
