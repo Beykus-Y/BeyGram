@@ -146,6 +146,24 @@ class RecentEmojiStoreTest {
     }
 
     @Test
+    fun restoreTokensAndClearsStayWithinOneAccount() {
+        val first = RecentEmojiStore(context, "1")
+        val second = RecentEmojiStore(context, "2")
+        val firstToken = first.beginRestore()
+        val secondToken = second.beginRestore()
+
+        first.clearAll()
+
+        assertNull(first.mergeRecovered(RecentEmojiHistory(listOf("🔥")), firstToken))
+        assertEquals(
+            listOf("🎉") to emptyList<Long>(),
+            second.mergeRecovered(RecentEmojiHistory(listOf("🎉")), secondToken)
+        )
+        assertEquals(listOf("🎉"), second.load())
+        assertTrue(first.load().isEmpty())
+    }
+
+    @Test
     fun legacyRecentsMigrateOnceOnlyToLegacyAccount() {
         context.getSharedPreferences("emoji_panel", Context.MODE_PRIVATE)
             .edit()
