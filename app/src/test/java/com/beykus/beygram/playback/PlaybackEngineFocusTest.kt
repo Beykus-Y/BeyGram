@@ -11,6 +11,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import com.beykus.beygram.domain.model.MediaFileState
@@ -440,9 +441,18 @@ class PlaybackEngineFocusTest {
 
     @Test
     fun noisySpeechRouteDoesNotResumeInterruptedMusicInTheBackground() =
-        withMusicInterruptedBySpeech { context, music, voice ->
+        withMusicInterruptedBySpeech { _, music, voice ->
             engine.setForeground(false)
-            context.sendBroadcast(Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+            val speech = field("speech").get(engine) as SpeechPlayback
+            val speechPlayer = SpeechPlayback::class.java.getDeclaredField("player")
+                .apply { isAccessible = true }.get(speech) as ExoPlayer
+            // Robolectric did not deliver the platform broadcast to Media3's receiver.
+            // Recreate Media3's documented ordering: the individual reason, then its
+            // real player's paused aggregate event. No separate call to the engine hook.
+            speech.listenerFor(speechPlayer).onPlayWhenReadyChanged(
+                false, Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY,
+            )
+            speechPlayer.pause()
             shadowOf(Looper.getMainLooper()).idle()
 
             assertEquals(voice.key, engine.speechState.value.item?.key)
@@ -454,6 +464,7 @@ class PlaybackEngineFocusTest {
     @Test
     fun manualSpeechPauseStillResumesInterruptedMusic() =
         withMusicInterruptedBySpeech { _, music, voice ->
+            engine.setForeground(false)
             assertTrue(engine.toggleSpeech(voice.key))
 
             assertFalse(engine.speechState.value.intentPlaying)
