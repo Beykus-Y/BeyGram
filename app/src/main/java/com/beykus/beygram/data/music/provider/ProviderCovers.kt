@@ -293,9 +293,9 @@ object ProviderCovers {
                 if (accepted) {
                     runtime.onAfterRenameBeforeRemember?.invoke()
                     if (target.isFile && target.length() > 0) {
-                        removeSuperseded(dir, urlKey, target)
+                        val remaining = removeSuperseded(dir, urlKey, target)
                         runtime.onBeforeTrim?.invoke()
-                        trim(dir)
+                        trimFiles(remaining)
                         rememberResolved(url, target)
                         result = target
                     }
@@ -322,20 +322,33 @@ object ProviderCovers {
         }
     }
 
-    /** Replacing the bytes of one address must not leave an older version that later lookup could return. */
-    private fun removeSuperseded(directory: File, urlKey: String, keep: File) {
-        directory.listFiles()?.forEach { file ->
-            if (file.absolutePath != keep.absolutePath && file.isFile &&
+    /**
+     * Replacing the bytes of one address must not leave an older version that later lookup could return.
+     * Returns the surviving files so the caller can enforce the byte budget without listing the directory again.
+     */
+    private fun removeSuperseded(directory: File, urlKey: String, keep: File): List<File> {
+        val files = directory.listFiles() ?: return emptyList()
+        val remaining = ArrayList<File>(files.size)
+        for (file in files) {
+            if (!file.isFile || file.name.endsWith(".part")) continue
+            if (file.absolutePath != keep.absolutePath &&
                 file.name.startsWith("$urlKey-") && CONTENT_FILE_NAME.matches(file.name)
             ) {
                 file.delete()
+                continue
             }
+            remaining += file
         }
+        return remaining
     }
 
     /** Deletes the least recently used covers until the cache fits [maxBytes]. */
     internal fun trim(dir: File, maxBytes: Long = MAX_BYTES) {
         val files = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") } ?: return
+        trimFiles(files, maxBytes)
+    }
+
+    private fun trimFiles(files: List<File>, maxBytes: Long = MAX_BYTES) {
         var total = files.sumOf { it.length() }
         if (total <= maxBytes) return
         for (file in files.sortedBy { it.lastModified() }) {

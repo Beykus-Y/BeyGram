@@ -31,6 +31,26 @@ class ProviderCoversTest {
         assertEquals(12L, directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() })
     }
 
+    @Test fun trimLeavesFreshCoversBelowBudgetUntouched() {
+        val directory = temporaryFolder.root
+        val first = cacheFile(directory, "1".repeat(40), "fresh-one")
+        val second = cacheFile(directory, "2".repeat(40), "fresh-two")
+        assertTrue(first.setLastModified(1_000L))
+        assertTrue(second.setLastModified(2_000L))
+        val firstBytes = first.readBytes()
+        val secondBytes = second.readBytes()
+
+        ProviderCovers.trim(directory, maxBytes = 18L)
+
+        assertTrue(first.exists())
+        assertTrue(second.exists())
+        assertEquals(1_000L, first.lastModified())
+        assertEquals(2_000L, second.lastModified())
+        assertEquals(firstBytes.toList(), first.readBytes().toList())
+        assertEquals(secondBytes.toList(), second.readBytes().toList())
+        assertEquals(18L, directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() })
+    }
+
     @Test fun contentNameIsStableForSameBytesAndChangesForReplacementBytes() {
         val urlKey = "a".repeat(40)
         val bytes = "old cover bytes".toByteArray()
