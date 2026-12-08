@@ -154,6 +154,56 @@ class SpeechFocusTest {
         assertFalse(field("focusQueued").getBoolean(engine))
     }
 
+
+    @Test
+    fun freshManualVoiceTapWithDelayedFocusReportsWaitingOnceAndStillPlaysOnGain() {
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val item = localSpeechFixture(voice)
+        val toastCount = ShadowToast.shownToastCount()
+        engine.toggle(context, item)
+
+        assertTrue(engine.speechState.value.waitingForFocus)
+        assertEquals(item.key, field("resumeSpeechOnFocus").get(engine))
+        assertEquals(context.getString(R.string.speech_waiting_for_focus), ShadowToast.getTextOfLatestToast())
+        assertEquals(toastCount + 1, ShadowToast.shownToastCount())
+
+        change(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(engine.speechState.value.intentPlaying)
+        assertFalse(engine.speechState.value.waitingForFocus)
+        assertEquals(toastCount + 1, ShadowToast.shownToastCount())
+    }
+
+    @Test
+    fun programmaticSpeechStartWithDelayedFocusWaitsWithoutTheManualToast() {
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val circle = localSpeechFixture(voice.copy(key = "speech-focus-circle", kind = MediaKind.VideoNote))
+        val toastCount = ShadowToast.shownToastCount()
+        engine.play(context, circle)
+
+        assertTrue(engine.speechState.value.waitingForFocus)
+        assertEquals(circle.key, field("resumeSpeechOnFocus").get(engine))
+        assertEquals(toastCount, ShadowToast.shownToastCount())
+
+        change(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(engine.speechState.value.intentPlaying)
+        assertFalse(engine.speechState.value.waitingForFocus)
+        assertEquals(toastCount, ShadowToast.shownToastCount())
+    }
+
+    @Test
+    fun grantedFreshManualSpeechDoesNotDisplayAWaitToast() {
+        val toastCount = ShadowToast.shownToastCount()
+        engine.toggle(context, localSpeechFixture(voice))
+
+        assertTrue(engine.speechState.value.intentPlaying)
+        assertFalse(engine.speechState.value.waitingForFocus)
+        assertEquals(toastCount, ShadowToast.shownToastCount())
+    }
+
+    // The test asserts focus and play intent synchronously, not decoder/rendering for this synthetic file.
+    private fun localSpeechFixture(item: PlaybackItem): PlaybackItem =
+        item.copy(path = context.cacheDir.resolve("speech-focus-fixture.ogg").absolutePath, secret = true)
+
     /** A waiting message that is stopped releases its queued request, and the service is no longer wanted. */
     @Test
     fun stoppedWaitingSpeechReleasesQueuedFocus() {

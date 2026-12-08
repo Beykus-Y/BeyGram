@@ -652,6 +652,7 @@ object PlaybackEngine {
         positionMs: Long,
         onStarted: (() -> Unit)?,
         preview: Boolean = false,
+        tellUserAboutDelay: Boolean = false,
     ) {
         ensureCoexistence(context)
         if (activeAccountId != null && item.accountId != activeAccountId) return
@@ -668,7 +669,7 @@ object PlaybackEngine {
         speech.start(context, item, media, positionMs, if (preview) 1f else _state.value.voiceSpeed, firstStart, preview) {
             PlaybackSources.register(item.systemMediaId, PlaybackSourceHandle(item, null))
         }
-        resolveSpeechFocusWait(item.key)
+        resolveSpeechFocusWait(item.key, tellUserAboutDelay = tellUserAboutDelay)
         applySpeechGain()
     }
 
@@ -1042,7 +1043,16 @@ object PlaybackEngine {
      * файл начнёт играть, даже если пузырь, который его запустил, уже ушёл с экрана. Если это случилось в фоне, вызов ждёт [setForeground].
      */
     fun toggle(context: Context, item: PlaybackItem, onStarted: (() -> Unit)? = null, startPositionMs: Long? = null) =
-        startItem(context, item, emptyList(), -1, source = null, onStarted = onStarted, startPositionMs = startPositionMs)
+        startItem(
+            context,
+            item,
+            emptyList(),
+            -1,
+            source = null,
+            onStarted = onStarted,
+            startPositionMs = startPositionMs,
+            manualSpeechStart = true,
+        )
 
     /** Запускает [index]-й файл очереди [items]. Когда он доиграет, следующий файл очереди начинает играть сам. Тап по играющему файлу ставит его на паузу. */
     fun playQueue(context: Context, items: List<PlaybackItem>, index: Int, onStarted: (() -> Unit)? = null) {
@@ -1207,13 +1217,19 @@ object PlaybackEngine {
         index: Int,
         source: PlaybackQueueSource?,
         onStarted: (() -> Unit)?,
-        startPositionMs: Long? = null
+        startPositionMs: Long? = null,
+        manualSpeechStart: Boolean = false,
     ) {
         if (item.isSpeech()) {
             if (speechState.value.item?.key == item.key && startPositionMs != null) {
                 speech.seek(item.key, startPositionMs)
             }
-            if (!toggleSpeech(item.key)) startSpeech(context, item, startPositionMs ?: 0L, onStarted)
+            if (!toggleSpeech(item.key)) {
+                startSpeech(
+                    context, item, startPositionMs ?: 0L, onStarted,
+                    tellUserAboutDelay = manualSpeechStart,
+                )
+            }
             return
         }
         YandexTrackResolver.ensureConfigured(context)
