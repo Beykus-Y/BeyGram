@@ -179,11 +179,8 @@ internal class CameraCaptureController(
 
     val zoomShortcuts: List<Float>
         get() = zoomRange?.let { range ->
-            val points = cameraZoomShortcuts(range.start, range.endInclusive)
-            // Advertise a dedicated entry's native field of view only if actually reachable.
-            val nativePoints = if (mayRebindForZoom) alternateZooms.map { it.zoom.intrinsic }.filter { it in range }
-                else emptyList()
-            (points + nativePoints).sorted().distinctBy { kotlin.math.round(it.toDouble() * 10) }
+            val availableAlternates = if (mayRebindForZoom) alternateZooms.map { it.zoom } else emptyList()
+            cameraZoomShortcuts(range.start, range.endInclusive, availableAlternates)
         }.orEmpty()
 
     private var zoomAnimation: Job? = null

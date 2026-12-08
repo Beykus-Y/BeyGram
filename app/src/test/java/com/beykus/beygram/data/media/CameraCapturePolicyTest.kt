@@ -34,6 +34,30 @@ class CameraCapturePolicyTest {
     }
 
     @Test
+    fun roundedShortcutKeepsTheAdmittedNativeLensTargetAndMainAnchor() {
+        val base = requireNotNull(cameraZoomRange(1f, 1f, 5f))
+        val nearPrimary = requireNotNull(cameraZoomRange(1.04f, 1f, 1.5f))
+        val tele = requireNotNull(cameraZoomRange(2.04f, 1f, 2f))
+        val alternates = listOf(nearPrimary, tele)
+        assertTrue(alternates.all { cameraZoomCanJoin(base, it) })
+
+        val presets = cameraZoomShortcuts(1f, 5f, alternates)
+        assertEquals(listOf(1f, 2.04f, 3f), presets)
+        assertEquals(-1, cameraZoomAlternateIndex(base, alternates, presets[0]))
+        assertEquals(-1, cameraZoomAlternateIndex(base, alternates, 2f))
+        assertEquals(1, cameraZoomAlternateIndex(base, alternates, presets[1]))
+    }
+
+    @Test
+    fun shortcutsDoNotPullInAnUnavailableNativePoint() {
+        val tele = requireNotNull(cameraZoomRange(2.04f, 1f, 2f))
+        val croppedTele = requireNotNull(cameraZoomRange(2.04f, 1.1f, 2f))
+        assertEquals(listOf(1f, 2f, 3f), cameraZoomShortcuts(1f, 5f))
+        assertEquals(listOf(1f, 2f), cameraZoomShortcuts(1f, 2.02f, listOf(tele)))
+        assertEquals(listOf(1f, 2f, 3f), cameraZoomShortcuts(1f, 5f, listOf(croppedTele)))
+    }
+
+    @Test
     fun separateRearCamerasMapToOneScaleAndResumeDefaultAtOne() {
         val base = requireNotNull(cameraZoomRange(1f, 1f, 5f))
         val wide = requireNotNull(cameraZoomRange(0.62f, 1f, 4f))
