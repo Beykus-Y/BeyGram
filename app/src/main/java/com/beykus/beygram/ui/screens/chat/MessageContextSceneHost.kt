@@ -197,6 +197,8 @@ private fun MessageContextForegroundBubble(
         paneInset = false,
         translation = translation,
         contextTextSelection = selection,
+        // Match the source footer's dimensions without creating another usable bot keyboard.
+        inlineContent = { InlineBotButtonRows(message, enabled = false) {} },
         contextScenePassive = true
     )
 }
