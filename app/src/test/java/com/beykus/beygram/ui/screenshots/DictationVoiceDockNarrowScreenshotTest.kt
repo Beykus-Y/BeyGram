@@ -29,6 +29,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -146,6 +147,46 @@ class DictationVoiceDockNarrowScreenshotTest {
     }
 
     @Test
+    fun finalizingKeepsCancelInTheSameSlotWithoutAnActionablePause() {
+        val phase = mutableStateOf(DictationPhase.Listening)
+        var cancels = 0
+        compose.setContent {
+            BeyGramTheme {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                    LocalDensity provides Density(LocalDensity.current.density, 2f),
+                ) {
+                    NarrowVoiceDockScene(
+                        phase = phase.value,
+                        onCancel = { cancels++ },
+                        onUseText = { phase.value = DictationPhase.Finalizing },
+                    )
+                }
+            }
+        }
+
+        val cancel = compose.onNodeWithTag("dictation_cancel")
+        val useText = compose.onNodeWithTag("dictation_use_text")
+        compose.onNodeWithTag("dictation_pause").assertIsDisplayed()
+        val recordingBounds = cancel.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { phase.value = DictationPhase.Paused }
+        compose.onNodeWithTag("dictation_resume").assertIsDisplayed()
+        assertEquals(recordingBounds.left, cancel.fetchSemanticsNode().boundsInRoot.left, 1f)
+
+        useText.performClick()
+        compose.onNodeWithTag("dictation_finalizing").assertIsDisplayed()
+        compose.onNodeWithTag("dictation_pause").assertDoesNotExist()
+        compose.onNodeWithTag("dictation_resume").assertDoesNotExist()
+        useText.assertIsNotEnabled()
+
+        val finalizingBounds = cancel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(recordingBounds.left, finalizingBounds.left, 1f)
+        assertEquals(recordingBounds.right, finalizingBounds.right, 1f)
+        cancel.performClick()
+        compose.runOnIdle { assertEquals(1, cancels) }
+    }
+
+    @Test
     fun failedDictationShowsTheReasonWithoutHidingRecoveryActions() {
         var usedText = false
         compose.setContent {
@@ -234,6 +275,7 @@ private fun NarrowVoiceDockScene(
     stableText: String = "Please send the revised proposal before the end of the day",
     phase: DictationPhase = DictationPhase.Listening,
     failure: Int? = null,
+    onCancel: () -> Unit = {},
     onUseText: () -> Unit,
 ) {
     val palette = beyGramPalette()
@@ -256,7 +298,7 @@ private fun NarrowVoiceDockScene(
                     modifier = Modifier.weight(1f),
                     onPause = {},
                     onResume = {},
-                    onCancel = {},
+                    onCancel = onCancel,
                     onUseText = onUseText,
                 )
                 Spacer(Modifier.width(8.dp))

@@ -523,7 +523,10 @@ internal fun DictationVoiceRecordingDock(
                     tag = "dictation_resume",
                     enabled = true,
                     onClick = onResume,
-                )
+                ) else if (ui.phase == DictationPhase.Finalizing) {
+                    // Pause is no longer available, but Cancel must not move under the same pointer.
+                    DictationControlSlot {}
+                }
                 DictationIconButton(
                     icon = Icons.Rounded.Close,
                     label = stringResource(R.string.bg_speech_cancel_dictation),
