@@ -13,6 +13,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -27,7 +30,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -222,7 +225,19 @@ class MessageContextNarrowFallbackReactionTest {
         val copyDescription = RuntimeEnvironment.getApplication().getString(R.string.message_action_copy_text)
         val copyAction = compose.onNode(hasText(copyDescription) and hasAnyAncestor(isPopup()))
         if (shortCard) {
-            copyAction.performScrollTo().assertIsDisplayed().performClick()
+            val scroller = compose.onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and
+                    hasAnyAncestor(isPopup()),
+            )
+            val before = scroller.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            scroller.performSemanticsAction(SemanticsActions.ScrollBy) { scroll ->
+                scroll(0f, with(compose.density) { 112.dp.toPx() })
+            }
+            compose.waitForIdle()
+            val after = scroller.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            assertTrue("The compact card, not the message, scrolls: $before to $after", after > before)
+            copyAction.assertIsDisplayed().performClick()
             compose.runOnIdle { assertTrue("Copy remains actionable with quick reactions above it", copied) }
             return
         }
