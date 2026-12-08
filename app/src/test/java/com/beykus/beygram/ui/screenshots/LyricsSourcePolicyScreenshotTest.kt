@@ -45,7 +45,7 @@ class LyricsSourcePolicyScreenshotTest(private val style: DesignStyle, private v
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun noTextStateShowsThePolicyBlockWithoutOfferingAnUnsafeAction() {
+    fun restrictedTrackShowsThePolicyBlockEvenWhilePlaybackAudioDownloads() {
         val policy = LyricsAudioUsePolicy(
             analysisBlock = LyricsAnalysisBlockReason.ProviderPolicyUnconfirmed,
             exportBlock = LyricsExportBlockReason.RestrictedCatalog,
@@ -57,7 +57,12 @@ class LyricsSourcePolicyScreenshotTest(private val style: DesignStyle, private v
                 design = designFor(style, GlassQuality.Balanced),
             ) {
                 Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize()) { LyricsNoTextWithPolicy(policy) }
+                    Column(Modifier.fillMaxSize()) {
+                        LyricsNoTextWithPolicy(
+                            policy = policy,
+                            audioDownload = LyricsAudioDownloadStatus(downloading = true, progressFraction = 0.4f),
+                        )
+                    }
                 }
             }
         }
@@ -65,6 +70,8 @@ class LyricsSourcePolicyScreenshotTest(private val style: DesignStyle, private v
         compose.onNodeWithText("Local transcription unavailable").assertExists()
         compose.onNodeWithText("Copying and exporting text are unavailable for restricted content.").assertExists()
         compose.onNodeWithTag("lyrics_local_policy_notice").assertExists()
+        compose.onNodeWithText("Audio is downloading").assertDoesNotExist()
+        compose.onNodeWithText("Downloading · 40%").assertDoesNotExist()
         compose.onNodeWithText("Transcribe on device").assertDoesNotExist()
         captureReviewFrame()
     }

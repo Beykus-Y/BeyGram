@@ -89,18 +89,20 @@ internal fun LyricsNoTextWithPolicy(
             lineHeight = 22.sp,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
-        if (audioDownload.downloading) {
-            Spacer(Modifier.height(12.dp))
-            LocalLyricsDownloadStatus(audioDownload)
-        }
-        if (!(policy.canAnalyzeLocally && actions != null)) {
-            when {
-                policy.analysisBlock == LyricsAnalysisBlockReason.LocalAudioUnavailable && audioDownload.downloading -> Unit
-                else -> {
-                    Spacer(Modifier.height(12.dp))
-                    if (policy.analysisBlock != null) LocalLyricsPolicyNotice(policy = policy, modifier = Modifier.fillMaxWidth())
-                    else LocalLyricsSpeechSetup(onOpenSpeechSettings, onOpenSpeechExperiments)
-                }
+        // A playback transfer only explains missing lyrics if the unavailable local file is
+        // the current blocker. Completing it cannot remove a source/privacy analysis restriction.
+        when {
+            policy.analysisBlock == LyricsAnalysisBlockReason.LocalAudioUnavailable && audioDownload.downloading -> {
+                Spacer(Modifier.height(12.dp))
+                LocalLyricsDownloadStatus(audioDownload)
+            }
+            policy.analysisBlock != null -> {
+                Spacer(Modifier.height(12.dp))
+                LocalLyricsPolicyNotice(policy = policy, modifier = Modifier.fillMaxWidth())
+            }
+            actions == null -> {
+                Spacer(Modifier.height(12.dp))
+                LocalLyricsSpeechSetup(onOpenSpeechSettings, onOpenSpeechExperiments)
             }
         }
     }
