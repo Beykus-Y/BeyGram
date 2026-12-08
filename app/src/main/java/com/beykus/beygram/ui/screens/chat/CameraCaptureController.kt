@@ -65,6 +65,8 @@ import com.beykus.beygram.data.media.cameraZoomCanJoin
 import com.beykus.beygram.data.media.cameraZoomAlternateIndex
 import com.beykus.beygram.data.media.cameraZoomShortcuts
 import com.beykus.beygram.data.media.cameraZoomTarget
+import com.beykus.beygram.data.media.RearCameraBaseCandidate
+import com.beykus.beygram.data.media.cameraRearBaseSelectors
 import com.beykus.beygram.data.media.camera.CAMERA_VIDEO_FREE_RESERVE_BYTES
 import com.beykus.beygram.data.media.camera.cameraSwitchControlEnabled
 import com.beykus.beygram.data.media.camera.CameraCapabilities
@@ -156,6 +158,8 @@ internal class CameraCaptureController(
     private data class CameraChoice(val info: CameraInfo, val zoom: CameraZoomRange)
     private var requestedCamera: CameraChoice? = null
     private val rejectedCameras = mutableSetOf<Pair<CameraCaptureMode, CameraChoice>>()
+    private val rejectedLogicalPreviewModes = mutableSetOf<CameraCaptureMode>()
+    private var boundPreferredLogical = false
 
     private val mayRebindForZoom: Boolean
         get() = cameraZoomRebindAllowed(
@@ -752,6 +756,7 @@ internal class CameraCaptureController(
         photoBusy = false
         boundMode = null
         pendingExposureCamera = null
+        boundPreferredLogical = false
         clearFocusControls()
         stopZoomUpdates()
         forgetPreviewObserver()
@@ -820,7 +825,19 @@ internal class CameraCaptureController(
             val preferredCamera = requestedCamera
             val activePreferredCamera = preferredCamera?.takeIf { (mode to it) !in rejectedCameras }
             val requestedPhoto = photoMode.takeIf { mode == CameraCaptureMode.Photo }
-            val requestedSelector = activePreferredCamera?.info?.cameraSelector ?: cameraSelector(frontCamera)
+            val orderedRearSelectors by lazy { rearBaseSelectors(cameraProvider) }
+            fun baseSelectors(front: Boolean): List<CameraSelector> =
+                if (front) listOf(CameraSelector.DEFAULT_FRONT_CAMERA) else orderedRearSelectors
+
+            // An explicit photo format was discovered on the current camera, including a default
+            // rear fallback. Try it on that same camera before trying another base selector.
+            val photoOwner = boundPhotoInfo?.takeIf { info ->
+                requestedPhoto != null && requestedPhoto != CameraPhotoMode.Standard &&
+                    (frontCamera || mode !in rejectedLogicalPreviewModes) &&
+                    info.lensFacing == (if (frontCamera) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK)
+            }
+            val requestedSelector = activePreferredCamera?.info?.cameraSelector ?: photoOwner?.cameraSelector
+                ?: baseSelectors(frontCamera).first()
             val requestedPhotoInfo = if (requestedPhoto != null) {
                 runCatching { cameraProvider.getCameraInfo(requestedSelector) }.getOrNull()
             } else null
@@ -869,8 +886,15 @@ internal class CameraCaptureController(
                 if (activePreferredCamera != null) {
                     yieldAll(candidatesFor(frontCamera, activePreferredCamera.info.cameraSelector, activePreferredCamera, true))
                 }
-                yieldAll(candidatesFor(frontCamera, cameraSelector(frontCamera), useRequestedPhoto = activePreferredCamera == null))
-                yieldAll(candidatesFor(!frontCamera, cameraSelector(!frontCamera)))
+                if (activePreferredCamera == null && photoOwner != null) {
+                    yieldAll(candidatesFor(frontCamera, requestedSelector, useRequestedPhoto = true))
+                }
+                for (selector in baseSelectors(frontCamera)) {
+                    if (activePreferredCamera == null && photoOwner != null &&
+                        runCatching { cameraProvider.getCameraInfo(selector) }.getOrNull()?.let(::cameraKey) == cameraKey(photoOwner)) continue
+                    yieldAll(candidatesFor(frontCamera, selector, useRequestedPhoto = selector === requestedSelector))
+                }
+                for (selector in baseSelectors(!frontCamera)) yieldAll(candidatesFor(!frontCamera, selector))
             }
             val pairing = selectCameraSession(
                 candidates = candidates,
@@ -943,6 +967,9 @@ internal class CameraCaptureController(
             boundVideoProfile = candidate.profile
             refreshVideoBudget()
             boundMode = mode
+            boundPreferredLogical = !candidate.front && candidate.cameraChoice == null &&
+                candidate.selector !== CameraSelector.DEFAULT_BACK_CAMERA &&
+                orderedRearSelectors.size > 1 && isLogicalCamera(bound.cameraInfo) == true
             camera = bound
             exposure = readExposure(bound)
             pendingExposureCamera = bound
@@ -971,7 +998,7 @@ internal class CameraCaptureController(
             }
             if (selected == null) {
                 defaultZoom = actual
-                alternateZooms = if (!frontCamera && actual != null && isKnownSingleCamera(bound.cameraInfo) &&
+                alternateZooms = if (!frontCamera && actual != null && isLogicalCamera(bound.cameraInfo) == false &&
                     actual.global.start >= 1f) alternateZoomChoices(cameraProvider, bound.cameraInfo, actual)
                 else emptyList()
             }
@@ -1001,12 +1028,34 @@ internal class CameraCaptureController(
     private fun zoomCapabilities(info: CameraInfo, intrinsic: Float): CameraZoomRange? =
         info.zoomState.value?.let { cameraZoomRange(intrinsic, it.minZoomRatio, it.maxZoomRatio) }
 
-    /** Unknown or logical capability means use only the already bound CameraX zoom range. */
-    private fun isKnownSingleCamera(info: CameraInfo): Boolean =
+    /** Unknown capability does not enable cross-camera zoom. */
+    private fun isLogicalCamera(info: CameraInfo): Boolean? =
         runCatching {
             Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-                ?.let { CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA !in it }
-        }.getOrNull() == true
+                ?.let { CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA in it }
+        }.getOrNull()
+
+    private fun rearBaseSelectors(provider: ProcessCameraProvider): List<CameraSelector> {
+        val fallback = CameraSelector.DEFAULT_BACK_CAMERA
+        val defaultInfo = runCatching { provider.getCameraInfo(fallback) }.getOrNull()
+        val defaultIsLogical = defaultInfo?.let(::isLogicalCamera)
+        val available = sequence {
+            yieldAll(runCatching { provider.availableCameraInfos }.getOrDefault(emptyList()))
+        }.mapNotNull { info ->
+            val id = info.cameraIdentifier ?: return@mapNotNull null
+            if (info.lensFacing != CameraSelector.LENS_FACING_BACK) return@mapNotNull null
+            RearCameraBaseCandidate(
+                id = id,
+                selector = info.cameraSelector,
+                logical = isLogicalCamera(info),
+                intrinsic = runCatching { info.intrinsicZoomRatio }.getOrNull(),
+            )
+        }
+        return cameraRearBaseSelectors(
+            fallback, defaultInfo?.cameraIdentifier, defaultIsLogical, available,
+            logicalPreviewRejected = mode in rejectedLogicalPreviewModes,
+        )
+    }
 
     private fun alternateZoomChoices(
         provider: ProcessCameraProvider,
@@ -1233,6 +1282,14 @@ internal class CameraCaptureController(
                 if (alternate != null) {
                     rejectedCameras.add(mode to alternate)
                     requestedCamera = null
+                    pendingRebindZoom = zoomRatio
+                    boundMode = null
+                    bindCurrentMode()
+                    return@arm
+                }
+                // The newly preferred logical candidate may bind yet never stream on this mode.
+                // Fall back once using the existing deadline, rather than retrying the same black preview.
+                if (boundPreferredLogical && rejectedLogicalPreviewModes.add(mode)) {
                     pendingRebindZoom = zoomRatio
                     boundMode = null
                     bindCurrentMode()

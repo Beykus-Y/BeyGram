@@ -90,6 +90,25 @@ internal fun cameraZoomAlternateIndex(base: CameraZoomRange, extras: List<Camera
     }
 
 /** Extra rear sessions are offered only while idle; a saved photo preset has no effect in Video. */
+internal data class RearCameraBaseCandidate<T>(
+    val id: Any,
+    val selector: T,
+    val logical: Boolean?,
+    val intrinsic: Float?,
+)
+
+/** Prefer disclosed main-equivalent logical rear entries; keep the CameraX default as a safe fallback. */
+internal fun <T> cameraRearBaseSelectors(
+    defaultSelector: T,
+    defaultId: Any?,
+    defaultIsLogical: Boolean?,
+    candidates: Sequence<RearCameraBaseCandidate<T>>,
+    logicalPreviewRejected: Boolean = false,
+): List<T> =
+    if (defaultIsLogical == true || logicalPreviewRejected) listOf(defaultSelector)
+    else candidates.filter { it.logical == true && it.intrinsic == 1f && it.id != defaultId }
+        .distinctBy { it.id }.map { it.selector }.toList() + defaultSelector
+
 internal fun cameraZoomRebindAllowed(
     mode: CameraCaptureMode,
     front: Boolean,

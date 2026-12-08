@@ -1,11 +1,50 @@
 package com.beykus.beygram.data.media
 
+import com.beykus.beygram.data.media.camera.CameraSessionSupport
+import com.beykus.beygram.data.media.camera.selectCameraSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CameraCapturePolicyTest {
+    @Test
+    fun rearEntryPrefersOnlyAMainLogicalCameraAndFallsBackIfItCannotBind() {
+        val choices = cameraRearBaseSelectors("default", "primary", false, sequenceOf(
+            RearCameraBaseCandidate("wide", "wide physical", false, 0.6f),
+            RearCameraBaseCandidate("unknown", "unknown capability", null, 1f),
+            RearCameraBaseCandidate("noRatio", "unknown basis", true, null),
+            RearCameraBaseCandidate("teleLogical", "logical with different basis", true, 2f),
+            RearCameraBaseCandidate("logical", "main logical", true, 1f),
+            RearCameraBaseCandidate("logical", "duplicate logical", true, 1f),
+        ))
+        assertEquals(listOf("main logical", "default"), choices)
+
+        fun openRear(supported: (String) -> CameraSessionSupport, bind: (String) -> String?) =
+            selectCameraSession(choices.asSequence(), supported, allowUnknown = { false }) { candidate, _ -> bind(candidate) }
+
+        assertEquals("main logical", openRear({ CameraSessionSupport.Supported }, { it }))
+        assertEquals("default", openRear(
+            { if (it == "main logical") CameraSessionSupport.Unsupported else CameraSessionSupport.Supported },
+            { it },
+        ))
+        assertEquals("default", openRear({ CameraSessionSupport.Supported }, { it.takeUnless { it == "main logical" } }))
+    }
+
+    @Test
+    fun theAlreadyLogicalDefaultDoesNotEnumerateOthers() {
+        val notNeeded = sequence<RearCameraBaseCandidate<String>> { error("must not enumerate") }
+        assertEquals(listOf("default logical"), cameraRearBaseSelectors("default logical", "primary", true, notNeeded))
+    }
+
+    @Test
+    fun retryAfterPreferredLogicalPreviewStallStartsAtDefaultRear() {
+        val notNeeded = sequence<RearCameraBaseCandidate<String>> { error("must not retry stalled logical previews") }
+        val choices = cameraRearBaseSelectors("default rear", "primary", false, notNeeded, logicalPreviewRejected = true)
+        val bound = selectCameraSession(choices.asSequence(), { CameraSessionSupport.Supported }, { false }) { candidate, _ -> candidate }
+        assertEquals("default rear", bound)
+    }
+
     @Test
     fun savedPhotoPresetDoesNotLimitIdleVideoZoom() {
         assertFalse(cameraZoomRebindAllowed(CameraCaptureMode.Photo, front = false, ready = true,
