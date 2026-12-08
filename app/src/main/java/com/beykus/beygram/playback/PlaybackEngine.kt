@@ -6,13 +6,16 @@ import android.content.IntentFilter
 import android.content.Intent
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.session.PlaybackState as PlatformPlaybackState
 import android.net.Uri
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import android.view.TextureView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -543,6 +546,10 @@ object PlaybackEngine {
     private var focusSuspended = false
     private var resumeMusicOnFocus = false
     private var resumeSpeechOnFocus: String? = null
+    private var headsetPausedSpeechKey: String? = null
+    private var headsetPauseExpiry: Job? = null
+    private val _speechTransportState = MutableStateFlow(PlatformPlaybackState.STATE_NONE)
+    internal val speechTransportState = _speechTransportState.asStateFlow()
     private var actionFocusGeneration = 0L
     private val recordingOwners = mutableMapOf<Any, CoexistenceAction>()
     private var speechAction: CoexistenceAction? = null
@@ -557,6 +564,7 @@ object PlaybackEngine {
     val speechState = speech.state
 
     private fun onSpeechAudioBecomingNoisy() {
+        clearHeadsetSpeechPause()
         // The music player was already paused by speech and may not see this route broadcast.
         // Do not resume that interruption over the speaker when the speech listener releases it.
         invalidateInterruptionResume()
@@ -568,6 +576,7 @@ object PlaybackEngine {
         // A terminal player event or privacy stop can close the session without calling stopSpeech().
         // Keep a transient resume only for the same, still-owned session; otherwise release focus now.
         if (resumeSpeechOnFocus != speechState.value.item?.key) resumeSpeechOnFocus = null
+        if (headsetPausedSpeechKey != speechState.value.item?.key) clearHeadsetSpeechPause()
         speechAction = when (item?.kind) {
             MediaKind.Voice -> CoexistenceAction.PlayVoice
             MediaKind.VideoNote -> CoexistenceAction.PlayVideoNote
@@ -617,6 +626,7 @@ object PlaybackEngine {
         if (action == null) recordingOwners.remove(owner)
         else {
             recordingOwners[owner] = action
+            clearHeadsetSpeechPause()
             if (speechState.value.intentPlaying) speechState.value.item?.key?.let(speech::toggle)
         }
         refreshCoexistence()
@@ -666,6 +676,7 @@ object PlaybackEngine {
         ensureCoexistence(context)
         if (activeAccountId != null && item.accountId != activeAccountId) return
         if (recordingOwners.isNotEmpty() || (item.viewOnce && item.key in consumedViewOnceSpeech)) return
+        clearHeadsetSpeechPause()
         resumeSpeechOnFocus = null
         val media = mediaItemFor(item)
         val firstStart = if (item.viewOnce) {
@@ -696,6 +707,7 @@ object PlaybackEngine {
     }
     internal fun toggleSpeech(key: String): Boolean {
         if (recordingOwners.isNotEmpty()) return false
+        if (speechState.value.item?.key == key) clearHeadsetSpeechPause()
         resumeSpeechOnFocus = null
         val manualPlay = speechState.value.item?.key == key && !speechState.value.intentPlaying
         if (manualPlay && focusSuspended) {
@@ -708,6 +720,7 @@ object PlaybackEngine {
         return handled
     }
     fun onAppLocked() {
+        clearHeadsetSpeechPause()
         resumeSpeechOnFocus = null
         speech.pause()
         stopSecret()
@@ -726,6 +739,64 @@ object PlaybackEngine {
         if (speechState.value.item?.systemPrivate == true) stopSpeech(key)
     }
 
+    /** The system may deliver a headset event to either the music or the speech session. */
+    internal fun handleSpeechMediaButton(intent: Intent): Boolean {
+        // Media3 also encodes its own notification buttons as explicit service intents. Leave those on music.
+        if (intent.action != Intent.ACTION_MEDIA_BUTTON || intent.component != null) return false
+        val event = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+            ?: return false
+        val play = when (event.keyCode) {
+            KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> null
+            KeyEvent.KEYCODE_MEDIA_PLAY -> true
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> false
+            else -> return false
+        }
+        val state = speechState.value
+        val item = state.item ?: return false
+        if (item.systemPrivate || recordingOwners.isNotEmpty()) return false
+        val requested = speechPlayRequested(state, item.key)
+        if (!requested && headsetPausedSpeechKey != item.key) return false
+        // The up/repeat event belongs to the same button press, not another toggle.
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            setSpeechFromSystemTransport(play ?: !requested)
+        }
+        return true
+    }
+
+    internal fun setSpeechFromSystemTransport(play: Boolean) {
+        val state = speechState.value
+        val item = state.item ?: return
+        if (item.systemPrivate || recordingOwners.isNotEmpty()) return
+        val requested = speechPlayRequested(state, item.key)
+        if (play && !requested && headsetPausedSpeechKey == item.key) {
+            toggleSpeech(item.key) // Explicit play still has to go through the normal focus gate.
+        } else if (!play && requested) {
+            // A hardware pause must not start previously interrupted music or leave either deferred resume armed.
+            invalidateInterruptionResume()
+            resumeMusicOnFocus = false
+            resumeSpeechOnFocus = null
+            headsetPausedSpeechKey = item.key
+            headsetPauseExpiry?.cancel()
+            headsetPauseExpiry = scope.launch {
+                delay(30_000L)
+                headsetPauseExpiry = null
+                clearHeadsetSpeechPause()
+            }
+            speech.pause()
+        }
+    }
+
+    private fun speechPlayRequested(state: PlaybackState, key: String): Boolean =
+        state.intentPlaying || state.waitingForFocus || resumeSpeechOnFocus == key
+
+    private fun clearHeadsetSpeechPause() {
+        if (headsetPausedSpeechKey == null) return
+        headsetPausedSpeechKey = null
+        headsetPauseExpiry?.cancel()
+        headsetPauseExpiry = null
+        syncSpeechService()
+    }
+
     private fun PlaybackItem.isSpeech(): Boolean = kind == MediaKind.Voice || kind == MediaKind.VideoNote
 
     /**
@@ -741,16 +812,22 @@ object PlaybackEngine {
         speechServicePending = true
         scope.launch {
             speechServicePending = false
-            applySpeechService(speechServiceWanted())
+            val state = speechPlatformState()
+            _speechTransportState.value = state
+            applySpeechService(state != PlatformPlaybackState.STATE_NONE)
         }
     }
 
-    /** Speech keeps the service while it plays, waits for the audio focus, or will resume when the focus returns. */
-    private fun speechServiceWanted(): Boolean {
+    private fun speechPlatformState(): Int {
         val snapshot = speechState.value
-        val item = snapshot.item ?: return false
-        if (item.systemPrivate) return false
-        return snapshot.intentPlaying || snapshot.waitingForFocus || resumeSpeechOnFocus != null
+        val item = snapshot.item?.takeUnless { it.systemPrivate } ?: return PlatformPlaybackState.STATE_NONE
+        return when {
+            snapshot.playing -> PlatformPlaybackState.STATE_PLAYING
+            snapshot.intentPlaying -> PlatformPlaybackState.STATE_BUFFERING
+            snapshot.waitingForFocus || resumeSpeechOnFocus == item.key || headsetPausedSpeechKey == item.key ->
+                PlatformPlaybackState.STATE_PAUSED
+            else -> PlatformPlaybackState.STATE_NONE
+        }
     }
 
     private fun applySpeechService(wanted: Boolean) {
@@ -883,6 +960,7 @@ object PlaybackEngine {
             override fun playWithFocusBeforeService() = playWithService(startAfterFocus = true)
 
             private fun playWithService(startAfterFocus: Boolean) {
+                clearHeadsetSpeechPause()
                 if (bgMixActive()) {
                     bgMixPlay()
                     return
@@ -910,6 +988,7 @@ object PlaybackEngine {
             }
 
             override fun pause() {
+                clearHeadsetSpeechPause()
                 invalidateInterruptionResume()
                 if (bgMixActive()) {
                     pauseBgMix()
@@ -1241,6 +1320,7 @@ object PlaybackEngine {
             }
             return
         }
+        clearHeadsetSpeechPause()
         YandexTrackResolver.ensureConfigured(context)
         if (onStarted != null) startedCallback = item.key to onStarted
         val currentState = _state.value
@@ -1406,6 +1486,7 @@ object PlaybackEngine {
             startSpeech(context, item, startPositionMs ?: (startFraction * item.durationSeconds * 1000).toLong(), onStarted)
             return
         }
+        clearHeadsetSpeechPause()
         if (onStarted != null) startedCallback = item.key to onStarted
         val current = _state.value
         val waiting = interruptedMusic
@@ -2050,6 +2131,7 @@ object PlaybackEngine {
     internal fun togglePlayPauseFromUi() = togglePlayPause(fromForegroundUi = true)
 
     private fun togglePlayPause(fromForegroundUi: Boolean) {
+        clearHeadsetSpeechPause()
         val state = _state.value
         if (fromForegroundUi && foreground && state.item?.isMusic == true &&
             !state.intentPlaying && !state.playing && focusSuspended && resumeMusicOnFocus
@@ -2113,6 +2195,7 @@ object PlaybackEngine {
 
     /** Пауза без сброса файла: так голосовое или кружок могут остановить музыку, не теряя её места. Состояние меняем сразу: если файл ещё буферизуется, плеер не пришлёт событие о паузе. */
     fun pause() {
+        clearHeadsetSpeechPause()
         invalidateInterruptionResume()
         pauseMusicForInterruption()
         releasePrimaryFocus()
@@ -2299,6 +2382,7 @@ object PlaybackEngine {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS -> {
                 val transient = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
                 if (transient && focusSuspended) return
+                clearHeadsetSpeechPause()
                 focusGranted = false
                 focusSuspended = true
                 resumeMusicOnFocus = transient && (musicWantsFocus || interruption?.wasPlaying == true)

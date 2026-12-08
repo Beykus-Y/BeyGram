@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Looper
+import android.view.KeyEvent
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -470,6 +471,59 @@ class PlaybackEngineFocusTest {
             assertFalse(engine.speechState.value.intentPlaying)
             assertTrue("ordinary speech pause still hands playback back to music", music.playWhenReady)
         }
+
+    @Test
+    fun headsetToggleControlsPublicSpeechAndNeverStartsInterruptedMusic() =
+        withMusicInterruptedBySpeech { context, music, voice ->
+            val musicNotificationButton = mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                .setClass(context, PlaybackService::class.java)
+            assertFalse(engine.handleSpeechMediaButton(musicNotificationButton))
+            assertFalse(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_MEDIA_NEXT)))
+            assertTrue(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_HEADSETHOOK)))
+            assertEquals(voice.key, engine.speechState.value.item?.key)
+            assertFalse(engine.speechState.value.intentPlaying)
+            assertFalse(music.playWhenReady)
+            assertTrue(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.ACTION_UP)))
+            assertTrue(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_HEADSETHOOK, repeatCount = 1)))
+            assertFalse(engine.speechState.value.intentPlaying)
+
+            assertTrue(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)))
+            assertTrue(engine.speechState.value.intentPlaying)
+            assertFalse(music.playWhenReady)
+        }
+
+    @Test
+    fun headsetPauseCancelsSpeechAndMusicResumeAfterTransientFocusLoss() =
+        withMusicInterruptedBySpeech { _, music, _ ->
+            change(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            assertFalse(engine.speechState.value.intentPlaying)
+
+            assertTrue(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_MEDIA_PAUSE)))
+            change(AudioManager.AUDIOFOCUS_GAIN)
+
+            assertFalse(engine.speechState.value.intentPlaying)
+            assertFalse(music.playWhenReady)
+        }
+
+    @Test
+    fun headsetDoesNotCaptureMusicKeysAfterStoppingOrSwitchingToPrivateSpeech() =
+        withMusicInterruptedBySpeech { context, _, voice ->
+            val toggle = mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            assertTrue(engine.handleSpeechMediaButton(toggle))
+            engine.play(context, voice.copy(key = "protected-speech", secret = true))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(android.media.session.PlaybackState.STATE_NONE, engine.speechTransportState.value)
+            assertFalse(engine.handleSpeechMediaButton(toggle))
+            assertTrue(engine.speechState.value.intentPlaying)
+
+            engine.stopSpeech("protected-speech")
+            assertFalse(engine.handleSpeechMediaButton(toggle))
+        }
+
+    private fun mediaButton(keyCode: Int, action: Int = KeyEvent.ACTION_DOWN, repeatCount: Int = 0): Intent =
+        Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(
+            Intent.EXTRA_KEY_EVENT, KeyEvent(1L, 1L, action, keyCode, repeatCount),
+        )
 
     private fun withMusicInterruptedBySpeech(block: (Application, ExoPlayer, PlaybackItem) -> Unit) =
         withRestoredMusic { context, music ->
