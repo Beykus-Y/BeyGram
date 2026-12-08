@@ -19,7 +19,6 @@ import androidx.camera.view.ScreenFlashView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -259,9 +258,7 @@ internal fun CameraCaptureScreen(
                 backdrop = cameraBackdrop,
                 modifier = Modifier.fillMaxSize().pointerInput(controller) {
                     detectTransformGestures { _, _, zoom, _ -> controller.zoomBy(zoom) }
-                }.pointerInput(controller) {
-                    detectTapGestures(onTap = controller::focusAt)
-                }.semantics {
+                }.cameraFocusTap(controller, controller::focusAt).semantics {
                     contentDescription = cameraPreviewDescription
                     customActions = listOf(
                         CustomAccessibilityAction(focusCenter) {
