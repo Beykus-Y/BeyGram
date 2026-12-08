@@ -215,7 +215,8 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
             .fetchSemanticsNode().boundsInRoot
         val lifted = compose.onNode(tag and inPopup, useUnmergedTree = true)
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertEquals(requireNotNull(sourceBubbleBounds).height, lifted.height, 5f)
+        assertEquals(requireNotNull(sourceBubbleBounds).height, lifted.height, 1f)
+        assertEquals(source.width, lifted.width, 1f)
         for (label in listOf(first, second)) {
             val sourceLabel = compose.onNode(hasText(label) and !inPopup)
                 .fetchSemanticsNode().boundsInRoot
@@ -225,7 +226,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
             assertEquals(
                 sourceLabel.bottom - source.bottom,
                 liftedLabel.bottom - lifted.bottom,
-                5f
+                1f
             )
         }
         compose.onNodeWithText(quoteLabel).assertIsDisplayed()
