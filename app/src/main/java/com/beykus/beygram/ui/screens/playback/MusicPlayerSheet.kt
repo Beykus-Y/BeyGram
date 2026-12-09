@@ -890,6 +890,7 @@ private fun PlayerDetails(
     TransportControls(player, mediaMotion)
     Spacer(Modifier.height(14.dp))
     PlayerActions(player, onOpenQueue, onOpenLyrics, onOpenEqualizer)
+    if (player.item.isMusic && !player.item.systemPrivate) MusicVoiceCommandButton(player.item.occurrenceId)
     Spacer(Modifier.height(10.dp))
     // Reserve the wave slot only for analysis or a waveform. Stale empty states from the previous item must not
     // introduce an empty row while the UI waits for BG Beat to publish the new item's state.
