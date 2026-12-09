@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
-private enum class VoicePrompt(val text: Int) {
+internal enum class VoicePrompt(val text: Int) {
     Idle(0),
     Preparing(R.string.music_voice_preparing),
     Listening(R.string.music_voice_listening),
@@ -67,7 +67,7 @@ private fun Context.canRecordMusicCommand(): Boolean =
     ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 /** Explicit foreground entry point. New UI triggers can share this runner, not create another recognizer. */
-private suspend fun runMusicVoiceCommand(
+internal suspend fun runMusicVoiceCommand(
     context: Context,
     service: SpeechService,
     language: SpeechLanguage,
