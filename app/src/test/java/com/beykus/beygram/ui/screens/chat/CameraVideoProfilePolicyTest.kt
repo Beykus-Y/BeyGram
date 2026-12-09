@@ -3,6 +3,8 @@ package com.beykus.beygram.ui.screens.chat
 import androidx.camera.video.Quality
 import com.beykus.beygram.ui.screens.chat.CameraCaptureController.VideoProfile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -39,5 +41,25 @@ class CameraVideoProfilePolicyTest {
             cameraVideoProfileOrder(false, VideoProfile.Hd, listOf(Quality.FHD, Quality.HD)),
         )
         assertEquals(listOf(VideoProfile.Compact), cameraVideoProfileOrder(false, VideoProfile.Uhd, emptyList()))
+    }
+
+    @Test
+    fun manualPreviewTimeoutRetriesAutoWithoutReusingFailedQualityOnSameCamera() {
+        val failures = CameraVideoPreviewFailures()
+        val supported = listOf(Quality.FHD, Quality.HD)
+        assertTrue(failures.record("rear", VideoProfile.FullHd, VideoProfile.FullHd))
+        val rejected = failures.rejectedProfiles("rear")
+        assertEquals(listOf(VideoProfile.Hd), manualCameraVideoProfiles(supported, rejected))
+        assertEquals(
+            listOf(VideoProfile.Hd, VideoProfile.Compact),
+            cameraVideoProfileOrder(false, null, supported, rejected),
+        )
+        assertFalse(failures.record("rear", null, VideoProfile.Hd))
+        assertFalse(failures.record("rear", VideoProfile.FullHd, VideoProfile.FullHd))
+        assertFalse(failures.record("front", VideoProfile.FullHd, VideoProfile.Hd))
+        assertEquals(
+            listOf(VideoProfile.FullHd, VideoProfile.Hd, VideoProfile.Compact),
+            cameraVideoProfileOrder(false, null, supported, failures.rejectedProfiles("front")),
+        )
     }
 }
