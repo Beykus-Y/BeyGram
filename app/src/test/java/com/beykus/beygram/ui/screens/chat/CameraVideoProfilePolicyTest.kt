@@ -4,7 +4,12 @@ import androidx.camera.video.Quality
 import com.beykus.beygram.ui.screens.chat.CameraCaptureController.VideoProfile
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class CameraVideoProfilePolicyTest {
     @Test
     fun manualOptionsUseOnlyTheSelectedLensCapabilities() {
