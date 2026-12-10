@@ -1090,11 +1090,11 @@ fun ChatScreen(
      * Emoji and backspace from the sticker panel change the text the way a typed change does: formatting ranges are
      * adjusted first, then the text changes. A send that holds the draft ignores them, as it ignores typing.
      */
-    fun editComposerText(edit: (String, TextRange) -> ComposerTextEdit) {
-        if (hidingComposerForLaunch) return
+    fun editComposerText(edit: (String, TextRange) -> ComposerTextEdit): Boolean {
+        if (hidingComposerForLaunch) return false
         val before = if (editMessage != null) editText else draft
         val result = edit(before, composerCursor.selectionFor(before))
-        if (!composerCursor.applyEdit(before, result)) return
+        if (!composerCursor.applyEdit(before, result)) return false
         if (editMessage != null) {
             editEntities = result.entitiesAfter(before, editEntities)
             editText = result.text
@@ -1103,6 +1103,7 @@ fun ChatScreen(
             if (result.text.isBlank()) conversation.endChatActivity(chat.id, ChatActivity.Typing)
             else conversation.startChatActivity(chat.id, ChatActivity.Typing)
         }
+        return true
     }
     var pcmCaptureUnavailable by remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
     LaunchedEffect(speech.settings.dictation) { pcmCaptureUnavailable = false }
@@ -1139,9 +1140,10 @@ fun ChatScreen(
         onText = { recognized ->
             val selection = composerCursor.consumeDictationSelection(dictationOwner, draft)
             if (recognized.isNotBlank() && editMessage == null && selection != null) {
-                editComposerText { text, _ -> insertDictationText(text, selection, recognized) }
+                val applied = editComposerText { text, _ -> insertDictationText(text, selection, recognized) }
                 replyFocusRequest++
-            }
+                applied
+            } else false
         },
         onVoice = { capturedRecording(it, previewFirst = false) },
     )
