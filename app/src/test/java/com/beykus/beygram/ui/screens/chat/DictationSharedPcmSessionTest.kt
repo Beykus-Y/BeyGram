@@ -161,7 +161,7 @@ class DictationSharedPcmSessionTest {
             language = language,
             canCapture = { true },
             onRecording = {},
-            onText = {},
+            onText = { false },
             onVoice = {},
             onCaptureUnavailable = { fallbackCount++ },
             captureAudio = { _, _, _, _, _ ->
@@ -198,7 +198,7 @@ class DictationSharedPcmSessionTest {
         language = language,
         canCapture = { true },
         onRecording = {},
-        onText = onText,
+        onText = { text -> onText(text); true },
         onVoice = onVoice,
         captureAudio = capture,
         encodeAudio = encode,

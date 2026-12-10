@@ -518,16 +518,16 @@ internal fun DictationVoiceRecordingDock(
             }
         }
         Column(Modifier.fillMaxWidth()) {
-            if (failed && boundedHeight) {
-                // Outer Column measures the non-weighted 48 dp recovery row first. The error and
-                // any partial transcript only use the remaining height, even with nonlinear fonts.
+            if (boundedHeight) {
+                // Outer Column measures the non-weighted 48 dp actions first. Even a live status
+                // can be taller than the remaining strip above the IME at large font scales.
                 Column(Modifier.weight(1f, fill = false).fillMaxWidth()) {
                     status()
                     preview(Modifier.weight(1f, fill = false))
                 }
             } else {
                 status()
-                preview(if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier)
+                preview(Modifier)
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = design.spacing.xs, vertical = design.spacing.xxs),

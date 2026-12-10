@@ -1,17 +1,30 @@
 package com.beykus.beygram.ui.screens.chat
 
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import com.beykus.beygram.domain.model.ChatHistory
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.motion.scrollToItemRespectingMotion
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+private const val ANCHOR_RESTORE_SEARCH_TIMEOUT_MS = 12_000L
+
+/**
+ * [anchorEdge] changes with every older page while the saved anchor is still below the loaded window. A plain boolean
+ * would stay `true` after such a page and `distinctUntilChanged` would stop the next request.
+ */
+private data class OlderHistoryLoadRequest(val shouldLoad: Boolean, val anchorEdge: Long?)
 
 @Composable
 internal fun ChatOlderHistoryEffect(
@@ -26,24 +39,53 @@ internal fun ChatOlderHistoryEffect(
     // LaunchedEffect lives across recompositions; rememberUpdatedState keeps the collector on fresh history/row counts.
     val autoLoadHistory by rememberUpdatedState(history)
     val autoLoadRowCount by rememberUpdatedState(rowCount)
+    val rawEdge by rememberUpdatedState(remember(history.messages) { oldestLoadedMessageId(history.messages) })
     // Reverse LazyColumn: larger visible indexes are OLDER messages. Prefetch when the user approaches
     // the loaded edge, but wait for the unread/focused opening to settle, and stop on errors until retry.
     // beginLoad() in the repository also prevents duplicate in-flight requests.
     LaunchedEffect(chatId, forumTopicId, conversation, listState, scrollPosition) {
+        val anchorBudget = SavedAnchorPageBudget()
         snapshotFlow {
-            shouldAutoLoadOlderMessages(
-                lastVisibleItemIndex = listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1,
-                loadedItemCount = autoLoadRowCount,
-                hasOlderMessages = autoLoadHistory.hasOlderMessages,
-                isLoading = autoLoadHistory.isLoading,
-                hasError = autoLoadHistory.error != null,
-                openingSettled = scrollPosition.readBoundaryChecked
+            val pendingAnchor = scrollPosition.anchor
+            val anchorOwnsOpening = scrollPosition.anchorPagingAllowed && !scrollPosition.anchorRestored
+            val edge = if (anchorOwnsOpening && !scrollPosition.anchorPagingAbandoned &&
+                pendingAnchor != null && pendingAnchor.isFresh(System.currentTimeMillis())) {
+                savedAnchorRequestEdge(
+                    rawEdge, pendingAnchor, autoLoadHistory.isLoading,
+                    autoLoadHistory.hasOlderMessages, autoLoadHistory.error != null,
+                )
+            } else null
+            OlderHistoryLoadRequest(
+                shouldLoad = edge != null || (!anchorOwnsOpening && shouldAutoLoadOlderMessages(
+                    lastVisibleItemIndex = listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1,
+                    loadedItemCount = autoLoadRowCount,
+                    hasOlderMessages = autoLoadHistory.hasOlderMessages,
+                    isLoading = autoLoadHistory.isLoading,
+                    hasError = autoLoadHistory.error != null,
+                    // Don't turn a bounded opening fallback into another automatic request.
+                    openingSettled = scrollPosition.anchorRestored && scrollPosition.readBoundaryChecked &&
+                        (!scrollPosition.anchorPagingAbandoned || listState.firstVisibleItemIndex > 0)
+                )),
+                anchorEdge = edge,
             )
-        }.distinctUntilChanged().collect { shouldLoad ->
-            if (shouldLoad) {
-                if (forumTopicId > 0L) conversation.loadOlderForumTopicMessages(chatId, forumTopicId)
-                else conversation.loadOlderMessages(chatId)
+        }.distinctUntilChanged().collect { request ->
+            if (!request.shouldLoad) return@collect
+            val edge = request.anchorEdge
+            if (edge != null) {
+                if (!anchorBudget.request(edge)) {
+                    scrollPosition.anchorPagingAbandoned = true
+                    return@collect
+                }
+                if (anchorBudget.requests == 1) launch {
+                    // A fast no-progress response can conflate the loading toggle; don't wait indefinitely for it.
+                    delay(ANCHOR_RESTORE_SEARCH_TIMEOUT_MS)
+                    if (scrollPosition.anchorPagingAllowed && !scrollPosition.anchorRestored) {
+                        scrollPosition.anchorPagingAbandoned = true
+                    }
+                }
             }
+            if (forumTopicId > 0L) conversation.loadOlderForumTopicMessages(chatId, forumTopicId)
+            else conversation.loadOlderMessages(chatId)
         }
     }
 }
@@ -66,25 +108,43 @@ internal fun ChatTimelineOpeningEffects(
     LaunchedEffect(listState, scrollPosition, pendingRecording) {
         if (pendingRecording != null) listState.scrollToItemRespectingMotion(0, motionInstant = listScrollInstant)
     }
+    // A real drag takes the opening away from the saved anchor, including after the finger is released.
+    // Fling/programmatic scroll state is not a request from the reader to skip restoration.
+    val restoreIsPending = !scrollPosition.anchorRestored && scrollPosition.anchor != null
+    LaunchedEffect(listState, scrollPosition, restoreIsPending) {
+        if (!restoreIsPending) return@LaunchedEffect
+        listState.interactionSource.interactions.first { it is DragInteraction.Start }
+        // Settling here clears anchorPagingAllowed. In-flight repository pages can still update the
+        // list, but neither a late match nor the search timeout may move the viewport.
+        if (!scrollPosition.anchorRestored) scrollPosition.anchorRestored = true
+    }
     // Restores the position saved when the chat was left. Another opening owns the position while a jump, a focused message
     // or the unread separator is pending: a restore that ran after the separator was placed would move it.
-    LaunchedEffect(listState, scrollPosition, items, history.isLoading) {
+    val rawEdge = remember(history.messages) { oldestLoadedMessageId(history.messages) }
+    val pendingJump = hasPendingJump()
+    val unreadOpening = !scrollPosition.readBoundaryChecked && unreadCount > 0
+    val abandoned = scrollPosition.anchorPagingAbandoned
+    LaunchedEffect(
+        listState, scrollPosition, items, rawEdge, history.isLoading, history.hasOlderMessages, history.error,
+        focusMessageId, pendingJump, unreadOpening, abandoned,
+    ) {
         if (scrollPosition.anchorRestored || items.isEmpty()) return@LaunchedEffect
-        val unreadOpening = !scrollPosition.readBoundaryChecked && unreadCount > 0
         val anchor = scrollPosition.anchor
-        if (focusMessageId != 0L || scrollPosition.focusClaimed || hasPendingJump() || unreadOpening ||
+        if (focusMessageId != 0L || scrollPosition.focusClaimed || pendingJump || unreadOpening ||
             anchor == null || !anchor.isFresh(System.currentTimeMillis())) {
             scrollPosition.anchorRestored = true
             return@LaunchedEffect
         }
-        // While history is still loading, an older anchor may not be in the list yet: wait rather than take a neighbour.
-        val found = items.any { item ->
-            item.key == anchor.key || (anchor.messageId != 0L && item.messages.any { it.id == anchor.messageId })
+        when (val action = savedAnchorOpening(
+            items, anchor, rawEdge, history.isLoading, history.hasOlderMessages, history.error != null, abandoned,
+        )) {
+            SavedAnchorOpening.RequestOlder -> scrollPosition.anchorPagingAllowed = true
+            SavedAnchorOpening.AwaitCurrentLoad -> scrollPosition.anchorPagingAllowed = false
+            is SavedAnchorOpening.Scroll -> {
+                listState.scrollToItem(action.index, action.offset)
+                scrollPosition.anchorRestored = true
+            }
         }
-        if (!found && history.isLoading) return@LaunchedEffect
-        val index = resolveAnchorIndex(items, anchor)
-        if (index == null) listState.scrollToItem(0) else listState.scrollToItem(index, anchor.offset)
-        scrollPosition.anchorRestored = true
     }
     LaunchedEffect(listState, scrollPosition, newest?.id) {
         // A message sent while the chat opens drops the boundary: the list goes to the bottom and the boundary is not placed.

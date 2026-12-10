@@ -494,6 +494,7 @@ internal fun MusicPlayerContent(
                     )
                     PlayerBody(
                         modifier = Modifier.weight(1f),
+                        voiceCommandsVisible = panel == PlayerPanel.Player,
                         player = player,
                         rhythmSignal = rhythmSignal,
                         cardCanvasState = cardCanvasState,
@@ -802,6 +803,7 @@ private fun PlayerBody(
     onOpenLyrics: () -> Unit,
     onOpenEqualizer: (() -> Unit)?,
     onShowInChat: (() -> Unit)?,
+    voiceCommandsVisible: Boolean,
     modifier: Modifier = Modifier
 ) {
     val mediaMotion = rememberMotionSpec(MotionToken.MediaExpand)
@@ -830,7 +832,8 @@ private fun PlayerBody(
                         onOpenQueue = onOpenQueue,
                         onOpenLyrics = onOpenLyrics,
                         onOpenEqualizer = onOpenEqualizer,
-                        onShowInChat = onShowInChat
+                        onShowInChat = onShowInChat,
+                        voiceCommandsVisible = voiceCommandsVisible,
                     )
                 }
             }
@@ -856,7 +859,8 @@ private fun PlayerBody(
                         onOpenQueue = onOpenQueue,
                         onOpenLyrics = onOpenLyrics,
                         onOpenEqualizer = onOpenEqualizer,
-                        onShowInChat = onShowInChat
+                        onShowInChat = onShowInChat,
+                        voiceCommandsVisible = voiceCommandsVisible,
                     )
                 }
             }
@@ -871,7 +875,8 @@ private fun PlayerDetails(
     onOpenQueue: () -> Unit,
     onOpenLyrics: () -> Unit,
     onOpenEqualizer: (() -> Unit)?,
-    onShowInChat: (() -> Unit)?
+    onShowInChat: (() -> Unit)?,
+    voiceCommandsVisible: Boolean,
 ) {
     // The position is read only inside the provider, which the wave calls while drawing. The rest of the details
     // (title, controls, actions) therefore does not recompose four times a second.
@@ -890,6 +895,7 @@ private fun PlayerDetails(
     TransportControls(player, mediaMotion)
     Spacer(Modifier.height(14.dp))
     PlayerActions(player, onOpenQueue, onOpenLyrics, onOpenEqualizer)
+    if (voiceCommandsVisible && player.item.isMusic && !player.item.systemPrivate) MusicVoiceCommandButton(player.item.occurrenceId)
     Spacer(Modifier.height(10.dp))
     // Reserve the wave slot only for analysis or a waveform. Stale empty states from the previous item must not
     // introduce an empty row while the UI waits for BG Beat to publish the new item's state.

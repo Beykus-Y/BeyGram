@@ -138,8 +138,8 @@
     <string name="composer_quality_mode_compact">Kompakt</string>
     <string name="composer_quality_mode_balanced">Ausgewogen</string>
     <string name="composer_quality_mode_original">Original</string>
-    <string name="composer_quality_video_compact_desc">480p · etwa 1,2 Mbit/s</string>
-    <string name="composer_quality_video_balanced_desc">720p · etwa 2,5 Mbit/s</string>
+    <string name="composer_quality_video_compact_desc">Ziel: 480p · etwa 1,2 Mbit/s</string>
+    <string name="composer_quality_video_balanced_desc">Ziel: 720p · etwa 2,5 Mbit/s</string>
     <string name="composer_quality_video_original_desc">Ohne Neukodierung · Originalvideo</string>
     <string name="composer_quality_audio_compact_desc">48 kbit/s · kleinere Datei</string>
     <string name="composer_quality_audio_balanced_desc">96 kbit/s · gute Qualität</string>
@@ -152,7 +152,7 @@
     <string name="composer_quality_delivery">Senden als</string>
     <string name="composer_quality_delivery_media">Medien</string>
     <string name="composer_quality_delivery_file">Datei</string>
-    <string name="composer_quality_delivery_media_hint">Video im Chat, bei Bedarf komprimiert.</string>
+    <string name="composer_quality_delivery_media_hint">Die Komprimierung kann die Auflösung verringern. Wähle „Original“, um die Auflösung beizubehalten.</string>
     <string name="composer_quality_delivery_file_hint">Originaldatei ohne Komprimierung.</string>
     <string name="composer_quality_hint_efficient">Die Datei ist bereits effizient — sie wird unverändert gesendet.</string>
     <string name="composer_quality_hint_unknown">Die Mediendaten konnten nicht gelesen werden — das Original wird gesendet.</string>
@@ -173,6 +173,7 @@
     <string name="composer_menu_chat_unavailable">Senden oder entfernen Sie zuerst die vorbereiteten Anhänge.</string>
     <string name="composer_quality_all_title">Qualität für alle</string>
     <string name="camera_video_storage_estimate">Geschätzte Dauer bei gewählter Qualität: bis zu %1$s</string>
+    <string name="camera_video_profile_unavailable">Die gewählte Auflösung ist nicht verfügbar. Automatik aktiviert.</string>
     <string name="camera_video_storage_low">Nicht genügend Speicherplatz für die Videoaufnahme</string>
     <string name="camera_video_auto">Auto</string>
     <string name="camera_video_compact">Kompakt</string>
