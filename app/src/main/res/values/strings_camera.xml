@@ -138,8 +138,8 @@
     <string name="composer_quality_mode_compact">Компактное</string>
     <string name="composer_quality_mode_balanced">Сбалансированное</string>
     <string name="composer_quality_mode_original">Оригинал</string>
-    <string name="composer_quality_video_compact_desc">480p · около 1,2 Мбит/с</string>
-    <string name="composer_quality_video_balanced_desc">720p · около 2,5 Мбит/с</string>
+    <string name="composer_quality_video_compact_desc">Цель: 480p · около 1,2 Мбит/с</string>
+    <string name="composer_quality_video_balanced_desc">Цель: 720p · около 2,5 Мбит/с</string>
     <string name="composer_quality_video_original_desc">Без перекодирования · исходное видео</string>
     <string name="composer_quality_audio_compact_desc">48 кбит/с · меньше размер</string>
     <string name="composer_quality_audio_balanced_desc">96 кбит/с · хорошее качество</string>
@@ -152,7 +152,7 @@
     <string name="composer_quality_delivery">Отправить как</string>
     <string name="composer_quality_delivery_media">Медиа</string>
     <string name="composer_quality_delivery_file">Файл</string>
-    <string name="composer_quality_delivery_media_hint">Видео в чате, при необходимости сжимаем.</string>
+    <string name="composer_quality_delivery_media_hint">Сжатие может снизить разрешение. Чтобы сохранить исходное, выберите «Оригинал».</string>
     <string name="composer_quality_delivery_file_hint">Оригинальный файл без сжатия.</string>
     <string name="composer_quality_hint_efficient">Файл уже эффективен — отправим как есть.</string>
     <string name="composer_quality_hint_unknown">Не удалось прочитать параметры — отправим оригинал.</string>
@@ -173,6 +173,7 @@
     <string name="composer_menu_chat_unavailable">Сначала отправьте или уберите подготовленные вложения.</string>
     <string name="composer_quality_all_title">Качество для всех</string>
     <string name="camera_video_storage_estimate">Оценка для выбранного качества: до %1$s</string>
+    <string name="camera_video_profile_unavailable">Выбранное разрешение недоступно. Включено авто.</string>
     <string name="camera_video_storage_low">Недостаточно места для записи видео</string>
     <string name="camera_video_auto">Авто</string>
     <string name="camera_video_compact">Компактное</string>
