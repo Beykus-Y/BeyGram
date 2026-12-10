@@ -3,11 +3,15 @@ package com.beykus.beygram.ui.screens.music
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -30,7 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], qualifiers = "en-rUS-w360dp-h780dp-xhdpi", application = Application::class)
 class AudioCoexistenceGainSliderTest {
     @get:Rule val compose = createComposeRule()
 
@@ -68,9 +72,14 @@ class AudioCoexistenceGainSliderTest {
         try {
             prefs.registerOnSharedPreferenceChangeListener(listener)
             compose.setContent {
-                BeyGramTheme { AudioCoexistenceSettingsGroup() }
+                BeyGramTheme {
+                    Surface(Modifier.fillMaxSize()) { AudioCoexistenceSettingsGroup() }
+                }
             }
             val slider = compose.onNodeWithContentDescription(volume)
+            // Default Robolectric qualifiers gave this fixture a 19px-wide UI; a genuine
+            // slider gesture needs enough room to cross Material's touch slop.
+            assertTrue(slider.getUnclippedBoundsInRoot().width.value > 200f)
 
             // Near the far edge maps to the already-selected default of 100%.
             slider.performTouchInput { click(Offset(width - 1f, center.y)) }
@@ -86,6 +95,8 @@ class AudioCoexistenceGainSliderTest {
                 assertTrue(writtenVolumes.isEmpty())
             }
             compose.onNodeWithText(context.getString(R.string.coexistence_percent, volume, 100)).assertDoesNotExist()
+            val preview = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+            assertTrue(preview > 0f && preview < 100f)
             slider.performTouchInput { up() }
             compose.runOnIdle {
                 val value = prefs.getInt("music", -1)
