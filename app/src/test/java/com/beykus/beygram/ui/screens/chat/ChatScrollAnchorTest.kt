@@ -87,6 +87,24 @@ class ChatScrollAnchorTest {
         assertNull(chatScrollAnchorOf(items, null, 9, 0, bottomThresholdPx = 48, nowMs = 0L))
     }
 
+    @Test fun missingAnchorOlderThanTheLoadedWindowWaitsForTheNextPage() {
+        // The visit was left at message 10, but the latest window starts at message 20. A neighbour must not settle it.
+        val anchor = anchor("message:10", 10)
+        assertTrue(isAnchorOlderThanLoadedWindow(items, anchor))
+
+        val olderPage = listOf(row(19), row(10)) + items
+        assertFalse(isAnchorOlderThanLoadedWindow(olderPage, anchor))
+        assertEquals(1, resolveAnchorIndex(olderPage, anchor))
+    }
+
+    @Test fun missingAnchorInsideOrNewerThanTheWindowFallsBack() {
+        // A deleted message inside the loaded range, a newer anchor and a separator have no older page to load.
+        assertFalse(isAnchorOlderThanLoadedWindow(items, anchor("message:30", 30)))
+        assertFalse(isAnchorOlderThanLoadedWindow(items, anchor("message:60", 60)))
+        assertFalse(isAnchorOlderThanLoadedWindow(items, anchor(UNREAD_SEPARATOR_KEY, 0L)))
+        assertFalse(isAnchorOlderThanLoadedWindow(emptyList(), anchor("message:10", 10)))
+    }
+
     @Test fun receivedMessageBetweenLayoutAndLeavingRestoresTheMeasuredMessage() {
         // The last layout still has message 30 at index 2; state already includes two incoming rows at the tail.
         val nextSnapshot = listOf(row(70), row(60)) + items

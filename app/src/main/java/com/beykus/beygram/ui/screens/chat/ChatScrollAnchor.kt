@@ -1,5 +1,7 @@
 package com.beykus.beygram.ui.screens.chat
 
+import com.beykus.beygram.domain.model.ChatMessage
+
 /**
  * Where the chat list was, by message rather than by row index. Row indexes shift when messages arrive or history loads,
  * so the restored position follows the message that was on screen.
@@ -60,6 +62,19 @@ internal fun chatScrollAnchorOf(
         atBottom = firstIndex == 0 && offset <= bottomThresholdPx,
         savedAtMs = nowMs
     )
+}
+
+/**
+ * The saved message is older than every loaded row, so an older page may still contain it. A missing message inside
+ * the loaded id range was deleted; it must fall back to a neighbour instead of paging through the whole history.
+ */
+internal fun isAnchorOlderThanLoadedWindow(items: List<ChatMessageListItem>, anchor: ChatScrollAnchor): Boolean =
+    isAnchorOlderThanLoadedMessages(items.flatMap { it.messages }, anchor)
+
+internal fun isAnchorOlderThanLoadedMessages(messages: List<ChatMessage>, anchor: ChatScrollAnchor): Boolean {
+    if (anchor.messageId == 0L) return false
+    val oldestLoadedId = messages.asSequence().filter { it.id > 0L }.minOfOrNull { it.id } ?: return false
+    return anchor.messageId < oldestLoadedId
 }
 
 /** Index 0 can still belong to the layout before a skipped arrival. Accept only a known bottom row. */

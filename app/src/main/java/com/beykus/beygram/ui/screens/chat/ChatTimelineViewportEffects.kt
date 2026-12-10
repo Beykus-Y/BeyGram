@@ -31,7 +31,12 @@ internal fun ChatOlderHistoryEffect(
     // beginLoad() in the repository also prevents duplicate in-flight requests.
     LaunchedEffect(chatId, forumTopicId, conversation, listState, scrollPosition) {
         snapshotFlow {
-            shouldAutoLoadOlderMessages(
+            val pendingAnchor = scrollPosition.anchor
+            val anchorOlderThanWindow = !scrollPosition.anchorRestored && pendingAnchor != null &&
+                pendingAnchor.isFresh(System.currentTimeMillis()) &&
+                autoLoadHistory.hasOlderMessages && !autoLoadHistory.isLoading && autoLoadHistory.error == null &&
+                isAnchorOlderThanLoadedMessages(autoLoadHistory.messages, pendingAnchor)
+            anchorOlderThanWindow || shouldAutoLoadOlderMessages(
                 lastVisibleItemIndex = listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1,
                 loadedItemCount = autoLoadRowCount,
                 hasOlderMessages = autoLoadHistory.hasOlderMessages,
@@ -80,6 +85,13 @@ internal fun ChatTimelineOpeningEffects(
         // While history is still loading, an older anchor may not be in the list yet: wait rather than take a neighbour.
         val found = items.any { item ->
             item.key == anchor.key || (anchor.messageId != 0L && item.messages.any { it.id == anchor.messageId })
+        }
+        if (!found && isAnchorOlderThanLoadedWindow(items, anchor) &&
+            history.hasOlderMessages && history.error == null
+        ) {
+            // The saved message is below the loaded edge. The paging effect requests the next page; keep waiting instead
+            // of settling on the oldest loaded row, and re-check the same anchor when that page arrives.
+            return@LaunchedEffect
         }
         if (!found && history.isLoading) return@LaunchedEffect
         val index = resolveAnchorIndex(items, anchor)
