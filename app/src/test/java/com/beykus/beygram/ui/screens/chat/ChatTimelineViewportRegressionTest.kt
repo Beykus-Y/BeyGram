@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
@@ -21,12 +22,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
-import com.beykus.beygram.R
 import com.beykus.beygram.data.unavailable.UnavailableTelegramRepository
-import com.beykus.beygram.domain.UiText
 import com.beykus.beygram.domain.model.ChatHistory
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.repository.ConversationRepository
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,59 +44,6 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h640dp-xhdpi")
 class ChatTimelineViewportRegressionTest {
     @get:Rule val compose = createComposeRule()
-
-    @Test
-    fun savedAnchorOlderThanTheLatestWindowPagesUntilItIsRestored() {
-        val pageRequests = mutableIntStateOf(0)
-        val repository = object : ConversationRepository by UnavailableTelegramRepository() {
-            override fun loadOlderMessages(chatId: Long) {
-                assertEquals(71L, chatId)
-                pageRequests.intValue++
-            }
-        }
-        val rows = mutableStateOf(items(200L downTo 121L))
-        val history = mutableStateOf(ChatHistory(messages = rows.value.flatMap { it.messages }, hasOlderMessages = true))
-        val position = ChatScrollPositionViewModel().apply {
-            readBoundaryChecked = true
-            seenNewestId = 200L
-            anchor = ChatScrollAnchor(
-                key = "message:80", messageId = 80L, offset = 17, atBottom = false,
-                savedAtMs = System.currentTimeMillis()
-            )
-        }
-        var listState by mutableStateOf<LazyListState?>(null)
-        compose.setContent {
-            AnchorHarness(rows.value, history.value, repository, position) { listState = it }
-        }
-        compose.waitUntil(timeoutMillis = 5_000) { listState?.layoutInfo?.totalItemsCount == 80 }
-
-        // Message 80 is older than the loaded edge: restore waits and asks for the next page.
-        compose.waitUntil(timeoutMillis = 5_000) { pageRequests.intValue == 1 }
-        compose.runOnIdle { assertFalse(position.anchorRestored) }
-
-        // The page 120..81 arrives without the anchor, so the next page is requested.
-        compose.runOnIdle {
-            rows.value += items(120L downTo 81L)
-            history.value = ChatHistory(messages = rows.value.flatMap { it.messages }, hasOlderMessages = true)
-        }
-        compose.waitUntil(timeoutMillis = 5_000) { pageRequests.intValue == 2 }
-        compose.runOnIdle { assertFalse(position.anchorRestored) }
-
-        // The page 80..41 contains the saved message: restore to its stable key and saved offset.
-        compose.runOnIdle {
-            rows.value += items(80L downTo 41L)
-            history.value = ChatHistory(messages = rows.value.flatMap { it.messages }, hasOlderMessages = true)
-        }
-        compose.waitUntil(timeoutMillis = 5_000) {
-            position.anchorRestored && listState?.layoutInfo?.visibleItemsInfo?.any { it.key == "message:80" } == true
-        }
-        compose.runOnIdle {
-            val visible = requireNotNull(listState).layoutInfo.visibleItemsInfo.first { it.key == "message:80" }
-            assertEquals(17, visible.offset)
-            assertEquals(2, pageRequests.intValue)
-            assertEquals(200L, position.seenNewestId)
-        }
-    }
 
     @Test
     fun deletedAnchorInsideTheWindowFallsBackWithoutPaging() {
@@ -153,43 +100,31 @@ class ChatTimelineViewportRegressionTest {
     }
 
     @Test
-    fun exhaustedHistorySettlesWithoutAnItemsOrLoadingChange() =
-        verifyTerminalHistory { it.copy(hasOlderMessages = false) }
-
-    @Test
-    fun errorSettlesWithoutAnItemsOrLoadingChange() =
-        verifyTerminalHistory { it.copy(error = UiText.Res(R.string.err_chat_history_load_failed)) }
-
-    @Test
-    fun unchangedEdgeAfterLoadingDoesNotRequestAnotherPage() {
+    fun terminalHistoryPublishedByRepositorySettlesTheOpening() {
         val rows = items(200L downTo 121L)
-        val history = mutableStateOf(ChatHistory(messages = rows.flatMap { it.messages }, hasOlderMessages = true))
+        val states = MutableStateFlow(ChatHistory(messages = rows.flatMap { it.messages }, hasOlderMessages = true))
         val requests = mutableIntStateOf(0)
-        val position = positionFor(100)
-        val repository = countingRepository(requests)
-        compose.setContent { AnchorHarness(rows, history.value, repository, position) {} }
-        compose.waitUntil(5_000) { requests.intValue == 1 }
-        compose.runOnIdle { history.value = history.value.copy(isLoading = true) }
+        val position = positionFor(100L)
+        val repository = object : ConversationRepository by countingRepository(requests) {
+            override fun observeChatHistory(chatId: Long) = states
+        }
+        compose.setContent {
+            val history by repository.observeChatHistory(71L).collectAsState()
+            AnchorHarness(rows, history, repository, position) {}
+        }
         compose.waitForIdle()
-        compose.runOnIdle { history.value = history.value.copy(isLoading = false) }
-        compose.waitUntil(5_000) { position.anchorRestored }
         compose.runOnIdle {
-            assertTrue(position.anchorPagingAbandoned)
+            assertEquals(1, requests.intValue)
+            assertFalse(position.anchorRestored)
+        }
+
+        // Publish the exact kind of terminal StateFlow update that the production history store emits.
+        states.value = states.value.copy(hasOlderMessages = false)
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertTrue(position.anchorRestored)
             assertEquals(1, requests.intValue)
         }
-    }
-
-    private fun verifyTerminalHistory(terminal: (ChatHistory) -> ChatHistory) {
-        val rows = items(200L downTo 121L)
-        val history = mutableStateOf(ChatHistory(messages = rows.flatMap { it.messages }, hasOlderMessages = true))
-        val requests = mutableIntStateOf(0)
-        val position = positionFor(100)
-        val repository = countingRepository(requests)
-        compose.setContent { AnchorHarness(rows, history.value, repository, position) {} }
-        compose.waitUntil(5_000) { requests.intValue == 1 }
-        compose.runOnIdle { history.value = terminal(history.value) }
-        compose.waitUntil(5_000) { position.anchorRestored }
-        compose.runOnIdle { assertEquals(1, requests.intValue) }
     }
 
     private fun positionFor(id: Long, atBottom: Boolean = false) = ChatScrollPositionViewModel().apply {

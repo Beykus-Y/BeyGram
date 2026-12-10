@@ -16,7 +16,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
-private const val MAX_ANCHOR_RESTORE_PAGE_REQUESTS = 8
 private const val ANCHOR_RESTORE_SEARCH_TIMEOUT_MS = 12_000L
 
 /**
@@ -43,17 +42,17 @@ internal fun ChatOlderHistoryEffect(
     // the loaded edge, but wait for the unread/focused opening to settle, and stop on errors until retry.
     // beginLoad() in the repository also prevents duplicate in-flight requests.
     LaunchedEffect(chatId, forumTopicId, conversation, listState, scrollPosition) {
-        var anchorRequests = 0
-        var lastRequestedEdge: Long? = null
+        val anchorBudget = SavedAnchorPageBudget()
         snapshotFlow {
             val pendingAnchor = scrollPosition.anchor
             val anchorOwnsOpening = scrollPosition.anchorPagingAllowed && !scrollPosition.anchorRestored
-            val edge = rawEdge?.takeIf {
-                anchorOwnsOpening && !scrollPosition.anchorPagingAbandoned && pendingAnchor != null &&
-                    pendingAnchor.isFresh(System.currentTimeMillis()) && autoLoadHistory.hasOlderMessages &&
-                    !autoLoadHistory.isLoading && autoLoadHistory.error == null &&
-                    isAnchorOlderThanLoadedId(it, pendingAnchor)
-            }
+            val edge = if (anchorOwnsOpening && !scrollPosition.anchorPagingAbandoned &&
+                pendingAnchor != null && pendingAnchor.isFresh(System.currentTimeMillis())) {
+                savedAnchorRequestEdge(
+                    rawEdge, pendingAnchor, autoLoadHistory.isLoading,
+                    autoLoadHistory.hasOlderMessages, autoLoadHistory.error != null,
+                )
+            } else null
             OlderHistoryLoadRequest(
                 shouldLoad = edge != null || (!anchorOwnsOpening && shouldAutoLoadOlderMessages(
                     lastVisibleItemIndex = listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1,
@@ -62,7 +61,7 @@ internal fun ChatOlderHistoryEffect(
                     isLoading = autoLoadHistory.isLoading,
                     hasError = autoLoadHistory.error != null,
                     // Don't turn a bounded opening fallback into another automatic request.
-                    openingSettled = scrollPosition.readBoundaryChecked &&
+                    openingSettled = scrollPosition.anchorRestored && scrollPosition.readBoundaryChecked &&
                         (!scrollPosition.anchorPagingAbandoned || listState.firstVisibleItemIndex > 0)
                 )),
                 anchorEdge = edge,
@@ -71,19 +70,17 @@ internal fun ChatOlderHistoryEffect(
             if (!request.shouldLoad) return@collect
             val edge = request.anchorEdge
             if (edge != null) {
-                if (anchorRequests >= MAX_ANCHOR_RESTORE_PAGE_REQUESTS || edge == lastRequestedEdge) {
+                if (!anchorBudget.request(edge)) {
                     scrollPosition.anchorPagingAbandoned = true
                     return@collect
                 }
-                if (anchorRequests == 0) launch {
+                if (anchorBudget.requests == 1) launch {
                     // A fast no-progress response can conflate the loading toggle; don't wait indefinitely for it.
                     delay(ANCHOR_RESTORE_SEARCH_TIMEOUT_MS)
                     if (scrollPosition.anchorPagingAllowed && !scrollPosition.anchorRestored) {
                         scrollPosition.anchorPagingAbandoned = true
                     }
                 }
-                anchorRequests++
-                lastRequestedEdge = edge
             }
             if (forumTopicId > 0L) conversation.loadOlderForumTopicMessages(chatId, forumTopicId)
             else conversation.loadOlderMessages(chatId)
@@ -126,28 +123,16 @@ internal fun ChatTimelineOpeningEffects(
             scrollPosition.anchorRestored = true
             return@LaunchedEffect
         }
-        if (anchor.atBottom) {
-            listState.scrollToItem(0)
-            scrollPosition.anchorRestored = true
-            return@LaunchedEffect
+        when (val action = savedAnchorOpening(
+            items, anchor, rawEdge, history.isLoading, history.hasOlderMessages, history.error != null, abandoned,
+        )) {
+            SavedAnchorOpening.RequestOlder -> scrollPosition.anchorPagingAllowed = true
+            SavedAnchorOpening.AwaitCurrentLoad -> scrollPosition.anchorPagingAllowed = false
+            is SavedAnchorOpening.Scroll -> {
+                listState.scrollToItem(action.index, action.offset)
+                scrollPosition.anchorRestored = true
+            }
         }
-        val found = items.any { item ->
-            item.key == anchor.key || (anchor.messageId > 0L && item.messages.any { it.id == anchor.messageId })
-        }
-        // Use the same raw edge as the pager; some raw messages have no visible row.
-        val mayStillBeOlder = !found && isAnchorOlderThanLoadedId(rawEdge, anchor) &&
-            history.hasOlderMessages && history.error == null
-        if (mayStillBeOlder && !abandoned) {
-            scrollPosition.anchorPagingAllowed = true
-            return@LaunchedEffect
-        }
-        scrollPosition.anchorPagingAllowed = false
-        if (!found && history.isLoading && !abandoned) return@LaunchedEffect
-        // At the automatic search limit, avoid landing at the prefetch edge. Deleted, exhausted
-        // or failed history retains the existing neighbour fallback.
-        val index = if (mayStillBeOlder) null else resolveAnchorIndex(items, anchor)
-        if (index == null) listState.scrollToItem(0) else listState.scrollToItem(index, anchor.offset)
-        scrollPosition.anchorRestored = true
     }
     LaunchedEffect(listState, scrollPosition, newest?.id) {
         // A message sent while the chat opens drops the boundary: the list goes to the bottom and the boundary is not placed.

@@ -114,3 +114,62 @@ internal fun chatBottomKeyAfterArrival(
     measuredFirstKey: String?,
     newestRowKey: String?,
 ): String? = newestRowKey.takeIf { followed || (atBottomPosition && measuredFirstKey == newestRowKey) }
+
+/** Scroll and paging must agree on the repository's raw oldest ID, even when a row is filtered out. */
+internal fun mayLoadSavedAnchor(
+    rawEdge: Long?,
+    anchor: ChatScrollAnchor,
+    hasOlder: Boolean,
+    hasError: Boolean,
+): Boolean = hasOlder && !hasError && isAnchorOlderThanLoadedId(rawEdge, anchor)
+
+internal fun savedAnchorRequestEdge(
+    rawEdge: Long?,
+    anchor: ChatScrollAnchor,
+    isLoading: Boolean,
+    hasOlder: Boolean,
+    hasError: Boolean,
+): Long? = rawEdge?.takeIf { !isLoading && mayLoadSavedAnchor(it, anchor, hasOlder, hasError) }
+
+internal sealed interface SavedAnchorOpening {
+    data object RequestOlder : SavedAnchorOpening
+    data object AwaitCurrentLoad : SavedAnchorOpening
+    data class Scroll(val index: Int, val offset: Int) : SavedAnchorOpening
+}
+
+internal fun savedAnchorOpening(
+    items: List<ChatMessageListItem>,
+    anchor: ChatScrollAnchor,
+    rawEdge: Long?,
+    isLoading: Boolean,
+    hasOlder: Boolean,
+    hasError: Boolean,
+    abandoned: Boolean,
+): SavedAnchorOpening {
+    if (anchor.atBottom) return SavedAnchorOpening.Scroll(0, 0)
+    val found = items.any { item ->
+        item.key == anchor.key || (anchor.messageId > 0L && item.messages.any { it.id == anchor.messageId })
+    }
+    val searching = !found && mayLoadSavedAnchor(rawEdge, anchor, hasOlder, hasError)
+    if (searching && !abandoned) return SavedAnchorOpening.RequestOlder
+    if (!found && isLoading && !abandoned && !hasError && hasOlder) {
+        return SavedAnchorOpening.AwaitCurrentLoad
+    }
+    val index = if (searching) null else resolveAnchorIndex(items, anchor)
+    return if (index == null) SavedAnchorOpening.Scroll(0, 0)
+    else SavedAnchorOpening.Scroll(index, anchor.offset)
+}
+
+/** A deleted edge or duplicate page does not constitute progress towards an older anchor. */
+internal class SavedAnchorPageBudget(private val limit: Int = 8) {
+    var requests: Int = 0
+        private set
+    private var lastRequestedEdge: Long? = null
+
+    fun request(edge: Long): Boolean {
+        if (requests >= limit || lastRequestedEdge?.let { edge >= it } == true) return false
+        lastRequestedEdge = edge
+        ++requests
+        return true
+    }
+}

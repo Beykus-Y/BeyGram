@@ -115,6 +115,7 @@ internal fun SpeechSettingsScreen(onBack: () -> Unit) {
         onNetwork = { value -> service.settings.update { it.copy(unmeteredOnly = value) } },
         onHighlight = { value -> service.settings.update { it.copy(highlight = value) } },
         onDictation = { value -> service.settings.update { it.copy(dictation = value) } },
+        onMusicVoiceCommands = { value -> service.settings.update { it.copy(musicVoiceCommands = value) } },
         onLanguage = { value -> service.settings.update { it.copy(language = value) } },
         onModel = ::changeModel,
         onCancel = { job?.cancel() },
@@ -139,6 +140,7 @@ internal fun SpeechSettingsContent(
     onCancel: () -> Unit,
     onHighlight: (Boolean) -> Unit = {},
     onDictation: (Boolean) -> Unit = {},
+    onMusicVoiceCommands: ((Boolean) -> Unit)? = null,
 ) {
     val design = LocalDesignSystem.current
     val palette = beyGramPalette()
@@ -204,6 +206,12 @@ internal fun SpeechSettingsContent(
                     helper = R.string.bg_speech_dictation_behavior,
                 )
                 SpeechSwitch(R.string.bg_speech_highlight, settings.highlight, supported == true && settings.enabled, onHighlight)
+                onMusicVoiceCommands?.let { change ->
+                    SpeechSwitch(
+                        R.string.music_voice_opt_in, settings.musicVoiceCommands, supported == true && settings.enabled,
+                        change, helper = R.string.music_voice_opt_in_detail,
+                    )
+                }
                 SettingsLink(Icons.Rounded.Translate, stringResource(R.string.bg_speech_language),
                     onClick = { chooseLanguage = true }, subtitle = languageName(settings.language.code))
             }
