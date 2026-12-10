@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -492,16 +493,20 @@ internal fun BgKineticStage(
             }
         }
         val copyright = document.attribution.copyrightHolder
-        Text(
-            text = if (copyright.isNullOrBlank()) {
-                stringResource(R.string.lyrics_source_attribution, document.attribution.sourceDisplayName)
-            } else {
-                stringResource(R.string.lyrics_copyright, copyright)
-            },
-            color = palette.textSecondary,
-            fontSize = 12.sp,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        val attribution = if (copyright.isNullOrBlank()) {
+            stringResource(R.string.lyrics_source_attribution, document.attribution.sourceDisplayName)
+        } else {
+            stringResource(R.string.lyrics_copyright, copyright)
+        }
+        val showPlainFallback = phrase != null && !worldMode && (displayedScene == null || displayedText == null)
+        if (!showPlainFallback) {
+            Text(
+                text = attribution,
+                color = palette.textSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
         if (worldMode && current != null && phrase != null) {
             val currentScene = current
             val currentPlacement = worldLayout.placements.getOrNull(index)
@@ -683,20 +688,23 @@ internal fun BgKineticStage(
             }
         } else if (phrase != null) {
             // The scene may be loading or genuinely too tall (e.g. RTL at a large font scale).
-            // Let the reader reach the whole phrase inside the text viewport, above attribution.
+            // Measure the attribution before the weighted scroll region: its wrapped, scaled
+            // text can be taller than the fixed reserve of the unchanged animated canvas.
             key(trackKey, document, index) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(viewportHeightDp)
-                        .align(Alignment.TopCenter).clipToBounds()
-                        .testTag("bg-kinetic-fallback-viewport"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = phrase.text,
-                        style = style,
-                        color = palette.textPrimary,
-                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                    )
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                            .testTag("bg-kinetic-fallback-viewport"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = phrase.text,
+                            style = style,
+                            color = palette.textPrimary,
+                            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        )
+                    }
+                    Text(text = attribution, color = palette.textSecondary, fontSize = 12.sp)
                 }
             }
         }

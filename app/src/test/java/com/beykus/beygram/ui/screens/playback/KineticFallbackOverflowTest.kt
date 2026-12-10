@@ -76,7 +76,11 @@ class KineticFallbackOverflowTest {
         fun scrollRange(text: String) = compose.onNodeWithText(text).fetchSemanticsNode()
             .config[SemanticsProperties.VerticalScrollAxisRange]
         assertTrue(scrollRange(first).maxValue() > 0f)
-        assertTrue(viewport.getUnclippedBoundsInRoot().bottom <= attribution.getUnclippedBoundsInRoot().top)
+        val viewportBottom = viewport.getUnclippedBoundsInRoot().bottom
+        val attributionTop = attribution.getUnclippedBoundsInRoot().top
+        assertTrue("Scroll region bottom $viewportBottom must not overlap attribution at $attributionTop",
+            viewportBottom <= attributionTop)
+
         firstLine.performTouchInput { swipeUp() }
         compose.runOnIdle { /* wait for input and scrolling to settle */ }
         assertTrue(scrollRange(first).value() > 0f)
