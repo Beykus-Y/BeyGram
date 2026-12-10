@@ -79,7 +79,7 @@ internal fun oldestLoadedMessageId(messages: List<ChatMessage>): Long? =
     messages.asSequence().filter { it.id > 0L }.minOfOrNull { it.id }
 
 internal fun isAnchorOlderThanLoadedId(oldestLoadedId: Long?, anchor: ChatScrollAnchor): Boolean =
-    anchor.messageId != 0L && oldestLoadedId != null && anchor.messageId < oldestLoadedId
+    !anchor.atBottom && anchor.messageId > 0L && oldestLoadedId != null && anchor.messageId < oldestLoadedId
 
 /** Index 0 can still belong to the layout before a skipped arrival. Accept only a known bottom row. */
 internal fun isMeasuredBottomForArrival(

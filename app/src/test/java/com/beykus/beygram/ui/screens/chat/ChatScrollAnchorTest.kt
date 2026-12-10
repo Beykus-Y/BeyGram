@@ -102,6 +102,8 @@ class ChatScrollAnchorTest {
         assertFalse(isAnchorOlderThanLoadedWindow(items, anchor("message:30", 30)))
         assertFalse(isAnchorOlderThanLoadedWindow(items, anchor("message:60", 60)))
         assertFalse(isAnchorOlderThanLoadedWindow(items, anchor(UNREAD_SEPARATOR_KEY, 0L)))
+        assertFalse(isAnchorOlderThanLoadedWindow(items, anchor("pending-text:-1", -1L)))
+        assertFalse(isAnchorOlderThanLoadedWindow(items, anchor("message:10", 10L, atBottom = true)))
         assertFalse(isAnchorOlderThanLoadedWindow(emptyList(), anchor("message:10", 10)))
     }
 
