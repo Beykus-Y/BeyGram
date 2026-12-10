@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -680,14 +682,23 @@ internal fun BgKineticStage(
                 }
             }
         } else if (phrase != null) {
-            // No prepared scene yet: keep the current line readable instead of showing an empty
-            // frame or the previous phrase while the first measurement completes.
-            Text(
-                text = phrase.text,
-                style = style,
-                color = palette.textPrimary,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // The scene may be loading or genuinely too tall (e.g. RTL at a large font scale).
+            // Let the reader reach the whole phrase inside the text viewport, above attribution.
+            key(trackKey, document, index) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(viewportHeightDp)
+                        .align(Alignment.TopCenter).clipToBounds()
+                        .testTag("bg-kinetic-fallback-viewport"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = phrase.text,
+                        style = style,
+                        color = palette.textPrimary,
+                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    )
+                }
+            }
         }
         if (sceneArtworkImage != null && sceneCoverAlpha > 0.001f) {
             val coverShape = RoundedCornerShape(18.dp)
