@@ -64,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.produceState
@@ -130,6 +131,7 @@ import com.beykus.beygram.media.bgbeat.BgBeatManager
 import com.beykus.beygram.media.bgbeat.BgBeatUiState
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.playback.PlaybackItem
+import com.beykus.beygram.playback.localCopyReady
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -166,45 +168,49 @@ internal data class LyricsAudioDownloadStatus(
     val downloading: Boolean = false,
     /** Null is deliberately indeterminate: the source cannot confirm a complete-file byte count. */
     val progressFraction: Float? = null,
+    /** Set only after the current source confirms completion and publishes its readable final file. */
+    val completedLocalPath: String? = null,
 )
 
-/** A growing playback prefix is enough to play, but not a complete file that BG Speech may analyze. */
-internal fun hasCompletedLocalLyricsAudio(item: PlaybackItem, identity: TrackIdentity): Boolean =
-    identity.localFilePath != null && item.hasReadyLocalCopy
+/** The speech path may use a confirmed final file even while the player retains its growing reader. */
+internal fun lyricsSpeechTrack(
+    item: PlaybackItem,
+    identity: TrackIdentity,
+    download: LyricsAudioDownloadStatus,
+): TrackIdentity {
+    val localPath = (if (item.growing != null) download.completedLocalPath else identity.localFilePath)
+        ?.takeIf(::localCopyReady)
+    return if (localPath == identity.localFilePath) identity else identity.copy(localFilePath = localPath)
+}
 
 @Composable
 internal fun rememberLyricsAudioDownloadState(item: PlaybackItem): State<LyricsAudioDownloadStatus> {
     val source = item.growing
-    fun snapshot(): Pair<Boolean, LyricsAudioDownloadStatus> {
-        if (source == null) return false to LyricsAudioDownloadStatus()
-        val complete = runCatching { source.isComplete() }.getOrDefault(false)
-        if (complete) return true to LyricsAudioDownloadStatus()
+    fun snapshot(): LyricsAudioDownloadStatus {
+        if (source == null) return LyricsAudioDownloadStatus()
+        if (runCatching { source.isComplete() }.getOrDefault(false)) {
+            val path = runCatching { source.completedPath() }.getOrNull()
+                ?.takeUnless { it.endsWith(".temp") }
+                ?.takeIf(::localCopyReady)
+            return LyricsAudioDownloadStatus(completedLocalPath = path)
+        }
         val downloading = runCatching { source.isDownloading() }.getOrDefault(false)
-        if (!downloading) return false to LyricsAudioDownloadStatus()
+        if (!downloading) return LyricsAudioDownloadStatus()
         val progress = runCatching { source.downloadProgress?.invoke() }.getOrNull()
             ?.takeIf { it.isFinite() && it in 0f..1f }
-        return false to LyricsAudioDownloadStatus(downloading = true, progressFraction = progress)
+        return LyricsAudioDownloadStatus(downloading = true, progressFraction = progress)
     }
-    val initial = snapshot().second
-    return produceState(
-        initialValue = initial,
-        item.accountId,
-        item.key,
-        item.occurrenceId,
-        item.fileId,
-        source,
-    ) {
-        if (source == null) {
-            value = LyricsAudioDownloadStatus()
-            return@produceState
-        }
-        // A progressive file already exists on disk, so hasReadyLocalCopy is true even before its transfer completes.
-        // Read the current source directly and leave the effect keyed to the occurrence to cancel stale observations.
-        while (true) {
-            val (complete, status) = snapshot()
-            value = status
-            if (complete) break
-            delay(500)
+    // produceState alone restarts its producer but otherwise retains the old value across keys.
+    // Replace both state and producer so the next occurrence never observes another track's final path.
+    return key(item.accountId, item.key, item.occurrenceId, item.fileId, source) {
+        produceState(initialValue = remember { snapshot() }) {
+            if (source == null) return@produceState
+            while (true) {
+                val status = snapshot()
+                value = status
+                if (status.completedLocalPath != null) break
+                delay(500)
+            }
         }
     }
 }
@@ -335,14 +341,12 @@ internal fun LyricsPanel(
             durationOverrideMs = fallbackDurationMs,
         )
     }
-    val audioUsePolicy = remember(trackIdentity) {
-        lyricsAudioUsePolicy(
-            track = trackIdentity,
-            hasLocalAudio = hasCompletedLocalLyricsAudio(player.item, trackIdentity),
-        )
+    val audioDownload by rememberLyricsAudioDownloadState(player.item)
+    val speechTrack = lyricsSpeechTrack(player.item, trackIdentity, audioDownload)
+    val audioUsePolicy = remember(speechTrack) {
+        lyricsAudioUsePolicy(track = speechTrack, hasLocalAudio = speechTrack.localFilePath != null)
     }
     val currentCanExportLine by rememberUpdatedState(audioUsePolicy.canExportDisplayedLyrics)
-    val audioDownload by rememberLyricsAudioDownloadState(player.item)
 
     val legacyState: YandexLyricsState? = if (fetchLyrics != null) {
         rememberLyricsState(trackId = player.item.key, retryNonce = retryNonce, fetch = fetchLyrics)
@@ -389,10 +393,10 @@ internal fun LyricsPanel(
     }
     val speechLyrics = if (fetchLyrics == null) {
         rememberKineticSpeech(
-            trackIdentity,
+            speechTrack,
             v2State,
             player.intentPlaying,
-            hasLocalAudio = hasCompletedLocalLyricsAudio(player.item, trackIdentity),
+            hasLocalAudio = speechTrack.localFilePath != null,
         )
     } else null
     val speechDocument = speechLyrics?.state?.let { state -> state.document.takeUnless { state.showOriginal } }
