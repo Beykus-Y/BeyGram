@@ -71,11 +71,15 @@ internal fun chatScrollAnchorOf(
 internal fun isAnchorOlderThanLoadedWindow(items: List<ChatMessageListItem>, anchor: ChatScrollAnchor): Boolean =
     isAnchorOlderThanLoadedMessages(items.flatMap { it.messages }, anchor)
 
-internal fun isAnchorOlderThanLoadedMessages(messages: List<ChatMessage>, anchor: ChatScrollAnchor): Boolean {
-    if (anchor.messageId == 0L) return false
-    val oldestLoadedId = messages.asSequence().filter { it.id > 0L }.minOfOrNull { it.id } ?: return false
-    return anchor.messageId < oldestLoadedId
-}
+internal fun isAnchorOlderThanLoadedMessages(messages: List<ChatMessage>, anchor: ChatScrollAnchor): Boolean =
+    isAnchorOlderThanLoadedId(oldestLoadedMessageId(messages), anchor)
+
+/** The oldest real loaded id is the page edge: it changes exactly when an older page extends the window. */
+internal fun oldestLoadedMessageId(messages: List<ChatMessage>): Long? =
+    messages.asSequence().filter { it.id > 0L }.minOfOrNull { it.id }
+
+internal fun isAnchorOlderThanLoadedId(oldestLoadedId: Long?, anchor: ChatScrollAnchor): Boolean =
+    anchor.messageId != 0L && oldestLoadedId != null && anchor.messageId < oldestLoadedId
 
 /** Index 0 can still belong to the layout before a skipped arrival. Accept only a known bottom row. */
 internal fun isMeasuredBottomForArrival(

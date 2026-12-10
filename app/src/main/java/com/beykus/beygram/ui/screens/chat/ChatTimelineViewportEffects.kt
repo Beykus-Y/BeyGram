@@ -13,6 +13,12 @@ import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.motion.scrollToItemRespectingMotion
 import kotlinx.coroutines.flow.distinctUntilChanged
 
+/**
+ * [anchorEdge] changes with every older page while the saved anchor is still below the loaded window. A plain boolean
+ * would stay `true` after such a page and `distinctUntilChanged` would stop the next request.
+ */
+private data class OlderHistoryLoadRequest(val shouldLoad: Boolean, val anchorEdge: Long?)
+
 @Composable
 internal fun ChatOlderHistoryEffect(
     conversation: ConversationRepository,
@@ -36,16 +42,19 @@ internal fun ChatOlderHistoryEffect(
                 pendingAnchor.isFresh(System.currentTimeMillis()) &&
                 autoLoadHistory.hasOlderMessages && !autoLoadHistory.isLoading && autoLoadHistory.error == null &&
                 isAnchorOlderThanLoadedMessages(autoLoadHistory.messages, pendingAnchor)
-            anchorOlderThanWindow || shouldAutoLoadOlderMessages(
-                lastVisibleItemIndex = listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1,
-                loadedItemCount = autoLoadRowCount,
-                hasOlderMessages = autoLoadHistory.hasOlderMessages,
-                isLoading = autoLoadHistory.isLoading,
-                hasError = autoLoadHistory.error != null,
-                openingSettled = scrollPosition.readBoundaryChecked
+            OlderHistoryLoadRequest(
+                shouldLoad = anchorOlderThanWindow || shouldAutoLoadOlderMessages(
+                    lastVisibleItemIndex = listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1,
+                    loadedItemCount = autoLoadRowCount,
+                    hasOlderMessages = autoLoadHistory.hasOlderMessages,
+                    isLoading = autoLoadHistory.isLoading,
+                    hasError = autoLoadHistory.error != null,
+                    openingSettled = scrollPosition.readBoundaryChecked
+                ),
+                anchorEdge = if (anchorOlderThanWindow) oldestLoadedMessageId(autoLoadHistory.messages) else null,
             )
-        }.distinctUntilChanged().collect { shouldLoad ->
-            if (shouldLoad) {
+        }.distinctUntilChanged().collect { request ->
+            if (request.shouldLoad) {
                 if (forumTopicId > 0L) conversation.loadOlderForumTopicMessages(chatId, forumTopicId)
                 else conversation.loadOlderMessages(chatId)
             }
