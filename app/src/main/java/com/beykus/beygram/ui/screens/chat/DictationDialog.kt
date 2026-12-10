@@ -133,7 +133,7 @@ internal fun rememberChatDictation(
     onCaptureUnavailable: () -> Unit = {},
     onStartRequested: () -> Unit = {},
     onTargetAbandoned: () -> Unit = {},
-    onText: (String) -> Unit,
+    onText: (String) -> Boolean,
     onVoice: (OutgoingMedia) -> Unit,
 ): ChatDictation = key(accountId, chatId, topicId, language) {
     val context = LocalContext.current

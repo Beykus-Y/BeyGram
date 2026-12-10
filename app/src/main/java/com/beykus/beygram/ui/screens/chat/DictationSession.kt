@@ -81,7 +81,7 @@ internal class DictationSession(
     private val language: SpeechLanguage,
     private val canCapture: () -> Boolean,
     private val onRecording: (Boolean) -> Unit,
-    private val onText: (String) -> Unit,
+    private val onText: (String) -> Boolean,
     private val onVoice: (OutgoingMedia) -> Unit,
     /** Called only if the opt-in PCM microphone cannot start before it has captured any audio. */
     private val onCaptureUnavailable: () -> Unit = {},
@@ -112,6 +112,7 @@ internal class DictationSession(
     private var voiceJob: Job? = null
     // Invalidates any capture/encoding coroutine that outlives a cancel or a new session.
     private var runId = 0L
+    private var captureTiming: DictationCaptureTiming? = null
     private val paused = AtomicBoolean(false)
     private val pauseRequestedDuringPreparation = AtomicBoolean(false)
     private val finishRequested = AtomicBoolean(false)
@@ -123,6 +124,7 @@ internal class DictationSession(
     fun start() {
         if (mutableUi.value.phase != DictationPhase.Idle || !canCapture()) return
         val token = ++runId
+        captureTiming = DictationTimingLog.start()
         mutableUi.value = DictationUiState(phase = DictationPhase.Preparing)
         preparationJob = scope.launch {
             val supported = runCatching { service.isSupported() }.getOrDefault(false)
@@ -146,6 +148,7 @@ internal class DictationSession(
      */
     fun startVoiceNote() {
         if (mutableUi.value.phase != DictationPhase.Idle || !canCapture()) return
+        captureTiming = DictationTimingLog.start()
         beginCapture()
     }
 
@@ -174,6 +177,7 @@ internal class DictationSession(
     fun confirmStart() {
         if (mutableSetup.value == null || !canCapture()) return
         mutableSetup.value = null
+        captureTiming = DictationTimingLog.start()
         beginCapture()
     }
 
@@ -202,6 +206,7 @@ internal class DictationSession(
         when (dictationLifecycleStopAction(mutableUi.value.phase)) {
             DictationLifecycleStopAction.CancelPending -> {
                 runId++
+                captureTiming = null
                 preparationJob?.cancel()
                 preparationJob = null
                 sessionJob?.cancel()
@@ -224,6 +229,7 @@ internal class DictationSession(
     fun finish() {
         when (mutableUi.value.phase) {
             DictationPhase.Listening, DictationPhase.Paused -> {
+                captureTiming?.finishRequested()
                 paused.set(false)
                 finishRequested.set(true)
                 mutableUi.value = mutableUi.value.copy(phase = DictationPhase.Finalizing, level = 0f)
@@ -272,6 +278,7 @@ internal class DictationSession(
     }
 
     private fun stopSession() {
+        captureTiming = null
         finishRequested.set(true)
         paused.set(false)
         voiceRequested.set(false)
@@ -284,6 +291,7 @@ internal class DictationSession(
     }
 
     private fun presentSetup(state: DictationSetupUi) {
+        captureTiming = null
         mutableUi.value = DictationUiState()
         mutableSetup.value = state
     }
@@ -298,10 +306,11 @@ internal class DictationSession(
         paused.set(false)
         pauseRequestedDuringPreparation.set(false)
         mutableUi.value = DictationUiState(phase = DictationPhase.Preparing)
-        sessionJob = scope.launch { captureLoop(token) }
+        val timing = captureTiming
+        sessionJob = scope.launch { captureLoop(token, timing) }
     }
 
-    private suspend fun captureLoop(token: Long) {
+    private suspend fun captureLoop(token: Long, timing: DictationCaptureTiming?) {
         val tap = BoundedSpeechPcmTap()
         try {
             val directory = prepareCaptureDirectory(appContext.cacheDir)
@@ -328,7 +337,9 @@ internal class DictationSession(
                 val live = async {
                     try {
                         service.stream(language, tap.flow) { event ->
-                            withContext(Dispatchers.Main.immediate) { applyPartial(event) }
+                            withContext(Dispatchers.Main.immediate) {
+                                applyPartial(event, timing?.takeIf { it === captureTiming })
+                            }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -338,6 +349,7 @@ internal class DictationSession(
                 }
                 val frames = withContext(Dispatchers.IO) {
                     captureAudio(raw, { paused.get() }, { finishRequested.get() }, canCapture) { block, milliseconds ->
+                        if (timing != null && block.count > 0) timing.firstPcm()
                         lastElapsedMs = milliseconds
                         if (!overflow.get() && !tap.offer(block)) {
                             overflow.set(true)
@@ -387,7 +399,7 @@ internal class DictationSession(
                 }
                 val text = result?.text.orEmpty()
                 if (text.isNotBlank()) {
-                    closeAndCommit(text)
+                    closeAndCommit(text, timing)
                 } else {
                     fail(
                         if (result == null) R.string.bg_speech_recognition_error else R.string.bg_speech_no_words,
@@ -420,12 +432,13 @@ internal class DictationSession(
         }
     }
 
-    private fun applyPartial(event: SpeechPartial) {
+    private fun applyPartial(event: SpeechPartial, timing: DictationCaptureTiming?) {
         val current = mutableUi.value
         if (current.phase != DictationPhase.Listening && current.phase != DictationPhase.Paused) return
         val stable = SpeechTranscript(language.code, event.committed + event.stable).text
         val draft = SpeechTranscript(language.code, event.draft).text
         mutableUi.value = current.copy(stableText = stable, draftText = draft)
+        if (timing != null && (stable.isNotBlank() || draft.isNotBlank())) timing.firstPartial()
     }
 
     private fun fail(message: Int, keepVoice: Boolean) {
@@ -439,11 +452,13 @@ internal class DictationSession(
         onRecording(false)
     }
 
-    private fun closeAndCommit(text: String) {
+    private fun closeAndCommit(text: String, timing: DictationCaptureTiming? = null) {
+        val acceptedTiming = timing?.takeIf { it === captureTiming }
+        captureTiming = null
         sessionJob = null
         mutableUi.value = DictationUiState()
         cleanup()
-        onText(text)
+        if (onText(text) && acceptedTiming != null) DictationTimingLog.draftCommitted(acceptedTiming)
     }
 
     private fun encodeAndSend() {
