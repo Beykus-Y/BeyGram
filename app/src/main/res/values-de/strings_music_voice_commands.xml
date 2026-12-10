@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_voice_opt_in">Sprachbefehle für den Player (experimentell)</string>
+    <string name="music_voice_opt_in_detail">Nur im geöffneten Player mit einem installierten BG-Speech-Modell für Russisch oder Englisch. Befehle bleiben auf diesem Gerät.</string>
+    <string name="music_voice_button">Sprachbefehl</string>
+    <string name="music_voice_preparing">Mikrofon wird vorbereitet…</string>
+    <string name="music_voice_listening">Sag „Pause“, „Fortsetzen“, „Nächster Titel“ oder „Vorheriger Titel“ auf Russisch oder Englisch.</string>
+    <string name="music_voice_finish">Befehl beenden</string>
+    <string name="music_voice_cancel">Abbrechen</string>
+    <string name="music_voice_processing">Befehl wird erkannt…</string>
+    <string name="music_voice_applied">Befehl angenommen</string>
+    <string name="music_voice_not_understood">Befehl nicht erkannt</string>
+    <string name="music_voice_grant_mic">Erlaube den Mikrofonzugriff und tippe erneut.</string>
+    <string name="music_voice_unavailable">Sprachbefehle sind für diesen Wiedergabemodus oder diese Sprache nicht verfügbar.</string>
+    <string name="music_voice_model_missing">Installiere ein kompatibles Modell in den BG-Speech-Einstellungen.</string>
+    <string name="music_voice_interrupted">Der Befehl konnte nicht aufgenommen werden. Prüfe das Mikrofon und versuche es an einem ruhigen Ort erneut.</string>
+</resources>

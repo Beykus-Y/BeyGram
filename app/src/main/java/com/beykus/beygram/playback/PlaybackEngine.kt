@@ -2224,8 +2224,90 @@ object PlaybackEngine {
 
     private var interruption: Interruption? = null
 
+    private var musicVoiceControlEpoch = 0L
+
     private fun invalidateInterruptionResume() {
+        musicVoiceControlEpoch++
         interruption?.wasPlaying = false
+    }
+
+    /** Main-thread lease: only an isolated, steady regular music renderer is supported in this pilot. */
+    internal class MusicVoicePlaybackLease(
+        val key: String,
+        val occurrenceId: String,
+        val account: String?,
+        val queue: List<PlaybackItem>,
+        val transition: Long,
+        val control: Long,
+        val position: Long,
+    )
+
+    private fun musicVoiceRouteSupported(): Boolean {
+        val state = _state.value
+        return exo != null && controls != null && state.item?.let { it.isMusic && !it.systemPrivate } == true &&
+            !state.bgMixActive && !state.bgMixPreparing && !bgMixHandoverFading &&
+            bgMixHandoverJob?.isActive != true && !crossfader.isOverlapping() &&
+            !state.isBuffering && !state.waitingForNetwork && !state.waitingForFocus &&
+            !state.ended && !state.failed && !focusSuspended && recordingOwners.isEmpty() &&
+            !speechState.value.intentPlaying && !speechState.value.waitingForFocus
+    }
+
+    internal fun beginMusicVoiceCommand(): MusicVoicePlaybackLease? {
+        if (!foreground || interruption != null || !musicVoiceRouteSupported()) return null
+        val state = _state.value
+        val item = state.item ?: return null
+        val lease = MusicVoicePlaybackLease(
+            item.key, item.occurrenceId, activeAccountId, state.queue, transitionToken, musicVoiceControlEpoch,
+            exo?.currentPosition ?: return null,
+        )
+        val wasPlaying = state.playing || state.intentPlaying
+        interruption = Interruption(mutableSetOf(lease), wasPlaying, SystemClock.elapsedRealtime(), item.key)
+        if (wasPlaying) pauseMusicForInterruption()
+        return lease
+    }
+
+    internal fun isMusicVoiceCommandCurrent(lease: MusicVoicePlaybackLease): Boolean {
+        val state = _state.value
+        return foreground && interruption?.owners?.singleOrNull() === lease && musicVoiceRouteSupported() &&
+            !state.playing && !state.intentPlaying && state.item?.key == lease.key &&
+            state.item?.occurrenceId == lease.occurrenceId && state.queue === lease.queue &&
+            activeAccountId == lease.account && transitionToken == lease.transition &&
+            musicVoiceControlEpoch == lease.control &&
+            kotlin.math.abs((exo?.currentPosition ?: return false) - lease.position) <= 250L
+    }
+
+    internal fun finishMusicVoiceCommand(
+        lease: MusicVoicePlaybackLease,
+        command: MusicVoiceCommand?,
+        mayRestore: Boolean = true,
+    ): Boolean {
+        val current = isMusicVoiceCommandCurrent(lease)
+        val owner = interruption?.takeIf { it.owners.singleOrNull() === lease }
+        val wantedPlaying = owner?.wasPlaying == true
+        val state = _state.value
+        val available = current && when (command) {
+            MusicVoiceCommand.Next -> state.canNext
+            MusicVoiceCommand.Previous -> state.canPrevious
+            MusicVoiceCommand.Play, MusicVoiceCommand.Pause -> true
+            null -> false
+        }
+        if (!current || available || !mayRestore) owner?.wasPlaying = false
+        endInterruption(lease)
+        if (!available) return false
+        when (command) {
+            MusicVoiceCommand.Play -> controls?.play()
+            MusicVoiceCommand.Pause -> controls?.pause()
+            MusicVoiceCommand.Next -> {
+                next()
+                if (wantedPlaying) controls?.play()
+            }
+            MusicVoiceCommand.Previous -> {
+                previous()
+                if (wantedPlaying) controls?.play()
+            }
+            null -> return false
+        }
+        return true
     }
 
     /**

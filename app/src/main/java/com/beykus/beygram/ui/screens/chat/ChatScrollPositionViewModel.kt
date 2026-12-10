@@ -26,7 +26,18 @@ internal class ChatScrollPositionViewModel : ViewModel() {
     /** Message-based position, kept across visits within [CHAT_SCROLL_ANCHOR_TTL_MS]; index and offset above are the fallback. */
     var anchor: ChatScrollAnchor? = null
     /** Set once the anchor has been applied, or decided not to apply, for the current composition of the list. */
-    var anchorRestored = false
+    private var restoredAnchor by mutableStateOf(false)
+    var anchorRestored: Boolean
+        get() = restoredAnchor
+        set(value) {
+            restoredAnchor = value
+            anchorPagingAllowed = false
+            if (!value) anchorPagingAbandoned = false
+        }
+    /** Granted only by the opening owner, never ahead of a focus, jump or unread separator. */
+    var anchorPagingAllowed by mutableStateOf(false)
+    /** A bounded automatic search with no confirmed position ends for this visit. */
+    var anchorPagingAbandoned by mutableStateOf(false)
     /** Time of the last send started from this device; zero when none is waiting for its message. */
     var localSendAtMs = 0L
     /** Key of the row that was at the bottom of the list before the last arrival, to tell whether the list was at the bottom. */

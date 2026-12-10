@@ -1,5 +1,7 @@
 package com.beykus.beygram.ui.screens.chat
 
+import com.beykus.beygram.domain.model.ChatMessage
+
 /**
  * Where the chat list was, by message rather than by row index. Row indexes shift when messages arrive or history loads,
  * so the restored position follows the message that was on screen.
@@ -62,6 +64,23 @@ internal fun chatScrollAnchorOf(
     )
 }
 
+/**
+ * The saved message is older than every loaded row, so an older page may still contain it. A missing message inside
+ * the loaded id range was deleted; it must fall back to a neighbour instead of paging through the whole history.
+ */
+internal fun isAnchorOlderThanLoadedWindow(items: List<ChatMessageListItem>, anchor: ChatScrollAnchor): Boolean =
+    isAnchorOlderThanLoadedMessages(items.flatMap { it.messages }, anchor)
+
+internal fun isAnchorOlderThanLoadedMessages(messages: List<ChatMessage>, anchor: ChatScrollAnchor): Boolean =
+    isAnchorOlderThanLoadedId(oldestLoadedMessageId(messages), anchor)
+
+/** The oldest real loaded id is the page edge: it changes exactly when an older page extends the window. */
+internal fun oldestLoadedMessageId(messages: List<ChatMessage>): Long? =
+    messages.asSequence().filter { it.id > 0L }.minOfOrNull { it.id }
+
+internal fun isAnchorOlderThanLoadedId(oldestLoadedId: Long?, anchor: ChatScrollAnchor): Boolean =
+    !anchor.atBottom && anchor.messageId > 0L && oldestLoadedId != null && anchor.messageId < oldestLoadedId
+
 /** Index 0 can still belong to the layout before a skipped arrival. Accept only a known bottom row. */
 internal fun isMeasuredBottomForArrival(
     atBottomPosition: Boolean,
@@ -95,3 +114,62 @@ internal fun chatBottomKeyAfterArrival(
     measuredFirstKey: String?,
     newestRowKey: String?,
 ): String? = newestRowKey.takeIf { followed || (atBottomPosition && measuredFirstKey == newestRowKey) }
+
+/** Scroll and paging must agree on the repository's raw oldest ID, even when a row is filtered out. */
+internal fun mayLoadSavedAnchor(
+    rawEdge: Long?,
+    anchor: ChatScrollAnchor,
+    hasOlder: Boolean,
+    hasError: Boolean,
+): Boolean = hasOlder && !hasError && isAnchorOlderThanLoadedId(rawEdge, anchor)
+
+internal fun savedAnchorRequestEdge(
+    rawEdge: Long?,
+    anchor: ChatScrollAnchor,
+    isLoading: Boolean,
+    hasOlder: Boolean,
+    hasError: Boolean,
+): Long? = rawEdge?.takeIf { !isLoading && mayLoadSavedAnchor(it, anchor, hasOlder, hasError) }
+
+internal sealed interface SavedAnchorOpening {
+    data object RequestOlder : SavedAnchorOpening
+    data object AwaitCurrentLoad : SavedAnchorOpening
+    data class Scroll(val index: Int, val offset: Int) : SavedAnchorOpening
+}
+
+internal fun savedAnchorOpening(
+    items: List<ChatMessageListItem>,
+    anchor: ChatScrollAnchor,
+    rawEdge: Long?,
+    isLoading: Boolean,
+    hasOlder: Boolean,
+    hasError: Boolean,
+    abandoned: Boolean,
+): SavedAnchorOpening {
+    if (anchor.atBottom) return SavedAnchorOpening.Scroll(0, 0)
+    val found = items.any { item ->
+        item.key == anchor.key || (anchor.messageId > 0L && item.messages.any { it.id == anchor.messageId })
+    }
+    val searching = !found && mayLoadSavedAnchor(rawEdge, anchor, hasOlder, hasError)
+    if (searching && !abandoned) return SavedAnchorOpening.RequestOlder
+    if (!found && isLoading && !abandoned && !hasError && hasOlder) {
+        return SavedAnchorOpening.AwaitCurrentLoad
+    }
+    val index = if (searching) null else resolveAnchorIndex(items, anchor)
+    return if (index == null) SavedAnchorOpening.Scroll(0, 0)
+    else SavedAnchorOpening.Scroll(index, anchor.offset)
+}
+
+/** A deleted edge or duplicate page does not constitute progress towards an older anchor. */
+internal class SavedAnchorPageBudget(private val limit: Int = 8) {
+    var requests: Int = 0
+        private set
+    private var lastRequestedEdge: Long? = null
+
+    fun request(edge: Long): Boolean {
+        if (requests >= limit || lastRequestedEdge?.let { edge >= it } == true) return false
+        lastRequestedEdge = edge
+        ++requests
+        return true
+    }
+}
