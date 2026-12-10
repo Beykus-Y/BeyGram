@@ -342,7 +342,10 @@ internal fun LyricsPanel(
         )
     }
     val audioDownload by rememberLyricsAudioDownloadState(player.item)
-    val speechTrack = lyricsSpeechTrack(player.item, trackIdentity, audioDownload)
+    // File readiness is tied to track/transfer changes, not position updates or progress ticks.
+    val speechTrack = remember(player.item, trackIdentity, audioDownload.completedLocalPath) {
+        lyricsSpeechTrack(player.item, trackIdentity, audioDownload)
+    }
     val audioUsePolicy = remember(speechTrack) {
         lyricsAudioUsePolicy(track = speechTrack, hasLocalAudio = speechTrack.localFilePath != null)
     }
