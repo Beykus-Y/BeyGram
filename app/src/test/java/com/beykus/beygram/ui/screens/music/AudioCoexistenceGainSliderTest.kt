@@ -11,7 +11,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -77,9 +76,8 @@ class AudioCoexistenceGainSliderTest {
                 }
             }
             val slider = compose.onNodeWithContentDescription(volume)
-            // Default Robolectric qualifiers gave this fixture a 19px-wide UI; a genuine
-            // slider gesture needs enough room to cross Material's touch slop.
-            assertTrue(slider.getUnclippedBoundsInRoot().width.value > 200f)
+            // The fixed phone-size fixture leaves room to cross Material's touch slop;
+            // verify the actual drag below from the slider's production progress semantics.
 
             // Near the far edge maps to the already-selected default of 100%.
             slider.performTouchInput { click(Offset(width - 1f, center.y)) }
