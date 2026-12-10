@@ -138,8 +138,8 @@
     <string name="composer_quality_mode_compact">Compact</string>
     <string name="composer_quality_mode_balanced">Balanced</string>
     <string name="composer_quality_mode_original">Original</string>
-    <string name="composer_quality_video_compact_desc">480p · about 1.2 Mbps</string>
-    <string name="composer_quality_video_balanced_desc">720p · about 2.5 Mbps</string>
+    <string name="composer_quality_video_compact_desc">Target: 480p · about 1.2 Mbps</string>
+    <string name="composer_quality_video_balanced_desc">Target: 720p · about 2.5 Mbps</string>
     <string name="composer_quality_video_original_desc">No re-encode · original video</string>
     <string name="composer_quality_audio_compact_desc">48 kbps · smaller file</string>
     <string name="composer_quality_audio_balanced_desc">96 kbps · good quality</string>
@@ -152,7 +152,7 @@
     <string name="composer_quality_delivery">Send as</string>
     <string name="composer_quality_delivery_media">Media</string>
     <string name="composer_quality_delivery_file">File</string>
-    <string name="composer_quality_delivery_media_hint">Video in chat, compressed when needed.</string>
+    <string name="composer_quality_delivery_media_hint">Compression can reduce resolution. Choose Original to keep the source resolution.</string>
     <string name="composer_quality_delivery_file_hint">Original file without compression.</string>
     <string name="composer_quality_hint_efficient">The file is already efficient — it will be sent as is.</string>
     <string name="composer_quality_hint_unknown">Could not read the media details — the original will be sent.</string>

@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.chat
 
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -14,6 +15,7 @@ import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.motion.scrollToItemRespectingMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private const val ANCHOR_RESTORE_SEARCH_TIMEOUT_MS = 12_000L
@@ -105,6 +107,16 @@ internal fun ChatTimelineOpeningEffects(
     // Появление кружка в ленте прокручивает к низу, как и исходящее сообщение.
     LaunchedEffect(listState, scrollPosition, pendingRecording) {
         if (pendingRecording != null) listState.scrollToItemRespectingMotion(0, motionInstant = listScrollInstant)
+    }
+    // A real drag takes the opening away from the saved anchor, including after the finger is released.
+    // Fling/programmatic scroll state is not a request from the reader to skip restoration.
+    val restoreIsPending = !scrollPosition.anchorRestored && scrollPosition.anchor != null
+    LaunchedEffect(listState, scrollPosition, restoreIsPending) {
+        if (!restoreIsPending) return@LaunchedEffect
+        listState.interactionSource.interactions.first { it is DragInteraction.Start }
+        // Settling here clears anchorPagingAllowed. In-flight repository pages can still update the
+        // list, but neither a late match nor the search timeout may move the viewport.
+        if (!scrollPosition.anchorRestored) scrollPosition.anchorRestored = true
     }
     // Restores the position saved when the chat was left. Another opening owns the position while a jump, a focused message
     // or the unread separator is pending: a restore that ran after the separator was placed would move it.
