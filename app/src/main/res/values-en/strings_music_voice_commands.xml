@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_voice_opt_in">Voice commands for the player (experimental)</string>
+    <string name="music_voice_opt_in_detail">Only in the open player with an installed Russian or English BG Speech model. Commands stay on this device.</string>
+    <string name="music_voice_button">Voice command</string>
+    <string name="music_voice_preparing">Preparing microphone…</string>
+    <string name="music_voice_listening">Say pause, resume, next track, or previous track.</string>
+    <string name="music_voice_finish">Finish command</string>
+    <string name="music_voice_cancel">Cancel</string>
+    <string name="music_voice_processing">Recognizing command…</string>
+    <string name="music_voice_applied">Command accepted</string>
+    <string name="music_voice_not_understood">Command not recognized</string>
+    <string name="music_voice_grant_mic">Allow microphone access and tap again.</string>
+    <string name="music_voice_unavailable">Voice commands are unavailable for this player mode or language.</string>
+    <string name="music_voice_model_missing">Install a compatible model in BG Speech settings.</string>
+    <string name="music_voice_interrupted">Could not record the command. Check the microphone and retry in a quiet place.</string>
+</resources>
