@@ -173,6 +173,7 @@
     <string name="composer_menu_chat_unavailable">Envoyez ou retirez d’abord les pièces jointes préparées.</string>
     <string name="composer_quality_all_title">Qualité pour tous</string>
     <string name="camera_video_storage_estimate">Estimation avec la qualité sélectionnée : jusqu’à %1$s</string>
+    <string name="camera_video_profile_unavailable">La résolution choisie est indisponible. Le mode automatique est activé.</string>
     <string name="camera_video_storage_low">Espace insuffisant pour enregistrer une vidéo</string>
     <string name="camera_video_auto">Auto</string>
     <string name="camera_video_compact">Compact</string>

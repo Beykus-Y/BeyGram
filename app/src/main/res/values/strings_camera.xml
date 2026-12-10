@@ -173,6 +173,7 @@
     <string name="composer_menu_chat_unavailable">Сначала отправьте или уберите подготовленные вложения.</string>
     <string name="composer_quality_all_title">Качество для всех</string>
     <string name="camera_video_storage_estimate">Оценка для выбранного качества: до %1$s</string>
+    <string name="camera_video_profile_unavailable">Выбранное разрешение недоступно. Включено авто.</string>
     <string name="camera_video_storage_low">Недостаточно места для записи видео</string>
     <string name="camera_video_auto">Авто</string>
     <string name="camera_video_compact">Компактное</string>
