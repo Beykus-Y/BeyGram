@@ -40,6 +40,10 @@ internal class ChatScrollPositionViewModel : ViewModel() {
     var anchorPagingAbandoned by mutableStateOf(false)
     /** Time of the last send started from this device; zero when none is waiting for its message. */
     var localSendAtMs = 0L
+    /** True while the reader owns the scroll (active drag or its fling); programmatic scrolls do not set it. */
+    var userScrollInProgress = false
+    /** True while a follow-to-bottom scroll started by the arrival effect is running, or was cancelled by a newer arrival. */
+    var followingToBottom = false
     /** Key of the row that was at the bottom of the list before the last arrival, to tell whether the list was at the bottom. */
     var previousFirstKey: String? = null
     /** Bottom of the last handled timeline, even when its arrival did not move the viewport. */
@@ -64,6 +68,8 @@ internal class ChatScrollPositionViewModel : ViewModel() {
         seenNewestId = 0L
         anchorRestored = false
         localSendAtMs = 0L
+        userScrollInProgress = false
+        followingToBottom = false
         previousFirstKey = null
         lastArrivalRowKey = null
     }

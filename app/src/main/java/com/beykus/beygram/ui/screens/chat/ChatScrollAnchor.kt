@@ -97,8 +97,17 @@ internal fun wasAtChatBottomForArrival(
     nearBottomOffset: Boolean,
     measuredFirstKey: String?,
     previousBottomKey: String?,
+    followingToBottom: Boolean = false,
 ): Boolean = atBottomPosition ||
-    (nearBottomOffset && measuredFirstKey != null && measuredFirstKey == previousBottomKey)
+    (measuredFirstKey != null && measuredFirstKey == previousBottomKey && (nearBottomOffset || followingToBottom))
+
+/**
+ * Reader-owned scrolling: an active drag, or the fling it started, until the list settles. A programmatic scroll
+ * (anchor restore, jump, or following a new arrival) never sets it, so an arrival during our own scroll is not
+ * mistaken for the reader leaving the bottom. [previous] carries the state across the drag-to-fling handover.
+ */
+internal fun userScrollInProgressAfter(previous: Boolean, dragging: Boolean, anyScrollInProgress: Boolean): Boolean =
+    dragging || (previous && anyScrollInProgress)
 
 /** Decide if a newly arrived newest message should move the list to the bottom. */
 internal fun shouldFollowNewest(wasAtBottom: Boolean, userScrolling: Boolean, newestOutgoing: Boolean, localSendPending: Boolean, hasNewerMessages: Boolean): Boolean =

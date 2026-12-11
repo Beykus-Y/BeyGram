@@ -95,9 +95,26 @@ internal class MessageHistoryStore(private val maxCachedChats: Int = 16, maxStat
         markChanged(message.chatId, message.id)
         if (replaces != null && replaces != message.id) retire(message.chatId, listOf(replaces))
         val state = flow(message.chatId)
-        // A jump window does not reach the newest messages, so an incoming message would leave a gap; it shows once they load.
-        if (state.value.hasNewerMessages && replaces == null && message.sendState == MessageSendState.Sent && state.value.messages.none { it.id == message.id }) return@synchronized
         val history = state.value
+        // A jump window does not reach the newest messages, so an incoming message would leave a gap if it joined
+        // the window; it shows once they load. Keep it outside the window instead of dropping it: updates and
+        // deletions still reach it, and a page snapshot taken before it arrived cannot overwrite it with a stale copy.
+        if (history.hasNewerMessages && replaces == null && message.sendState == MessageSendState.Sent && history.messages.none { it.id == message.id }) {
+            if (!retiredIds[message.chatId].orEmpty().blocks(message)) {
+                val outsideIndex = indexOfId(history.outsideWindowMessages, message.id)
+                val outside = if (outsideIndex >= 0) {
+                    history.outsideWindowMessages.updatedRowAt(outsideIndex) { message }
+                } else {
+                    history.outsideWindowMessages + message
+                }
+                if (outside !== history.outsideWindowMessages) {
+                    beforePublish?.invoke()
+                    state.value = history.copy(outsideWindowMessages = outside)
+                    keepCached(message.chatId)
+                }
+            }
+            return@synchronized
+        }
         val replacedWasVisible = replaces != null && history.messages.any { it.id == replaces }
         val inserted = history.messages.none { it.id == message.id }
         // A confirmed send replaces the temporary bubble the user already saw, so the server id is not a new arrival.

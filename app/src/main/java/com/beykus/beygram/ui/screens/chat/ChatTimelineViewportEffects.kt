@@ -146,6 +146,43 @@ internal fun ChatTimelineOpeningEffects(
             }
         }
     }
+    // Reader-owned scrolling (a drag, then its fling until the list settles) as opposed to programmatic scrolls.
+    // Only the reader's own movement may stop the timeline from following a new arrival: isScrollInProgress also
+    // covers our own follow animation, and mistaking that for the reader would cancel the follow on a burst arrival
+    // and lose the bottom marker for the arrivals after it.
+    LaunchedEffect(listState, scrollPosition) {
+        var dragging = false
+        val dragTracker = launch {
+            listState.interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is DragInteraction.Start -> {
+                        dragging = true
+                        // The reader takes the list over: a follow scroll cancelled by this drag must not resume.
+                        scrollPosition.followingToBottom = false
+                        scrollPosition.userScrollInProgress = userScrollInProgressAfter(
+                            scrollPosition.userScrollInProgress, dragging, listState.isScrollInProgress,
+                        )
+                    }
+                    is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                        dragging = false
+                        scrollPosition.userScrollInProgress = userScrollInProgressAfter(
+                            scrollPosition.userScrollInProgress, dragging, listState.isScrollInProgress,
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        try {
+            snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+                scrollPosition.userScrollInProgress = userScrollInProgressAfter(
+                    scrollPosition.userScrollInProgress, dragging, scrolling,
+                )
+            }
+        } finally {
+            dragTracker.cancel()
+        }
+    }
     LaunchedEffect(listState, scrollPosition, newest?.id) {
         // A message sent while the chat opens drops the boundary: the list goes to the bottom and the boundary is not placed.
         val arrived = scrollPosition.seenNewestId != 0L && newest != null && newest.id != scrollPosition.seenNewestId
@@ -170,14 +207,25 @@ internal fun ChatTimelineOpeningEffects(
         val measuredFirstKey = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstIndex }?.key as? String
         val wasAtBottom = wasAtChatBottomForArrival(
             isMeasuredBottomForArrival(atBottomPosition, arrived, measuredFirstKey, previousTimelineBottomKey, newestRowKey),
-            nearBottomOffset, measuredFirstKey, scrollPosition.previousFirstKey
+            nearBottomOffset, measuredFirstKey, scrollPosition.previousFirstKey,
+            followingToBottom = scrollPosition.followingToBottom,
         )
         val follow = newest != null && shouldFollowNewest(
-            wasAtBottom, listState.isScrollInProgress, newest.isOutgoing, localSend, history.hasNewerMessages
+            wasAtBottom, scrollPosition.userScrollInProgress, newest.isOutgoing, localSend, history.hasNewerMessages
         )
         if (follow) {
-            listState.scrollToItemRespectingMotion(0, motionInstant = listScrollInstant)
+            scrollPosition.followingToBottom = true
+            var completed = false
+            try {
+                listState.scrollToItemRespectingMotion(0, motionInstant = listScrollInstant)
+                completed = true
+            } finally {
+                // A newer burst arrival cancels this effect and follows again; only a finished scroll clears the marker.
+                if (completed) scrollPosition.followingToBottom = false
+            }
             if (localSend) scrollPosition.consumeLocalSend()
+        } else {
+            scrollPosition.followingToBottom = false
         }
         scrollPosition.previousFirstKey = chatBottomKeyAfterArrival(
             followed = follow,

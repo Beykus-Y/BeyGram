@@ -195,6 +195,51 @@ class ChatTimelineViewportRegressionTest {
         }
     }
 
+    @Test
+    fun burstArrivalDuringFollowAnimationStillEndsAtNewest() {
+        val rowsState = mutableStateOf(items(200L downTo 121L))
+        val historyState = mutableStateOf(
+            ChatHistory(messages = rowsState.value.flatMap { it.messages }, hasOlderMessages = true)
+        )
+        fun publish(newRows: List<ChatMessageListItem>) {
+            rowsState.value = newRows
+            historyState.value = ChatHistory(messages = newRows.flatMap { it.messages }, hasOlderMessages = true)
+        }
+        val requests = mutableIntStateOf(0)
+        val position = ChatScrollPositionViewModel().apply {
+            readBoundaryChecked = true
+            seenNewestId = 200L
+            anchorRestored = true
+        }
+        val repository = countingRepository(requests)
+        lateinit var list: LazyListState
+        compose.setContent {
+            AnchorHarness(rowsState.value, historyState.value, repository, position) { list = it }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(0, list.firstVisibleItemIndex)
+            assertTrue(list.layoutInfo.visibleItemsInfo.any { it.key == "message:200" })
+        }
+
+        compose.mainClock.autoAdvance = false
+        // First burst message: the arrival effect follows it with an animated scroll to the bottom.
+        publish(listOf(item(201L)) + rowsState.value)
+        compose.mainClock.advanceTimeBy(32L)
+        // Second burst message lands while our own follow scroll is still running. That is not the reader
+        // scrolling away, so the follow must restart towards the new bottom instead of expiring.
+        publish(listOf(item(202L)) + rowsState.value)
+        compose.mainClock.advanceTimeBy(32L)
+        compose.mainClock.autoAdvance = true
+        compose.waitUntil(timeoutMillis = 5_000) {
+            list.firstVisibleItemIndex == 0 &&
+                list.layoutInfo.visibleItemsInfo.any { it.key == "message:202" }
+        }
+        compose.runOnIdle {
+            assertEquals(202L, rowsState.value.first().messages.first().id)
+        }
+    }
+
     private fun positionFor(id: Long, atBottom: Boolean = false) = ChatScrollPositionViewModel().apply {
         readBoundaryChecked = true
         seenNewestId = 200L

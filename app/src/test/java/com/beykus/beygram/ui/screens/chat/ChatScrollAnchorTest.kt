@@ -181,6 +181,37 @@ class ChatScrollAnchorTest {
         assertFalse(wasAtChatBottomForArrival(false, false, "message:50", "message:50"))
     }
 
+    @Test fun programmaticScrollIsNotReaderScroll() {
+        // A scroll in progress with no drag behind it is ours (restore, jump, or a follow animation).
+        assertFalse(userScrollInProgressAfter(previous = false, dragging = false, anyScrollInProgress = true))
+        assertFalse(userScrollInProgressAfter(previous = false, dragging = false, anyScrollInProgress = false))
+    }
+
+    @Test fun dragAndItsFlingStayReaderScrollUntilTheListSettles() {
+        assertTrue(userScrollInProgressAfter(previous = false, dragging = true, anyScrollInProgress = false))
+        assertTrue(userScrollInProgressAfter(previous = false, dragging = true, anyScrollInProgress = true))
+        // Finger released, momentum still running: still the reader's scroll.
+        assertTrue(userScrollInProgressAfter(previous = true, dragging = false, anyScrollInProgress = true))
+        assertFalse(userScrollInProgressAfter(previous = true, dragging = false, anyScrollInProgress = false))
+    }
+
+    @Test fun burstArrivalDuringOwnFollowAnimationKeepsTheBottom() {
+        // The first burst message was followed, so its row is the bottom marker. Mid-animation that row is first
+        // visible with the remaining animation distance as its offset, which is not a reader scrolling past it.
+        val wasAtBottom = wasAtChatBottomForArrival(
+            atBottomPosition = false, nearBottomOffset = false,
+            measuredFirstKey = "message:60", previousBottomKey = "message:60", followingToBottom = true,
+        )
+        assertTrue(wasAtBottom)
+        assertTrue(shouldFollowNewest(wasAtBottom, userScrollInProgressAfter(false, false, true),
+            newestOutgoing = false, localSendPending = false, hasNewerMessages = false))
+        // Without our animation in flight the same layout is a reader who scrolled past the old bottom.
+        assertFalse(wasAtChatBottomForArrival(false, false, "message:60", "message:60"))
+        // A different first row (a jump target) never counts as the bottom, animated follow or not.
+        assertFalse(wasAtChatBottomForArrival(false, false, "message:40", "message:60", followingToBottom = true))
+        assertFalse(wasAtChatBottomForArrival(false, true, null, "message:60", followingToBottom = true))
+    }
+
     @Test fun incomingWhileReadingHistoryDoesNotFollow() {
         assertFalse(shouldFollowNewest(wasAtBottom = false, userScrolling = false, newestOutgoing = false, localSendPending = false, hasNewerMessages = false))
     }

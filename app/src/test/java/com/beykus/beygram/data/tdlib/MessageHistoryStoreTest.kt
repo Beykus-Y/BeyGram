@@ -106,6 +106,53 @@ class MessageHistoryStoreTest {
         assertEquals(listOf(50L), store.observe(1L).value.messages.map { it.id })
     }
 
+    @Test fun incomingBurstInAJumpWindowIsKeptOutsideWithoutDuplicatesOrReordering() {
+        val store = MessageHistoryStore()
+        store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
+        var publishes = 0
+        store.put(message(60L, 60L), beforePublish = { publishes++ })
+        store.put(message(61L, 61L))
+        // A repeated delivery of the same id replaces the kept copy instead of adding a second one.
+        store.put(message(60L, 60L).copy(text = "edited"))
+        val history = store.observe(1L).value
+        assertEquals(listOf(50L), history.messages.map { it.id })
+        assertEquals(listOf(60L, 61L), history.outsideWindowMessages.map { it.id })
+        assertEquals("edited", history.outsideWindowMessages.first().text)
+        assertEquals(1, publishes)
+        // Live updates still reach the kept copy while it waits for the newest messages to load.
+        store.update(1L, 61L) { it.copy(isEdited = true) }
+        assertTrue(store.observe(1L).value.outsideWindowMessages.last().isEdited)
+        assertEquals(listOf(50L), store.observe(1L).value.messages.map { it.id })
+    }
+
+    @Test fun keptJumpWindowMessageWinsOverAStalePageCopy() {
+        val store = MessageHistoryStore()
+        store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
+        // The newest-messages page is requested before the burst arrives; its copy of the burst is older.
+        val epoch = store.beginLoad(1L)!!
+        val requestVersion = store.version()
+        store.put(message(60L, 60L).copy(text = "live"))
+        val applied = store.finishLoad(
+            1L, listOf(message(60L, 60L).copy(text = "stale"), message(49L, 49L)),
+            hasOlder = true, requestVersion = requestVersion, epoch = epoch,
+        )
+        assertTrue(applied)
+        val messages = store.observe(1L).value.messages
+        assertEquals(listOf(49L, 50L, 60L), messages.map { it.id })
+        assertEquals("live", messages.last().text)
+    }
+
+    @Test fun deletedJumpWindowMessageStaysDeletedWhenAPageReturnsIt() {
+        val store = MessageHistoryStore()
+        store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
+        store.put(message(60L, 60L))
+        store.delete(1L, listOf(60L))
+        assertTrue(store.observe(1L).value.outsideWindowMessages.isEmpty())
+        store.finishLoad(1L, listOf(message(60L, 60L), message(49L, 49L)), hasOlder = true)
+        assertEquals(listOf(49L, 50L), store.observe(1L).value.messages.map { it.id })
+        assertTrue(store.observe(1L).value.outsideWindowMessages.isEmpty())
+    }
+
     @Test fun sentConfirmationReplacesUnsentMessageInsideAJumpWindow() {
         val store = MessageHistoryStore()
         store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
