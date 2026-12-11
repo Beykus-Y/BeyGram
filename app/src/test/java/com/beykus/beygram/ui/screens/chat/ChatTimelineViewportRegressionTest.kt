@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
@@ -300,8 +301,12 @@ class ChatTimelineViewportRegressionTest {
         val repository = countingRepository(requests)
         lateinit var list: LazyListState
         var showList by mutableStateOf(true)
+        var disposedList: LazyListState? = null
         compose.setContent {
-            AnchorHarness(rowsState.value, historyState.value, repository, position, showList = showList) { list = it }
+            AnchorHarness(
+                rowsState.value, historyState.value, repository, position,
+                showList = showList, onListDisposed = { disposedList = it },
+            ) { list = it }
         }
         compose.waitForIdle()
         compose.runOnIdle {
@@ -324,9 +329,17 @@ class ChatTimelineViewportRegressionTest {
         assertSame(firstList, position.followingToBottomOwner)
 
         // Leave for chat info: the same ViewModel survives, the list subtree (effects included) is disposed.
-        compose.runOnUiThread { showList = false }
-        compose.waitForIdle()
+        compose.runOnUiThread {
+            assertTrue("Leave while the original list still owns a follow", position.isFollowingToBottom(firstList))
+            showList = false
+        }
+        // With autoAdvance disabled, waitForIdle does not drive pending recomposition.
+        // Allow the invalidation and its recomposition frame, then verify that the list actually left composition.
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithTag(ANCHOR_VIEWPORT).assertDoesNotExist()
         compose.runOnIdle {
+            assertSame("The original list must actually dispose before testing ownership", firstList, disposedList)
             // Transient ownership ended with the disposed list; visit/anchor data did not.
             assertFalse(position.followingToBottom)
             assertNull(position.followingToBottomKey)
@@ -345,12 +358,9 @@ class ChatTimelineViewportRegressionTest {
         }
 
         // Return with a fresh list and the same newest message: no new arrival, so nothing may move the viewport.
+        compose.mainClock.autoAdvance = true
         compose.runOnUiThread { showList = true }
         compose.waitForIdle()
-        compose.mainClock.autoAdvance = true
-        compose.waitUntil(timeoutMillis = 5_000) {
-            list !== firstList && list.firstVisibleItemIndex == 1 && !position.followingToBottom
-        }
         compose.runOnIdle {
             assertNotSame(firstList, list)
             assertEquals(1, list.firstVisibleItemIndex)
@@ -502,6 +512,7 @@ private fun AnchorHarness(
     repository: ConversationRepository,
     position: ChatScrollPositionViewModel,
     showList: Boolean = true,
+    onListDisposed: (LazyListState) -> Unit = {},
     onListState: (LazyListState) -> Unit
 ) {
     // Hiding the list disposes the whole subtree, effects included, like leaving for chat info; showing it again
@@ -509,6 +520,9 @@ private fun AnchorHarness(
     if (showList) {
         val listState = rememberLazyListState(position.firstVisibleItemIndex, position.firstVisibleItemScrollOffset)
         LaunchedEffect(listState) { onListState(listState) }
+        DisposableEffect(listState) {
+            onDispose { onListDisposed(listState) }
+        }
         val instant = remember { mutableStateOf(false) }
         ChatOlderHistoryEffect(repository, 71L, 0L, listState, position, history, rows.size)
         ChatTimelineOpeningEffects(
