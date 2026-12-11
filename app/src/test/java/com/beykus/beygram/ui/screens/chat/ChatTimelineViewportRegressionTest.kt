@@ -227,27 +227,34 @@ class ChatTimelineViewportRegressionTest {
             assertTrue(list.layoutInfo.visibleItemsInfo.any { it.key == "message:200" })
         }
 
+        fun followState() = "following=${position.followingToBottom} key=${position.followingToBottomKey} " +
+            "prevFirst=${position.previousFirstKey} userScroll=${position.userScrollInProgress} " +
+            "isScroll=${list.isScrollInProgress} first=${list.firstVisibleItemIndex}/${list.firstVisibleItemScrollOffset} " +
+            "visible=${list.layoutInfo.visibleItemsInfo.map { it.key }}"
+        // Step frame by frame until the arrival effect has entered its follow branch for the burst row, so the next
+        // row is published while that follow animation is genuinely still running, however fast it settles.
+        fun awaitMidFollow(key: String) {
+            repeat(30) {
+                if (position.followingToBottomKey == key) return
+                compose.mainClock.advanceTimeByFrame()
+            }
+            assertTrue("no mid-animation follow for $key: ${followState()}", position.followingToBottomKey == key)
+        }
+
         compose.mainClock.autoAdvance = false
         // First burst message: the arrival effect follows it with an animated scroll to the bottom.
         publish(listOf(item(201L)) + rowsState.value)
-        compose.mainClock.advanceTimeBy(32L)
-        // Proof the follow is genuinely mid-animation when the next burst row lands: the effect has entered its
-        // follow branch for 201 (the bottom marker still names 200 until the animation completes).
-        assertTrue(position.followingToBottom)
-        assertEquals("message:201", position.followingToBottomKey)
+        awaitMidFollow("message:201")
+        // The bottom marker still names 200 until the animation completes.
         assertEquals("message:200", position.previousFirstKey)
         // Second burst message lands while our own follow scroll is still running. That is not the reader
         // scrolling away, so the follow must restart towards the new bottom instead of expiring.
         publish(listOf(item(202L)) + rowsState.value)
-        compose.mainClock.advanceTimeBy(32L)
-        assertTrue(position.followingToBottom)
-        assertEquals("message:202", position.followingToBottomKey)
+        awaitMidFollow("message:202")
         // A third burst row lands while the second follow is still running: the measured row can now be the first
         // burst row, which is neither the bottom marker nor the current follow target.
         publish(listOf(item(203L)) + rowsState.value)
-        compose.mainClock.advanceTimeBy(32L)
-        assertTrue(position.followingToBottom)
-        assertEquals("message:203", position.followingToBottomKey)
+        awaitMidFollow("message:203")
         compose.mainClock.autoAdvance = true
         compose.waitUntil(timeoutMillis = 5_000) {
             list.firstVisibleItemIndex == 0 &&

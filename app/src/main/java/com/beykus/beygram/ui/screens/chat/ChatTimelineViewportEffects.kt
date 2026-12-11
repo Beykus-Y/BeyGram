@@ -160,12 +160,16 @@ internal fun ChatTimelineOpeningEffects(
                 when (interaction) {
                     is DragInteraction.Start -> {
                         dragging = true
-                        // The reader takes the list over: a follow scroll cancelled by this drag must not resume.
-                        scrollPosition.followingToBottom = false
-                        scrollPosition.followingToBottomKey = null
-                        scrollPosition.userScrollInProgress = userScrollInProgressAfter(
-                            scrollPosition.userScrollInProgress, dragging, listState.isScrollInProgress,
-                        )
+                        // A drag interaction that arrives while our own follow animation runs is not by itself the
+                        // reader taking over: the follow scroll surfaces on the interaction source too, and clearing
+                        // the marker for it would expire the bottom on the next burst arrival. A real reader drag
+                        // cancels the follow animation, which clears the marker in the arrival effect below, and the
+                        // synchronous scroll-in-progress check at arrival time blocks following while it lasts.
+                        if (!scrollPosition.followingToBottom) {
+                            scrollPosition.userScrollInProgress = userScrollInProgressAfter(
+                                scrollPosition.userScrollInProgress, dragging, listState.isScrollInProgress,
+                            )
+                        }
                     }
                     is DragInteraction.Stop, is DragInteraction.Cancel -> {
                         dragging = false
