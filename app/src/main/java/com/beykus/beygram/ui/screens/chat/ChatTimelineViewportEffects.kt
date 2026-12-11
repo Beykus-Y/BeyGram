@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.chat
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -107,6 +108,12 @@ internal fun ChatTimelineOpeningEffects(
     bottomThresholdPx: Int,
     listScrollInstant: State<Boolean>
 ) {
+    // Transient follow/reader ownership belongs to this list instance. Disposal (chat info keeps the ViewModel but
+    // drops the list) ends it through the guarded cleanup; a burst on the same list never disposes, so its marker
+    // survives for the next arrival. Visit/anchor data in the ViewModel is deliberately left untouched.
+    DisposableEffect(listState, scrollPosition) {
+        onDispose { scrollPosition.clearTransientScrollOwnedBy(listState) }
+    }
     // Появление кружка в ленте прокручивает к низу, как и исходящее сообщение.
     LaunchedEffect(listState, scrollPosition, pendingRecording) {
         if (pendingRecording != null) listState.scrollToItemRespectingMotion(0, motionInstant = listScrollInstant)
@@ -154,7 +161,13 @@ internal fun ChatTimelineOpeningEffects(
     // covers our own follow animation, and mistaking that for the reader would cancel the follow on a burst arrival
     // and lose the bottom marker for the arrivals after it.
     LaunchedEffect(listState, scrollPosition) {
+        // A replacement list must not inherit reader ownership from the disposed list that preceded it.
+        scrollPosition.discardTransientScrollFromOtherList(listState)
         var dragging = false
+        fun publishUserScroll(value: Boolean) {
+            scrollPosition.userScrollInProgress = value
+            scrollPosition.userScrollOwner = listState
+        }
         val dragTracker = launch {
             listState.interactionSource.interactions.collect { interaction ->
                 when (interaction) {
@@ -165,16 +178,20 @@ internal fun ChatTimelineOpeningEffects(
                         // the marker for it would expire the bottom on the next burst arrival. A real reader drag
                         // cancels the follow animation, which clears the marker in the arrival effect below, and the
                         // synchronous scroll-in-progress check at arrival time blocks following while it lasts.
-                        if (!scrollPosition.followingToBottom) {
-                            scrollPosition.userScrollInProgress = userScrollInProgressAfter(
-                                scrollPosition.userScrollInProgress, dragging, listState.isScrollInProgress,
+                        if (!scrollPosition.isFollowingToBottom(listState)) {
+                            publishUserScroll(
+                                userScrollInProgressAfter(
+                                    scrollPosition.userScrollInProgress, dragging, listState.isScrollInProgress,
+                                )
                             )
                         }
                     }
                     is DragInteraction.Stop, is DragInteraction.Cancel -> {
                         dragging = false
-                        scrollPosition.userScrollInProgress = userScrollInProgressAfter(
-                            scrollPosition.userScrollInProgress, dragging, listState.isScrollInProgress,
+                        publishUserScroll(
+                            userScrollInProgressAfter(
+                                scrollPosition.userScrollInProgress, dragging, listState.isScrollInProgress,
+                            )
                         )
                     }
                     else -> Unit
@@ -183,8 +200,10 @@ internal fun ChatTimelineOpeningEffects(
         }
         try {
             snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-                scrollPosition.userScrollInProgress = userScrollInProgressAfter(
-                    scrollPosition.userScrollInProgress, dragging, scrolling,
+                publishUserScroll(
+                    userScrollInProgressAfter(
+                        scrollPosition.userScrollInProgress, dragging, scrolling,
+                    )
                 )
             }
         } finally {
@@ -192,6 +211,10 @@ internal fun ChatTimelineOpeningEffects(
         }
     }
     LaunchedEffect(listState, scrollPosition, newest?.id) {
+        // Synchronously drop follow/reader markers owned by a previous list before reading them: the replacement
+        // list must not move without a new arrival just because the disposed list was mid-follow. A burst arrival
+        // on this same list keeps its marker, because the owner is still this listState.
+        scrollPosition.discardTransientScrollFromOtherList(listState)
         // A message sent while the chat opens drops the boundary: the list goes to the bottom and the boundary is not placed.
         val arrived = scrollPosition.seenNewestId != 0L && newest != null && newest.id != scrollPosition.seenNewestId
         scrollPosition.seenNewestId = newest?.id ?: 0L
@@ -216,7 +239,8 @@ internal fun ChatTimelineOpeningEffects(
         // While our follow animation is running the measured row is transient. It still belongs to the bottom region
         // when it sits at or after the previous bottom row in this timeline (indexes only grow by the burst rows
         // inserted ahead of it), even if it is neither the previous bottom row nor the row being followed to yet.
-        val inFollowingBottomRegion = scrollPosition.followingToBottom && measuredFirstKey != null &&
+        val followingToBottom = scrollPosition.isFollowingToBottom(listState)
+        val inFollowingBottomRegion = followingToBottom && measuredFirstKey != null &&
             scrollPosition.previousFirstKey != null && items.indexOfFirst { it.key == measuredFirstKey }.let { measuredIndex ->
                 measuredIndex >= 0 && items.indexOfFirst { it.key == scrollPosition.previousFirstKey }
                     .let { previousIndex -> previousIndex >= 0 && measuredIndex <= previousIndex }
@@ -224,18 +248,19 @@ internal fun ChatTimelineOpeningEffects(
         val wasAtBottom = wasAtChatBottomForArrival(
             isMeasuredBottomForArrival(atBottomPosition, arrived, measuredFirstKey, previousTimelineBottomKey, newestRowKey),
             nearBottomOffset, measuredFirstKey, scrollPosition.previousFirstKey,
-            followingToBottom = scrollPosition.followingToBottom,
-            followingToBottomKey = scrollPosition.followingToBottomKey,
+            followingToBottom = followingToBottom,
+            followingToBottomKey = scrollPosition.followingToBottomKey.takeIf { followingToBottom },
             inFollowingBottomRegion = inFollowingBottomRegion,
         )
         val follow = newest != null && shouldFollowNewest(
             wasAtBottom,
-            readerScrollBlocksFollow(scrollPosition.userScrollInProgress, listState.isScrollInProgress, scrollPosition.followingToBottom),
+            readerScrollBlocksFollow(scrollPosition.userScrollInProgress, listState.isScrollInProgress, followingToBottom),
             newest.isOutgoing, localSend, history.hasNewerMessages
         )
         if (follow) {
             scrollPosition.followingToBottom = true
             scrollPosition.followingToBottomKey = newestRowKey
+            scrollPosition.followingToBottomOwner = listState
             var completed = false
             val followJob = currentCoroutineContext()[Job]
             try {
@@ -245,23 +270,22 @@ internal fun ChatTimelineOpeningEffects(
                 // A newer burst arrival cancels this effect (this job is no longer active) and follows again,
                 // keeping the marker. A reader drag, an accessibility scroll or another programmatic scroll that
                 // takes the list over cancels only the animation while this job stays active: drop the marker
-                // so the next arrival does not resume a follow the reader has taken away from.
+                // so the next arrival does not resume a follow the reader has taken away from. Whole-list
+                // disposal also lands here with an inactive job; the DisposableEffect above ends that ownership,
+                // and the key guard keeps either cleanup from clearing a newer burst follow on the same list.
                 if (followJob?.isActive == true) {
-                    scrollPosition.followingToBottom = false
-                    scrollPosition.followingToBottomKey = null
+                    scrollPosition.clearFollowingToBottom(listState, newestRowKey)
                 }
                 throw cancelled
             } finally {
                 // A newer burst arrival cancels this effect and follows again; only a finished scroll clears the marker.
                 if (completed) {
-                    scrollPosition.followingToBottom = false
-                    scrollPosition.followingToBottomKey = null
+                    scrollPosition.clearFollowingToBottom(listState, newestRowKey)
                 }
             }
             if (localSend) scrollPosition.consumeLocalSend()
         } else {
-            scrollPosition.followingToBottom = false
-            scrollPosition.followingToBottomKey = null
+            scrollPosition.clearFollowingToBottom(listState)
         }
         scrollPosition.previousFirstKey = chatBottomKeyAfterArrival(
             followed = follow,

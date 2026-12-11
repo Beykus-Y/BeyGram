@@ -37,7 +37,9 @@ import com.beykus.beygram.domain.repository.ConversationRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -275,6 +277,94 @@ class ChatTimelineViewportRegressionTest {
     }
 
     @Test
+    fun leavingMidFollowDoesNotLetReplacementListFollowWithoutNewArrival() {
+        val rowsState = mutableStateOf(items(200L downTo 121L))
+        val historyState = mutableStateOf(
+            ChatHistory(messages = rowsState.value.flatMap { it.messages }, hasOlderMessages = true)
+        )
+        fun publish(newRows: List<ChatMessageListItem>) {
+            rowsState.value = newRows
+            historyState.value = ChatHistory(messages = newRows.flatMap { it.messages }, hasOlderMessages = true)
+        }
+        val requests = mutableIntStateOf(0)
+        val savedAnchor = ChatScrollAnchor(
+            key = "message:150", messageId = 150L, offset = 0, atBottom = false,
+            savedAtMs = System.currentTimeMillis()
+        )
+        val position = ChatScrollPositionViewModel().apply {
+            readBoundaryChecked = true
+            seenNewestId = 200L
+            anchorRestored = true
+            anchor = savedAnchor
+        }
+        val repository = countingRepository(requests)
+        lateinit var list: LazyListState
+        var showList by mutableStateOf(true)
+        compose.setContent {
+            AnchorHarness(rowsState.value, historyState.value, repository, position, showList = showList) { list = it }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(0, list.firstVisibleItemIndex)
+            assertTrue(list.layoutInfo.visibleItemsInfo.any { it.key == "message:200" })
+        }
+        val firstList = compose.runOnIdle { list }
+
+        compose.mainClock.autoAdvance = false
+        // First burst message: the arrival effect follows it, and stays mid-animation for the leave below.
+        compose.runOnUiThread { publish(listOf(item(201L)) + rowsState.value) }
+        compose.waitForIdle()
+        var attempts = 0
+        while (position.followingToBottomKey != "message:201" && attempts < 10) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            attempts++
+        }
+        assertEquals("message:201", position.followingToBottomKey)
+        assertSame(firstList, position.followingToBottomOwner)
+
+        // Leave for chat info: the same ViewModel survives, the list subtree (effects included) is disposed.
+        compose.runOnUiThread { showList = false }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            // Transient ownership ended with the disposed list; visit/anchor data did not.
+            assertFalse(position.followingToBottom)
+            assertNull(position.followingToBottomKey)
+            assertNull(position.followingToBottomOwner)
+            assertFalse(position.userScrollInProgress)
+            assertNull(position.userScrollOwner)
+            assertEquals(savedAnchor, position.anchor)
+            assertEquals(201L, position.seenNewestId)
+            assertTrue(position.readBoundaryChecked)
+            assertTrue(position.anchorRestored)
+            // ChatScreen saves the transient index/offset on dispose and the replacement list restores from the
+            // ViewModel. Use a position just into the interrupted animation: row 200 still first, 20px scrolled, so
+            // only the inherited follow marker could classify this list as being at the bottom.
+            position.firstVisibleItemIndex = 1
+            position.firstVisibleItemScrollOffset = 20
+        }
+
+        // Return with a fresh list and the same newest message: no new arrival, so nothing may move the viewport.
+        compose.runOnUiThread { showList = true }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = true
+        compose.waitUntil(timeoutMillis = 5_000) {
+            list !== firstList && list.firstVisibleItemIndex == 1 && !position.followingToBottom
+        }
+        compose.runOnIdle {
+            assertNotSame(firstList, list)
+            assertEquals(1, list.firstVisibleItemIndex)
+            assertEquals(20, list.firstVisibleItemScrollOffset)
+            assertEquals("message:200", firstVisibleIndexAndKey(list).second)
+            assertFalse(position.followingToBottom)
+            assertNull(position.followingToBottomKey)
+            assertNull(position.followingToBottomOwner)
+            assertEquals(201L, position.seenNewestId)
+            assertEquals(savedAnchor, position.anchor)
+        }
+    }
+
+    @Test
     fun readerDragAwayFromBottomStopsArrivalFollow() {
         val rowsState = mutableStateOf(items(200L downTo 121L))
         val historyState = mutableStateOf(
@@ -411,28 +501,33 @@ private fun AnchorHarness(
     history: ChatHistory,
     repository: ConversationRepository,
     position: ChatScrollPositionViewModel,
+    showList: Boolean = true,
     onListState: (LazyListState) -> Unit
 ) {
-    val listState = rememberLazyListState(position.firstVisibleItemIndex, position.firstVisibleItemScrollOffset)
-    LaunchedEffect(listState) { onListState(listState) }
-    val instant = remember { mutableStateOf(false) }
-    ChatOlderHistoryEffect(repository, 71L, 0L, listState, position, history, rows.size)
-    ChatTimelineOpeningEffects(
-        listState = listState,
-        scrollPosition = position,
-        items = rows,
-        history = history,
-        newest = rows.firstOrNull()?.messages?.maxByOrNull { it.id },
-        unreadCount = 0,
-        focusMessageId = 0L,
-        hasPendingJump = { false },
-        pendingRecording = null,
-        bottomThresholdPx = 1,
-        listScrollInstant = instant
-    )
-    LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().testTag(ANCHOR_VIEWPORT)) {
-        items(rows, key = { it.key }, contentType = { "message" }) { row ->
-            Box(Modifier.fillMaxWidth().height(40.dp)) { Text(row.key) }
+    // Hiding the list disposes the whole subtree, effects included, like leaving for chat info; showing it again
+    // creates a fresh LazyListState restored from the ViewModel fields, exactly as ChatScreen does on return.
+    if (showList) {
+        val listState = rememberLazyListState(position.firstVisibleItemIndex, position.firstVisibleItemScrollOffset)
+        LaunchedEffect(listState) { onListState(listState) }
+        val instant = remember { mutableStateOf(false) }
+        ChatOlderHistoryEffect(repository, 71L, 0L, listState, position, history, rows.size)
+        ChatTimelineOpeningEffects(
+            listState = listState,
+            scrollPosition = position,
+            items = rows,
+            history = history,
+            newest = rows.firstOrNull()?.messages?.maxByOrNull { it.id },
+            unreadCount = 0,
+            focusMessageId = 0L,
+            hasPendingJump = { false },
+            pendingRecording = null,
+            bottomThresholdPx = 1,
+            listScrollInstant = instant
+        )
+        LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().testTag(ANCHOR_VIEWPORT)) {
+            items(rows, key = { it.key }, contentType = { "message" }) { row ->
+                Box(Modifier.fillMaxWidth().height(40.dp)) { Text(row.key) }
+            }
         }
     }
 }
