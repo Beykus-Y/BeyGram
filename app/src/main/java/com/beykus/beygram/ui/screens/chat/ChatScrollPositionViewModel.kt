@@ -44,6 +44,8 @@ internal class ChatScrollPositionViewModel : ViewModel() {
     var userScrollInProgress = false
     /** True while a follow-to-bottom scroll started by the arrival effect is running, or was cancelled by a newer arrival. */
     var followingToBottom = false
+    /** Row key the running follow scroll is heading to; kept with [followingToBottom] so a burst arrival can recognise the transient layout. */
+    var followingToBottomKey: String? = null
     /** Key of the row that was at the bottom of the list before the last arrival, to tell whether the list was at the bottom. */
     var previousFirstKey: String? = null
     /** Bottom of the last handled timeline, even when its arrival did not move the viewport. */
@@ -70,6 +72,7 @@ internal class ChatScrollPositionViewModel : ViewModel() {
         localSendAtMs = 0L
         userScrollInProgress = false
         followingToBottom = false
+        followingToBottomKey = null
         previousFirstKey = null
         lastArrivalRowKey = null
     }

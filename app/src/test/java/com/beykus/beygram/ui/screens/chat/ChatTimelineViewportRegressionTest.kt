@@ -21,9 +21,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.data.unavailable.UnavailableTelegramRepository
@@ -33,6 +37,7 @@ import com.beykus.beygram.domain.repository.ConversationRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -226,18 +231,141 @@ class ChatTimelineViewportRegressionTest {
         // First burst message: the arrival effect follows it with an animated scroll to the bottom.
         publish(listOf(item(201L)) + rowsState.value)
         compose.mainClock.advanceTimeBy(32L)
+        // Proof the follow is genuinely mid-animation when the next burst row lands: the effect has entered its
+        // follow branch for 201 (the bottom marker still names 200 until the animation completes).
+        assertTrue(position.followingToBottom)
+        assertEquals("message:201", position.followingToBottomKey)
+        assertEquals("message:200", position.previousFirstKey)
         // Second burst message lands while our own follow scroll is still running. That is not the reader
         // scrolling away, so the follow must restart towards the new bottom instead of expiring.
         publish(listOf(item(202L)) + rowsState.value)
         compose.mainClock.advanceTimeBy(32L)
+        assertTrue(position.followingToBottom)
+        assertEquals("message:202", position.followingToBottomKey)
+        // A third burst row lands while the second follow is still running: the measured row can now be the first
+        // burst row, which is neither the bottom marker nor the current follow target.
+        publish(listOf(item(203L)) + rowsState.value)
+        compose.mainClock.advanceTimeBy(32L)
+        assertTrue(position.followingToBottom)
+        assertEquals("message:203", position.followingToBottomKey)
         compose.mainClock.autoAdvance = true
         compose.waitUntil(timeoutMillis = 5_000) {
             list.firstVisibleItemIndex == 0 &&
-                list.layoutInfo.visibleItemsInfo.any { it.key == "message:202" }
+                list.layoutInfo.visibleItemsInfo.any { it.key == "message:203" }
         }
         compose.runOnIdle {
-            assertEquals(202L, rowsState.value.first().messages.first().id)
+            assertEquals(203L, rowsState.value.first().messages.first().id)
+            assertFalse(position.followingToBottom)
+            assertNull(position.followingToBottomKey)
+            assertEquals("message:203", position.previousFirstKey)
         }
+    }
+
+    @Test
+    fun readerDragAwayFromBottomStopsArrivalFollow() {
+        val rowsState = mutableStateOf(items(200L downTo 121L))
+        val historyState = mutableStateOf(
+            ChatHistory(messages = rowsState.value.flatMap { it.messages }, hasOlderMessages = true)
+        )
+        fun publish(newRows: List<ChatMessageListItem>) {
+            rowsState.value = newRows
+            historyState.value = ChatHistory(messages = newRows.flatMap { it.messages }, hasOlderMessages = true)
+        }
+        val requests = mutableIntStateOf(0)
+        val position = ChatScrollPositionViewModel().apply {
+            readBoundaryChecked = true
+            seenNewestId = 200L
+            anchorRestored = true
+        }
+        val repository = countingRepository(requests)
+        lateinit var list: LazyListState
+        compose.setContent {
+            AnchorHarness(rowsState.value, historyState.value, repository, position) { list = it }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(0, list.firstVisibleItemIndex)
+        }
+
+        // The reader drags away from the newest row, toward older history.
+        compose.onNodeWithTag(ANCHOR_VIEWPORT).performTouchInput {
+            swipeUp(startY = height * 0.55f, endY = height * 0.25f, durationMillis = 600L)
+        }
+        compose.waitForIdle()
+        var away = compose.runOnIdle { firstVisibleIndexAndKey(list) }
+        if (away.first == 0) {
+            compose.onNodeWithTag(ANCHOR_VIEWPORT).performTouchInput {
+                swipeDown(startY = height * 0.25f, endY = height * 0.55f, durationMillis = 600L)
+            }
+            compose.waitForIdle()
+            away = compose.runOnIdle { firstVisibleIndexAndKey(list) }
+        }
+        assertTrue("reader drag did not move the viewport: $away", away.first > 0)
+
+        publish(listOf(item(201L)) + rowsState.value)
+        compose.waitForIdle()
+        compose.runOnIdle {
+            // The same row stays first visible (its index shifted by the inserted row): the arrival must not
+            // pull a reader who scrolled away back to the bottom.
+            assertEquals(away.first + 1, list.firstVisibleItemIndex)
+            assertEquals(away.second, firstVisibleIndexAndKey(list).second)
+            assertFalse(list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.key == "message:201")
+            assertFalse(position.followingToBottom)
+            assertNull(position.followingToBottomKey)
+        }
+    }
+
+    @Test
+    fun accessibilityScrollAwayStopsArrivalFollow() {
+        val rowsState = mutableStateOf(items(200L downTo 121L))
+        val historyState = mutableStateOf(
+            ChatHistory(messages = rowsState.value.flatMap { it.messages }, hasOlderMessages = true)
+        )
+        fun publish(newRows: List<ChatMessageListItem>) {
+            rowsState.value = newRows
+            historyState.value = ChatHistory(messages = newRows.flatMap { it.messages }, hasOlderMessages = true)
+        }
+        val requests = mutableIntStateOf(0)
+        val position = ChatScrollPositionViewModel().apply {
+            readBoundaryChecked = true
+            seenNewestId = 200L
+            anchorRestored = true
+        }
+        val repository = countingRepository(requests)
+        lateinit var list: LazyListState
+        compose.setContent {
+            AnchorHarness(rowsState.value, historyState.value, repository, position) { list = it }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(0, list.firstVisibleItemIndex)
+        }
+
+        // An accessibility scroll (the action TalkBack dispatches on the list) moves the reader away from the bottom.
+        // The sign that moves away depends on the reverse layout clamp at the bottom, so try the other way if needed.
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> scroll(0f, 600f) }
+        compose.waitForIdle()
+        var away = compose.runOnIdle { firstVisibleIndexAndKey(list) }
+        if (away.first == 0) {
+            compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> scroll(0f, -600f) }
+            compose.waitForIdle()
+            away = compose.runOnIdle { firstVisibleIndexAndKey(list) }
+        }
+        assertTrue("accessibility scroll did not move the viewport: $away", away.first > 0)
+
+        publish(listOf(item(201L)) + rowsState.value)
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(away.first + 1, list.firstVisibleItemIndex)
+            assertEquals(away.second, firstVisibleIndexAndKey(list).second)
+            assertFalse(position.followingToBottom)
+            assertNull(position.followingToBottomKey)
+        }
+    }
+
+    private fun firstVisibleIndexAndKey(list: LazyListState): Pair<Int, Any?> {
+        val index = list.firstVisibleItemIndex
+        return index to list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
     }
 
     private fun positionFor(id: Long, atBottom: Boolean = false) = ChatScrollPositionViewModel().apply {

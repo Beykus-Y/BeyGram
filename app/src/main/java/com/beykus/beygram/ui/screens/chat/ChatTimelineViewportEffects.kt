@@ -13,6 +13,9 @@ import com.beykus.beygram.domain.model.ChatHistory
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.motion.scrollToItemRespectingMotion
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -159,6 +162,7 @@ internal fun ChatTimelineOpeningEffects(
                         dragging = true
                         // The reader takes the list over: a follow scroll cancelled by this drag must not resume.
                         scrollPosition.followingToBottom = false
+                        scrollPosition.followingToBottomKey = null
                         scrollPosition.userScrollInProgress = userScrollInProgressAfter(
                             scrollPosition.userScrollInProgress, dragging, listState.isScrollInProgress,
                         )
@@ -205,27 +209,55 @@ internal fun ChatTimelineOpeningEffects(
         val nearBottomOffset = firstOffset <= bottomThresholdPx
         val atBottomPosition = firstIndex == 0 && nearBottomOffset
         val measuredFirstKey = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstIndex }?.key as? String
+        // While our follow animation is running the measured row is transient. It still belongs to the bottom region
+        // when it sits at or after the previous bottom row in this timeline (indexes only grow by the burst rows
+        // inserted ahead of it), even if it is neither the previous bottom row nor the row being followed to yet.
+        val inFollowingBottomRegion = scrollPosition.followingToBottom && measuredFirstKey != null &&
+            scrollPosition.previousFirstKey != null && items.indexOfFirst { it.key == measuredFirstKey }.let { measuredIndex ->
+                measuredIndex >= 0 && items.indexOfFirst { it.key == scrollPosition.previousFirstKey }
+                    .let { previousIndex -> previousIndex >= 0 && measuredIndex <= previousIndex }
+            }
         val wasAtBottom = wasAtChatBottomForArrival(
             isMeasuredBottomForArrival(atBottomPosition, arrived, measuredFirstKey, previousTimelineBottomKey, newestRowKey),
             nearBottomOffset, measuredFirstKey, scrollPosition.previousFirstKey,
             followingToBottom = scrollPosition.followingToBottom,
+            followingToBottomKey = scrollPosition.followingToBottomKey,
+            inFollowingBottomRegion = inFollowingBottomRegion,
         )
         val follow = newest != null && shouldFollowNewest(
-            wasAtBottom, scrollPosition.userScrollInProgress, newest.isOutgoing, localSend, history.hasNewerMessages
+            wasAtBottom,
+            readerScrollBlocksFollow(scrollPosition.userScrollInProgress, listState.isScrollInProgress, scrollPosition.followingToBottom),
+            newest.isOutgoing, localSend, history.hasNewerMessages
         )
         if (follow) {
             scrollPosition.followingToBottom = true
+            scrollPosition.followingToBottomKey = newestRowKey
             var completed = false
+            val followJob = currentCoroutineContext()[Job]
             try {
                 listState.scrollToItemRespectingMotion(0, motionInstant = listScrollInstant)
                 completed = true
+            } catch (cancelled: CancellationException) {
+                // A newer burst arrival cancels this effect (this job is no longer active) and follows again,
+                // keeping the marker. A reader drag, an accessibility scroll or another programmatic scroll that
+                // takes the list over cancels only the animation while this job stays active: drop the marker
+                // so the next arrival does not resume a follow the reader has taken away from.
+                if (followJob?.isActive == true) {
+                    scrollPosition.followingToBottom = false
+                    scrollPosition.followingToBottomKey = null
+                }
+                throw cancelled
             } finally {
                 // A newer burst arrival cancels this effect and follows again; only a finished scroll clears the marker.
-                if (completed) scrollPosition.followingToBottom = false
+                if (completed) {
+                    scrollPosition.followingToBottom = false
+                    scrollPosition.followingToBottomKey = null
+                }
             }
             if (localSend) scrollPosition.consumeLocalSend()
         } else {
             scrollPosition.followingToBottom = false
+            scrollPosition.followingToBottomKey = null
         }
         scrollPosition.previousFirstKey = chatBottomKeyAfterArrival(
             followed = follow,

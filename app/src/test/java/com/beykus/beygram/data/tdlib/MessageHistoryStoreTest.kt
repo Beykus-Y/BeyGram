@@ -153,6 +153,43 @@ class MessageHistoryStoreTest {
         assertTrue(store.observe(1L).value.outsideWindowMessages.isEmpty())
     }
 
+    @Test fun jumpWindowRetentionIsBoundedKeepingTheNewestCopies() {
+        val store = MessageHistoryStore()
+        store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
+        // More arrivals than the retention bound, delivered while the jump window stays open.
+        for (id in 60L..659L) store.put(message(id, id))
+        var history = store.observe(1L).value
+        assertEquals(listOf(50L), history.messages.map { it.id })
+        assertEquals(256, history.outsideWindowMessages.size)
+        assertEquals(659L, history.outsideWindowMessages.last().id)
+        assertEquals(404L, history.outsideWindowMessages.first().id)
+        // A repeated delivery of a kept id updates it in place instead of growing the kept list.
+        store.put(message(659L, 659L).copy(text = "edited"))
+        history = store.observe(1L).value
+        assertEquals(256, history.outsideWindowMessages.size)
+        assertEquals("edited", history.outsideWindowMessages.last().text)
+    }
+
+    @Test fun jumpWindowArrivalDoesNotRebuildTheVisibleWindowOrUnrelatedKeptCopies() {
+        val store = MessageHistoryStore()
+        store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
+        store.recordOutsideWindow(1L, listOf(message(5L, 5L)))
+        val before = store.observe(1L).value
+        store.put(message(60L, 60L))
+        val afterJumpArrival = store.observe(1L).value
+        // The visible timeline keeps its list instance, so its readers do not re-derive rows for an outside arrival.
+        assertSame(before.messages, afterJumpArrival.messages)
+        assertEquals(listOf(50L), afterJumpArrival.messages.map { it.id })
+
+        // An unrelated incoming message in the normal window leaves the kept list instance untouched.
+        store.restartFromLatest(1L)
+        store.finishLoad(1L, listOf(message(60L, 60L), message(50L, 50L), message(49L, 49L)), hasOlder = true)
+        val inWindow = store.observe(1L).value
+        store.put(message(61L, 61L))
+        assertSame(inWindow.outsideWindowMessages, store.observe(1L).value.outsideWindowMessages)
+        assertEquals(listOf(49L, 50L, 60L, 61L), store.observe(1L).value.messages.map { it.id })
+    }
+
     @Test fun sentConfirmationReplacesUnsentMessageInsideAJumpWindow() {
         val store = MessageHistoryStore()
         store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)

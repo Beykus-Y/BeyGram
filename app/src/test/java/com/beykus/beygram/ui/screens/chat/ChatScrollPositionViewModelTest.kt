@@ -48,12 +48,14 @@ class ChatScrollPositionViewModelTest {
         state.previousFirstKey = "message:7"
         state.userScrollInProgress = true
         state.followingToBottom = true
+        state.followingToBottomKey = "message:7"
         state.endVisit()
         assertEquals(anchor, state.anchor)
         assertFalse(state.anchorRestored)
         assertFalse(state.localSendPending(1_000L))
         assertFalse(state.userScrollInProgress)
         assertFalse(state.followingToBottom)
+        assertNull(state.followingToBottomKey)
         assertNull(state.previousFirstKey)
     }
 }

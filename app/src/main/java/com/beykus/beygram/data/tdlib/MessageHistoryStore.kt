@@ -102,13 +102,18 @@ internal class MessageHistoryStore(private val maxCachedChats: Int = 16, maxStat
         if (history.hasNewerMessages && replaces == null && message.sendState == MessageSendState.Sent && history.messages.none { it.id == message.id }) {
             if (!retiredIds[message.chatId].orEmpty().blocks(message)) {
                 val outsideIndex = indexOfId(history.outsideWindowMessages, message.id)
-                val outside = if (outsideIndex >= 0) {
+                val kept = if (outsideIndex >= 0) {
                     history.outsideWindowMessages.updatedRowAt(outsideIndex) { message }
                 } else {
                     history.outsideWindowMessages + message
                 }
+                // Bound the retention: a long stay in a jump window must not accumulate every arrival (and its media)
+                // for the whole visit. The oldest kept copies go first; they were never in the visible window, so
+                // dropping them leaves no gap there and paging reaches them again when the newest side loads.
+                val outside = if (kept.size > MAX_OUTSIDE_WINDOW_MESSAGES) kept.takeLast(MAX_OUTSIDE_WINDOW_MESSAGES) else kept
                 if (outside !== history.outsideWindowMessages) {
                     beforePublish?.invoke()
+                    // Only the kept list changes: the visible window keeps its unchanged list instance.
                     state.value = history.copy(outsideWindowMessages = outside)
                     keepCached(message.chatId)
                 }
@@ -123,12 +128,19 @@ internal class MessageHistoryStore(private val maxCachedChats: Int = 16, maxStat
         val replacements = if (replaces != null && replaces != message.id) {
             (history.recentReplacements + MessageIdReplacement(replaces, message.id)).takeLast(MAX_ID_REPLACEMENTS)
         } else history.recentReplacements
+        // An unrelated incoming message must not copy the kept list (or wake its readers) when it holds no copy of it.
+        val outsideIndex = indexOfId(history.outsideWindowMessages, message.id)
+        val outsideKept = if (outsideIndex >= 0) {
+            history.outsideWindowMessages.updatedRowAt(outsideIndex) { message }
+        } else {
+            history.outsideWindowMessages
+        }
         val next = history.copy(
             messages = merge(message.chatId, history.messages, listOf(message)),
             liveArrivals = arrivals,
             liveArrivalSequence = arrival?.sequence ?: history.liveArrivalSequence,
             recentReplacements = replacements,
-            outsideWindowMessages = history.outsideWindowMessages.map { if (it.id == message.id) message else it }
+            outsideWindowMessages = outsideKept
         )
         beforePublish?.invoke()
         state.value = next
@@ -469,6 +481,8 @@ internal class MessageHistoryStore(private val maxCachedChats: Int = 16, maxStat
         /** Idle chat states kept beyond the chats that hold messages; each one is a small flow. */
         const val MAX_STATES = 512
         const val MAX_RETIRED_IDS_PER_CHAT = 256
+        /** Arrivals kept outside a jump window, newest last; older kept copies make room for newer ones. */
+        const val MAX_OUTSIDE_WINDOW_MESSAGES = 256
         /** Enough to cover a burst of messages delivered while the chat is composing, without growing without bound. */
         const val MAX_LIVE_ARRIVALS = 64
         /** Composer Launch follows an id across its temporary-to-server confirmation. */
