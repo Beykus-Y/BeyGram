@@ -91,14 +91,46 @@ internal fun isMeasuredBottomForArrival(
 ): Boolean = atBottomPosition && (!arrived || (measuredFirstKey != null &&
     (measuredFirstKey == previousTimelineBottomKey || measuredFirstKey == currentTimelineBottomKey)))
 
-/** Use the measured row key when lazy layout has already preserved the previous bottom row at a nonzero index. */
+/**
+ * Use the measured row key when lazy layout has already preserved the previous bottom row at a nonzero index.
+ * While our own follow animation runs, the measured row is transient: it can still be the row before the follow
+ * target, the follow target itself ([followingToBottomKey]), or an earlier burst row that the animation has not
+ * passed yet ([inFollowingBottomRegion], computed against the row indexes in the current timeline). A burst arrival
+ * that cancels the animation therefore still counts as at the bottom, without accepting an unrelated measured row:
+ * a jump target matches none of these while no follow marker survives, and a reader takeover clears the marker.
+ */
 internal fun wasAtChatBottomForArrival(
     atBottomPosition: Boolean,
     nearBottomOffset: Boolean,
     measuredFirstKey: String?,
     previousBottomKey: String?,
+    followingToBottom: Boolean = false,
+    followingToBottomKey: String? = null,
+    inFollowingBottomRegion: Boolean = false,
 ): Boolean = atBottomPosition ||
-    (nearBottomOffset && measuredFirstKey != null && measuredFirstKey == previousBottomKey)
+    (measuredFirstKey != null && measuredFirstKey == previousBottomKey && (nearBottomOffset || followingToBottom)) ||
+    (followingToBottom && measuredFirstKey != null &&
+        (measuredFirstKey == followingToBottomKey || inFollowingBottomRegion))
+
+/**
+ * Whether a reader scroll blocks following a new arrival, read synchronously at arrival time. The tracked drag/fling
+ * state covers touch drags; any other scroll in progress that is not our own follow animation (an accessibility
+ * scroll, a fling the tracker has not seen yet, or a programmatic jump/restore moving the viewport) also blocks it,
+ * because the measured position is not settled at the bottom while something else is moving the list.
+ */
+internal fun readerScrollBlocksFollow(
+    userScrollInProgress: Boolean,
+    anyScrollInProgress: Boolean,
+    followingToBottom: Boolean,
+): Boolean = userScrollInProgress || (anyScrollInProgress && !followingToBottom)
+
+/**
+ * Reader-owned scrolling: an active drag, or the fling it started, until the list settles. A programmatic scroll
+ * (anchor restore, jump, or following a new arrival) never sets it, so an arrival during our own scroll is not
+ * mistaken for the reader leaving the bottom. [previous] carries the state across the drag-to-fling handover.
+ */
+internal fun userScrollInProgressAfter(previous: Boolean, dragging: Boolean, anyScrollInProgress: Boolean): Boolean =
+    dragging || (previous && anyScrollInProgress)
 
 /** Decide if a newly arrived newest message should move the list to the bottom. */
 internal fun shouldFollowNewest(wasAtBottom: Boolean, userScrolling: Boolean, newestOutgoing: Boolean, localSendPending: Boolean, hasNewerMessages: Boolean): Boolean =
