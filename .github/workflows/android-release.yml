@@ -270,10 +270,71 @@ jobs:
           path: ${{ runner.temp }}/beygram-openssl
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
+      - name: Require pinned public BG Media for the synthetic bridge check
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/bgvox-native-exact-9499b170'
+        run: |
+          set -euo pipefail
+          base=9499b170e50c51a78e802bd80f1d0194f9e8e152
+          git fetch --no-tags --depth=1 origin "$base"
+          test "$(git rev-parse FETCH_HEAD)" = "$base"
+          test "$(git diff --name-only "$base" HEAD)" = .github/workflows/android-release.yml
+          test "$(git rev-parse HEAD:third_party/bg-media)" = '70c994a6f5d4c33e0b496e47150ce3758ec20425'
+          test -f third_party/bg-media/CMakeLists.txt || git submodule update --init --depth 1 third_party/bg-media
+          test "$(git -C third_party/bg-media rev-parse HEAD)" = '70c994a6f5d4c33e0b496e47150ce3758ec20425'
+          test -f third_party/bg-media/include/bgmedia/vox/vox_stream_capi.h
+          grep -qx 'telegramApiId=0' secrets.properties
+          grep -qx 'telegramApiHash=' secrets.properties
+          grep -qx 'yandexMusicClientId=' secrets.properties
+          grep -qx 'yandexMusicClientSecret=' secrets.properties
+          printf 'diagnosticsApiBaseUrl=\n' >> secrets.properties
+
       - name: Build debug, release and instrumented-test APKs (no device tests)
         env:
           BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
         run: ./gradlew --no-daemon :app:assembleDevDebug :app:assembleProdRelease :app:assembleDevDebugAndroidTest
+
+      - name: Run only the synthetic BG Vox JNI test (Android 11 ARM64 translation)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/bgvox-native-exact-9499b170'
+        timeout-minutes: 14
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          system_image='system-images;android-30;google_apis;x86_64'
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          "$sdkmanager" --install emulator platform-tools "$system_image"
+          emulator -accel-check
+          printf 'no\n' | "$avdmanager" create avd --name bgvox_synthetic --package "$system_image"
+          emulator -avd bgvox_synthetic -no-window -no-audio -no-snapshot -no-boot-anim \
+            -accel on -gpu swiftshader_indirect -port 5554 > "$RUNNER_TEMP/bgvox-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          export ANDROID_SERIAL=emulator-5554
+          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 3; done'
+          guest_abis="$(adb shell getprop ro.product.cpu.abilist | tr -d '\r')"
+          [[ ",$guest_abis," == *",arm64-v8a,"* ]]
+          # Disconnect guest egress before installing/starting either fresh APK. No microphone grant or account.
+          adb root
+          timeout 30 adb wait-for-device
+          test "$(adb shell id -u | tr -d '\r')" = 0
+          adb shell 'iptables -I OUTPUT 1 ! -o lo -j REJECT && ip6tables -I OUTPUT 1 ! -o lo -j REJECT'
+          app=app/build/outputs/apk/dev/debug/app-dev-debug.apk
+          test_apk=app/build/outputs/apk/androidTest/dev/debug/app-dev-debug-androidTest.apk
+          test -s "$app" && test -s "$test_apk"
+          unzip -Z1 "$app" | grep -Fx 'lib/arm64-v8a/libbgbeat_jni.so'
+          adb install -t "$app"
+          adb install -t "$test_apk"
+          output="$RUNNER_TEMP/bgvox-instrumentation.txt"
+          timeout 100 adb shell am instrument -w \
+            -e class com.beykus.beygram.media.bgmedia.BgVoxStreamInstrumentedTest \
+            -e bgVoxRequireNative true \
+            com.beykus.beygram.dev.test/androidx.test.runner.AndroidJUnitRunner | tee "$output"
+          grep -Fq 'OK (1 test)' "$output"
+          grep -Fq 'INSTRUMENTATION_CODE: -1' "$output"
+          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$output"; then exit 1; fi
+          echo "BEYGRAM_BGVOX_ANDROID_NATIVE_SYNTHETIC_PASSED api=30 guest_abis=$guest_abis frame_rates=16000,48000"
 
       - name: Compile the macrobenchmark module
         # A PR used to never compile this module, so its scenarios could rot between manual device runs (A-18). The
