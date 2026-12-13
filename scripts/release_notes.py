@@ -25,6 +25,23 @@ def read_version(path: Path) -> str:
     return versions[0]
 
 
+def android_version_code(version: str) -> int:
+    if not VERSION_RE.fullmatch(version):
+        raise ValueError(f"Invalid four-part release version: {version!r}")
+    pieces = version.split(".")
+    major, minor, patch, revision = map(int, pieces)
+    code = major * 100_000_000 + minor * 1_000_000 + patch * 10_000 + revision
+    if (pieces != [str(part) for part in (major, minor, patch, revision)]
+            or minor > 99 or patch > 99 or revision > 9999 or not 0 < code <= 2_100_000_000):
+        raise ValueError(f"Noncanonical or out-of-range Android version: {version!r}")
+    return code
+
+
+def require_monotonic_version(base: str, candidate: str) -> None:
+    if android_version_code(candidate) <= android_version_code(base):
+        raise ValueError(f"Stable version {candidate} must advance beyond main version {base}")
+
+
 def validate_release_notes(root: Path, version: str) -> Path:
     if not VERSION_RE.fullmatch(version):
         raise ValueError(f"Invalid four-part release version: {version!r}")
@@ -68,12 +85,15 @@ def main() -> int:
     parser.add_argument("command", choices=["validate"])
     parser.add_argument("--version", help="Tag version without the v prefix")
     parser.add_argument("--root", type=Path, default=Path("."))
+    parser.add_argument("--newer-than-file", type=Path, help="Stable version properties from the trusted main base")
     args = parser.parse_args()
 
     try:
         version = read_version(args.root / "release-version.properties")
         if args.version is not None and args.version != version:
             raise ValueError(f"Requested version {args.version} != release-version.properties {version}")
+        if args.newer_than_file is not None:
+            require_monotonic_version(read_version(args.newer_than_file), version)
         path = validate_release_notes(args.root, version)
     except (ValueError, OSError, UnicodeError) as error:
         parser.exit(1, f"::error::{error}\n")

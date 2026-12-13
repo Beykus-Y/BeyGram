@@ -118,6 +118,8 @@ internal class SpeechPlayback(
             ) {
                 // This individual event precedes onEvents, which releases the speech/music owner.
                 onAudioBecomingNoisy()
+                // Media3 paused the player directly; this never crossed our pause()/toggle() path.
+                if (player === target) scheduleIdleRelease()
             }
         }
 

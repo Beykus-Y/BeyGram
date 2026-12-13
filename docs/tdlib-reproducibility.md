@@ -83,7 +83,7 @@ Inspected upstream `tdlib/td` diff `a17f87c4cff7..d18edaa2992e9caf2968d44b5fb8be
 The [DEV channel workflow](../.github/workflows/android-dev-channel.yml) and [epoch gate script](../scripts/dev_ota_gate.py) use a durable floor: the maximum of the baseline epoch (60), the highest remote `tdlib-dev-epoch-<N>` tag, and `storageEpoch` in the latest published DEV `manifest.json`. There is no repository variable to set.
 
 - **Same epoch:** a successful push to `DEV` can publish its signed OTA automatically.
-- **Higher epoch:** after build, tests and signing succeed, an automatic push completes without public OTA or an epoch-tag write. It keeps the signed `dev-signed-<run_id>` artifact, as does a closed `mode=candidate` run. After accepting the exact signed candidate, use explicit `mode=promote` with its run ID, tested commit and APK SHA-256. The workflow verifies the artifact and records the new epoch tag before it publishes, without rebuilding or re-signing.
+- **Higher epoch:** after build, tests and signing succeed, an automatic push completes without public OTA or an epoch-tag write. It keeps the signed `dev-signed-<run_id>-<attempt>` artifact, as does a closed `mode=candidate` run. After accepting the exact signed candidate, use explicit `mode=promote` with its run ID, tested commit and APK SHA-256. The workflow verifies the artifact and records the new epoch tag before it publishes, without rebuilding or re-signing.
 - **Manual `mode=publish`:** an unapproved epoch increase fails closed. This mode is not candidate acceptance or promotion.
 - **Lower epoch:** rejected even when the candidate's Android `versionCode` is higher. A code revert is not a data rollback.
 
@@ -134,3 +134,32 @@ powershell -File scripts\verify-tdlib-artifacts.ps1 -InspectBinaries
 - [x] Signed APK and epoch gates are implemented in the DEV and Stable workflows (see §3.1). The [#1549 Android CI](https://github.com/Beykus-Y/BeyGram/actions/runs/47308704406) passed; that CI result is not a device migration test.
 - [x] Public DEV OTA with TDLib 1.8.71 / epoch 61: [closed candidate](https://github.com/Beykus-Y/BeyGram/actions/runs/47158882446) built, tested and signed; [promotion](https://github.com/Beykus-Y/BeyGram/actions/runs/47161568487) published [DEV 974](https://github.com/Beykus-Y/BeyGram/releases/tag/dev-974). Publication does not prove that the migration preserves data on M21.
 - [ ] **M21 migration acceptance ([#1522](https://github.com/Beykus-Y/BeyGram/issues/1522)):** rehearse debug-only snapshot/restore on an isolated test installation. Separately test an in-place upgrade of a non-empty release-signed DEV test installation from TDLib 1.8.65 to 1.8.71 on physical ARM64, with matching package and signer. Start offline, then reconnect and restart. Verify all accounts and sessions, secret chats, drafts, history, pending sends, media/voice/video notes, settings, and per-account TDLib health (`GetOption("version")` / `GetOption("commit_hash")`). A debug APK, clean installation, or same-epoch OTA is not a substitute. Keep the issue open until data preservation is documented.
+
+### Stable migration acceptance (epoch 60 → 61)
+
+The API/JVM checks and a signed build do not test migration of a populated database.
+Before any Stable approval, use a dedicated test device/profile and copies of **authorized
+synthetic or test-account** data only. Do not copy users' chats into CI or a public report.
+
+1. Record the current epoch-60 APK, candidate SHA/signature, test-device model and Android version.
+   With TDLib fully stopped, prepare a protected, untouched epoch-60 fixture snapshot. Include multiple
+   test accounts, a long chat with drafts/unread state, and an existing test secret chat.
+2. Upgrade a disposable copy using the signed candidate and the normal in-place update path.
+   Verify each account remains signed in; validate short/long chat history, drafts, the existing
+   secret chat and one benign new message. Record counts and pass/fail, never content.
+3. Force-stop and reopen without a network connection. Verify locally available state remains
+   intact, then reconnect and check ordinary synchronization. Check account switching and
+   startup time; capture redacted logs and record the exact artifact hash.
+4. A failure or uncertain result blocks Stable. Do not downgrade against an epoch-61 database.
+   A recovery exercise, if authorized, uses a disposable **untouched** epoch-60 copy with the
+   matching old client; it is not an in-place rollback.
+
+Neither a green PR nor this checklist authorizes a Stable epoch bump. Only the release owner
+can approve the exact epoch after reviewing the acceptance evidence. The incoming-message
+latency verification on M21 is separate; this checklist does not close #1634.
+
+Closed DEV candidates carry the workflow run ID, attempt and build number in the manifest.
+Promote uses only the signed artifact from the latest completed successful source attempt,
+never another attempt's output. Legacy artifacts without attempt binding are not promotable;
+rebuild a closed candidate from the trusted branch. Run all jobs again rather than relying on
+an unsigned package from an earlier attempt.

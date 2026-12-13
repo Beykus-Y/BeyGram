@@ -519,6 +519,7 @@ internal class TdSecondaryAccountController private constructor(
             accountId
         )
         restoreStore.markDeletionPending(accountId)
+        if (serverDeleted) com.beykus.beygram.data.speech.MessageSpeechCache.shared.revoke(accountId)
         // A native logout failure must not unregister or delete an active DB.
         try {
             operation.trace("coordinator_logout_start")
@@ -564,6 +565,7 @@ internal class TdSecondaryAccountController private constructor(
         check(accountId !in registry.loadOrCreate().accountIds) {
             "Never erase a registered TDLib account's files"
         }
+        com.beykus.beygram.data.speech.MessageSpeechCache.shared.revoke(accountId)
         deleteAccountTreeSafely(
             java.io.File(app.filesDir, "tdlib-accounts"),
             java.io.File(app.filesDir, "tdlib-accounts/$accountId")
