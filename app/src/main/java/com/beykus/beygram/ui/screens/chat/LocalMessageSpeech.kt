@@ -44,8 +44,10 @@ internal fun rememberChatSpeech(accountId: String, chatId: Long, protectedChat: 
     val scope = rememberCoroutineScope()
     val service = remember(context) { SpeechService.get(context) }
     val settings by service.settings.settings.collectAsStateWithLifecycle()
-    val messages = remember(accountId, chatId, protectedChat, settings.enabled, settings.language) {
-        LocalMessageSpeech(accountId, scope, service)
+    val sessions by MessageSpeechCache.shared.activeSessions.collectAsStateWithLifecycle()
+    val authorization = sessions[accountId]
+    val messages = remember(accountId, chatId, protectedChat, settings.enabled, settings.language, authorization) {
+        LocalMessageSpeech(authorization, scope, service)
     }
     val transcriptions by messages.states.collectAsStateWithLifecycle()
     DisposableEffect(messages) {
@@ -75,12 +77,11 @@ internal fun ChatMessage.canTranscribeLocally(): Boolean =
         media?.hasSpoiler != true && (media?.kind == MediaKind.Voice || media?.kind == MediaKind.VideoNote)
 
 internal class LocalMessageSpeech(
-    account: String,
+    private val session: MessageSpeechCache.Session?,
     scope: CoroutineScope,
     private val service: SpeechService,
 ) {
     private val cache = MessageSpeechCache.shared
-    private val session = cache.current(account)
     private val attempts = LocalSpeechAttempts(scope)
     val states = attempts.states
 

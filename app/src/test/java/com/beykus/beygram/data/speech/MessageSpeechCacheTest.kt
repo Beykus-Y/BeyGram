@@ -14,7 +14,7 @@ class MessageSpeechCacheTest {
 
     private fun authorize(account: String, owner: Any = Any()): MessageSpeechCache.Session {
         cache.authorized(account, owner)
-        return checkNotNull(cache.current(account))
+        return checkNotNull(cache.activeSessions.value[account])
     }
 
     @Test
@@ -23,6 +23,7 @@ class MessageSpeechCacheTest {
         cache.save(first, key, transcript) { true }
         assertEquals(transcript, cache.read(first, key))
         cache.revoke("legacy")
+        assertFalse(cache.activeSessions.value.containsKey("legacy"))
         val second = authorize("legacy")
         cache.save(first, key, transcript) { fail("revoked session checked commit"); true }
         cache.whileCurrent(first) { fail("revoked session published") }
@@ -40,7 +41,8 @@ class MessageSpeechCacheTest {
         cache.revoke("secondary")
         val replacement = authorize("secondary")
         cache.revoke("secondary", firstOwner)
-        assertSame(replacement, cache.current("secondary"))
+        assertNotSame(previous, replacement)
+        assertSame(replacement, cache.activeSessions.value["secondary"])
         assertNull(cache.read(previous, key))
         assertNull(cache.read(replacement, key))
         assertEquals(transcript, cache.read(primary, key))
@@ -54,7 +56,7 @@ class MessageSpeechCacheTest {
         assertEquals(transcript, cache.read(session, key))
         val restarted = MessageSpeechCache()
         restarted.authorized("legacy", Any())
-        assertNull(restarted.read(checkNotNull(restarted.current("legacy")), key))
+        assertNull(restarted.read(checkNotNull(restarted.activeSessions.value["legacy"]), key))
     }
 
     @Test
