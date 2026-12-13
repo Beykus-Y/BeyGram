@@ -63,6 +63,8 @@
     <string name="theme_animations_sent">Envoyé</string>
     <string name="theme_animations_received">Reçu</string>
     <string name="theme_animations_preset_none">Aucune animation</string>
+    <string name="theme_animations_preset_settle">Légère montée</string>
+    <string name="theme_animations_desc_settle">La bulle monte légèrement tandis que le texte devient vite lisible</string>
     <string name="theme_animations_preset_fade">Douce</string>
     <string name="theme_animations_preset_slide">Glissement</string>
     <string name="theme_animations_preset_spring">Ressort</string>

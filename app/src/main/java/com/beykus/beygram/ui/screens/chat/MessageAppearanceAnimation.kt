@@ -45,7 +45,8 @@ internal data class MessageAnimationPlan(
     val durationMillis: Int,
     val easing: MessageAnimationEasing = MessageAnimationEasing.Smooth,
     val springDampingRatio: Float? = null,
-    val springStiffness: Float = 0f
+    val springStiffness: Float = 0f,
+    val alphaCompletionProgress: Float = 1f
 )
 
 private const val BASE_DURATION_MILLIS = 220
@@ -71,6 +72,17 @@ internal fun messageAnimationPlan(direction: MessageAnimationDirection, outgoing
     val duration = (BASE_DURATION_MILLIS / tuning.speed).roundToInt().coerceIn(80, 600)
     return when (direction.preset) {
         MessageAnimationPreset.None -> null
+        // Ease the new bubble up into its own slot. Incoming messages travel a little less
+        // than a send, and text reaches full contrast before the layer stops moving.
+        MessageAnimationPreset.Settle -> MessageAnimationPlan(
+            alphaFrom = 1f - (if (outgoing) 0.68f else 0.50f) * intensity,
+            scaleFrom = 1f - (if (outgoing) 0.048f else 0.028f) * intensity,
+            offsetXDp = 0f,
+            offsetYDp = (if (outgoing) 14f else 10f) * intensity,
+            durationMillis = ((if (outgoing) 210 else 185) / tuning.speed).roundToInt().coerceIn(80, 440),
+            easing = MessageAnimationEasing.EaseOut,
+            alphaCompletionProgress = 0.68f
+        )
         MessageAnimationPreset.Fade -> MessageAnimationPlan(
             alphaFrom = (1f - 0.9f * intensity).coerceIn(0f, 1f),
             scaleFrom = scaleFrom,
@@ -291,7 +303,8 @@ internal fun MessageAnimationFrame(
         Modifier.graphicsLayer {
             val p = progress.value
             val clamped = p.coerceIn(0f, 1f)
-            alpha = plan.alphaFrom + (1f - plan.alphaFrom) * clamped
+            val opacityProgress = (clamped / plan.alphaCompletionProgress).coerceAtMost(1f)
+            alpha = plan.alphaFrom + (1f - plan.alphaFrom) * opacityProgress
             val scale = plan.scaleFrom + (1f - plan.scaleFrom) * p
             scaleX = scale
             scaleY = scale
