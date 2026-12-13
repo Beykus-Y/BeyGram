@@ -4,8 +4,6 @@ import com.beykus.beygram.ui.components.BeyGramDialog
 import com.beykus.beygram.ui.design.ComposerVariant
 import com.beykus.beygram.ui.design.signatureChrome
 import com.beykus.beygram.ui.design.HairlineEdge
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.widget.Toast
 import java.text.DateFormat
 import java.util.Date
@@ -14,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -35,6 +34,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -74,6 +74,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -298,13 +299,19 @@ internal fun ChatComposerSection(
     val recordingMode = state.recordingMode
     val dictationUi = dictation.ui.value
     val dictationActive = dictationUi.isActive
-    val dictationLockedState = remember(chat.id, forumTopicId) { mutableStateOf(false) }
-    val dictationLocked by dictationLockedState
-    val dictationCancelingState = remember(chat.id, forumTopicId) { mutableStateOf(false) }
+    val dictationReview = dictationUi.phase == DictationPhase.Reviewing ||
+        (dictationUi.sendingVoice && dictationUi.reviewedText.isNotEmpty())
+    val dictationMotion = rememberMotionSpec(MotionToken.MediaExpand)
+    val keyboard = LocalSoftwareKeyboardController.current
+    var focusDictationReview by remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
+    val dictationLockedState = remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
+    val dictationLocked = dictationLockedState.value || dictationUi.handsFree
+    val dictationCancelingState = remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
     LaunchedEffect(dictationUi.phase) {
         if (dictationUi.phase == DictationPhase.Idle) {
             dictationLockedState.value = false
             dictationCancelingState.value = false
+            focusDictationReview = false
         }
     }
 
@@ -327,9 +334,15 @@ internal fun ChatComposerSection(
     })
     val editing = editMessage != null
     val busy = sending || inlineSending || editBusy || attachments.sending || textQueueWriting
-    val dictationAction = dictation.start?.takeIf {
+    val dictationAction: (() -> Unit)? = dictation.start?.takeIf {
         !dictationActive && !busy && !editing && !attachments.active && !hidingComposerForLaunch
-    }?.let { start -> { beginHandsFreeDictation(dictationLockedState, start) } }
+    }?.let { start ->
+        {
+            beginHandsFreeDictation(dictationLockedState, start)
+            keyboard?.hide()
+            Unit
+        }
+    }
     val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({ replyHeader?.invoke() })
     val fieldText = if (editing) editText else draft
     val fieldEntities = if (editing) editEntities else draftEntities
@@ -436,6 +449,9 @@ internal fun ChatComposerSection(
             }
         }
     }
+    if (dictationAction != null && !recordingActive) {
+        DictationComposerEntry(dictation.entryStatus, onClick = dictationAction)
+    }
     val embeddedAttachments = !editing && attachments.active && !attachments.menuOpen && !stickerPanelOpen
     AttachmentComposerContainer(embeddedAttachments) {
     if (!editing && !stickerPanelOpen) {
@@ -460,17 +476,34 @@ internal fun ChatComposerSection(
         if (audioNote.active) AudioNoteRecordingDock(audioNote, Modifier.weight(1f), onCancel = audioNote::discardLocked)
         else if (videoNote.active) VideoNoteRecordingDock(videoNote, Modifier.weight(1f), onCancel = videoNote::discardLocked)
         else if (dictationActive) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).then(
+                if (dictationMotion.isInstant) Modifier else Modifier.animateContentSize(dictationMotion.animationSpec())
+            )) {
                 replyHeader?.invoke()
-                DictationVoiceRecordingDock(
+                if (dictationReview) {
+                    DictationInlineReview(
+                        ui = dictationUi,
+                        focusEditor = focusDictationReview,
+                        allowCopy = !chat.isSecret && !chat.hasProtectedContent,
+                        onEdit = dictation.editText,
+                        onAccept = { dictation.acceptText() },
+                        onSendVoice = dictation.sendVoice,
+                        onCancel = dictation.cancel,
+                    )
+                } else DictationVoiceRecordingDock(
                     ui = dictationUi,
                     locked = dictationLocked,
                     modifier = Modifier.fillMaxWidth(),
                     onPause = dictation.pause,
                     onResume = dictation.resume,
                     onCancel = dictation.cancel,
-                    onUseText = dictation.finish,
+                    onUseText = {
+                        focusDictationReview = true
+                        dictation.finish()
+                    },
                     canceling = recordingCanceling,
+                    onSendVoice = dictation.sendVoice,
+                    inlineTranscript = true,
                 )
             }
         }
@@ -508,10 +541,12 @@ internal fun ChatComposerSection(
                 }
             } else null)
         }
-        Spacer(Modifier.width(8.dp))
+        if (!dictationReview) Spacer(Modifier.width(8.dp))
         // Keep the same pointer-input node mounted while recording. Removing the button here
         // cancels its gesture coroutine immediately after onStart changes active to true.
-        if (recordingActive && recordingLocked && !dictationActive) Box(
+        if (dictationReview) {
+            // The temporary inline text editor owns its actions. Nothing here sends text.
+        } else if (recordingActive && recordingLocked && !dictationActive) Box(
             Modifier.size(ComposerButtonSize)
                 .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button) {
                     if (recordingMode == ComposerRecordingMode.Voice) audioNote.finishLocked() else videoNote.sendLocked()
@@ -526,20 +561,17 @@ internal fun ChatComposerSection(
             active = recordingActive,
             canceling = recordingCanceling,
             // Keep the pointerInput node alive from onStart (Preparing) through the current hold/release gesture;
-            // the active arrow's own semantics/face use canSendVoice separately.
+            // the dictation face is only a recording indicator. Sending is a separate labelled dock action.
             enabled = !sending && !busy && (!dictationActive || !dictationUi.sendingVoice),
-            activeDescription = if (dictationActive) stringResource(R.string.bg_speech_send_voice) else null,
-            activeIcon = if (dictationActive) Icons.AutoMirrored.Rounded.Send else null,
-            activeEnabled = if (dictationActive) dictationUi.canSendVoice else null,
-            onActiveClick = if (dictationActive) dictation.sendVoice else null,
-            activeActionLabel = if (dictationActive) stringResource(R.string.bg_speech_send_voice) else null,
-            onActiveAction = if (dictationActive) dictation.sendVoice else null,
+            activeDescription = if (dictationActive) stringResource(R.string.bg_speech_dictation) else null,
+            activeIcon = if (dictationActive) Icons.Rounded.GraphicEq else null,
+            activeIndicator = dictationActive,
+            activeEnabled = if (dictationActive) false else null,
             idleActionLabel = if (dictationAction != null) stringResource(R.string.bg_speech_entry_title) else null,
             onIdleAction = dictationAction,
             idleDictationAvailable = dictationAction != null,
             onTap = {
-                if (dictation.ui.value.isActive) dictation.sendVoice()
-                else if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice)
+                if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice)
             },
             onStart = {
                 if (!recordingActive) {
