@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.beykus.beygram.data.speech.SpeechLanguage
 import com.beykus.beygram.data.speech.SpeechPcm
 import com.beykus.beygram.data.speech.SpeechService
+import com.beykus.beygram.data.speech.SpeechTranscript
+import com.beykus.beygram.data.speech.SpeechWord
 import com.beykus.beygram.data.speech.VOICE_NOTE_MIME_TYPE
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.OutgoingMedia
@@ -17,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -178,6 +181,86 @@ class DictationSharedPcmSessionTest {
         assertEquals(DictationPhase.Idle, session.ui.value.phase)
         session.dispose()
         job.cancel()
+    }
+
+    @Test
+    fun reviewKeepsEditedTextAndRawAudioUntilAnExplicitChoiceIsAccepted() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val rawPath = CompletableDeferred<File>()
+        var canAccept = false
+        var committedText: String? = null
+        var textInsertions = 0
+        var voiceHandoffs = 0
+        val session = DictationSession(
+            context, scope, SpeechService.get(context), language,
+            canCapture = { true },
+            onRecording = {},
+            onText = {
+                textInsertions++
+                if (canAccept) { committedText = it; true } else false
+            },
+            onVoice = { voiceHandoffs++ },
+            canHandOffVoice = { false },
+            captureAudio = { raw, _, finished, _, _ ->
+                raw.writeBytes(byteArrayOf(1, 2, 3, 4))
+                rawPath.complete(raw)
+                while (!finished()) delay(5)
+                4_800
+            },
+            recognizeAudio = { SpeechTranscript("en", listOf(SpeechWord("Example", 0, 100, false))) },
+            encodeAudio = { _, target -> target.writeBytes(byteArrayOf(1)) },
+        )
+        try {
+            session.startPreparedCapture()
+            val raw = withTimeout(2_000) { rawPath.await() }
+            assertTrue(session.ui.value.handsFree)
+            session.pause()
+            assertEquals(DictationPhase.Paused, session.ui.value.phase)
+            session.finish()
+            awaitPhase(session, DictationPhase.Reviewing)
+            assertEquals("Example", session.ui.value.reviewedText)
+            assertEquals(null, committedText)
+
+            session.editReviewedText("Corrected")
+            assertFalse(session.acceptReviewedText())
+            assertEquals(1, textInsertions)
+            assertEquals("Corrected", session.ui.value.reviewedText)
+            assertTrue(raw.isFile)
+            session.sendVoice()
+            awaitPhase(session, DictationPhase.Reviewing)
+            assertEquals(0, voiceHandoffs)
+            assertEquals("Corrected", session.ui.value.reviewedText)
+            assertTrue(raw.isFile)
+
+            canAccept = true
+            assertTrue(session.acceptReviewedText())
+            assertEquals("Corrected", committedText)
+            assertEquals(DictationPhase.Idle, session.ui.value.phase)
+            assertFalse(raw.exists())
+        } finally {
+            session.dispose()
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun explicitDictationWithUnavailableModelShowsSetupBeforeRequestingMicrophone() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        var microphoneRequests = 0
+        var captures = 0
+        val session = session(scope, capture = { _, _, _, _, _ -> captures++; 0 })
+        try {
+            session.start(onReady = { microphoneRequests++ })
+            withTimeout(2_000) { while (session.setup.value == null) delay(5) }
+            assertEquals(0, microphoneRequests)
+            assertEquals(0, captures)
+            assertEquals(DictationPhase.Idle, session.ui.value.phase)
+        } finally {
+            session.dispose()
+            job.cancel()
+        }
     }
 
     private fun session(

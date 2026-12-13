@@ -85,4 +85,13 @@
     <string name="bg_speech_open_settings">BG Speech-Einstellungen</string>
     <string name="bg_speech_model_unavailable_title">Für diese Sprache ist kein Modell verfügbar</string>
     <string name="bg_speech_model_unavailable_detail">Wähle in den BG Speech-Einstellungen ein verfügbares Modell oder eine Sprache.</string>
+    <string name="bg_speech_edit_transcript">Text bearbeiten</string>
+    <string name="bg_speech_review_transcript">Erkannter Text</string>
+    <string name="bg_speech_model_ready">Modell bereit</string>
+    <string name="bg_speech_model_needs_download">Modell muss heruntergeladen werden</string>
+    <string name="bg_speech_model_checking">Modell wird geprüft…</string>
+    <string name="bg_speech_draft_target_changed">Entwurf oder Antwort wurde geändert. Text und Aufnahme bleiben hier erhalten.</string>
+    <string name="bg_speech_copy_text">Text kopieren</string>
+    <string name="bg_speech_insert_into_draft">In Entwurf einfügen</string>
+    <string name="bg_speech_review_draft_hint">Der Text wird ins Eingabefeld eingefügt und danach separat gesendet.</string>
 </resources>
