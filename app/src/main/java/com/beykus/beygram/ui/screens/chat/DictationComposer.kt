@@ -454,28 +454,34 @@ internal fun DictationInlineReview(
             ),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = transcriptLabel,
-                    color = palette.textSecondary,
-                    style = type.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(start = design.spacing.sm),
-                )
+                if (showLabels) {
+                    Text(
+                        text = stringResource(R.string.bg_speech_dictation),
+                        color = palette.textSecondary,
+                        style = type.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(start = design.spacing.sm),
+                    )
+                    MaterialTextButton(
+                        onClick = onAccept, enabled = canInsert,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_review_accept_text"),
+                    ) {
+                        Icon(Icons.Rounded.Done, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.bg_speech_to_draft), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                    DictationIconButton(
+                        Icons.Rounded.Done, insertLabel, "dictation_review_accept_text",
+                        enabled = canInsert, tint = palette.accent, onClick = onAccept,
+                    )
+                }
                 if (ui.sendingVoice) {
                     CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), strokeWidth = 2.dp)
                 } else if (ui.hasVoice) {
-                    if (showLabels) {
-                        MaterialTextButton(
-                            onClick = onSendVoice,
-                            enabled = ui.canSendVoice,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_review_send_voice"),
-                        ) {
-                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(voiceLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    } else DictationSendVoiceButton(
+                    DictationSendVoiceButton(
                         label = voiceLabel, enabled = ui.canSendVoice, onClick = onSendVoice,
                         tag = "dictation_review_send_voice",
                     )
@@ -489,34 +495,19 @@ internal fun DictationInlineReview(
                 Text(stringResource(it), color = palette.danger, style = type.bodySmall,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = design.spacing.sm).statusAnnouncement())
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                // A private cursor avoids altering the saved draft selection on IME edits.
-                val cursor = remember { ComposerCursor() }
-                FormattingTextField(
-                    value = ui.reviewedText, entities = emptyList(), onChange = onEdit, onEntitiesChange = {},
-                    placeholder = transcriptLabel, locked = ui.sendingVoice, isError = ui.failure != null,
-                    modifier = Modifier.weight(1f),
-                    cursor = cursor, maxLines = 2, formattingAvailable = false, focusOnMount = focusEditor,
-                    clipboardExportAllowed = allowCopy,
-                    textFieldModifier = Modifier.testTag("dictation_review_text").semantics {
-                        contentDescription = transcriptLabel
-                    },
-                )
-                Spacer(Modifier.width(design.spacing.xs))
-                if (showLabels) {
-                    MaterialTextButton(
-                        onClick = onAccept, enabled = canInsert,
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_review_accept_text"),
-                    ) {
-                        Icon(Icons.Rounded.Done, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.bg_speech_to_draft), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                } else DictationIconButton(
-                    Icons.Rounded.Done, insertLabel, "dictation_review_accept_text",
-                    enabled = canInsert, tint = palette.accent, onClick = onAccept,
-                )
-            }
+            // No trailing actions take space from the transcript. A private cursor avoids
+            // altering the saved draft selection on IME edits.
+            val cursor = remember { ComposerCursor() }
+            FormattingTextField(
+                value = ui.reviewedText, entities = emptyList(), onChange = onEdit, onEntitiesChange = {},
+                placeholder = transcriptLabel, locked = ui.sendingVoice, isError = ui.failure != null,
+                modifier = Modifier.fillMaxWidth(),
+                cursor = cursor, maxLines = 2, formattingAvailable = false, focusOnMount = focusEditor,
+                clipboardExportAllowed = allowCopy,
+                textFieldModifier = Modifier.testTag("dictation_review_text").semantics {
+                    contentDescription = transcriptLabel
+                },
+            )
         }
     }
 }
