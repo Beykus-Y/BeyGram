@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.chat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -49,11 +50,21 @@ internal fun rememberChatSpeech(accountId: String, chatId: Long, protectedChat: 
     val messages = remember(accountId, chatId, protectedChat, settings.enabled, settings.language, authorization) {
         LocalMessageSpeech(authorization, scope, service)
     }
-    val transcriptions by messages.states.collectAsStateWithLifecycle()
+    val transcriptions = collectLocalSpeechStates(authorization, messages.states)
     DisposableEffect(messages) {
         onDispose { messages.close() }
     }
     return ChatSpeech(service, settings, messages, transcriptions)
+}
+
+/** A lifecycle-paused collector must not keep the previous lease's last Ready map. */
+@Composable
+internal fun collectLocalSpeechStates(
+    authorization: MessageSpeechCache.Session?,
+    states: StateFlow<Map<Long, LocalSpeechState>>,
+): Map<Long, LocalSpeechState> {
+    if (authorization == null) return emptyMap()
+    return key(authorization, states) { states.collectAsStateWithLifecycle().value }
 }
 
 internal enum class LocalSpeechPhase {
