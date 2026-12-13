@@ -157,7 +157,10 @@ internal fun GainSlider(label: Int, percent: Int, silentAtZero: Boolean = false,
     Slider(
         value = draft,
         onValueChange = { draft = it },
-        onValueChangeFinished = { onChange(draft.roundToInt()) },
+        onValueChangeFinished = {
+            val committed = draft.roundToInt()
+            if (committed != percent) onChange(committed)
+        },
         valueRange = 0f..100f,
         modifier = Modifier.semantics {
             contentDescription = description
