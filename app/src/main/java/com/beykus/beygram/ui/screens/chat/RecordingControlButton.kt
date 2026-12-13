@@ -86,6 +86,8 @@ internal fun RecordingControlButton(
     val activeClick by rememberUpdatedState(onActiveClick)
     val activeAction by rememberUpdatedState(onActiveAction)
     val currentActiveEnabled by rememberUpdatedState(activeEnabled)
+    // Do not key pointerInput on this state: the first hold must keep its release callback.
+    val ignoreNewIndicatorGesture by rememberUpdatedState(active && activeIndicator)
     val idleAction by rememberUpdatedState(onIdleAction)
     val cancelDistance = with(LocalDensity.current) { 92.dp.toPx() }
     val lockDistance = with(LocalDensity.current) { 72.dp.toPx() }
@@ -137,6 +139,7 @@ internal fun RecordingControlButton(
             if (!enabled) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                if (ignoreNewIndicatorGesture) return@awaitEachGesture
                 var change = down
                 val deadline = SystemClock.uptimeMillis() + longPressTimeout
                 while (change.pressed && SystemClock.uptimeMillis() < deadline) {

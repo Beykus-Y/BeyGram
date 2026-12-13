@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasNoClickAction
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.data.appearance.DesignStyle
@@ -38,6 +42,7 @@ import com.beykus.beygram.ui.screens.chat.DictationVoiceRecordingDock
 import com.beykus.beygram.ui.screens.chat.RecordingControlButton
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -139,6 +144,49 @@ class DictationReviewCardScreenshotTest {
             java.io.File(path).parentFile?.mkdirs()
             compose.onNodeWithTag("recording_indicator_fixture").captureRoboImage(path)
         }
+    }
+
+
+    @Test
+    fun originalHoldReleasesButNewSwipeOnPausedIndicatorDoesNothing() {
+        val active = mutableStateOf(false)
+        val starts = AtomicInteger()
+        val acceptedReleases = AtomicInteger()
+        val canceledReleases = AtomicInteger()
+        compose.setContent {
+            val system = LocalViewConfiguration.current
+            CompositionLocalProvider(LocalViewConfiguration provides object : ViewConfiguration by system {
+                override val longPressTimeoutMillis: Long = 75
+            }) {
+                RecordingControlButton(
+                    mode = ComposerRecordingMode.Voice, active = active.value, canceling = false, enabled = true,
+                    onTap = {}, onStart = { starts.incrementAndGet(); active.value = true },
+                    onAccessibleStart = {}, onCanceling = {}, onLock = {},
+                    onRelease = { if (it) canceledReleases.incrementAndGet() else acceptedReleases.incrementAndGet() },
+                    activeDescription = "Dictation active", activeIcon = Icons.Rounded.GraphicEq,
+                    activeEnabled = false, activeIndicator = active.value,
+                )
+            }
+        }
+        val control = compose.onNodeWithTag("recording_control_button", useUnmergedTree = true)
+        control.performTouchInput { down(center) }
+        compose.waitUntil(5_000) { starts.get() == 1 }
+        control.performTouchInput { up() }
+        compose.waitUntil(5_000) { acceptedReleases.get() == 1 }
+        assertEquals(0, canceledReleases.get())
+
+        // The finger has gone up and release left the dictation active/paused. A different
+        // down on its waveform is not a new long press or a route to discard the take.
+        control.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(300)
+        control.performTouchInput {
+            moveBy(Offset(-140.dp.toPx(), 0f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, starts.get())
+        assertEquals(1, acceptedReleases.get())
+        assertEquals(0, canceledReleases.get())
     }
 
 }
