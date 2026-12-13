@@ -103,7 +103,9 @@ internal fun GiftVisualImage(
     val path = file.localPath
     val thumbnailPath = if (thumbnailId != null) thumbnail.localPath else null
     val reducedMotion = rememberSystemReducedMotion()
-    val animated = !staticOnly && !reducedMotion &&
+    // Use the same poster as explicitly paused artwork, not a decoded or previously paused sticker frame.
+    val showStaticArtwork = staticOnly || reducedMotion
+    val animated = !showStaticArtwork &&
         (visual.format == StickerFileFormat.Tgs || visual.format == StickerFileFormat.Webp)
     val autoplay = rememberAutoplayEligible(enabled = animated)
     val budget = LocalGiftAnimationBudget.current
@@ -143,12 +145,12 @@ internal fun GiftVisualImage(
     ) {
         when {
             // With animation off, TgsSticker shows the poster and never parses the file.
-            path != null && !staticOnly && visual.format == StickerFileFormat.Tgs ->
+            path != null && !showStaticArtwork && visual.format == StickerFileFormat.Tgs ->
                 TgsSticker(
                     path, Modifier.fillMaxSize(), playing = shouldPlay, poster = preview,
                     retainProgressOnPause = artworkHidden != null, fallback = preview,
                 )
-            path != null && !staticOnly && visual.format == StickerFileFormat.Webp ->
+            path != null && !showStaticArtwork && visual.format == StickerFileFormat.Webp ->
                 LocalMediaImage(path, Modifier.fillMaxSize(), fit = true, animate = shouldPlay)
             else -> preview()
         }
