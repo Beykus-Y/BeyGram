@@ -63,6 +63,8 @@
     <string name="theme_animations_sent">Enviados</string>
     <string name="theme_animations_received">Recibidos</string>
     <string name="theme_animations_preset_none">Sin animación</string>
+    <string name="theme_animations_preset_settle">Ascenso suave</string>
+    <string name="theme_animations_desc_settle">La burbuja sube suavemente y el texto se vuelve legible enseguida</string>
     <string name="theme_animations_preset_fade">Suave</string>
     <string name="theme_animations_preset_slide">Deslizamiento</string>
     <string name="theme_animations_preset_spring">Resorte</string>

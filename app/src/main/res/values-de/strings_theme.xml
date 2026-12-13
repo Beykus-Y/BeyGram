@@ -63,6 +63,8 @@
     <string name="theme_animations_sent">Gesendet</string>
     <string name="theme_animations_received">Erhalten</string>
     <string name="theme_animations_preset_none">Keine Animation</string>
+    <string name="theme_animations_preset_settle">Sanftes Aufsteigen</string>
+    <string name="theme_animations_desc_settle">Die Blase gleitet leicht nach oben, der Text wird schnell lesbar</string>
     <string name="theme_animations_preset_fade">Sanft</string>
     <string name="theme_animations_preset_slide">Gleiten</string>
     <string name="theme_animations_preset_spring">Feder</string>
