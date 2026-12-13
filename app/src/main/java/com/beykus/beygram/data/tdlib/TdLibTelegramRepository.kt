@@ -89,6 +89,7 @@ import com.beykus.beygram.data.media.VideoNoteSendTracking
 import com.beykus.beygram.share.ShareMediaHandoff
 import com.beykus.beygram.share.isShareOutcomeUnknown
 import com.beykus.beygram.data.music.MusicLibraries
+import com.beykus.beygram.data.speech.MessageSpeechCache
 import com.beykus.beygram.data.media.AutoDownloadDecision
 import com.beykus.beygram.data.media.AutoDownloadNetwork
 import com.beykus.beygram.data.media.AutoDownloadNetworkMonitor
@@ -256,6 +257,7 @@ class TdLibTelegramRepository private constructor(
     private val nativeSecondary: TdSecondaryNativeLogin? = null
 ) : TelegramRepository {
     val accountId: String = nativeSecondary?.accountId ?: TdAccountStorageLayout.LEGACY_ACCOUNT_ID
+    private val speechCacheOwner = Any()
     private val isLegacyAccount: Boolean get() = nativeSecondary == null
     @Volatile private var secondaryAuthorizationLost = false
     internal val hasSecondaryAuthorizationLoss: Boolean get() = secondaryAuthorizationLost
@@ -1122,12 +1124,15 @@ class TdLibTelegramRepository private constructor(
     override suspend fun resendPhoneChangeCode() = accountSecurity.resendPhoneChangeCode()
     override suspend fun checkPhoneChangeCode(code: String) = accountSecurity.checkPhoneChangeCode(code)
     override suspend fun deleteTelegramAccount(password: String): Result<Unit> {
-        if (!isLegacyAccount) return accountSecurity.deleteAccount(password)
+        if (!isLegacyAccount) return accountSecurity.deleteAccount(password).onSuccess {
+            MessageSpeechCache.shared.revoke(accountId, speechCacheOwner)
+        }
         // DeleteAccount destroys the legacy authorization and closes the client rather
         // than returning it to WaitPhoneNumber. Ask the existing close path to rebuild
         // the client so the login screen sends requests to a live instance.
         synchronized(legacyClientLock) { recreateLegacyClientOnClose = true }
         val result = accountSecurity.deleteAccount(password)
+        if (result.isSuccess) MessageSpeechCache.shared.revoke(accountId, speechCacheOwner)
         val timedOut = result.exceptionOrNull()?.let {
             it is TimeoutCancellationException || it.cause is TimeoutCancellationException
         } == true
@@ -2054,6 +2059,7 @@ class TdLibTelegramRepository private constructor(
             if (secondaryDisposed) return
             secondaryDisposed = true
         }
+        MessageSpeechCache.shared.revoke(accountId, speechCacheOwner)
         // Chat Memory takes no new work from this repository. Its queued writes still run, and the account's files wait for them.
         chatMemory.stopWriting()
         // The store outlives this repository (the UI shares it), so it must not keep this repository reachable.
@@ -3400,7 +3406,10 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
 
     private fun handleAuthorizationState(state: TdApi.AuthorizationState) {
         // Quota data belongs to a signed-in account only. TDLib re-sends it after the next login.
-        if (state !is TdApi.AuthorizationStateReady) speechTrialStore.clear()
+        if (state !is TdApi.AuthorizationStateReady) {
+            MessageSpeechCache.shared.revoke(accountId, speechCacheOwner)
+            speechTrialStore.clear()
+        }
         ConnectionEventLog.shared.record("Вход в аккаунт: ${state.authLogLabel()}")
         StructuredEventLog.shared.record(
             kind = EventKind.TDLIB,
@@ -3491,6 +3500,9 @@ override suspend fun isPremiumAccount(): Result<Boolean> = try {
                     .onFailure { android.util.Log.w("BeyGramAccounts", "Pending text session cleanup incomplete") }
                 clearQrLoginState()
                 secondaryAuthorizationLost = false
+                synchronized(this) {
+                    if (!secondaryDisposed) MessageSpeechCache.shared.authorized(accountId, speechCacheOwner)
+                }
                 _authState.value = AuthState.Ready
                 loadChatsWithNotificationScopes()
                 // Folder metadata can arrive while TDLib is still authorizing. Re-attempt
