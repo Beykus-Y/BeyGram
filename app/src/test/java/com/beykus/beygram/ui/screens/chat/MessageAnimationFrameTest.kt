@@ -107,6 +107,34 @@ class MessageAnimationFrameTest {
     private fun bounds(tag: String): Rect = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
 
     @Test
+    fun defaultBubbleRisesIntoPlaceWithoutMovingTheRowOrItsOuterEdge() {
+        compose.mainClock.autoAdvance = false
+        setAnimatedRow(
+            animate = true,
+            outgoing = true,
+            layoutDirection = LayoutDirection.Ltr,
+            config = MessageAnimationConfig()
+        )
+        val fixedRow = bounds(ROW_TAG)
+        val first = bounds(CHILD_TAG)
+        val expectedTravel = with(compose.density) { 7.7.dp.toPx() }
+        assertEquals(expectedTravel, first.bottom - fixedRow.bottom, 1.5f)
+        assertEquals(fixedRow.right, first.right, 1f)
+
+        compose.mainClock.advanceTimeBy(90)
+        val midway = bounds(CHILD_TAG)
+        assertEquals(fixedRow, bounds(ROW_TAG))
+        assertEquals(fixedRow.right, midway.right, 1f)
+        assertTrue(midway.bottom > fixedRow.bottom)
+        assertTrue(midway.bottom < first.bottom)
+
+        compose.mainClock.advanceTimeBy(240)
+        assertEquals(fixedRow, bounds(ROW_TAG))
+        assertEquals(fixedRow.bottom, bounds(CHILD_TAG).bottom, 1f)
+        assertEquals(fixedRow.right, bounds(CHILD_TAG).right, 1f)
+    }
+
+    @Test
     fun outgoingAnchorsToBottomRightInLtr() {
         assertAnchoredCorner(outgoing = true, layoutDirection = LayoutDirection.Ltr, expectRightPinned = true)
     }

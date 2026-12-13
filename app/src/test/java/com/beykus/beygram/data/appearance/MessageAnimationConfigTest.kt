@@ -6,13 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MessageAnimationConfigTest {
-    @Test fun defaultsUseOneSharedSmoothEffect() {
+    @Test fun defaultsUseOneSharedGentleRise() {
         val config = MessageAnimationConfig()
         assertTrue(config.enabled)
         assertTrue(config.linkedDirections)
-        assertEquals(MessageAnimationPreset.Fade, config.shared.preset)
-        assertEquals(MessageAnimationPreset.Fade, config.sent.preset)
-        assertEquals(MessageAnimationPreset.Fade, config.received.preset)
+        assertEquals(MessageAnimationPreset.Settle, config.shared.preset)
+        assertEquals(MessageAnimationPreset.Settle, config.sent.preset)
+        assertEquals(MessageAnimationPreset.Settle, config.received.preset)
+        assertEquals(config, messageAnimationConfigFromStored(config.encode()))
         assertEquals(MessageAnimationConfig(), AppearanceConfig().messageAnimations)
     }
 
@@ -71,7 +72,7 @@ class MessageAnimationConfigTest {
             MessageAnimationMotionDirection.Auto,
             linked.direction(outgoing = false).tuning.motionDirection
         )
-        assertEquals(MessageAnimationPreset.Fade, linked.validated().received.preset)
+        assertEquals(MessageAnimationPreset.Settle, linked.validated().received.preset)
         assertTrue(MessageAnimationPreset.ComposerLaunch.supportsIncoming().not())
 
         val independent = linked.copy(
@@ -111,6 +112,12 @@ class MessageAnimationConfigTest {
         val encoded = config.encode()
         assertEquals(27, encoded.split('|').size)
         assertEquals(config, messageAnimationConfigFromStored(encoded))
+    }
+
+    @Test fun explicitlySavedFadeStillRoundTripsAsFade() {
+        val fade = MessageAnimationDirection(MessageAnimationPreset.Fade)
+        val saved = MessageAnimationConfig(shared = fade, sent = fade, received = fade)
+        assertEquals(saved, messageAnimationConfigFromStored(saved.encode()))
     }
 
     @Test fun versionOneStorageRemainsCompatible() {

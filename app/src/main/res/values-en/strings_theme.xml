@@ -63,6 +63,8 @@
     <string name="theme_animations_sent">Sent</string>
     <string name="theme_animations_received">Received</string>
     <string name="theme_animations_preset_none">No animation</string>
+    <string name="theme_animations_preset_settle">Gentle rise</string>
+    <string name="theme_animations_desc_settle">The bubble rises gently while the text quickly becomes clear</string>
     <string name="theme_animations_preset_fade">Smooth</string>
     <string name="theme_animations_preset_slide">Slide</string>
     <string name="theme_animations_preset_spring">Spring</string>
