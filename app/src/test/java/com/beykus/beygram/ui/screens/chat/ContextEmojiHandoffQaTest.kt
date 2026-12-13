@@ -151,11 +151,24 @@ class ContextEmojiHandoffQaTest {
             v !== source && v.rootView === v && v.isAttachedToWindow && v.width > 0 && v.height > 0
         }.distinct()
 
+        fun snapshot(view: View): Bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            .also { view.draw(Canvas(it)) }
+
+        // The bottom of this full-screen fixture is outside the foreground bubble and action menu.
+        fun quietBackdropAlpha(): Int = compose.runOnIdle {
+            val view = popups().single()
+            val bmp = snapshot(view)
+            try {
+                bmp.getPixel(bmp.width / 2, bmp.height - 48) ushr 24
+            } finally {
+                bmp.recycle()
+            }
+        }
+
         fun frame(label: String? = null): Pair<Int, Int> = compose.runOnIdle {
             fun render(view: View, layer: String): Int {
-                val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                val bmp = snapshot(view)
                 try {
-                    view.draw(Canvas(bmp))
                     val pixels = IntArray(bmp.width * bmp.height)
                     bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
                     if (label != null) File(dir, "context-emoji-a3-$label-$layer.png").outputStream().use {
@@ -192,23 +205,30 @@ class ContextEmojiHandoffQaTest {
         assertEquals("Visible source must not duplicate the lifted emoji", 0, open.first)
         assertTrue(open.second >= 64)
 
-        compose.mainClock.autoAdvance = false
-        // Same user-visible backdrop path as MessageContextSceneHostTest's outside-tap check.
+        val openAlpha = quietBackdropAlpha()
+        assertTrue("Background dim must settle before measuring dismissal: $openAlpha", openAlpha > 32)
         val popup = compose.onNode(popupBubbleTag, useUnmergedTree = true)
+        val popupBounds = compose.runOnIdle { popups().single().let { Offset(it.width / 2f, it.height - 48f) } }
         val origin = popup.fetchSemanticsNode().boundsInRoot.topLeft
-        popup.performTouchInput { click(Offset(4f, 4f) - origin) }
+
+        compose.mainClock.autoAdvance = false
+        popup.performTouchInput { click(popupBounds - origin) }
         compose.mainClock.advanceTimeBy(130)
         popup.assertExists()
         val middle = frame("close-50")
+        val fadingAlpha = quietBackdropAlpha()
+        assertTrue("Dismissal must actually start: dim alpha $openAlpha -> $fadingAlpha", fadingAlpha in 1 until openAlpha)
         assertEquals("Live source must remain hidden before popup goes away", 0, middle.first)
-        assertTrue("Synthetic emoji missing midway through dismissal: $middle", middle.second >= 64)
+        assertTrue("Synthetic emoji missing midway through dismissal (dim alpha $openAlpha -> $fadingAlpha): $middle", middle.second >= 64)
 
         compose.mainClock.advanceTimeBy(240)
+        compose.mainClock.autoAdvance = true
+        // A launched-effect delay and a rendered animation do not share one guaranteed test clock.
+        compose.waitUntil(7_000) { frame().let { it.first >= 64 && it.second == 0 } }
         popup.assertDoesNotExist()
         val dismissed = frame("close-100")
         assertEquals("No outgoing popup artwork after dismissal", 0, dismissed.second)
         assertTrue("Original artwork missing after handoff: $dismissed", dismissed.first >= 64)
-        compose.mainClock.autoAdvance = true
         openMenu()
         compose.waitUntil(7_000) { frame().second >= 64 }
         val reopened = frame("reopen")
