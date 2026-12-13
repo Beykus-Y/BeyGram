@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -79,8 +80,14 @@ class MusicStatisticsWriteBaselineTest {
             assertEquals("Renamed after play", writes.receipts[1].library.playlist(playlists.first().id)?.title)
 
             repo.recordTempo(track, 123.0).doneValue()
+            assertEquals("changed tempo must commit before it returns", 3, writes.receipts.size)
+            val changedTempoReceipt = writes.receipts.last()
+            assertEquals(123.0, changedTempoReceipt.library.stats.getValue(track.trackKey).bpm ?: Double.NaN, 0.0)
+
             repo.recordTempo(track, 123.0).doneValue()
-            assertEquals("play, rename, and changed tempo; same tempo is a no-op", 3, writes.receipts.size)
+            assertEquals("same tempo must add no save", 3, writes.receipts.size)
+            assertSame(changedTempoReceipt, writes.receipts.last())
+            assertEquals(123.0, repo.library.value.stats.getValue(track.trackKey).bpm ?: Double.NaN, 0.0)
             for (receipt in writes.receipts) {
                 val snapshot = receipt.library
                 assertEquals(accountId, snapshot.accountId)
