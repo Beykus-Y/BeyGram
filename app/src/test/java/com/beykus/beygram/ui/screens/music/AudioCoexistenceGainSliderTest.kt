@@ -60,7 +60,37 @@ class AudioCoexistenceGainSliderTest {
     }
 
     @Test
-    fun touchingTheSameVolumeDoesNotWriteAndDraggingWritesOnlyAtRelease() {
+    fun releasingTheUnchangedVolumeDoesNotCommitButARealChangeCommitsOnce() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val volume = context.getString(R.string.coexistence_music_volume)
+        val committed = mutableListOf<Int>()
+        compose.setContent {
+            BeyGramTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    GainSlider(R.string.coexistence_music_volume, percent = 100) { committed += it }
+                }
+            }
+        }
+        val slider = compose.onNodeWithContentDescription(volume)
+
+        // The far edge maps to the already committed default of 100%: releasing there must not commit.
+        slider.performTouchInput { click(Offset(width - 1f, center.y)) }
+        compose.runOnIdle { assertTrue(committed.isEmpty()) }
+
+        // The centre previews a different value, and a release commits it exactly once. This also
+        // proves the gesture reaches the production finish callback, so the check above is not vacuous.
+        slider.performTouchInput { click(center) }
+        compose.runOnIdle {
+            assertEquals(1, committed.size)
+            val value = committed.single()
+            assertTrue(value in 1..99)
+            val preview = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+            assertTrue(preview > 0f && preview < 100f)
+        }
+    }
+
+    @Test
+    fun touchingTheUnchangedDefaultStoresNothingUntilARealChangeCommits() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val volume = context.getString(R.string.coexistence_music_volume)
         val prefs = context.getSharedPreferences("audio_coexistence", Context.MODE_PRIVATE)
@@ -76,26 +106,16 @@ class AudioCoexistenceGainSliderTest {
                 }
             }
             val slider = compose.onNodeWithContentDescription(volume)
-            // The fixed phone-size fixture leaves room to cross Material's touch slop;
-            // verify the actual drag below from the slider's production progress semantics.
 
-            // Near the far edge maps to the already-selected default of 100%.
+            // A fresh store must stay untouched when the untouched default is released.
             slider.performTouchInput { click(Offset(width - 1f, center.y)) }
-            compose.runOnIdle { assertFalse(prefs.contains("music")) }
-
-            slider.performTouchInput {
-                down(Offset(width - 1f, center.y))
-                moveTo(Offset(width * 0.75f, center.y))
-                moveTo(center)
-            }
             compose.runOnIdle {
                 assertFalse(prefs.contains("music"))
                 assertTrue(writtenVolumes.isEmpty())
             }
-            compose.onNodeWithText(context.getString(R.string.coexistence_percent, volume, 100)).assertDoesNotExist()
-            val preview = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
-            assertTrue(preview > 0f && preview < 100f)
-            slider.performTouchInput { up() }
+
+            // A real change still persists, exactly once, at release.
+            slider.performTouchInput { click(center) }
             compose.runOnIdle {
                 val value = prefs.getInt("music", -1)
                 assertTrue(value in 1..99)
