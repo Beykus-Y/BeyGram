@@ -117,6 +117,9 @@ internal class ChatDictation(
     val cancel: () -> Unit,
     val sendVoice: () -> Unit,
     val insertPartial: () -> Unit,
+    val editText: (String) -> Unit = {},
+    val acceptText: (send: Boolean) -> Boolean = { false },
+    val entryStatus: Int? = null,
 )
 
 @Composable
@@ -135,6 +138,9 @@ internal fun rememberChatDictation(
     onTargetAbandoned: () -> Unit = {},
     onText: (String) -> Boolean,
     onVoice: (OutgoingMedia) -> Unit,
+    onSendText: (String) -> Boolean = onText,
+    canHandOffVoice: () -> Boolean = { true },
+    composerAvailable: Boolean = true,
 ): ChatDictation = key(accountId, chatId, topicId, language) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -143,14 +149,16 @@ internal fun rememberChatDictation(
     val currentOnText by rememberUpdatedState(onText)
     val abandonTarget by rememberUpdatedState(onTargetAbandoned)
     val currentOnVoice by rememberUpdatedState(onVoice)
+    val currentOnSendText by rememberUpdatedState(onSendText)
+    val currentCanHandOffVoice by rememberUpdatedState(canHandOffVoice)
     val currentOnCaptureUnavailable by rememberUpdatedState(onCaptureUnavailable)
     val currentEnabled by rememberUpdatedState(enabled)
-    val currentMicrophoneBusy by rememberUpdatedState(microphoneBusy)
+    val currentMicrophoneBusy by rememberUpdatedState(microphoneBusy || !composerAvailable)
     val currentOwner by rememberUpdatedState(Triple(accountId, chatId, topicId))
     val sessionOwner = remember { Triple(accountId, chatId, topicId) }
     val foreground = remember(lifecycle) { AtomicBoolean(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     val captureConditions = remember { AtomicReference(DictationCaptureConditions(
-        foreground = foreground.get(), enabled = enabled, ownerMatches = true, competingMicrophone = microphoneBusy,
+        foreground = foreground.get(), enabled = enabled, ownerMatches = true, competingMicrophone = microphoneBusy || !composerAvailable,
     )) }
     SideEffect {
         captureConditions.set(DictationCaptureConditions(
@@ -173,11 +181,24 @@ internal fun rememberChatDictation(
             },
             onText = { currentOnText(it) },
             onVoice = { currentOnVoice(it) },
+            onSendText = { currentOnSendText(it) },
+            canHandOffVoice = { currentCanHandOffVoice() },
             onCaptureUnavailable = { currentOnCaptureUnavailable() },
         )
     }
     var permissionPending by remember { mutableStateOf(false) }
     var pendingVoiceNoteStart by remember { mutableStateOf(false) }
+    var entryStatus by remember(session) { mutableStateOf(R.string.bg_speech_model_checking) }
+    LaunchedEffect(session, enabled) {
+        if (enabled) {
+            val check = session.inspectSetup()
+            entryStatus = when {
+                check == null -> R.string.bg_speech_model_ready
+                check.modelAvailable -> R.string.bg_speech_model_needs_download
+                else -> check.failure ?: R.string.bg_speech_model_missing
+            }
+        }
+    }
     val permissionRequest = remember { PendingDictationPermissionStart() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionPending = false
@@ -185,7 +206,7 @@ internal fun rememberChatDictation(
         val voiceNote = pendingVoiceNoteStart
         pendingVoiceNoteStart = false
         if (stillCurrent && granted && canCapture()) {
-            if (voiceNote) session.startVoiceNote() else session.start()
+            if (voiceNote) session.startVoiceNote() else session.startPreparedCapture()
         } else if (stillCurrent) {
             abandonTarget()
             if (!granted) onPermissionDenied()
@@ -196,6 +217,9 @@ internal fun rememberChatDictation(
             abandonTarget()
             session.cancel()
         }
+    }
+    LaunchedEffect(composerAvailable) {
+        if (!composerAvailable && session.ui.value.phase == DictationPhase.Listening) session.pause()
     }
     DisposableEffect(lifecycle, session) {
         val observer = LifecycleEventObserver { _, event ->
@@ -221,32 +245,10 @@ internal fun rememberChatDictation(
             session.dispose()
         }
     }
-    val setup = session.setup.value
-    val ui = session.ui.value
-    // A failed session can still offer its own partial text. Only keep the target for
-    // that same live recovery action, or for the current setup/permission handoff.
-    LaunchedEffect(ui.phase, ui.canInsertPartial, setup != null, permissionPending) {
-        if ((ui.phase == DictationPhase.Idle && setup == null && !permissionPending) ||
-            (ui.phase == DictationPhase.Failed && !ui.canInsertPartial)
-        ) abandonTarget()
-    }
-    if (setup != null) {
-        DictationSetupDialog(
-            state = setup,
-            secure = secure,
-            onDownload = session::download,
-            onStart = session::confirmStart,
-            onCancel = {
-                abandonTarget()
-                session.dismissSetup()
-            },
-        )
-    }
-    fun requestStart(voiceNote: Boolean) {
-        if (session.ui.value.isActive || !canCapture() || permissionPending) return
-        onStartRequested()
+    fun requestMicrophone(voiceNote: Boolean = false) {
+        if (!canCapture() || permissionPending) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            if (voiceNote) session.startVoiceNote() else session.start()
+            if (voiceNote) session.startVoiceNote() else session.startPreparedCapture()
         } else {
             AppLockManager.get(context).expectExternalActivity()
             pendingVoiceNoteStart = voiceNote
@@ -255,12 +257,43 @@ internal fun rememberChatDictation(
             permission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
-    val start: (() -> Unit)? = if (enabled) {
-        { requestStart(voiceNote = false) }
-    } else null
-    val startVoiceNote: (() -> Unit)? = if (enabled) {
-        { requestStart(voiceNote = true) }
-    } else null
+
+    val setup = session.setup.value
+    val ui = session.ui.value
+    // A failed session can still offer its own partial text. Only keep the target for
+    // that same live recovery action, or for the current setup/permission handoff.
+    LaunchedEffect(ui.phase, ui.hasVoice, ui.canInsertPartial, setup != null, permissionPending) {
+        if ((ui.phase == DictationPhase.Idle && setup == null && !permissionPending) ||
+            (ui.phase == DictationPhase.Failed && !ui.canInsertPartial && !ui.hasVoice)
+        ) abandonTarget()
+    }
+    LaunchedEffect(setup?.readyToStart) {
+        if (setup?.readyToStart == true) entryStatus = R.string.bg_speech_model_ready
+    }
+    if (setup != null) {
+        DictationSetupDialog(
+            state = setup,
+            secure = secure,
+            onDownload = session::download,
+            onStart = { session.confirmStart { requestMicrophone() } },
+            onCancel = {
+                abandonTarget()
+                session.dismissSetup()
+            },
+        )
+    }
+    fun requestStart() {
+        if (session.ui.value.isActive || setup != null || !canCapture() || permissionPending) return
+        onStartRequested()
+        session.start(onReady = { requestMicrophone() })
+    }
+    fun requestVoiceNote() {
+        if (session.ui.value.isActive || setup != null || !canCapture() || permissionPending) return
+        onStartRequested()
+        requestMicrophone(voiceNote = true)
+    }
+    val start: (() -> Unit)? = if (enabled && composerAvailable) ::requestStart else null
+    val startVoiceNote: (() -> Unit)? = if (enabled && composerAvailable) ::requestVoiceNote else null
     ChatDictation(
         ui = session.ui,
         start = start,
@@ -273,6 +306,9 @@ internal fun rememberChatDictation(
             session.cancel()
         },
         sendVoice = session::sendVoice,
-        insertPartial = session::commitPartial,
+        insertPartial = session::reviewPartial,
+        editText = session::editReviewedText,
+        acceptText = session::acceptReviewedText,
+        entryStatus = entryStatus,
     )
 }

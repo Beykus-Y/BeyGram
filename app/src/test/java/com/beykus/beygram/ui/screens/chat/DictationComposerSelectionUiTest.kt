@@ -41,6 +41,22 @@ class DictationComposerSelectionUiTest {
     private val owner = DictationDraftOwner("account", 1L, 0L, 0L, null, null)
 
     @Test
+    fun declinedTargetDoesNotConsumeCapturedDraftSelection() {
+        val original = DictationDraftOwner("account", 11L, 3L, 3L, 12L, null)
+        val cursor = ComposerCursor()
+        val text = "Keep chosen words"
+        cursor.update(text, TextRange(5, 11))
+        cursor.captureDictationTarget(original, text)
+        assertEquals(null, cursor.dictationSelection(original.copy(replyToMessageId = 99L), text))
+        assertEquals(null, cursor.dictationSelection(original, "new draft", unchangedOnly = true))
+        assertEquals(TextRange(5, 11), cursor.dictationSelection(original, text))
+        assertEquals(TextRange("new draft".length), cursor.dictationSelection(original, "new draft"))
+        assertTrue(cursor.matchesDictationOwner(original))
+        cursor.clearDictationTarget()
+        assertFalse(cursor.matchesDictationOwner(original))
+    }
+
+    @Test
     fun identicalDictationReplacementCollapsesSelectionWhenTheDraftReappears() {
         val draft = "Before formatted after"
         val start = draft.indexOf("formatted")

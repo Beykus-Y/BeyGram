@@ -53,13 +53,20 @@ internal class ComposerCursor {
         dictationTarget = null
     }
 
-    fun consumeDictationSelection(owner: DictationDraftOwner, text: String): TextRange? {
+    fun matchesDictationOwner(owner: DictationDraftOwner): Boolean = dictationTarget?.owner == owner
+
+    fun dictationSelection(owner: DictationDraftOwner, text: String, unchangedOnly: Boolean = false): TextRange? {
         val target = dictationTarget ?: return null
-        clearDictationTarget()
         // A late final result must not follow the user into another chat/topic/reply/edit target.
         if (target.owner != owner) return null
-        // An account-side draft update during recording must never be overwritten using old offsets.
-        return if (target.text == text) target.selection else TextRange(text.length)
+        // A newly changed draft can be appended to explicitly, never overwritten at stale offsets.
+        return if (target.text == text) target.selection else if (unchangedOnly) null else TextRange(text.length)
+    }
+
+    fun consumeDictationSelection(owner: DictationDraftOwner, text: String): TextRange? {
+        val selection = dictationSelection(owner, text)
+        clearDictationTarget()
+        return selection
     }
 
     /** Called by the field on every value change, including cursor moves. */
