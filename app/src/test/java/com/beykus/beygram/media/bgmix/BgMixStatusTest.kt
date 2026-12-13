@@ -40,6 +40,39 @@ class BgMixStatusTest {
     }
 
     @Test
+    fun audibleClockMatchesTheSameMasterAcrossTicksPauseSeekAndHandover() {
+        val frames = listOf(
+            """{"master":0,"decks":[{"positionSeconds":4.0},{"positionSeconds":0.0}],"queue":[{"id":1,"state":"playing"}]}""",
+            """{"master":0,"decks":[{"positionSeconds":4.05},{"positionSeconds":0.0}],"queue":[{"id":1,"state":"playing"}]}""",
+            """{"paused":true,"master":0,"decks":[{"positionSeconds":4.05},{}],"queue":[{"id":1,"state":"playing"}]}""",
+            """{"master":0,"decks":[{"positionSeconds":1.0},{}],"queue":[{"id":1,"state":"playing"}]}""",
+            """{"master":1,"transitionActive":true,"decks":[{"positionSeconds":20.0},{"positionSeconds":0.5}],
+                "queue":[{"id":1,"state":"played"},{"id":2,"state":"playing"}]}""",
+        ).map { it.toByteArray(Charsets.UTF_8) }
+
+        val snapshots = frames.map { checkNotNull(BgMixStatus.parse(it)) }
+        assertEquals(listOf(4.0, 4.05, 4.05, 1.0, 0.5), frames.map { BgMixStatus.parseMasterPosition(it) })
+        assertEquals(snapshots.map { it.decks[it.master].positionSeconds }, frames.map { BgMixStatus.parseMasterPosition(it) })
+        assertEquals(snapshots[0].queue, snapshots[1].queue)
+        assertTrue(snapshots[2].paused)
+        assertTrue(snapshots.last().transitionActive)
+        assertEquals(listOf("played", "playing"), snapshots.last().queue.map { it.state })
+    }
+
+    @Test
+    fun audibleClockRejectsMissingMasterAndTheSameMalformedEntries() {
+        val invalid = listOf(
+            "{not json",
+            """{"master":3,"decks":[{"positionSeconds":1.0}]}""",
+            """{"decks":[{"positionSeconds":1.0},42]}""",
+            """{"decks":[{"positionSeconds":1.0}],"queue":[42]}""",
+        )
+        for (raw in invalid) assertNull(BgMixStatus.parseMasterPosition(raw.toByteArray()))
+        assertNull(BgMixStatus.parseMasterPosition(null))
+        assertNull(BgMixStatus.parseMasterPosition(ByteArray(0)))
+    }
+
+    @Test
     fun malformedOrEmptyInputReturnsNull() {
         assertNull(BgMixStatus.parse(null))
         assertNull(BgMixStatus.parse(ByteArray(0)))

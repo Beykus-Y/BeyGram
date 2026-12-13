@@ -31,6 +31,51 @@ class ProviderCoversTest {
         assertEquals(12L, directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() })
     }
 
+    @Test fun trimLeavesFreshCoversBelowBudgetUntouched() {
+        val directory = temporaryFolder.root
+        val first = cacheFile(directory, "1".repeat(40), "fresh-one")
+        val second = cacheFile(directory, "2".repeat(40), "fresh-two")
+        assertTrue(first.setLastModified(1_000L))
+        assertTrue(second.setLastModified(2_000L))
+        val firstBytes = first.readBytes()
+        val secondBytes = second.readBytes()
+
+        ProviderCovers.trim(directory, maxBytes = 18L)
+
+        assertTrue(first.exists())
+        assertTrue(second.exists())
+        assertEquals(1_000L, first.lastModified())
+        assertEquals(2_000L, second.lastModified())
+        assertEquals(firstBytes.toList(), first.readBytes().toList())
+        assertEquals(secondBytes.toList(), second.readBytes().toList())
+        assertEquals(18L, directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() })
+    }
+
+    @Test fun removeSupersededKeepsUndeletedRegularFileInBudgetSnapshot() {
+        val directory = temporaryFolder.root
+        val urlKey = "a".repeat(40)
+        val keep = cacheFile(directory, urlKey, "keep")
+        val undeleted = cacheFile(directory, urlKey, "undeleted")
+        val vanished = cacheFile(directory, urlKey, "vanished")
+        val deleted = cacheFile(directory, urlKey, "deleted")
+
+        val remaining = ProviderCovers.removeSuperseded(directory, urlKey, keep) { file ->
+            when (file.name) {
+                undeleted.name -> false
+                vanished.name -> {
+                    file.delete()
+                    false
+                }
+                else -> file.delete()
+            }
+        }
+
+        assertEquals(setOf(keep.name, undeleted.name), remaining.map { it.name }.toSet())
+        assertTrue(undeleted.isFile)
+        assertFalse(vanished.exists())
+        assertFalse(deleted.exists())
+    }
+
     @Test fun contentNameIsStableForSameBytesAndChangesForReplacementBytes() {
         val urlKey = "a".repeat(40)
         val bytes = "old cover bytes".toByteArray()

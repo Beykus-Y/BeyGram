@@ -19,7 +19,6 @@ import androidx.camera.view.ScreenFlashView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -28,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -88,6 +88,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -145,6 +146,7 @@ internal fun CameraCaptureScreen(
     onVideo: (File, Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val design = LocalDesignSystem.current
@@ -164,10 +166,11 @@ internal fun CameraCaptureScreen(
     val cameraPreviewDescription = stringResource(R.string.camera_preview_description)
     val currentPhoto by rememberUpdatedState(onPhoto)
     val currentVideo by rememberUpdatedState(onVideo)
-    val controller = remember(context, lifecycleOwner) {
+    val controller = remember(context, lifecycleOwner, hostView) {
         CameraCaptureController(
             context = context,
             lifecycleOwner = lifecycleOwner,
+            hostView = hostView,
             scope = scope,
             onPhoto = { currentPhoto(it) },
             onVideo = { file, hasAudio -> currentVideo(file, hasAudio) },
@@ -258,9 +261,7 @@ internal fun CameraCaptureScreen(
                 backdrop = cameraBackdrop,
                 modifier = Modifier.fillMaxSize().pointerInput(controller) {
                     detectTransformGestures { _, _, zoom, _ -> controller.zoomBy(zoom) }
-                }.pointerInput(controller) {
-                    detectTapGestures(onTap = controller::focusAt)
-                }.semantics {
+                }.cameraFocusTap(controller, controller::focusAt).semantics {
                     contentDescription = cameraPreviewDescription
                     customActions = listOf(
                         CustomAccessibilityAction(focusCenter) {
@@ -401,6 +402,9 @@ private fun CameraChrome(
                                 onCyclePhotoFlash = controller::cyclePhotoFlash,
                                 onSelectCompactVideo = controller::selectCompactVideo,
                                 onSetVideoLimit = controller::setVideoLimit,
+                                manualVideoProfile = controller.manualVideoProfile,
+                                manualVideoProfiles = controller.manualVideoProfiles,
+                                onSelectManualVideoProfile = controller::selectManualVideoProfile,
                             )
                             Spacer(Modifier.height(8.dp))
                         }
@@ -616,6 +620,9 @@ internal fun CameraQuickSettingsPanel(
     onCyclePhotoFlash: () -> Unit,
     onSelectCompactVideo: (Boolean) -> Unit,
     onSetVideoLimit: (Int) -> Unit,
+    manualVideoProfile: CameraCaptureController.VideoProfile? = null,
+    manualVideoProfiles: List<CameraCaptureController.VideoProfile> = emptyList(),
+    onSelectManualVideoProfile: (CameraCaptureController.VideoProfile) -> Unit = {},
 ) {
     val design = LocalDesignSystem.current
     val surface = MaterialTheme.colorScheme.surface
@@ -652,7 +659,10 @@ internal fun CameraQuickSettingsPanel(
                     if (photoFlashModes.size > 1) CameraPhotoFlashChip(photoFlash, onCyclePhotoFlash)
                 }
             } else {
-                CameraVideoProfileChips(compactVideo, boundVideoProfile, onSelectCompactVideo)
+                CameraVideoProfileChips(
+                    compactVideo, boundVideoProfile, onSelectCompactVideo,
+                    manualVideoProfile, manualVideoProfiles, onSelectManualVideoProfile,
+                )
                 CameraDurationChips(videoLimitSeconds, onSetVideoLimit)
                 CameraVideoStorageEstimate(estimatedVideoSeconds, videoLimitSeconds)
             }
@@ -689,7 +699,15 @@ private fun CameraCaptureSummary(controller: CameraCaptureController) {
         }
     } else {
         buildList {
-            add(cameraVideoProfileLabel(controller.compactVideo, controller.boundVideoProfile))
+            val actual = controller.boundVideoProfile
+            val manualLabel = actual?.resolutionLabel?.takeIf { controller.manualVideoProfile == actual }
+            add(
+                manualLabel ?: if (controller.compactVideo && actual == CameraCaptureController.VideoProfile.Compact) {
+                    stringResource(R.string.camera_video_compact)
+                } else {
+                    cameraVideoProfileLabel(controller.compactVideo, actual)
+                },
+            )
             add(cameraDurationLabel(controller.videoLimitSeconds))
         }
     }
@@ -707,7 +725,7 @@ private fun cameraVideoProfileLabel(compact: Boolean, boundProfile: CameraCaptur
         CameraCaptureController.VideoProfile.FullHd -> R.string.camera_video_auto_fhd
         CameraCaptureController.VideoProfile.Hd -> R.string.camera_video_auto_hd
         CameraCaptureController.VideoProfile.Compact -> if (compact) R.string.camera_video_auto else R.string.camera_video_auto_compact
-        null -> R.string.camera_video_auto
+        CameraCaptureController.VideoProfile.Uhd, CameraCaptureController.VideoProfile.Sd, null -> R.string.camera_video_auto
     })
 
 @Composable
@@ -821,17 +839,25 @@ internal fun CameraCountdownOverlay(countdown: Int, onCancel: () -> Unit) {
 internal fun CameraVideoProfileChips(
     compact: Boolean,
     boundProfile: CameraCaptureController.VideoProfile?,
-    onSelectCompact: (Boolean) -> Unit
+    onSelectCompact: (Boolean) -> Unit,
+    manualProfile: CameraCaptureController.VideoProfile? = null,
+    availableProfiles: List<CameraCaptureController.VideoProfile> = emptyList(),
+    onSelectProfile: (CameraCaptureController.VideoProfile) -> Unit = {},
 ) {
-    val autoLabel = cameraVideoProfileLabel(compact, boundProfile)
+    val autoLabel = cameraVideoProfileLabel(compact, boundProfile.takeIf { manualProfile == null })
     val compactLabel = stringResource(R.string.camera_video_compact)
-    Row(
-        Modifier.horizontalScroll(rememberScrollState()),
+    FlowRow(
+        Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CameraValueChip(autoLabel, !compact, autoLabel) { onSelectCompact(false) }
+        CameraValueChip(autoLabel, !compact && manualProfile == null, autoLabel) { onSelectCompact(false) }
         CameraValueChip(compactLabel, compact, compactLabel) { onSelectCompact(true) }
+        availableProfiles.forEach { profile ->
+            profile.resolutionLabel?.let { label ->
+                CameraValueChip(label, manualProfile == profile && boundProfile == profile, label) { onSelectProfile(profile) }
+            }
+        }
     }
 }
 
@@ -992,10 +1018,10 @@ internal fun CameraPhotoFlashChip(mode: CameraPhotoFlash, onCycle: () -> Unit) {
 
 @Composable
 private fun CameraDurationChips(videoLimitSeconds: Int, onSetVideoLimit: (Int) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    FlowRow(
+        Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         cameraVideoLimitOptions.forEach { seconds ->
             val selected = videoLimitSeconds == cameraVideoLimitSeconds(seconds)

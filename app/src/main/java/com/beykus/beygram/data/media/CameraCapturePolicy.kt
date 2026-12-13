@@ -90,6 +90,25 @@ internal fun cameraZoomAlternateIndex(base: CameraZoomRange, extras: List<Camera
     }
 
 /** Extra rear sessions are offered only while idle; a saved photo preset has no effect in Video. */
+internal data class RearCameraBaseCandidate<T>(
+    val id: Any,
+    val selector: T,
+    val logical: Boolean?,
+    val intrinsic: Float?,
+)
+
+/** Prefer disclosed main-equivalent logical rear entries; keep the CameraX default as a safe fallback. */
+internal fun <T> cameraRearBaseSelectors(
+    defaultSelector: T,
+    defaultId: Any?,
+    defaultIsLogical: Boolean?,
+    candidates: Sequence<RearCameraBaseCandidate<T>>,
+    logicalPreviewRejected: Boolean = false,
+): List<T> =
+    if (defaultIsLogical == true || logicalPreviewRejected) listOf(defaultSelector)
+    else candidates.filter { it.logical == true && it.intrinsic == 1f && it.id != defaultId }
+        .distinctBy { it.id }.map { it.selector }.toList() + defaultSelector
+
 internal fun cameraZoomRebindAllowed(
     mode: CameraCaptureMode,
     front: Boolean,
@@ -99,10 +118,24 @@ internal fun cameraZoomRebindAllowed(
 ): Boolean = !front && ready && !captureBusy && (mode == CameraCaptureMode.Video || standardPhotoMode)
 
 /** These are verified range points, not labels for physical lenses. */
-internal fun cameraZoomShortcuts(min: Float, max: Float): List<Float> =
-    if (!min.isFinite() || !max.isFinite() || min <= 0f || max <= min) emptyList()
-    else (listOf(min) + listOf(1f, 2f, 3f).filter { it in min..max })
-        .distinctBy { kotlin.math.round(it.toDouble() * 10) }.sorted()
+internal fun cameraZoomShortcuts(
+    min: Float,
+    max: Float,
+    availableAlternates: List<CameraZoomRange> = emptyList(),
+): List<Float> {
+    if (!min.isFinite() || !max.isFinite() || min <= 0f || max <= min) return emptyList()
+    val range = min..max
+    val native = availableAlternates
+        .filter { it.intrinsic in it.global && it.intrinsic in range }
+        .map { it.intrinsic }
+        .sorted()
+    // Keep the main 1× anchor. For other labels, prefer the actual native point over a
+    // rounded duplicate: choosing the generic 2× instead of 2.04× can miss the lens handoff.
+    return (listOf(1f) + native + listOf(min, 2f, 3f))
+        .filter { it in range }
+        .distinctBy { kotlin.math.round(it.toDouble() * 10) }
+        .sorted()
+}
 
 
 internal fun cameraRemainingSeconds(limitSeconds: Int, elapsedMs: Long): Int {

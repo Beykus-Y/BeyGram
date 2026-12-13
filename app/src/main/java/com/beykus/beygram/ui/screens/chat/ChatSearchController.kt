@@ -87,7 +87,9 @@ internal class ChatSearchController(
     }
 
     fun retrySearch() {
-        searchRetry++
+        // A failed follow-up page keeps its cursor, even when earlier filtered pages had no visible hits.
+        if (searchBusy) return
+        if (searchNextId != 0L) loadMoreResults() else searchRetry++
     }
 
     fun resetFilters() {

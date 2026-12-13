@@ -1,5 +1,6 @@
 package com.beykus.beygram.data.music.id3
 
+import android.app.Application
 import android.graphics.Bitmap
 import com.beykus.beygram.data.lyrics.EmbeddedTagsLyricsSource
 import com.beykus.beygram.domain.lyrics.LyricsFetchResult
@@ -26,9 +27,11 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class Id3v2FrameIndexTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -198,6 +201,49 @@ class Id3v2FrameIndexTest {
     }
 
     @Test
+    fun aSameSizeReplacementCanAddLyricsInsideFormerTagPadding() = runBlocking {
+        val file = tempFolder.newFile("padding-reused.mp3")
+        val replacement = tempFolder.newFile("padding-replacement.mp3")
+        writeFixedSizeTag(file, lyrics = null)
+        writeFixedSizeTag(replacement, lyrics = "[00:01.00]Lyrics in former padding")
+        assertEquals(file.length(), replacement.length())
+        val mtime = file.lastModified()
+        assertTrue(replacement.setLastModified(mtime))
+
+        RandomAccessFile(file, "r").use { oldHandle ->
+            val oldIndex = requireNotNull(indexFor(oldHandle, file))
+            assertNull(oldIndex.first("USLT"))
+            Files.move(replacement.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            assertEquals(mtime, file.lastModified())
+
+            RandomAccessFile(file, "r").use { replacementHandle ->
+                assertTrue(!oldIndex.matches(replacementHandle))
+                assertNotNull(requireNotNull(indexFor(replacementHandle, file)).first("USLT"))
+            }
+            // Not a stale negative lyrics lookup: use the actual reader on the new inode.
+            assertEquals("Lyrics in former padding", fetchLyrics(file).document.lines.single().text)
+            assertTrue(oldIndex.matches(oldHandle))
+            assertNull(requireNotNull(indexFor(oldHandle, file)).first("USLT"))
+        }
+    }
+
+    @Test
+    fun alteredFrameLayoutFlagsInvalidateTheIndexButPreserveLegacyRead() = runBlocking {
+        val file = tempFolder.newFile("frame-flags.mp3")
+        writeFixedSizeTag(file, lyrics = "[00:01.00]Unchanged content")
+        val index = requireNotNull(indexFor(file))
+        val lyrics = requireNotNull(index.first("USLT"))
+        RandomAccessFile(file, "rw").use { out ->
+            out.seek(lyrics.offset - 1L)
+            out.write(0x20) // ID3v2.3 grouping identity shifts the interpretation of the frame body.
+            assertTrue(!index.matches(out))
+        }
+        assertNull(indexFor(file))
+        // Legacy behaviour is deliberately unchanged even for this malformed synthetic fixture.
+        assertEquals("Unchanged content", fetchLyrics(file).document.lines.single().text)
+    }
+
+    @Test
     fun extendedHeaderKeepsLegacyLyricsAndArtworkBehaviour() = runBlocking {
         val file = tempFolder.newFile("extended-header.mp3")
         writeTaggedMp3(
@@ -321,6 +367,16 @@ class Id3v2FrameIndexTest {
             output.write(tagBody)
             output.write(ByteArray(64))
         }
+    }
+
+    private fun writeFixedSizeTag(file: File, lyrics: String?) {
+        val frames = ByteArrayOutputStream().apply {
+            writeFrame(3, "TIT2", byteArrayOf(3) + "Same title".toByteArray(StandardCharsets.UTF_8))
+            if (lyrics != null) writeFrame(3, "USLT", usltBody(lyrics, 3))
+        }.toByteArray()
+        require(frames.size < 128)
+        file.writeBytes(byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0) +
+            syncSafe(128) + frames.copyOf(128) + ByteArray(64))
     }
 
     private fun ByteArrayOutputStream.writeFrame(version: Int, id: String, body: ByteArray) {

@@ -50,9 +50,11 @@ class CameraVideoBudgetScreenshotTest {
         val compact = mutableStateOf(false)
         compose.setContent {
             Box(Modifier.size(360.dp, 72.dp).background(Color.Black), contentAlignment = Alignment.Center) {
-                CameraVideoProfileChips(compact.value, CameraCaptureController.VideoProfile.Compact) {
-                    compact.value = it
-                }
+                CameraVideoProfileChips(
+                    compact.value,
+                    CameraCaptureController.VideoProfile.Compact,
+                    onSelectCompact = { compact.value = it },
+                )
             }
         }
         compose.onNodeWithContentDescription("Auto · compact").assertIsSelected()

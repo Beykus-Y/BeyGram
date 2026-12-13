@@ -18,7 +18,12 @@ import com.beykus.beygram.ui.theme.LocalBeyGramTokens
 import com.beykus.beygram.ui.theme.MinAccentContrast
 import com.beykus.beygram.ui.theme.MinTextContrast
 import com.beykus.beygram.ui.theme.contrastRatio
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -321,18 +326,60 @@ private object CoverTintIndex {
 }
 
 /**
+ * One cover-colour calculation per already compatible [artworkCacheKey] while it runs. A caller that arrives for the
+ * same key joins the running work instead of decoding and sampling the cover again; a caller that leaves only stops
+ * waiting, and the work is cancelled when the last waiter leaves. An entry holds only the running coroutine and its
+ * waiter count; the shared structure stores no request paths, track data or bitmaps.
+ */
+internal class CoverColorFlights(private val scope: CoroutineScope) {
+    private class Entry(val result: Deferred<Color?>) {
+        var waiters = 0
+    }
+
+    private val flights = mutableMapOf<String, Entry>()
+
+    suspend fun await(key: String, resolve: suspend () -> Color?): Color? {
+        val entry = synchronized(flights) {
+            flights.getOrPut(key) { Entry(scope.async(start = CoroutineStart.LAZY) { resolve() }) }
+                .also { it.waiters++ }
+        }
+        try {
+            return entry.result.await()
+        } finally {
+            synchronized(flights) {
+                if (--entry.waiters == 0) {
+                    flights.remove(key)
+                    entry.result.cancel()
+                }
+            }
+        }
+    }
+}
+
+private val coverColorFlights = CoverColorFlights(CoroutineScope(SupervisorJob() + Dispatchers.IO))
+
+/**
  * The colour of a track's cover, or null when it has none. The file is decoded on IO and sampled on the default
- * dispatcher, so the main thread only reads the result. Colours are cached per cover file.
+ * dispatcher, so the main thread only reads the result. Colours are cached per cover file; concurrent callers for the
+ * same cover share one calculation instead of decoding and sampling it twice.
  */
 internal suspend fun trackCoverColor(artworkPath: String?, audioPath: String?): Color? = withContext(Dispatchers.IO) {
     val artFile = artworkPath?.let(::File)?.takeIf { it.isFile }
     val audioFile = audioPath?.let(::File)?.takeIf { it.isFile }
     val key = artworkCacheKey(artFile, audioFile) ?: return@withContext null
     CoverColorCache.get(key)?.let { return@withContext it.color }
-    val bitmap = loadTrackArtwork(artworkPath, audioPath)
-    val color = bitmap?.let { withContext(Dispatchers.Default) { sampleCoverColor(it) } }
-    CoverColorCache.put(key, CachedCoverColor(color))
-    color
+    coverColorFlights.await(key) {
+        // The previous waiter may have completed between the cache read above and joining the flight.
+        val cached = CoverColorCache.get(key)
+        if (cached != null) {
+            cached.color
+        } else {
+            val bitmap = loadTrackArtwork(artworkPath, audioPath)
+            val color = bitmap?.let { withContext(Dispatchers.Default) { sampleCoverColor(it) } }
+            CoverColorCache.put(key, CachedCoverColor(color))
+            color
+        }
+    }
 }
 
 private fun sampleCoverColor(bitmap: Bitmap): Color? {

@@ -219,9 +219,10 @@ fun ChatScreen(
     profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderSource? = null
 ) {
     // One persistent state source for text, rich formatting and the selected reply target.
-    val composerDraftState = remember(conversation, chat.id, forumTopicId) {
+    val composerDraftFlow = remember(conversation, chat.id, forumTopicId) {
         if (forumTopicId > 0L) conversation.observeForumTopicDraft(chat.id, forumTopicId) else conversation.observeMessageDraft(chat.id)
-    }.collectAsStateWithLifecycle()
+    }
+    val composerDraftState = composerDraftFlow.collectAsStateWithLifecycle()
     val composerDraft by composerDraftState
     // Read where used, not here: a keystroke then invalidates only the composer scope, not the whole screen.
     val draft by remember(composerDraftState) { derivedStateOf { composerDraftState.value.text } }
@@ -908,7 +909,7 @@ fun ChatScreen(
         animationTracker.observe(history)
         composerLaunch.claimCompletedArrivals(history, animationTracker)
     }
-    val composerCursor = remember(chat.id) { ComposerCursor() }
+    val composerCursor = remember(accountId, chat.id, forumTopicId) { ComposerCursor() }
     val hidingComposerForLaunch by remember(composerLaunch, composerDraftState) {
         derivedStateOf { composerLaunch.hidesDraft(editing = editId != null, draft = draft) }
     }
@@ -1090,13 +1091,11 @@ fun ChatScreen(
      * Emoji and backspace from the sticker panel change the text the way a typed change does: formatting ranges are
      * adjusted first, then the text changes. A send that holds the draft ignores them, as it ignores typing.
      */
-    fun editComposerText(edit: (String, TextRange) -> ComposerTextEdit) {
-        if (hidingComposerForLaunch) return
+    fun editComposerText(edit: (String, TextRange) -> ComposerTextEdit): Boolean {
+        if (hidingComposerForLaunch) return false
         val before = if (editMessage != null) editText else draft
         val result = edit(before, composerCursor.selectionFor(before))
-        if (result.text == before && result.insertedEntity == null) return
-        // The field adopts this selection when the new text reaches it, so the cursor stays after the inserted emoji.
-        composerCursor.update(result.text, result.selection)
+        if (!composerCursor.applyEdit(before, result)) return false
         if (editMessage != null) {
             editEntities = result.entitiesAfter(before, editEntities)
             editText = result.text
@@ -1105,44 +1104,27 @@ fun ChatScreen(
             if (result.text.isBlank()) conversation.endChatActivity(chat.id, ChatActivity.Typing)
             else conversation.startChatActivity(chat.id, ChatActivity.Typing)
         }
+        return true
     }
-    var pcmCaptureUnavailable by remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
-    LaunchedEffect(speech.settings.dictation) { pcmCaptureUnavailable = false }
-    // When the user has explicitly enabled dictation, the existing voice-record gesture uses DictationSession's
-    // single AudioRecord capture. Its bounded PCM tap feeds TinyASR while the same PCM can be encoded as OGG/Opus.
-    // AudioNoteRecorder (MediaRecorder) remains the normal route when dictation is disabled and is never run beside it.
-    val dictation = rememberChatDictation(
+    val dictation = rememberComposerDictation(
         service = speech.service,
         language = speech.settings.language,
-        accountId = accountId,
-        chatId = chat.id,
-        topicId = forumTopicId,
-        enabled = speech.settings.enabled && speech.settings.dictation && !pcmCaptureUnavailable && canPostHere && !secretChatClosed &&
-            editMessage == null && !attachments.active && !hidingComposerForLaunch,
+        owner = DictationDraftOwner(accountId, chat.id, forumTopicId, sendForumTopicId, replyId, editMessage?.id),
+        featureEnabled = speech.settings.enabled && speech.settings.dictation && !secretChatClosed,
+        composerAvailable = canPostHere && editMessage == null && !attachments.active && !hidingComposerForLaunch &&
+            !search.searching && !selection.selectionMode && !deleting,
         microphoneBusy = audioNote.active || videoNote.active || attachments.cameraOpen,
+        ordinaryVoiceActive = audioNote.active,
         secure = chat.isSecret || chat.hasProtectedContent,
-        onPermissionDenied = { error = context.getString(R.string.voice_recorder_permission_denied) },
-        onCaptureUnavailable = {
-            pcmCaptureUnavailable = true
-            error = context.getString(R.string.voice_recorder_start_failed)
-        },
-        onText = { recognized ->
-            if (recognized.isNotBlank()) {
-                editComposerText { text, selection -> insertDictationText(text, selection, recognized) }
-                replyFocusRequest++
-            }
-        },
+        cursor = composerCursor,
+        draft = composerDraftFlow,
+        updateDraft = ::updateDraft,
+        conversation = conversation,
+        onError = { error = context.getString(it) },
+        onDraftAccepted = { replyFocusRequest++ },
         onVoice = { capturedRecording(it, previewFirst = false) },
+        onDictationActive = { stickerPanelOpen = false },
     )
-    LaunchedEffect(dictation.ui.value.isActive) {
-        if (dictation.ui.value.isActive) stickerPanelOpen = false
-    }
-    DisposableEffect(chat.id, audioNote.active, dictation.ui.value.isActive) {
-        val chatId = chat.id
-        val recording = audioNote.active || dictation.ui.value.isActive
-        if (recording) conversation.startChatActivity(chatId, ChatActivity.RecordingVoice)
-        onDispose { if (recording) conversation.endChatActivity(chatId, ChatActivity.RecordingVoice) }
-    }
     ChatMessageActionEffects(messageActions, conversation, chat.id, actionMessage?.id, reactionOwner?.id) {
         it.userMessage(context, R.string.err_chat_actions_load_failed)
     }

@@ -8,6 +8,7 @@
     <string name="coexistence_external_note">Android y el reproductor externo deciden cómo responder a la solicitud.</string>
     <string name="coexistence_recording_note">El micrófono puede captar el sonido del altavoz.</string>
     <string name="coexistence_reset">Restablecer ajustes</string>
+    <string name="coexistence_reset_warning">El volumen de la música y la voz y todas las acciones de reproducción y grabación volverán a sus valores predeterminados.</string>
     <string name="coexistence_record_voice">Grabar mensaje de voz</string>
     <string name="coexistence_record_circle">Grabar mensaje de vídeo</string>
     <string name="coexistence_play_voice">Reproducir mensaje de voz</string>

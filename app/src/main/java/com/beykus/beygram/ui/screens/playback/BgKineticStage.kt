@@ -12,11 +12,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -89,6 +92,22 @@ internal fun kineticDisplayPhraseAt(timeline: KineticPhraseTimeline, positionMs:
     val lead = kineticEntryLeadMs(previousEnd, phrase.startMs)
     if (lead <= 0L || positionMs < phrase.startMs - lead) return active
     return early
+}
+
+/** Use the same clearance time for the held phrase and cover, without interpolating opacity in static modes. */
+internal fun kineticGapDisplayAlpha(
+    positionMs: Long,
+    endMs: Long?,
+    nextStartMs: Long?,
+    motion: KineticMotionOptions,
+): Float {
+    if (endMs == null) return 1f
+    val alpha = kineticGapAlpha(positionMs, endMs, nextStartMs)
+    return when {
+        alpha <= 0.01f -> 0f
+        kineticBackdropAnimated(motion) -> alpha
+        else -> 1f
+    }
 }
 
 @Composable
@@ -313,12 +332,12 @@ internal fun BgKineticStage(
         val gapNextStart = remember(phrases, gapIndex) {
             if (gapIndex >= 0) phrases.phrases.getOrNull(gapIndex + 1)?.startMs else null
         }
-        // The boolean only flips when the gap ends, while the fading alpha is read in the draw
+        // The boolean only flips when the held phrase clears, while alpha is read in the draw
         // phase from the same playback position. This keeps a long gap from recomposing per frame.
-        val showGap by remember(gapScene, gapEnd, gapNextStart, position) {
+        val showGap by remember(gapScene, gapEnd, gapNextStart, motion, position) {
             derivedStateOf {
                 gapScene != null &&
-                    (gapEnd == null || kineticGapAlpha(position.value, gapEnd, gapNextStart) > 0.01f)
+                    kineticGapDisplayAlpha(position.value, gapEnd, gapNextStart, motion) > 0f
             }
         }
         val sceneCoverReveal by remember(sceneArtworkImage, current, showGap, gapEnd, gapNextStart, position) {
@@ -474,16 +493,20 @@ internal fun BgKineticStage(
             }
         }
         val copyright = document.attribution.copyrightHolder
-        Text(
-            text = if (copyright.isNullOrBlank()) {
-                stringResource(R.string.lyrics_source_attribution, document.attribution.sourceDisplayName)
-            } else {
-                stringResource(R.string.lyrics_copyright, copyright)
-            },
-            color = palette.textSecondary,
-            fontSize = 12.sp,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        val attribution = if (copyright.isNullOrBlank()) {
+            stringResource(R.string.lyrics_source_attribution, document.attribution.sourceDisplayName)
+        } else {
+            stringResource(R.string.lyrics_copyright, copyright)
+        }
+        val showPlainFallback = phrase != null && !worldMode && (displayedScene == null || displayedText == null)
+        if (!showPlainFallback) {
+            Text(
+                text = attribution,
+                color = palette.textSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
         if (worldMode && current != null && phrase != null) {
             val currentScene = current
             val currentPlacement = worldLayout.placements.getOrNull(index)
@@ -596,7 +619,7 @@ internal fun BgKineticStage(
                     val at = position.value
                     if (current == null && gapScene != null) {
                         // Between phrases the last prepared scene holds its final pose and fades
-                        // only for a real pause, so the stage never blinks empty between lines.
+                        // only for a real pause with motion enabled; otherwise its opacity stays fixed.
                         drawKineticScene(
                             scene = gapScene,
                             atMs = at,
@@ -604,7 +627,7 @@ internal fun BgKineticStage(
                             beatSignal = beatSignal,
                             foreground = palette.textPrimary,
                             accent = palette.textPrimary,
-                            globalAlpha = if (gapEnd == null) 1f else kineticGapAlpha(at, gapEnd, gapNextStart),
+                            globalAlpha = kineticGapDisplayAlpha(at, gapEnd, gapNextStart, sceneMotion),
                             accentEnabled = false,
                             scratch = scratch,
                         )
@@ -664,14 +687,26 @@ internal fun BgKineticStage(
                 }
             }
         } else if (phrase != null) {
-            // No prepared scene yet: keep the current line readable instead of showing an empty
-            // frame or the previous phrase while the first measurement completes.
-            Text(
-                text = phrase.text,
-                style = style,
-                color = palette.textPrimary,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // The scene may be loading or genuinely too tall (e.g. RTL at a large font scale).
+            // Measure the attribution before the weighted scroll region: its wrapped, scaled
+            // text can be taller than the fixed reserve of the unchanged animated canvas.
+            key(trackKey, document, index) {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                            .testTag("bg-kinetic-fallback-viewport"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = phrase.text,
+                            style = style,
+                            color = palette.textPrimary,
+                            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        )
+                    }
+                    Text(text = attribution, color = palette.textSecondary, fontSize = 12.sp)
+                }
+            }
         }
         if (sceneArtworkImage != null && sceneCoverAlpha > 0.001f) {
             val coverShape = RoundedCornerShape(18.dp)

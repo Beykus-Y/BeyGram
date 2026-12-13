@@ -69,6 +69,7 @@ internal fun RecordingControlButton(
     idleActionLabel: String? = null,
     onIdleAction: (() -> Unit)? = null,
     idleDictationAvailable: Boolean = false,
+    activeIndicator: Boolean = false,
 ) {
     val palette = beyGramPalette()
     // Material 3 draws the idle voice control as a filled tonal circle, apart from the grey field beside it.
@@ -85,6 +86,8 @@ internal fun RecordingControlButton(
     val activeClick by rememberUpdatedState(onActiveClick)
     val activeAction by rememberUpdatedState(onActiveAction)
     val currentActiveEnabled by rememberUpdatedState(activeEnabled)
+    // Do not key pointerInput on this state: the first hold must keep its release callback.
+    val ignoreNewIndicatorGesture by rememberUpdatedState(active && activeIndicator)
     val idleAction by rememberUpdatedState(onIdleAction)
     val cancelDistance = with(LocalDensity.current) { 92.dp.toPx() }
     val lockDistance = with(LocalDensity.current) { 72.dp.toPx() }
@@ -101,10 +104,13 @@ internal fun RecordingControlButton(
     // Semantics OnClick is used by TalkBack/Switch Access; it is deliberately
     // separate from raw tap/long-press so physical Telegram-style gestures stay intact.
     Box(Modifier.size(ComposerButtonSize).semantics(mergeDescendants = true) {
-            role = Role.Button
+            val showingIndicator = active && activeIndicator
+            if (!showingIndicator) role = Role.Button
             contentDescription = if (active) activeDescription ?: lockLabel else startLabel
-            val clickEnabled = enabled && !(active && currentActiveEnabled == false)
-            if (!clickEnabled) disabled()
+            val clickEnabled = !showingIndicator && enabled && !(active && currentActiveEnabled == false)
+            if (!clickEnabled) {
+                if (!showingIndicator) disabled()
+            }
             else {
                 onClick(label = if (active) activeDescription ?: lockLabel else startLabel) {
                     if (!enabled || (active && currentActiveEnabled == false)) false
@@ -133,6 +139,7 @@ internal fun RecordingControlButton(
             if (!enabled) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                if (ignoreNewIndicatorGesture) return@awaitEachGesture
                 var change = down
                 val deadline = SystemClock.uptimeMillis() + longPressTimeout
                 while (change.pressed && SystemClock.uptimeMillis() < deadline) {
@@ -191,9 +198,19 @@ internal fun RecordingControlButton(
         }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(ComposerButtonSize).graphicsLayer { translationX = dragX.floatValue; translationY = dragY.floatValue }
             .clip(CircleShape).testTag("recording_control_button"), contentAlignment = Alignment.Center) {
-            if (active && activeIcon != null) {
-                // Keep the standard send affordance and add a compact audio cue so its active meaning is distinct
-                // from sending the text currently in the composer.
+            if (active && activeIndicator && activeIcon != null) {
+                // Dictation sends only via the labelled dock action. This node keeps the ongoing
+                // microphone gesture, but its face and semantics are a status indicator, not Send.
+                ComposerMaterial(
+                    if (canceling) palette.danger else palette.accentSoft,
+                    CircleShape, embedded = true, compactControl = true,
+                )
+                Icon(
+                    activeIcon, contentDescription = null,
+                    tint = if (canceling) palette.onAccent else palette.accentInk,
+                    modifier = Modifier.size(ComposerIconSize).testTag("recording_control_dictation_indicator"),
+                )
+            } else if (active && activeIcon != null) {
                 DictationVoiceSendControlFace(canSend = currentActiveEnabled ?: enabled)
             } else {
                 ComposerMaterial(

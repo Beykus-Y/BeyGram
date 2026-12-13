@@ -51,7 +51,7 @@ internal fun InlineBotButtons(
         if (url == null || runCatching { uri.openUri(url) }.isFailure) Toast.makeText(context, R.string.chat_link_failed, Toast.LENGTH_SHORT).show()
     }
     fun unsupported() = Toast.makeText(context, R.string.chat_bot_unsupported, Toast.LENGTH_LONG).show()
-    BotButtonRows(message.inlineKeyboard, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) { button ->
+    InlineBotButtonRows(message, enabled = !busy) { button ->
         when (button.kind) {
             BotButtonKind.Url -> open(button.value)
             BotButtonKind.User -> open("tg://user?id=${button.value}")
@@ -85,6 +85,12 @@ internal fun InlineBotButtons(
         confirmText = stringResource(android.R.string.ok),
         onConfirm = { alert = null }
     )
+}
+
+@Composable
+internal fun InlineBotButtonRows(message: ChatMessage, enabled: Boolean, onClick: (BotButton) -> Unit) {
+    if (message.inlineKeyboard.isEmpty()) return
+    BotButtonRows(message.inlineKeyboard, enabled, Modifier.fillMaxWidth().padding(horizontal = 4.dp), onClick)
 }
 
 @Composable

@@ -8,6 +8,7 @@
     <string name="coexistence_external_note">Android and the external player determine how the request is handled.</string>
     <string name="coexistence_recording_note">Sound from the speaker may be picked up by the microphone.</string>
     <string name="coexistence_reset">Reset settings</string>
+    <string name="coexistence_reset_warning">Music and speech volume and all playback and recording actions will return to their default settings.</string>
     <string name="coexistence_record_voice">Record voice message</string>
     <string name="coexistence_record_circle">Record video message</string>
     <string name="coexistence_play_voice">Play voice message</string>

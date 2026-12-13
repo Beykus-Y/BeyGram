@@ -22,16 +22,21 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import com.beykus.beygram.R
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -142,6 +147,87 @@ class DictationVoiceDockNarrowScreenshotTest {
     }
 
     @Test
+    fun finalizingKeepsCancelInTheSameSlotWithoutAnActionablePause() {
+        val phase = mutableStateOf(DictationPhase.Listening)
+        var cancels = 0
+        compose.setContent {
+            BeyGramTheme {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                    LocalDensity provides Density(LocalDensity.current.density, 2f),
+                ) {
+                    NarrowVoiceDockScene(
+                        phase = phase.value,
+                        onCancel = { cancels++ },
+                        onUseText = { phase.value = DictationPhase.Finalizing },
+                    )
+                }
+            }
+        }
+
+        val cancel = compose.onNodeWithTag("dictation_cancel")
+        val useText = compose.onNodeWithTag("dictation_use_text")
+        compose.onNodeWithTag("dictation_pause").assertIsDisplayed()
+        val recordingBounds = cancel.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { phase.value = DictationPhase.Paused }
+        compose.onNodeWithTag("dictation_resume").assertIsDisplayed()
+        assertEquals(recordingBounds.left, cancel.fetchSemanticsNode().boundsInRoot.left, 1f)
+
+        useText.performClick()
+        compose.onNodeWithTag("dictation_finalizing").assertIsDisplayed()
+        compose.onNodeWithTag("dictation_pause").assertDoesNotExist()
+        compose.onNodeWithTag("dictation_resume").assertDoesNotExist()
+        useText.assertIsNotEnabled()
+
+        val finalizingBounds = cancel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(recordingBounds.left, finalizingBounds.left, 1f)
+        assertEquals(recordingBounds.right, finalizingBounds.right, 1f)
+        cancel.performClick()
+        compose.runOnIdle { assertEquals(1, cancels) }
+    }
+
+    @Test
+    fun failedDictationShowsTheReasonWithoutHidingRecoveryActions() {
+        var usedText = false
+        compose.setContent {
+            BeyGramTheme {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                    LocalDensity provides Density(LocalDensity.current.density, 2f),
+                ) {
+                    NarrowVoiceDockScene(
+                        modifier = Modifier.heightIn(max = 160.dp),
+                        phase = DictationPhase.Failed,
+                        failure = R.string.bg_speech_recognition_error,
+                        onUseText = { usedText = true },
+                    )
+                }
+            }
+        }
+
+        val row = compose.onNodeWithTag("dictation_composer_row").fetchSemanticsNode().boundsInRoot
+        val status = compose.onNodeWithTag("dictation_voice_status")
+        status.assertInside(row)
+        val layouts = mutableListOf<TextLayoutResult>()
+        status.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertTrue("the full reason must fit instead of being clipped to a single line", !layout.hasVisualOverflow)
+        assertTrue("the test must exercise line wrapping", layout.lineCount > 1)
+        listOf("Cancel dictation", "Finish and keep text in draft").forEach { label ->
+            compose.onNodeWithContentDescription(label).assertHeightIsEqualTo(48.dp).assertInside(row)
+        }
+        compose.onNodeWithTag("dictation_use_text").performClick()
+        compose.runOnIdle { assertTrue(usedText) }
+
+        if (System.getProperty("roborazzi.test.record") == "true" ||
+            System.getProperty("roborazzi.test.compare") == "true"
+        ) {
+            compose.onNodeWithTag("dictation_composer_row")
+                .captureRoboImage("build/outputs/roborazzi/review/composer-dictation-recovery-rtl-large.png")
+        }
+    }
+
+    @Test
     fun newDictationWordsStayVisibleWithoutGrowingAShortLockedDock() {
         val spoken = mutableStateOf("Short text")
         compose.setContent {
@@ -173,6 +259,43 @@ class DictationVoiceDockNarrowScreenshotTest {
         }
     }
 
+    @Test
+    fun lockedDockKeepsTheSameHeightBeforeWordsAcrossPartialRevisionsAndOnFinish() {
+        val spoken = mutableStateOf("")
+        val phase = mutableStateOf(DictationPhase.Listening)
+        compose.setContent {
+            BeyGramTheme {
+                NarrowVoiceDockScene(
+                    stableText = spoken.value,
+                    draftText = "",
+                    phase = phase.value,
+                    onUseText = { phase.value = DictationPhase.Finalizing },
+                )
+            }
+        }
+
+        val row = compose.onNodeWithTag("dictation_composer_row")
+        val before = row.fetchSemanticsNode().boundsInRoot
+        val preview = compose.onNodeWithTag("dictation_locked_preview")
+        preview.assertDoesNotExist()
+
+        compose.runOnIdle { spoken.value = "Hello" }
+        preview.assertIsDisplayed()
+        assertEquals("first words must not resize the composer", before, row.fetchSemanticsNode().boundsInRoot)
+
+        compose.runOnIdle { spoken.value = "Previous words of the transcript. ".repeat(12) + "Last line." }
+        assertEquals("a multi-line partial must not resize the composer", before, row.fetchSemanticsNode().boundsInRoot)
+
+        compose.runOnIdle { spoken.value = "" }
+        preview.assertDoesNotExist()
+        assertEquals("an empty revision keeps the text slot", before, row.fetchSemanticsNode().boundsInRoot)
+
+        compose.runOnIdle { spoken.value = "Final memo" }
+        compose.onNodeWithTag("dictation_use_text").performClick()
+        compose.onNodeWithTag("dictation_finalizing").assertIsDisplayed()
+        assertEquals("finishing does not shift the locked controls", before, row.fetchSemanticsNode().boundsInRoot)
+    }
+
     private fun SemanticsNodeInteraction.assertInside(row: androidx.compose.ui.geometry.Rect) {
         assertIsDisplayed()
         val bounds = fetchSemanticsNode().boundsInRoot
@@ -187,6 +310,10 @@ class DictationVoiceDockNarrowScreenshotTest {
 private fun NarrowVoiceDockScene(
     modifier: Modifier = Modifier,
     stableText: String = "Please send the revised proposal before the end of the day",
+    phase: DictationPhase = DictationPhase.Listening,
+    draftText: String = "and include the budget table",
+    failure: Int? = null,
+    onCancel: () -> Unit = {},
     onUseText: () -> Unit,
 ) {
     val palette = beyGramPalette()
@@ -198,17 +325,18 @@ private fun NarrowVoiceDockScene(
             ) {
                 DictationVoiceRecordingDock(
                     ui = DictationUiState(
-                        phase = DictationPhase.Listening,
+                        phase = phase,
+                        failure = failure,
                         elapsedMs = 41_000,
                         level = 0.6f,
                         stableText = stableText,
-                        draftText = "and include the budget table",
+                        draftText = draftText,
                     ),
                     locked = true,
                     modifier = Modifier.weight(1f),
                     onPause = {},
                     onResume = {},
-                    onCancel = {},
+                    onCancel = onCancel,
                     onUseText = onUseText,
                 )
                 Spacer(Modifier.width(8.dp))
@@ -225,7 +353,7 @@ private fun NarrowVoiceDockScene(
                     onRelease = {},
                     activeDescription = "Send voice message",
                     activeIcon = Icons.AutoMirrored.Rounded.Send,
-                    activeEnabled = true,
+                    activeEnabled = phase != DictationPhase.Failed,
                     onActiveClick = {},
                     activeActionLabel = "Send voice message",
                     onActiveAction = {},

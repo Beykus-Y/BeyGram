@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.music
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Slider
@@ -13,6 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -61,10 +63,33 @@ internal fun AudioCoexistenceSettingsGroup() {
                 Text(stringResource(R.string.coexistence_external_note))
                 Text(stringResource(R.string.coexistence_recording_note))
             }
-            TextButton(onClick = { AudioCoexistenceSettings.update(context) { AudioCoexistencePreferences() } }) {
-                Text(stringResource(R.string.coexistence_reset))
+            AudioCoexistenceResetControl {
+                AudioCoexistenceSettings.update(context) { AudioCoexistencePreferences() }
             }
         }
+    }
+}
+
+@Composable
+internal fun AudioCoexistenceResetControl(onReset: () -> Unit) {
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    val reset = stringResource(R.string.coexistence_reset)
+    TextButton(onClick = { confirming = true }) { Text(reset) }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(reset) },
+            text = { Text(stringResource(R.string.coexistence_reset_warning)) },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.common_cancel)) }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = false
+                    onReset()
+                }) { Text(reset) }
+            },
+        )
     }
 }
 

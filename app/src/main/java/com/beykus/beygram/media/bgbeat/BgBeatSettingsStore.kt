@@ -121,9 +121,10 @@ class BgBeatSettingsStore internal constructor(
 
         fun enforceCacheQuota(baseDir: File, maxBytes: Long = MAX_CACHE_BYTES) {
             if (!baseDir.exists()) return
-            val files = baseDir.walkTopDown().filter { it.isFile }.sortedBy { it.lastModified() }.toList()
+            val files = baseDir.walkTopDown().filter { it.isFile }.toList()
             var total = files.sumOf { it.length() }
-            for (file in files) {
+            if (total <= maxBytes) return
+            for (file in files.sortedBy { it.lastModified() }) {
                 if (total <= maxBytes) break
                 val len = file.length()
                 if (file.delete()) {

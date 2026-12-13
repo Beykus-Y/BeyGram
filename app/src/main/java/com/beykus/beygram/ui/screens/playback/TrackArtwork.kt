@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.playback
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.RandomAccessFile
+import java.io.IOException
 import android.util.LruCache
 import androidx.compose.animation.Crossfade
 import com.beykus.beygram.data.music.id3.Id3v2FrameIndexCache
@@ -143,10 +144,12 @@ private fun embeddedCover(path: String): Bitmap? {
         // has been checked against this exact open handle. If anything is uncertain, reset and run the old reader.
         val indexed = Id3v2FrameIndexCache.indexFor(input, file)
         if (indexed != null) {
-            val frame = indexed.first("APIC")
-            if (frame != null) {
-                val cover = runCatching { readEmbeddedCover(input, frame) }.getOrNull()
-                if (cover != null) return cover
+            val frame = indexed.first("APIC") ?: return null
+            try {
+                // A verified body that does not decode is the legacy result, not a reason to allocate it twice.
+                return readEmbeddedCover(input, frame)
+            } catch (_: IOException) {
+                // The input changed or failed after validation; recover via the legacy reader.
             }
         }
         // A miss or an uncertain indexed read always restarts the legacy reader from the file header.

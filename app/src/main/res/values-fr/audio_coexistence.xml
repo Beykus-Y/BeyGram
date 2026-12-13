@@ -8,6 +8,7 @@
     <string name="coexistence_external_note">Android et le lecteur externe déterminent la réponse à la demande.</string>
     <string name="coexistence_recording_note">Le micro peut capter le son du haut-parleur.</string>
     <string name="coexistence_reset">Réinitialiser les réglages</string>
+    <string name="coexistence_reset_warning">Le volume de la musique et de la voix ainsi que toutes les actions de lecture et d’enregistrement seront rétablis à leurs valeurs par défaut.</string>
     <string name="coexistence_record_voice">Enregistrer un message vocal</string>
     <string name="coexistence_record_circle">Enregistrer un message vidéo</string>
     <string name="coexistence_play_voice">Lire un message vocal</string>

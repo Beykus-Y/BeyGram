@@ -4,6 +4,10 @@ import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.ProfileAudio
 import com.beykus.beygram.domain.repository.TelegramRepository
 import com.beykus.beygram.playback.PlaybackItem
+import com.beykus.beygram.playback.PlaybackState
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** Префикс ключей треков профиля. По нему плеер не предлагает добавить в профиль трек, который уже оттуда играет. */
 internal const val PROFILE_AUDIO_KEY_PREFIX = "profile|"
@@ -14,6 +18,20 @@ internal const val PROFILE_AUDIO_KEY_PREFIX = "profile|"
  */
 internal fun profileAudioPlaybackKey(accountId: String, ownerId: Long, fileId: Int): String =
     "$PROFILE_AUDIO_KEY_PREFIX$accountId|$ownerId|$fileId"
+
+internal data class ProfileMusicPlayback(val activeKey: String?, val playing: Boolean)
+
+internal fun PlaybackState.toProfileMusicPlayback(trackKeys: Set<String>): ProfileMusicPlayback {
+    val activeKey = item?.key?.takeIf(trackKeys::contains)
+    return ProfileMusicPlayback(activeKey, activeKey != null && playing)
+}
+
+/** The bar and its sheet use only the matching track and whether its audio is playing. */
+internal fun profileMusicPlaybackView(playback: Flow<PlaybackState>, trackKeys: Set<String>): Flow<ProfileMusicPlayback> =
+    playback
+        .distinctUntilChanged { old, new -> old.item?.key == new.item?.key && old.playing == new.playing }
+        .map { it.toProfileMusicPlayback(trackKeys) }
+        .distinctUntilChanged()
 
 /**
  * Трек профиля как элемент общего плеера. [path] пустой, пока файл не скачан: плеер сам запросит его у TDLib

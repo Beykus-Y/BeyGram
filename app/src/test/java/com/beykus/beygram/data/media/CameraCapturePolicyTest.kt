@@ -1,11 +1,50 @@
 package com.beykus.beygram.data.media
 
+import com.beykus.beygram.data.media.camera.CameraSessionSupport
+import com.beykus.beygram.data.media.camera.selectCameraSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CameraCapturePolicyTest {
+    @Test
+    fun rearEntryPrefersOnlyAMainLogicalCameraAndFallsBackIfItCannotBind() {
+        val choices = cameraRearBaseSelectors("default", "primary", false, sequenceOf(
+            RearCameraBaseCandidate("wide", "wide physical", false, 0.6f),
+            RearCameraBaseCandidate("unknown", "unknown capability", null, 1f),
+            RearCameraBaseCandidate("noRatio", "unknown basis", true, null),
+            RearCameraBaseCandidate("teleLogical", "logical with different basis", true, 2f),
+            RearCameraBaseCandidate("logical", "main logical", true, 1f),
+            RearCameraBaseCandidate("logical", "duplicate logical", true, 1f),
+        ))
+        assertEquals(listOf("main logical", "default"), choices)
+
+        fun openRear(supported: (String) -> CameraSessionSupport, bind: (String) -> String?) =
+            selectCameraSession(choices.asSequence(), supported, allowUnknown = { false }) { candidate, _ -> bind(candidate) }
+
+        assertEquals("main logical", openRear({ CameraSessionSupport.Supported }, { it }))
+        assertEquals("default", openRear(
+            { if (it == "main logical") CameraSessionSupport.Unsupported else CameraSessionSupport.Supported },
+            { it },
+        ))
+        assertEquals("default", openRear({ CameraSessionSupport.Supported }, { it.takeUnless { it == "main logical" } }))
+    }
+
+    @Test
+    fun theAlreadyLogicalDefaultDoesNotEnumerateOthers() {
+        val notNeeded = sequence<RearCameraBaseCandidate<String>> { error("must not enumerate") }
+        assertEquals(listOf("default logical"), cameraRearBaseSelectors("default logical", "primary", true, notNeeded))
+    }
+
+    @Test
+    fun retryAfterPreferredLogicalPreviewStallStartsAtDefaultRear() {
+        val notNeeded = sequence<RearCameraBaseCandidate<String>> { error("must not retry stalled logical previews") }
+        val choices = cameraRearBaseSelectors("default rear", "primary", false, notNeeded, logicalPreviewRejected = true)
+        val bound = selectCameraSession(choices.asSequence(), { CameraSessionSupport.Supported }, { false }) { candidate, _ -> candidate }
+        assertEquals("default rear", bound)
+    }
+
     @Test
     fun savedPhotoPresetDoesNotLimitIdleVideoZoom() {
         assertFalse(cameraZoomRebindAllowed(CameraCaptureMode.Photo, front = false, ready = true,
@@ -31,6 +70,30 @@ class CameraCapturePolicyTest {
         assertEquals(listOf(0.5f, 1f, 2f, 3f), cameraZoomShortcuts(0.5f, 8f))
         assertEquals(listOf(0.6f, 1f, 2f), cameraZoomShortcuts(0.6f, 2.8f))
         assertEquals(emptyList<Float>(), cameraZoomShortcuts(1f, 1f))
+    }
+
+    @Test
+    fun roundedShortcutKeepsTheAdmittedNativeLensTargetAndMainAnchor() {
+        val base = requireNotNull(cameraZoomRange(1f, 1f, 5f))
+        val nearPrimary = requireNotNull(cameraZoomRange(1.04f, 1f, 1.5f))
+        val tele = requireNotNull(cameraZoomRange(2.04f, 1f, 2f))
+        val alternates = listOf(nearPrimary, tele)
+        assertTrue(alternates.all { cameraZoomCanJoin(base, it) })
+
+        val presets = cameraZoomShortcuts(1f, 5f, alternates)
+        assertEquals(listOf(1f, 2.04f, 3f), presets)
+        assertEquals(-1, cameraZoomAlternateIndex(base, alternates, presets[0]))
+        assertEquals(-1, cameraZoomAlternateIndex(base, alternates, 2f))
+        assertEquals(1, cameraZoomAlternateIndex(base, alternates, presets[1]))
+    }
+
+    @Test
+    fun shortcutsDoNotPullInAnUnavailableNativePoint() {
+        val tele = requireNotNull(cameraZoomRange(2.04f, 1f, 2f))
+        val croppedTele = requireNotNull(cameraZoomRange(2.04f, 1.1f, 2f))
+        assertEquals(listOf(1f, 2f, 3f), cameraZoomShortcuts(1f, 5f))
+        assertEquals(listOf(1f, 2f), cameraZoomShortcuts(1f, 2.02f, listOf(tele)))
+        assertEquals(listOf(1f, 2f, 3f), cameraZoomShortcuts(1f, 5f, listOf(croppedTele)))
     }
 
     @Test

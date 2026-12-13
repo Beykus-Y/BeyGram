@@ -27,6 +27,7 @@ internal class Id3v2FrameIndex(
     private val flags: Int,
     private val fileLength: Long,
     private val frames: List<Id3v2FramePosition>,
+    private val paddingStart: Long?,
 ) {
     fun first(id: String): Id3v2FramePosition? = frames.firstOrNull { it.id == id }
 
@@ -47,7 +48,7 @@ internal class Id3v2FrameIndex(
         ) {
             return false
         }
-        if ((header[3].toInt() and 0xFF) != version) return false
+        if ((header[3].toInt() and 0xFF) != version || header[4] != 0.toByte()) return false
         if ((header[5].toInt() and 0xFF) != flags) return false
         if (syncSafe(header, 6) != tagSize.toLong()) return false
 
@@ -57,9 +58,16 @@ internal class Id3v2FrameIndex(
             if (frame.offset < 10L || frame.offset + frame.size > end) return false
             input.seek(frame.offset - 10L)
             input.readFully(frameHeader)
-            if (String(frameHeader, 0, 4, StandardCharsets.US_ASCII) != frame.id) return false
+            // Compare the known ASCII id byte-for-byte without allocating a String per warm-path frame.
+            if (frame.id.indices.any { frameHeader[it].toInt() != frame.id[it].code }) return false
             val size = if (version == 4) syncSafe(frameHeader, 4) else bigEndian(frameHeader, 4)
-            if (size != frame.size.toLong()) return false
+            if (size != frame.size.toLong() || frameHeader[9] != 0.toByte()) return false
+        }
+        if (paddingStart != null) {
+            // Another same-size, same-mtime file can add frames inside the old tag padding
+            // without moving any of the indexed frames. The stop marker is part of the proof.
+            input.seek(paddingStart)
+            if (input.read() != 0) return false
         }
         return true
     }
@@ -191,22 +199,29 @@ internal object Id3v2FrameIndexCache {
             return null
         }
         val version = header[3].toInt() and 0xFF
-        if (version !in 3..4) return null
+        if (version !in 3..4 || header[4] != 0.toByte()) return null
         val flags = header[5].toInt() and 0xFF
         // Unsynchronisation changes the on-disk byte mapping, v2.3/v2.4 extended headers have different layouts and
         // a v2.4 footer would otherwise look like one more frame header. Those cases keep using the legacy path.
         if ((flags and 0x80) != 0 || (flags and 0x40) != 0 || (flags and 0x10) != 0) return null
 
         val tagSize = syncSafe(header, 6)
-        if (tagSize <= 0L || tagSize > MAX_TAG_BYTES) return null
-        val end = minOf(length, tagSize + 10L)
+        if (tagSize <= 0L || tagSize > MAX_TAG_BYTES || tagSize + 10L > length) return null
+        val end = tagSize + 10L
         val frames = ArrayList<Id3v2FramePosition>(16)
         val frameHeader = ByteArray(10)
         var position = 10L
+        var paddingStart: Long? = null
         while (position + 10L <= end) {
             input.seek(position)
             input.readFully(frameHeader)
-            if (frameHeader[0] == 0.toByte()) break
+            if (frameHeader[0] == 0.toByte()) {
+                paddingStart = position
+                break
+            }
+            // Compression, encryption, grouping, frame unsync or a length indicator change the
+            // framing semantics. Leave those tags on the old consumer-specific handling path.
+            if (frameHeader[9] != 0.toByte()) return null
             val id = String(frameHeader, 0, 4, StandardCharsets.US_ASCII)
             if (!id.all { it.isLetterOrDigit() }) return null
             val size = if (version == 4) syncSafe(frameHeader, 4) else bigEndian(frameHeader, 4)
@@ -215,7 +230,7 @@ internal object Id3v2FrameIndexCache {
             frames += Id3v2FramePosition(id, position + 10L, size.toInt())
             position += 10L + size
         }
-        return Id3v2FrameIndex(version, tagSize.toInt(), flags, length, frames)
+        return Id3v2FrameIndex(version, tagSize.toInt(), flags, length, frames, paddingStart)
     }
 }
 

@@ -13,6 +13,7 @@ internal data class SpeechSettings(
     val generateLyrics: Boolean = false,
     val verifyLyrics: Boolean = false,
     val alignLyrics: Boolean = false,
+    val musicVoiceCommands: Boolean = false,
 )
 
 internal class SpeechSettingsStore(context: Context) {
@@ -32,6 +33,7 @@ internal class SpeechSettingsStore(context: Context) {
             generateLyrics = preferences.getBoolean("generateLyrics", false),
             verifyLyrics = preferences.getBoolean("verifyLyrics", false),
             alignLyrics = preferences.getBoolean("alignLyrics", false),
+            musicVoiceCommands = preferences.getBoolean("musicVoiceCommands", false),
             language = SpeechLanguage(
                 preferences.getString("model", null) ?: defaultLanguage.modelId,
                 preferences.getString("language", null) ?: defaultLanguage.code,
@@ -50,6 +52,7 @@ internal class SpeechSettingsStore(context: Context) {
             .putBoolean("generateLyrics", updated.generateLyrics)
             .putBoolean("verifyLyrics", updated.verifyLyrics)
             .putBoolean("alignLyrics", updated.alignLyrics)
+            .putBoolean("musicVoiceCommands", updated.musicVoiceCommands)
             .putString("model", updated.language.modelId)
             .putString("language", updated.language.code)
             .apply()

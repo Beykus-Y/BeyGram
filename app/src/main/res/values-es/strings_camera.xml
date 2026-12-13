@@ -128,8 +128,8 @@
     <string name="composer_quality_mode_compact">Compacto</string>
     <string name="composer_quality_mode_balanced">Equilibrado</string>
     <string name="composer_quality_mode_original">Original</string>
-    <string name="composer_quality_video_compact_desc">480p · unos 1,2 Mbps</string>
-    <string name="composer_quality_video_balanced_desc">720p · unos 2,5 Mbps</string>
+    <string name="composer_quality_video_compact_desc">Objetivo: 480p · unos 1,2 Mbps</string>
+    <string name="composer_quality_video_balanced_desc">Objetivo: 720p · unos 2,5 Mbps</string>
     <string name="composer_quality_video_original_desc">Sin recodificar · vídeo original</string>
     <string name="composer_quality_audio_compact_desc">48 kbps · archivo más pequeño</string>
     <string name="composer_quality_audio_balanced_desc">96 kbps · buena calidad</string>
@@ -142,7 +142,7 @@
     <string name="composer_quality_delivery">Enviar como</string>
     <string name="composer_quality_delivery_media">Multimedia</string>
     <string name="composer_quality_delivery_file">Archivo</string>
-    <string name="composer_quality_delivery_media_hint">Vídeo en el chat, comprimido si hace falta.</string>
+    <string name="composer_quality_delivery_media_hint">La compresión puede reducir la resolución. Elige «Original» para conservar la resolución de origen.</string>
     <string name="composer_quality_delivery_file_hint">Archivo original sin compresión.</string>
     <string name="composer_quality_hint_efficient">El archivo ya es eficiente; se enviará tal cual.</string>
     <string name="composer_quality_hint_unknown">No se pudieron leer los datos; se enviará el original.</string>
@@ -163,6 +163,7 @@
     <string name="composer_menu_chat_unavailable">Envía o quita primero los adjuntos preparados.</string>
     <string name="composer_quality_all_title">Calidad para todos</string>
     <string name="camera_video_storage_estimate">Estimación para la calidad seleccionada: hasta %1$s</string>
+    <string name="camera_video_profile_unavailable">La resolución seleccionada no está disponible. Se activó el modo automático.</string>
     <string name="camera_video_storage_low">No hay espacio suficiente para grabar vídeo</string>
     <string name="camera_video_auto">Auto</string>
     <string name="camera_video_compact">Compacto</string>

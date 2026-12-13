@@ -1,13 +1,21 @@
 package com.beykus.beygram.ui.screens.settings
 
 import android.app.Application
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -17,10 +25,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso.pressBack
+import com.beykus.beygram.LocalMainTabsCovered
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.settings.ChatListStorySettingsStore
@@ -187,6 +198,44 @@ class SettingsScreenNavigationUiTest {
         assertEquals(listOf("proxy"), opened)
     }
 
+    @Test fun backFromAKeyboardOpenedSearchResultRestoresThatRowWithoutClearingTheQuery() {
+        val covered = mutableStateOf(false)
+        var keyboardMode: () -> Unit = {}
+        compose.setContent {
+            val input = LocalInputModeManager.current
+            keyboardMode = { input.requestInputMode(InputMode.Keyboard); Unit }
+            BeyGramTheme {
+                Box {
+                    CompositionLocalProvider(LocalMainTabsCovered provides covered.value) {
+                        SettingsScreenUnderTest(mutableListOf(), onProxy = { covered.value = true })
+                    }
+                    if (covered.value) {
+                        BackHandler { covered.value = false }
+                        Button(onClick = {}) { Text("Child destination") }
+                    }
+                }
+            }
+        }
+
+        compose.onNode(hasSetTextAction()).performTextInput("прокси")
+        val result = compose.onNodeWithText(app.getString(R.string.start_proxy_settings))
+        result.performScrollTo()
+        compose.runOnIdle { keyboardMode() }
+        result.performSemanticsAction(SemanticsActions.RequestFocus) { request -> request() }
+        result.assertIsFocused()
+        val position = result.fetchSemanticsNode().boundsInRoot
+        result.performClick()
+        val child = compose.onNodeWithText("Child destination")
+        child.performSemanticsAction(SemanticsActions.RequestFocus) { request -> request() }
+        child.assertIsFocused()
+
+        pressBack()
+        compose.onNodeWithText("Child destination").assertDoesNotExist()
+        compose.onNode(hasSetTextAction() and hasText("прокси")).assertExists()
+        result.assertIsFocused().assertIsDisplayed()
+        assertEquals(position, result.fetchSemanticsNode().boundsInRoot)
+    }
+
     @Test fun rootColumnsUseHeadingSemantics() {
         render(mutableListOf())
         val heading = SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit)
@@ -251,14 +300,17 @@ class SettingsScreenNavigationUiTest {
     }
 
     @Composable
-    private fun SettingsScreenUnderTest(opened: MutableList<String>) {
+    private fun SettingsScreenUnderTest(
+        opened: MutableList<String>,
+        onProxy: () -> Unit = { opened += "proxy" },
+    ) {
         SettingsScreen(
             onNavigationSettings = { opened += "navigation" },
             onAppearance = { opened += "appearance" },
             onLastSeen = { opened += "lastSeen" },
             onNotifications = { opened += "notifications" },
             onStorage = { opened += "storage" },
-            onProxy = { opened += "proxy" },
+            onProxy = onProxy,
             onVideoRecording = { opened += "videoMessages" },
             onDiagnostics = { opened += "diagnostics" },
             onUpdates = { opened += "updates" },

@@ -946,7 +946,14 @@ internal fun BeyGramAppContent(
             com.beykus.beygram.media.bgmotion.BgMascotManager.getInstance(context).onAccountChanged(selectedAccountId)
         }
     }
-    // The music library follows the selected account. Listen history is recorded for the whole process by BeyGramApplication.
+    // Set up the process-owned recorder only once a real selected account can play music.
+    // It still counts playback after the Activity goes away.
+    LaunchedEffect(authState, repositorySelection) {
+        (context.applicationContext as BeyGramApplication).startListenHistoryWhenReady(
+            authState, hasRepository = repositorySelection != null
+        )
+    }
+    // The music library follows the selected account.
     val musicLibrary = remember(context) { MusicLibraries.get(context) }
     LaunchedEffect(selectedAccountId) { musicLibrary.setActiveAccount(selectedAccountId) }
     // Restore only after the selected account's real repository is authorized and online. Paused restoration never

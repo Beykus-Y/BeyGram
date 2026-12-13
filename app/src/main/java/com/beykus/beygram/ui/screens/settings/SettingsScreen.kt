@@ -48,6 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -57,6 +58,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -143,7 +147,19 @@ fun SettingsScreen(
     // The phone host preserves this settings page beneath pushed routes; it must not consume
     // Back while one of those routes (for example Music opened from this page) is on top.
     val covered = LocalMainTabsCovered.current
-    BackHandler(enabled = !covered && query.isNotEmpty()) { query = "" }
+    var pendingResultFocus by remember { mutableStateOf<SettingsItem?>(null) }
+    var returnResultFocus by remember { mutableStateOf<SettingsItem?>(null) }
+    LaunchedEffect(covered) {
+        if (covered) {
+            returnResultFocus = pendingResultFocus
+            pendingResultFocus = null
+        }
+    }
+    BackHandler(enabled = !covered && query.isNotEmpty()) {
+        pendingResultFocus = null
+        returnResultFocus = null
+        query = ""
+    }
     BackHandler(enabled = !covered && query.isEmpty() && page != SettingsPage.Root) { page = SettingsPage.Root }
 
     val openItem: (SettingsItem) -> Unit = { item ->
@@ -207,7 +223,11 @@ fun SettingsScreen(
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     SearchField(
                         query = query,
-                        onChange = { query = it },
+                        onChange = {
+                            pendingResultFocus = null
+                            returnResultFocus = null
+                            query = it
+                        },
                         placeholder = stringResource(R.string.settings_search_placeholder),
                     )
                 }
@@ -219,7 +239,12 @@ fun SettingsScreen(
                     results = searchResults,
                     storiesVisible = storiesVisible,
                     onStoriesChange = storySettings::setVisible,
-                    onOpenItem = openItem,
+                    returnFocusTo = returnResultFocus.takeUnless { covered },
+                    onFocusRestored = { returnResultFocus = null },
+                    onOpenItem = { item, wasKeyboardFocused ->
+                        pendingResultFocus = item.takeIf { wasKeyboardFocused }
+                        openItem(item)
+                    },
                 )
             } else if (page == SettingsPage.Root) {
                 SettingsRootContent(
@@ -338,7 +363,9 @@ private fun SettingsSearchResults(
     results: List<SettingsSearchEntry<SettingsItem>>,
     storiesVisible: Boolean,
     onStoriesChange: (Boolean) -> Unit,
-    onOpenItem: (SettingsItem) -> Unit,
+    returnFocusTo: SettingsItem?,
+    onFocusRestored: () -> Unit,
+    onOpenItem: (SettingsItem, Boolean) -> Unit,
 ) {
     val palette = beyGramPalette()
     if (results.isEmpty()) {
@@ -368,11 +395,22 @@ private fun SettingsSearchResults(
                 pageResults.forEachIndexed { index, entry ->
                     if (index > 0) SettingsRowDivider()
                     key(entry.value) {
+                        val focus = remember { FocusRequester() }
+                        var keyboardFocused by remember { mutableStateOf(false) }
+                        val restore = returnFocusTo == entry.value
+                        LaunchedEffect(restore) {
+                            if (restore) {
+                                focus.requestFocus()
+                                onFocusRestored()
+                            }
+                        }
                         SettingsItemRow(
                             item = entry.value,
                             storiesVisible = storiesVisible,
                             onStoriesChange = onStoriesChange,
-                            onOpenItem = onOpenItem,
+                            onOpenItem = { onOpenItem(it, keyboardFocused) },
+                            modifier = Modifier.focusRequester(focus)
+                                .onFocusChanged { keyboardFocused = it.isFocused },
                         )
                     }
                 }
@@ -388,6 +426,7 @@ private fun SettingsItemRow(
     onStoriesChange: (Boolean) -> Unit,
     onOpenItem: (SettingsItem) -> Unit,
     subtitle: String? = null,
+    modifier: Modifier = Modifier,
 ) {
     if (item == SettingsItem.Stories) {
         SettingsToggle(
@@ -403,6 +442,7 @@ private fun SettingsItemRow(
             title = item.title(),
             onClick = { onOpenItem(item) },
             subtitle = subtitle,
+            modifier = modifier,
         )
     }
 }
@@ -458,10 +498,16 @@ private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun SettingsLink(icon: ImageVector, title: String, onClick: () -> Unit, subtitle: String? = null) {
+internal fun SettingsLink(
+    icon: ImageVector,
+    title: String,
+    onClick: () -> Unit,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier,
+) {
     val palette = beyGramPalette()
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 13.dp),
+        modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, tint = settingsIconTint(), modifier = Modifier.size(22.dp))

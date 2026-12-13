@@ -2,6 +2,7 @@ package com.beykus.beygram.ui.screens.notifications
 
 import android.Manifest
 import com.beykus.beygram.ui.design.styledShape
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -43,6 +44,7 @@ import com.beykus.beygram.notifications.NotificationPreferencesStore
 import com.beykus.beygram.notifications.TelegramNotificationService
 import com.beykus.beygram.notifications.AndroidNotificationRenderer
 import com.beykus.beygram.security.AppLockManager
+import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.profile.ProfileToolbar
 import com.beykus.beygram.ui.text.resolve
@@ -117,6 +119,10 @@ fun NotificationSettingsScreen(
     }
     BackHandler(onBack = onBack)
     fun open(intent: Intent) { runCatching { context.startActivity(intent) } }
+    var notificationSettingsUnavailable by remember { mutableStateOf(false) }
+    fun openNotificationSettings(channelId: String? = null) {
+        notificationSettingsUnavailable = !openAndroidNotificationSettings(context, channelId)
+    }
     GlassScreenScaffold(
         modifier = Modifier.fillMaxSize().background(palette.screen).windowInsetsPadding(WindowInsets.safeDrawing),
         toolbar = {
@@ -159,15 +165,22 @@ fun NotificationSettingsScreen(
             if (messagesBlocked) Text(stringResource(R.string.notif_messages_channel_blocked), color = palette.warningText)
             if (!allowed) Button(shape = styledShape(16.dp), onClick = {
                 if (Build.VERSION.SDK_INT >= 33 && !runtime.preferences.permissionAsked) { runtime.preferences.permissionAsked = true; AppLockManager.get(context).expectExternalActivity(); permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
-                else open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                else openNotificationSettings()
             }) { Text(stringResource(R.string.notif_allow_notifications)) }
-            TextButton(onClick = { open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }) { Text(stringResource(R.string.notif_sound_settings)) }
+            TextButton(onClick = { openNotificationSettings() }) { Text(stringResource(R.string.notif_sound_settings)) }
             ChannelStatus(stringResource(R.string.notif_channel_messages), messagesBlocked)
-            TextButton(onClick = { open(channelSettings(context, AndroidNotificationRenderer.MESSAGES)) }) { Text(stringResource(R.string.notif_channel_settings_messages)) }
+            TextButton(onClick = { openNotificationSettings(AndroidNotificationRenderer.MESSAGES) }) { Text(stringResource(R.string.notif_channel_settings_messages)) }
             ChannelStatus(stringResource(R.string.notif_channel_connection), connectionBlocked)
-            TextButton(onClick = { open(channelSettings(context, AndroidNotificationRenderer.CONNECTION)) }) { Text(stringResource(R.string.notif_channel_settings_connection)) }
+            TextButton(onClick = { openNotificationSettings(AndroidNotificationRenderer.CONNECTION) }) { Text(stringResource(R.string.notif_channel_settings_connection)) }
             ChannelStatus(stringResource(R.string.proxy_notification_title), proxyBlocked)
-            TextButton(onClick = { open(channelSettings(context, AndroidNotificationRenderer.PROXY)) }) { Text(stringResource(R.string.notif_channel_settings_proxy)) }
+            TextButton(onClick = { openNotificationSettings(AndroidNotificationRenderer.PROXY) }) { Text(stringResource(R.string.notif_channel_settings_proxy)) }
+            if (notificationSettingsUnavailable) {
+                Text(
+                    stringResource(R.string.feature_action_failed),
+                    color = palette.danger,
+                    modifier = Modifier.errorAnnouncement(),
+                )
+            }
             HorizontalDivider(color = palette.divider)
             Text(if (unrestricted) stringResource(R.string.notif_battery_unrestricted) else stringResource(R.string.notif_battery_restricted), color = palette.textSecondary)
             if (!unrestricted) OutlinedButton(onClick = {
@@ -188,9 +201,28 @@ fun NotificationSettingsScreen(
     }
 }
 
-private fun channelSettings(context: Context, channelId: String): Intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-    .putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+/** OEMs may omit the channel or app notification destination. Keep a working path to app details. */
+internal fun openAndroidNotificationSettings(context: Context, channelId: String? = null): Boolean {
+    fun tryOpen(intent: Intent): Boolean = try {
+        context.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    if (channelId != null && tryOpen(
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+        )
+    ) return true
+    if (tryOpen(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))) {
+        return true
+    }
+    return tryOpen(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+}
 
 @Composable
 private fun ChannelStatus(name: String, blocked: Boolean) {
