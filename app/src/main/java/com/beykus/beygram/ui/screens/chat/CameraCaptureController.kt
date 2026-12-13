@@ -9,6 +9,7 @@ import android.util.Log
 import android.util.Range
 import android.view.Choreographer
 import android.view.Surface
+import android.view.View
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -65,6 +66,8 @@ import com.beykus.beygram.data.media.cameraZoomCanJoin
 import com.beykus.beygram.data.media.cameraZoomAlternateIndex
 import com.beykus.beygram.data.media.cameraZoomShortcuts
 import com.beykus.beygram.data.media.cameraZoomTarget
+import com.beykus.beygram.data.media.RearCameraBaseCandidate
+import com.beykus.beygram.data.media.cameraRearBaseSelectors
 import com.beykus.beygram.data.media.camera.CAMERA_VIDEO_FREE_RESERVE_BYTES
 import com.beykus.beygram.data.media.camera.cameraSwitchControlEnabled
 import com.beykus.beygram.data.media.camera.CameraCapabilities
@@ -101,6 +104,7 @@ import java.util.UUID
 internal class CameraCaptureController(
     private val context: Context,
     private val lifecycleOwner: LifecycleOwner,
+    private val hostView: View,
     private val scope: CoroutineScope,
     private val onPhoto: (File) -> Unit,
     private val onVideo: (file: File, hasAudio: Boolean) -> Unit,
@@ -114,8 +118,8 @@ internal class CameraCaptureController(
 
     var ready by mutableStateOf(false)
         private set
-    var previewFailed by mutableStateOf(false)
-        private set
+    private val previewRecovery = CameraPreviewRecovery()
+    val previewFailed: Boolean get() = previewRecovery.failed
     var mode by mutableStateOf(CameraCaptureMode.Photo)
         private set
     var frontCamera by mutableStateOf(false)
@@ -156,6 +160,8 @@ internal class CameraCaptureController(
     private data class CameraChoice(val info: CameraInfo, val zoom: CameraZoomRange)
     private var requestedCamera: CameraChoice? = null
     private val rejectedCameras = mutableSetOf<Pair<CameraCaptureMode, CameraChoice>>()
+    private val rejectedLogicalPreviewModes = mutableSetOf<CameraCaptureMode>()
+    private var boundPreferredLogical = false
 
     private val mayRebindForZoom: Boolean
         get() = cameraZoomRebindAllowed(
@@ -179,11 +185,8 @@ internal class CameraCaptureController(
 
     val zoomShortcuts: List<Float>
         get() = zoomRange?.let { range ->
-            val points = cameraZoomShortcuts(range.start, range.endInclusive)
-            // Advertise a dedicated entry's native field of view only if actually reachable.
-            val nativePoints = if (mayRebindForZoom) alternateZooms.map { it.zoom.intrinsic }.filter { it in range }
-                else emptyList()
-            (points + nativePoints).sorted().distinctBy { kotlin.math.round(it.toDouble() * 10) }
+            val availableAlternates = if (mayRebindForZoom) alternateZooms.map { it.zoom } else emptyList()
+            cameraZoomShortcuts(range.start, range.endInclusive, availableAlternates)
         }.orEmpty()
 
     private var zoomAnimation: Job? = null
@@ -257,6 +260,12 @@ internal class CameraCaptureController(
         private set
     var compactVideo by mutableStateOf(false)
         private set
+    var manualVideoProfile by mutableStateOf<VideoProfile?>(null)
+        private set
+    var manualVideoProfiles by mutableStateOf<List<VideoProfile>>(emptyList())
+        private set
+    private var boundVideoSelector: CameraSelector? = null
+    private val videoPreviewFailures = CameraVideoPreviewFailures()
     private val videoTakes = CameraVideoTakeSlot()
     private val activeTake get() = videoTakes.active
     private var takeStartedAt = 0L
@@ -279,7 +288,7 @@ internal class CameraCaptureController(
     }
 
     private fun requestCameraProvider(complete: (Result<ProcessCameraProvider>) -> Unit) {
-        previewFailed = false
+        previewRecovery.failed = false
         requestedAtNs = SystemClock.elapsedRealtimeNanos()
         val future = try {
             ProcessCameraProvider.getInstance(context)
@@ -303,7 +312,7 @@ internal class CameraCaptureController(
             cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) &&
                 cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
         }.getOrDefault(false)
-        // The PreviewView needs one layout pass before its display rotation is known.
+        // Allow the initial view to lay out before starting the first camera session.
         previewView.post { if (!closing && provider === cameraProvider) bindCurrentMode() }
     }
 
@@ -311,7 +320,7 @@ internal class CameraCaptureController(
         val reportedFailure = failure.cause ?: failure
         Log.e("BGCamera", "camera_provider_init_failed type=${reportedFailure.javaClass.simpleName}")
         ready = false
-        previewFailed = true
+        previewRecovery.failed = true
         onError(context.getString(R.string.camera_error_open))
     }
 
@@ -398,12 +407,38 @@ internal class CameraCaptureController(
     }
 
     fun selectCompactVideo(compact: Boolean) {
-        if (mode != CameraCaptureMode.Video || activeTake != null || compact == compactVideo) return
+        if (mode != CameraCaptureMode.Video || activeTake != null ||
+            (compact == compactVideo && manualVideoProfile == null)
+        ) return
         compactVideo = compact
+        manualVideoProfile = null
+        rebindVideoProfile()
+    }
+
+    fun selectManualVideoProfile(profile: VideoProfile) {
+        if (mode != CameraCaptureMode.Video || activeTake != null || !ready ||
+            profile !in manualVideoProfiles || profile == manualVideoProfile
+        ) return
+        compactVideo = false
+        manualVideoProfile = profile
+        rebindVideoProfile(preferCurrentCamera = true)
+    }
+
+    private fun rebindVideoProfile(preferCurrentCamera: Boolean = false) {
         camcorderTorchOff()
         flashEnabled = false
         boundMode = null
-        bindCurrentMode()
+        bindCurrentMode(preferCurrentCamera)
+    }
+
+    private fun videoProfileQualities(info: () -> CameraInfo): List<Quality> = try {
+        Recorder.getVideoCapabilities(info()).getSupportedQualities(DynamicRange.SDR)
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (failure: Exception) {
+        if (!failure.isRecoverableCameraVideoFailure()) throw failure
+        logVideoSessionFailure(CameraVideoAttemptStage.SessionSupport, failure)
+        emptyList()
     }
 
     fun toggleFlash() {
@@ -755,6 +790,7 @@ internal class CameraCaptureController(
         photoBusy = false
         boundMode = null
         pendingExposureCamera = null
+        boundPreferredLogical = false
         clearFocusControls()
         stopZoomUpdates()
         forgetPreviewObserver()
@@ -764,6 +800,8 @@ internal class CameraCaptureController(
         imageCapture = null
         videoCapture = null
         boundVideoProfile = null
+        boundVideoSelector = null
+        manualVideoProfiles = emptyList()
         videoBudget = null
         refreshPhotoFlash()
         val detached = runCatching { session.close() }.isSuccess
@@ -783,11 +821,13 @@ internal class CameraCaptureController(
     }
 
     fun retryPreview() {
-        if (!previewFailed || closing || disposed) return
-        if (provider == null) start() else bindCurrentMode()
+        if (closing || disposed) return
+        previewRecovery.retry {
+            if (provider == null) start() else bindCurrentMode()
+        }
     }
 
-    private fun bindCurrentMode() {
+    private fun bindCurrentMode(preferCurrentVideoCamera: Boolean = false) {
         if (closing || disposed || activeTake != null ||
             !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         val cameraProvider = provider ?: return
@@ -798,7 +838,7 @@ internal class CameraCaptureController(
         }
         if (boundMode == mode && camera != null) return
         if (lease == null) {
-            lease = cameraUseArbiter.tryAcquire()
+            lease = previewRecovery.acquire(cameraUseArbiter)
             if (lease == null) {
                 onError(context.getString(R.string.camera_error_open))
                 return
@@ -807,21 +847,40 @@ internal class CameraCaptureController(
         val previousGlobalZoom = zoomRatio.takeIf { boundZoom != null }
         val previousFacing = frontCamera
         ready = false
+        manualVideoProfiles = emptyList()
         photoBusy = false
         pendingExposureCamera = null
         clearFocusControls()
         stopZoomUpdates()
         clearScreenFlash()
         forgetPreviewObserver()
-        previewFailed = false
-        val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
+        previewRecovery.failed = false
+        val rotation = attachmentCameraTargetRotation(hostView, previewView)
         val requestAt = requestedAtNs.takeIf { it > 0 } ?: SystemClock.elapsedRealtimeNanos()
         requestedAtNs = 0
         try {
             val preferredCamera = requestedCamera
             val activePreferredCamera = preferredCamera?.takeIf { (mode to it) !in rejectedCameras }
             val requestedPhoto = photoMode.takeIf { mode == CameraCaptureMode.Photo }
-            val requestedSelector = activePreferredCamera?.info?.cameraSelector ?: cameraSelector(frontCamera)
+            val requestedVideo = manualVideoProfile.takeIf { mode == CameraCaptureMode.Video }
+            val previousSelector = boundVideoSelector.takeIf { mode == CameraCaptureMode.Video && preferCurrentVideoCamera }
+            val videoQualities = mutableMapOf<CameraSelector, List<Quality>>()
+            val videoCameraKeys = mutableMapOf<CameraSelector, Any>()
+            fun rejectedVideoProfiles(selector: CameraSelector): Set<VideoProfile> =
+                videoCameraKeys[selector]?.let(videoPreviewFailures::rejectedProfiles).orEmpty()
+            val orderedRearSelectors by lazy { rearBaseSelectors(cameraProvider) }
+            fun baseSelectors(front: Boolean): List<CameraSelector> =
+                if (front) listOf(CameraSelector.DEFAULT_FRONT_CAMERA) else orderedRearSelectors
+
+            // An explicit photo format was discovered on the current camera, including a default
+            // rear fallback. Try it on that same camera before trying another base selector.
+            val photoOwner = boundPhotoInfo?.takeIf { info ->
+                requestedPhoto != null && requestedPhoto != CameraPhotoMode.Standard &&
+                    (frontCamera || mode !in rejectedLogicalPreviewModes) &&
+                    info.lensFacing == (if (frontCamera) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK)
+            }
+            val requestedSelector = activePreferredCamera?.info?.cameraSelector ?: photoOwner?.cameraSelector
+                ?: baseSelectors(frontCamera).first()
             val requestedPhotoInfo = if (requestedPhoto != null) {
                 runCatching { cameraProvider.getCameraInfo(requestedSelector) }.getOrNull()
             } else null
@@ -840,22 +899,13 @@ internal class CameraCaptureController(
                     yieldAll(createPhotoCandidates(cameraProvider, front, rotation, selector, cameraChoice))
                 }
                 CameraCaptureMode.Video -> {
-                    val profiles = if (compactVideo) sequenceOf(VideoProfile.Compact) else {
-                        val qualities = try {
-                            val info = cameraProvider.getCameraInfo(selector)
-                            Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR)
-                        } catch (cancellation: CancellationException) {
-                            throw cancellation
-                        } catch (failure: Exception) {
-                            if (!failure.isRecoverableCameraVideoFailure()) throw failure
-                            logVideoSessionFailure(CameraVideoAttemptStage.SessionSupport, failure)
-                            emptyList()
-                        }
-                        VideoProfile.entries.asSequence().filter { profile ->
-                            profile == VideoProfile.Compact || profile.quality in qualities
+                    val qualities = if (compactVideo) emptyList() else videoQualities.getOrPut(selector) {
+                        videoProfileQualities {
+                            cameraProvider.getCameraInfo(selector).also { videoCameraKeys[selector] = it.cameraIdentifier ?: selector }
                         }
                     }
-                    profiles.flatMap { profile ->
+                    val profiles = cameraVideoProfileOrder(compactVideo, requestedVideo, qualities, rejectedVideoProfiles(selector))
+                    profiles.asSequence().flatMap { profile ->
                         cameraVideoCandidatesForProfile(
                             profile = profile,
                             create = { attemptProfile, stabilize ->
@@ -867,11 +917,23 @@ internal class CameraCaptureController(
                 }
             }
             val candidates = sequence {
-                if (activePreferredCamera != null) {
+                if (previousSelector != null) {
+                    // Try a new quality, or the Auto recovery, on the camera the user was looking through.
+                    yieldAll(candidatesFor(frontCamera, previousSelector, activePreferredCamera))
+                }
+                if (activePreferredCamera != null && activePreferredCamera.info.cameraSelector !== previousSelector) {
                     yieldAll(candidatesFor(frontCamera, activePreferredCamera.info.cameraSelector, activePreferredCamera, true))
                 }
-                yieldAll(candidatesFor(frontCamera, cameraSelector(frontCamera), useRequestedPhoto = activePreferredCamera == null))
-                yieldAll(candidatesFor(!frontCamera, cameraSelector(!frontCamera)))
+                if (activePreferredCamera == null && photoOwner != null) {
+                    yieldAll(candidatesFor(frontCamera, requestedSelector, useRequestedPhoto = true))
+                }
+                for (selector in baseSelectors(frontCamera)) {
+                    if (selector === previousSelector) continue
+                    if (activePreferredCamera == null && photoOwner != null &&
+                        runCatching { cameraProvider.getCameraInfo(selector) }.getOrNull()?.let(::cameraKey) == cameraKey(photoOwner)) continue
+                    yieldAll(candidatesFor(frontCamera, selector, useRequestedPhoto = selector === requestedSelector))
+                }
+                for (selector in baseSelectors(!frontCamera)) yieldAll(candidatesFor(!frontCamera, selector))
             }
             val pairing = selectCameraSession(
                 candidates = candidates,
@@ -942,8 +1004,23 @@ internal class CameraCaptureController(
             imageCapture = candidate.photo
             videoCapture = candidate.video
             boundVideoProfile = candidate.profile
+            boundVideoSelector = candidate.selector.takeIf { candidate.profile != null }
+            if (candidate.profile != null) {
+                val qualities = videoQualities[candidate.selector] ?: videoProfileQualities { bound.cameraInfo }
+                val rejected = videoPreviewFailures.rejectedProfiles(bound.cameraInfo.cameraIdentifier ?: candidate.selector)
+                manualVideoProfiles = manualCameraVideoProfiles(qualities, rejected).filterNot {
+                    it == requestedVideo && requestedVideo != candidate.profile
+                }
+                if (requestedVideo != null && requestedVideo != candidate.profile) {
+                    manualVideoProfile = null
+                    onError(context.getString(R.string.camera_video_profile_unavailable))
+                }
+            }
             refreshVideoBudget()
             boundMode = mode
+            boundPreferredLogical = !candidate.front && candidate.cameraChoice == null &&
+                candidate.selector !== CameraSelector.DEFAULT_BACK_CAMERA &&
+                orderedRearSelectors.size > 1 && isLogicalCamera(bound.cameraInfo) == true
             camera = bound
             exposure = readExposure(bound)
             pendingExposureCamera = bound
@@ -972,7 +1049,7 @@ internal class CameraCaptureController(
             }
             if (selected == null) {
                 defaultZoom = actual
-                alternateZooms = if (!frontCamera && actual != null && isKnownSingleCamera(bound.cameraInfo) &&
+                alternateZooms = if (!frontCamera && actual != null && isLogicalCamera(bound.cameraInfo) == false &&
                     actual.global.start >= 1f) alternateZoomChoices(cameraProvider, bound.cameraInfo, actual)
                 else emptyList()
             }
@@ -994,7 +1071,7 @@ internal class CameraCaptureController(
             if (mode == CameraCaptureMode.Video) {
                 Log.e("BGCamera", "video_camera_open_failed type=${failure.javaClass.simpleName}")
             }
-            previewFailed = true
+            previewRecovery.failed = true
             onError(context.getString(R.string.camera_error_open))
         }
     }
@@ -1002,12 +1079,34 @@ internal class CameraCaptureController(
     private fun zoomCapabilities(info: CameraInfo, intrinsic: Float): CameraZoomRange? =
         info.zoomState.value?.let { cameraZoomRange(intrinsic, it.minZoomRatio, it.maxZoomRatio) }
 
-    /** Unknown or logical capability means use only the already bound CameraX zoom range. */
-    private fun isKnownSingleCamera(info: CameraInfo): Boolean =
+    /** Unknown capability does not enable cross-camera zoom. */
+    private fun isLogicalCamera(info: CameraInfo): Boolean? =
         runCatching {
             Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-                ?.let { CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA !in it }
-        }.getOrNull() == true
+                ?.let { CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA in it }
+        }.getOrNull()
+
+    private fun rearBaseSelectors(provider: ProcessCameraProvider): List<CameraSelector> {
+        val fallback = CameraSelector.DEFAULT_BACK_CAMERA
+        val defaultInfo = runCatching { provider.getCameraInfo(fallback) }.getOrNull()
+        val defaultIsLogical = defaultInfo?.let(::isLogicalCamera)
+        val available = sequence {
+            yieldAll(runCatching { provider.availableCameraInfos }.getOrDefault(emptyList()))
+        }.mapNotNull { info ->
+            val id = info.cameraIdentifier ?: return@mapNotNull null
+            if (info.lensFacing != CameraSelector.LENS_FACING_BACK) return@mapNotNull null
+            RearCameraBaseCandidate(
+                id = id,
+                selector = info.cameraSelector,
+                logical = isLogicalCamera(info),
+                intrinsic = runCatching { info.intrinsicZoomRatio }.getOrNull(),
+            )
+        }
+        return cameraRearBaseSelectors(
+            fallback, defaultInfo?.cameraIdentifier, defaultIsLogical, available,
+            logicalPreviewRejected = mode in rejectedLogicalPreviewModes,
+        )
+    }
 
     private fun alternateZoomChoices(
         provider: ProcessCameraProvider,
@@ -1079,10 +1178,15 @@ internal class CameraCaptureController(
         scaleType = PreviewView.ScaleType.FILL_CENTER
     }
 
-    enum class VideoProfile(val quality: Quality, val bitrate: Int, val frameRate: Range<Int>?) {
-        FullHd(Quality.FHD, 10_000_000, Range(30, 30)),
-        Hd(Quality.HD, 5_000_000, Range(30, 30)),
-        Compact(Quality.HD, 2_500_000, null)
+    enum class VideoProfile(val quality: Quality, val bitrate: Int, private val fps: Int?, val resolutionLabel: String?) {
+        Uhd(Quality.UHD, 28_000_000, null, "4K"),
+        FullHd(Quality.FHD, 10_000_000, 30, "1080p"),
+        Hd(Quality.HD, 5_000_000, 30, "720p"),
+        Sd(Quality.SD, 2_500_000, null, "SD"),
+        Compact(Quality.HD, 2_500_000, null, null);
+
+        val frameRate: Range<Int>?
+            get() = fps?.let { Range(it, it) }
     }
 
     private fun cameraSelector(front: Boolean) =
@@ -1215,21 +1319,33 @@ internal class CameraCaptureController(
                     discoverPhotoModes()
                 }
             } else {
-                watchForPreviewGap()
+                watchForPreviewGap(allowManualVideoFallback = !measured)
             }
         }
         previewObserver = observer
-        watchForPreviewGap()
+        watchForPreviewGap(allowManualVideoFallback = true)
         view.previewStreamState.observe(lifecycleOwner, observer)
     }
 
-    private fun watchForPreviewGap() {
+    private fun watchForPreviewGap(allowManualVideoFallback: Boolean = false) {
         if (ready || closing || previewObserver == null || activeTake != null || photoBusy) return
         val generation = session.generation
         previewWatchdog.arm {
             if (generation == session.generation && !ready && !closing && activeTake == null && !photoBusy) {
                 if (mode == CameraCaptureMode.Video) Log.e("BGCamera", "video_preview_timeout")
                 cancelCountdown()
+                val videoCameraKey = if (allowManualVideoFallback && mode == CameraCaptureMode.Video) {
+                    camera?.cameraInfo?.cameraIdentifier ?: boundVideoSelector
+                } else null
+                if (videoCameraKey != null && videoPreviewFailures.record(videoCameraKey, manualVideoProfile, boundVideoProfile)) {
+                    // A successful bind is not a usable session until Preview starts streaming.
+                    manualVideoProfile = null
+                    pendingRebindZoom = zoomRatio
+                    boundMode = null
+                    onError(context.getString(R.string.camera_video_profile_unavailable))
+                    bindCurrentMode(preferCurrentVideoCamera = true)
+                    return@arm
+                }
                 val alternate = requestedCamera
                 if (alternate != null) {
                     rejectedCameras.add(mode to alternate)
@@ -1239,8 +1355,16 @@ internal class CameraCaptureController(
                     bindCurrentMode()
                     return@arm
                 }
+                // The newly preferred logical candidate may bind yet never stream on this mode.
+                // Fall back once using the existing deadline, rather than retrying the same black preview.
+                if (boundPreferredLogical && rejectedLogicalPreviewModes.add(mode)) {
+                    pendingRebindZoom = zoomRatio
+                    boundMode = null
+                    bindCurrentMode()
+                    return@arm
+                }
                 closeBinding()
-                previewFailed = true
+                previewRecovery.failed = true
                 onError(context.getString(R.string.camera_preview_timeout))
             }
         }
@@ -1440,4 +1564,45 @@ internal class CameraCaptureController(
         /** Leave room for CameraX finalization and the importer's ceil(duration) before the hard cap. */
         private const val AUTO_STOP_HEADROOM_MS = 1_000L
     }
+}
+
+/** A just-replaced PreviewView can still be detached at the next bind. Its host stays on the correct display. */
+internal fun attachmentCameraTargetRotation(host: View, preview: View): Int =
+    host.display?.rotation ?: preview.display?.rotation ?: Surface.ROTATION_0
+
+/** Recorder SDR qualities for the currently bound camera, not properties of the device as a whole. */
+internal fun manualCameraVideoProfiles(
+    qualities: List<Quality>,
+    rejected: Set<CameraCaptureController.VideoProfile> = emptySet(),
+): List<CameraCaptureController.VideoProfile> = CameraCaptureController.VideoProfile.entries.filter {
+    it.resolutionLabel != null && it.quality in qualities && it !in rejected
+}
+
+internal fun cameraVideoProfileOrder(
+    compact: Boolean,
+    requested: CameraCaptureController.VideoProfile?,
+    qualities: List<Quality>,
+    rejected: Set<CameraCaptureController.VideoProfile> = emptySet(),
+): List<CameraCaptureController.VideoProfile> {
+    if (compact) return listOf(CameraCaptureController.VideoProfile.Compact)
+    return (listOfNotNull(requested) + listOf(
+        CameraCaptureController.VideoProfile.FullHd,
+        CameraCaptureController.VideoProfile.Hd,
+    )).filter { it.resolutionLabel != null && it.quality in qualities && it !in rejected }.distinct() +
+        CameraCaptureController.VideoProfile.Compact
+}
+
+/** A manually bound quality whose preview never streamed must not be retried by Auto on that camera. */
+internal class CameraVideoPreviewFailures {
+    private val profilesByCamera = mutableMapOf<Any, MutableSet<CameraCaptureController.VideoProfile>>()
+
+    fun record(
+        cameraKey: Any,
+        requested: CameraCaptureController.VideoProfile?,
+        bound: CameraCaptureController.VideoProfile?,
+    ): Boolean = requested != null && requested == bound &&
+        profilesByCamera.getOrPut(cameraKey) { mutableSetOf() }.add(requested)
+
+    fun rejectedProfiles(cameraKey: Any): Set<CameraCaptureController.VideoProfile> =
+        profilesByCamera[cameraKey].orEmpty()
 }

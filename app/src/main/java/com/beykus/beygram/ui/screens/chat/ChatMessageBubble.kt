@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
@@ -102,7 +103,8 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
     contextTextSelection: MessageContextTextSelection? = null,
     contextScenePassive: Boolean = false,
     protectedSpeech: Boolean = false,
-    localSpeech: LocalSpeechUi? = null
+    localSpeech: LocalSpeechUi? = null,
+    contextBubbleMinHeight: Dp = 0.dp
 ) {
     val palette = beyGramPalette()
     val metrics = LocalBubbleMetrics.current
@@ -182,6 +184,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
             Box(swipe) {
                 BubbleLayout(
                     Modifier.testTag("message-bubble:${message.id}")
+                        .then(if (contextBubbleMinHeight > 0.dp) Modifier.heightIn(min = contextBubbleMinHeight) else Modifier)
                         .widthIn(max = if (circle) androidx.compose.ui.unit.Dp.Infinity else bubbleMax)
                         .then(if (message.media != null && !circle && !sticker && !hasLocalVoice)
                              Modifier.width(mediaSize?.width ?: if (message.media.kind == MediaKind.Audio) 280.dp else 244.dp) else Modifier)

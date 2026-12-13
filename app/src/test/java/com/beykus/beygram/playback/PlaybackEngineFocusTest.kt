@@ -7,10 +7,12 @@ import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Looper
+import android.view.KeyEvent
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import com.beykus.beygram.domain.model.MediaFileState
@@ -437,6 +439,118 @@ class PlaybackEngineFocusTest {
             file.delete()
         }
     }
+
+    @Test
+    fun noisySpeechRouteDoesNotResumeInterruptedMusicInTheBackground() =
+        withMusicInterruptedBySpeech { _, music, voice ->
+            engine.setForeground(false)
+            val speech = field("speech").get(engine) as SpeechPlayback
+            val speechPlayer = SpeechPlayback::class.java.getDeclaredField("player")
+                .apply { isAccessible = true }.get(speech) as ExoPlayer
+            // Robolectric did not deliver the platform broadcast to Media3's receiver.
+            // Recreate Media3's documented ordering: the individual reason, then its
+            // real player's paused aggregate event. No separate call to the engine hook.
+            speech.listenerFor(speechPlayer).onPlayWhenReadyChanged(
+                false, Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY,
+            )
+            speechPlayer.pause()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(voice.key, engine.speechState.value.item?.key)
+            assertFalse("Exo's noisy callback must actually pause speech", engine.speechState.value.intentPlaying)
+            assertFalse("the interrupted music must not restart over the speaker", music.playWhenReady)
+            assertFalse(engine.state.value.intentPlaying)
+        }
+
+    @Test
+    fun manualSpeechPauseStillResumesInterruptedMusic() =
+        withMusicInterruptedBySpeech { _, music, voice ->
+            engine.setForeground(false)
+            assertTrue(engine.toggleSpeech(voice.key))
+
+            assertFalse(engine.speechState.value.intentPlaying)
+            assertTrue("ordinary speech pause still hands playback back to music", music.playWhenReady)
+        }
+
+    @Test
+    fun headsetToggleControlsPublicSpeechAndNeverStartsInterruptedMusic() =
+        withMusicInterruptedBySpeech { context, music, voice ->
+            val musicNotificationButton = mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                .setClass(context, PlaybackService::class.java)
+            assertFalse(engine.handleSpeechMediaButton(musicNotificationButton))
+            assertFalse(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_MEDIA_NEXT)))
+            assertTrue(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_HEADSETHOOK)))
+            assertEquals(voice.key, engine.speechState.value.item?.key)
+            assertFalse(engine.speechState.value.intentPlaying)
+            assertFalse(music.playWhenReady)
+            assertTrue(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.ACTION_UP)))
+            assertTrue(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_HEADSETHOOK, repeatCount = 1)))
+            assertFalse(engine.speechState.value.intentPlaying)
+
+            assertTrue(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)))
+            assertTrue(engine.speechState.value.intentPlaying)
+            assertFalse(music.playWhenReady)
+        }
+
+    @Test
+    fun headsetPauseCancelsSpeechAndMusicResumeAfterTransientFocusLoss() =
+        withMusicInterruptedBySpeech { _, music, _ ->
+            change(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            assertFalse(engine.speechState.value.intentPlaying)
+
+            assertTrue(engine.handleSpeechMediaButton(mediaButton(KeyEvent.KEYCODE_MEDIA_PAUSE)))
+            change(AudioManager.AUDIOFOCUS_GAIN)
+
+            assertFalse(engine.speechState.value.intentPlaying)
+            assertFalse(music.playWhenReady)
+        }
+
+    @Test
+    fun headsetDoesNotCaptureMusicKeysAfterStoppingOrSwitchingToPrivateSpeech() =
+        withMusicInterruptedBySpeech { context, _, voice ->
+            val toggle = mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            assertTrue(engine.handleSpeechMediaButton(toggle))
+            engine.play(context, voice.copy(key = "protected-speech", secret = true))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(android.media.session.PlaybackState.STATE_NONE, engine.speechTransportState.value)
+            assertFalse(engine.handleSpeechMediaButton(toggle))
+            assertTrue(engine.speechState.value.intentPlaying)
+
+            engine.stopSpeech("protected-speech")
+            assertFalse(engine.handleSpeechMediaButton(toggle))
+        }
+
+    private fun mediaButton(keyCode: Int, action: Int = KeyEvent.ACTION_DOWN, repeatCount: Int = 0): Intent =
+        Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(
+            Intent.EXTRA_KEY_EVENT, KeyEvent(1L, 1L, action, keyCode, repeatCount),
+        )
+
+    private fun withMusicInterruptedBySpeech(block: (Application, ExoPlayer, PlaybackItem) -> Unit) =
+        withRestoredMusic { context, music ->
+            val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+            audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            val previous = AudioCoexistenceSettings.state.value
+            try {
+                AudioCoexistenceSettings.update(context) {
+                    it.copy(policies = it.policies + (
+                        CoexistenceAction.PlayVoice to
+                            CoexistencePolicy(MusicInterference.Pause, external = ExternalAudioInterference.Continue)
+                        ))
+                }
+                engine.togglePlayPauseFromUi()
+                assertTrue("fixture music must be playing before speech starts", music.playWhenReady)
+                val track = requireNotNull(engine.state.value.item)
+                val voice = PlaybackItem("noisy-route-voice", MediaKind.Voice, track.path, "", 30,
+                    accountId = track.accountId)
+                engine.play(context, voice)
+                assertTrue("fixture speech must be playing after acquiring focus", engine.speechState.value.intentPlaying)
+                assertFalse("speech policy must have interrupted the music", music.playWhenReady)
+                block(context, music, voice)
+            } finally {
+                engine.stopAll()
+                AudioCoexistenceSettings.update(context) { previous }
+            }
+        }
 
     @Test
     fun recordingAndSpeechPolicyChangesReplaceFocusAndRestoreGain() {

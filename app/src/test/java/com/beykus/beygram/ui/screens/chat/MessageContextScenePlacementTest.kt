@@ -123,24 +123,17 @@ class MessageContextScenePlacementTest {
         assertTrue(placement.menu.y + menuHeight <= placement.messageBounds.top || placement.menu.y >= placement.messageBounds.bottom)
     }
 
-    @Test fun overheightMultilineMessageUsesAContainedScrollableFallback() {
-        val smallViewport = Rect(0f, 0f, 360f, 400f)
+    @Test fun overheightFallbackCardUsesTheWholeSafeViewportForAnAction() {
+        val smallViewport = Rect(0f, 0f, 360f, 128f)
         val multilineMessageWithReaction = Rect(12f, 35f, 348f, 365f)
 
         assertNull(computeMessageContextScene(multilineMessageWithReaction, smallViewport, 280, 140, 248, 8, false, 208, 56))
-        // The text-selection fallback gives the full message a scroll viewport; it must not squeeze it into a
-        // geometrically distorted bubble or place the menu/reaction strip outside the available window.
-        val fallback = requireNotNull(
-            computeScrollableMessageContextScene(multilineMessageWithReaction, smallViewport, 280, 140, 248, 8, false, 208, 56)
-        )
-        assertEquals(multilineMessageWithReaction.width, fallback.messageBounds.width, 0f)
-        assertTrue(fallback.messageBounds.height < multilineMessageWithReaction.height)
-        assertTrue(fallback.messageBounds.top >= smallViewport.top && fallback.messageBounds.bottom <= smallViewport.bottom)
-        assertTrue(fallback.menu.y + requireNotNull(fallback.menu.maxHeightPx) <= smallViewport.bottom)
-        fallback.reactionBounds?.let { reactions ->
-            assertTrue(reactions.top >= smallViewport.top && reactions.bottom <= smallViewport.bottom)
-            assertTrue(reactions.bottom <= fallback.messageBounds.top || reactions.top >= fallback.messageBounds.bottom)
-        }
+        // No lifted copy is drawn for an overheight message, so the card must not reserve half of the pane for one.
+        // The compact card keeps the source row untouched and still leaves room for a whole 48 dp action.
+        val card = requireNotNull(computeMessageCompactFallbackBounds(smallViewport, 12, 420))
+        assertEquals(Rect(12f, 12f, 348f, 116f), card)
+        assertTrue(card.top >= smallViewport.top && card.bottom <= smallViewport.bottom)
+        assertTrue("one action plus its vertical padding must fit", card.height >= 56f)
     }
 
     @Test fun composerIsExcludedFromTheSceneAndClosingMessageHandoff() {

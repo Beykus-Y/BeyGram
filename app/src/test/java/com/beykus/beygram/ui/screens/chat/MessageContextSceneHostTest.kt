@@ -23,6 +23,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -51,6 +52,8 @@ import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.appearance.NavigationPlacement
 import com.beykus.beygram.domain.UiText
+import com.beykus.beygram.domain.model.BotButton
+import com.beykus.beygram.domain.model.BotButtonKind
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.CustomEmoji
@@ -193,6 +196,40 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
         pressBack()
         compose.waitForIdle()
         compose.onNode(popupBubbleMatcher, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun liftedBotMessageRetainsItsKeyboardRowsWithoutActivatingThem() {
+        val first = "First bot action"
+        val second = "Second bot action"
+        val message = textMessage("A bot message").copy(
+            inlineKeyboard = listOf(
+                listOf(BotButton(first, BotButtonKind.Callback)),
+                listOf(BotButton(second, BotButtonKind.Callback))
+            )
+        )
+        open(privateChat(), message, captureSourceGeometry = true)
+
+        val inPopup = hasAnyAncestor(isPopup())
+        val tag = hasTestTag("message-bubble:1")
+        val source = compose.onNode(tag and !inPopup, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val lifted = compose.onNode(tag and inPopup, useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(requireNotNull(sourceBubbleBounds).height, lifted.height, 1f)
+        assertEquals(source.width, lifted.width, 1f)
+        for (label in listOf(first, second)) {
+            val sourceLabel = compose.onNode(hasText(label) and !inPopup)
+                .fetchSemanticsNode().boundsInRoot
+            val liftedLabel = compose.onNode(hasText(label) and inPopup)
+                .assertIsDisplayed().assertIsNotEnabled().fetchSemanticsNode().boundsInRoot
+            assertEquals(sourceLabel.height, liftedLabel.height, 1f)
+            assertEquals(
+                sourceLabel.bottom - source.bottom,
+                liftedLabel.bottom - lifted.bottom,
+                1f
+            )
+        }
+        compose.onNodeWithText(quoteLabel).assertIsDisplayed()
     }
 
     @Test fun liftedTranslatedBubbleRetainsTranslationAndTimestampPlacement() {
@@ -579,6 +616,7 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                         // The chat screen passes the account exactly for the chats that can carry a BG Wave card.
                         waveAccountId = "acc".takeIf { isWaveChat(chat) },
                         translation = translation,
+                        inlineContent = { InlineBotButtonRows(message, enabled = true) {} },
                         onActions = { opened = true },
                         // Mirror the chat timeline: the scene anchor is the full measured bubble, not the
                         // clipped slice that boundsInWindow() leaves at the history edges.
@@ -632,8 +670,13 @@ class MessageContextSceneHostTest(private val style: DesignStyle) {
                 compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             }
         }
-        compose.onNode(hasTestTag("message-bubble:1"), useUnmergedTree = true)
-            .performTouchInput { longClick() }
+        val longPressTarget = if (message.inlineKeyboard.isEmpty()) {
+            compose.onNode(hasTestTag("message-bubble:1"), useUnmergedTree = true)
+        } else {
+            // Long press the actual message body, not the interactive bot button beneath it.
+            compose.onNodeWithText(message.text, useUnmergedTree = true)
+        }
+        longPressTarget.performTouchInput { longClick() }
         // Robolectric does not deliver a window-focus callback to attached Popup windows, and a read-only text field
         // opens its selection session only in a focused window.
         compose.runOnIdle { focusPopupWindows() }

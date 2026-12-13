@@ -16,9 +16,106 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class LyricsDiskCacheTest {
+    @get:Rule val tempFolder = TemporaryFolder()
 
-    @get:Rule
-    val tempFolder = TemporaryFolder()
+    @Test
+    fun belowBudgetPutListsOnceWithoutSortingOrTouchingExistingEntries() {
+        val directory = tempFolder.newFolder()
+        val existing = seed(directory, "A".repeat(200), "B".repeat(200))
+        val before = existing.associate { it.file.name to (it.file.readBytes().toList() to it.file.lastModified()) }
+        val observing = TrackingDirectory(directory, existing)
+        val cache = LyricsDiskCache(observing)
+        val key = cacheKey(2)
+        val now = FixtureStartMs + 2_000L
+
+        cache.put(key, document("C".repeat(200)), ttlMs = TtlMs, nowMs = now)
+
+        assertEquals("one budget pass per write", 1, observing.listFilesCalls)
+        assertEquals("no mtime sort keys below the budget", 0, observing.lastModifiedReads)
+        assertEquals(emptyList<String>(), observing.deleteAttempts)
+        assertEquals(before, existing.associate { it.file.name to (it.file.readBytes().toList() to it.file.lastModified()) })
+        assertTrue(entryBytes(directory) < LyricsDiskCache.MAX_TOTAL_BYTES)
+        assertNotNull(cache.get(key, now + TtlMs - 1L))
+        assertNull("expiry is from stored time, not the last read", cache.get(key, now + TtlMs))
+    }
+
+    @Test
+    fun exactBudgetDoesNotSortOrEvict() {
+        val directory = tempFolder.newFolder()
+        val entries = seed(directory, "A".repeat(100), "B".repeat(200), "C".repeat(300))
+        val budget = entries.sumOf { it.size }
+        val observing = TrackingDirectory(directory, entries)
+
+        entries.last().rewriteWith(LyricsDiskCache(observing, maxTotalBytes = budget))
+
+        assertEquals("one budget pass at the exact limit", 1, observing.listFilesCalls)
+        assertEquals("the boundary is inclusive", 0, observing.lastModifiedReads)
+        assertEquals(emptyList<String>(), observing.deleteAttempts)
+        assertEquals(budget, entryBytes(directory))
+    }
+
+    @Test
+    fun aboveBudgetPutKeepsExactByteBudgetAndEvictsOldestFirst() {
+        val directory = tempFolder.newFolder()
+        val entries = seed(directory, "A".repeat(100), "B".repeat(200), "C".repeat(300), "D".repeat(400))
+        val (oldest, secondOldest, third, newest) = entries
+        val budget = third.size + newest.size
+        val observing = TrackingDirectory(directory, entries)
+        val cache = LyricsDiskCache(observing, maxTotalBytes = budget)
+
+        newest.rewriteWith(cache)
+
+        assertEquals("the trim reuses one directory listing", 1, observing.listFilesCalls)
+        assertTrue("eviction uses the mtime order", observing.lastModifiedReads > 0)
+        assertEquals(listOf(oldest.file.name, secondOldest.file.name), observing.deleteAttempts)
+        assertFalse(oldest.file.exists())
+        assertFalse(secondOldest.file.exists())
+        assertTrue(third.file.isFile)
+        assertTrue(newest.file.isFile)
+        assertEquals(budget, entryBytes(directory))
+        assertNotNull(cache.get(newest.key, newest.stamp))
+    }
+
+    @Test
+    fun failedDeleteRemainsCountedAndEvictionContinuesWithNextOldest() {
+        val directory = tempFolder.newFolder()
+        val entries = seed(directory, "A".repeat(100), "B".repeat(200), "C".repeat(300), "D".repeat(400))
+        val (oldest, secondOldest, third, newest) = entries
+        val priorBytes = entries.sumOf { it.size }
+        val budget = priorBytes - oldest.size
+        val observing = TrackingDirectory(directory, entries, undeletable = setOf(oldest.file.name))
+        val cache = LyricsDiskCache(observing, maxTotalBytes = budget)
+
+        newest.rewriteWith(cache)
+
+        assertEquals(1, observing.listFilesCalls)
+        assertEquals(
+            "the failed oldest delete must not be subtracted from the budget",
+            listOf(oldest.file.name, secondOldest.file.name),
+            observing.deleteAttempts,
+        )
+        assertTrue("the undeletable file remains", oldest.file.isFile)
+        assertFalse(secondOldest.file.exists())
+        assertTrue(third.file.isFile)
+        assertTrue(newest.file.isFile)
+        val retained = entryBytes(directory)
+        assertEquals(priorBytes - secondOldest.size, retained)
+        assertTrue(retained <= budget)
+        assertNull(cache.get(secondOldest.key, newest.stamp))
+    }
+
+    private fun seed(directory: File, vararg lyrics: String): List<Seed> {
+        val cache = LyricsDiskCache(directory)
+        return lyrics.mapIndexed { index, text ->
+            val names = entryFiles(directory).mapTo(mutableSetOf()) { it.name }
+            val key = cacheKey(index)
+            val stamp = FixtureStartMs + index * 1_000L
+            val doc = document(text)
+            cache.put(key, doc, ttlMs = TtlMs, nowMs = stamp)
+            val newEntry = entryFiles(directory).single { it.name !in names }
+            Seed(key, doc, stamp, newEntry, newEntry.length())
+        }
+    }
 
     private fun document(text: String) = LyricsDocument(
         syncMode = LyricsSyncMode.Plain,
@@ -27,158 +124,48 @@ class LyricsDiskCacheTest {
         attribution = LyricsAttribution(LyricsSourceId.LrcLib, "LRCLIB"),
     )
 
-    private fun cacheKey(track: String) =
-        "account-1|$track|v${LyricsDocument.CURRENT_FORMAT_VERSION}"
+    private fun cacheKey(index: Int) = "fixture-account|track-$index|v${LyricsDocument.CURRENT_FORMAT_VERSION}"
+    private fun entryFiles(directory: File) = directory.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".json") }
+    private fun entryBytes(directory: File) = entryFiles(directory).sumOf { it.length() }
 
-    private fun entryFiles(directory: File): List<File> =
-        directory.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".json") }
-
-    private fun fill(
-        directory: File,
-        entries: List<Pair<String, Pair<String, Long>>>,
-    ): List<File> {
-        val cache = LyricsDiskCache(directory, maxTotalBytes = Long.MAX_VALUE)
-        for ((track, value) in entries) {
-            val (text, nowMs) = value
-            cache.put(cacheKey(track), document(text), ttlMs = 60_000L, nowMs = nowMs)
-        }
-        val files = entryFiles(directory)
-        assertEquals(
-            entries.map { it.second.second }.sorted(),
-            files.map { it.lastModified() }.sorted(),
-        )
-        return files
-    }
-
-    @Test
-    fun belowBudgetPutListsOnceWithoutSortingOrTouchingExistingEntries() {
-        val directory = tempFolder.newFolder("lyrics-below-budget")
-        val existing = fill(
-            directory,
-            listOf(
-                "first" to ("A".repeat(200) to 1_000L),
-                "second" to ("B".repeat(200) to 2_000L),
-            ),
-        )
-        val before = existing.associate { file ->
-            file.name to (file.readBytes().toList() to file.lastModified())
-        }
-
-        val trackingDirectory = TrackingDirectory(directory)
-        val cache = LyricsDiskCache(trackingDirectory, maxTotalBytes = 1_000_000L)
-        val newKey = cacheKey("third")
-        cache.put(newKey, document("C".repeat(200)), ttlMs = 60_000L, nowMs = 3_000L)
-
-        assertEquals("one budget pass per write", 1, trackingDirectory.listFilesCalls)
-        assertEquals("no mtime sort keys below the budget", 0, trackingDirectory.lastModifiedReads)
-        assertEquals(
-            before,
-            existing.associate { file ->
-                file.name to (file.readBytes().toList() to file.lastModified())
-            },
-        )
-        assertTrue(entryFiles(directory).sumOf { it.length() } <= 1_000_000L)
-        assertNotNull(cache.get(newKey, 3_000L))
-        assertNull("the stored TTL is unchanged", cache.get(newKey, 3_000L + 60_000L))
-    }
-
-    @Test
-    fun aboveBudgetPutKeepsByteBudgetAndEvictsOldestFirst() {
-        val directory = tempFolder.newFolder("lyrics-above-budget")
-        val entries = fill(
-            directory,
-            listOf(
-                "first" to ("A".repeat(100) to 1_000L),
-                "second" to ("B".repeat(1_000) to 2_000L),
-                "third" to ("C".repeat(1_000) to 3_000L),
-                "fourth" to ("D".repeat(1_000) to 4_000L),
-            ),
-        ).sortedBy { it.lastModified() }
-        assertEquals(4, entries.size)
-        val (oldest, secondOldest, third, newest) = entries
-        val budget = entries.sumOf { it.length() } - oldest.length() - secondOldest.length()
-
-        val trackingDirectory = TrackingDirectory(directory)
-        val cache = LyricsDiskCache(trackingDirectory, maxTotalBytes = budget)
-        val newestKey = cacheKey("fourth")
-        cache.put(newestKey, document("D".repeat(1_000)), ttlMs = 60_000L, nowMs = 4_000L)
-
-        assertEquals("the trim reuses one directory listing", 1, trackingDirectory.listFilesCalls)
-        assertTrue("eviction needs the mtime order", trackingDirectory.lastModifiedReads > 0)
-        assertEquals(listOf(oldest.name, secondOldest.name), trackingDirectory.deletedNames)
-        assertFalse(oldest.exists())
-        assertFalse(secondOldest.exists())
-        assertTrue(third.isFile)
-        assertTrue(newest.isFile)
-        assertEquals(budget, entryFiles(directory).sumOf { it.length() })
-        assertNotNull(cache.get(newestKey, 4_000L))
-    }
-
-    @Test
-    fun failedDeleteRemainsCountedAndEvictionContinuesWithNextOldest() {
-        val directory = tempFolder.newFolder("lyrics-failed-delete")
-        val entries = fill(
-            directory,
-            listOf(
-                "first" to ("A".repeat(100) to 1_000L),
-                "second" to ("B".repeat(1_000) to 2_000L),
-                "third" to ("C".repeat(1_000) to 3_000L),
-                "fourth" to ("D".repeat(1_000) to 4_000L),
-            ),
-        ).sortedBy { it.lastModified() }
-        val (oldest, secondOldest, third, newest) = entries
-        val budget = entries.sumOf { it.length() } - oldest.length()
-
-        val trackingDirectory = TrackingDirectory(directory, undeletable = setOf(oldest.name))
-        val cache = LyricsDiskCache(trackingDirectory, maxTotalBytes = budget)
-        cache.put(cacheKey("fourth"), document("D".repeat(1_000)), ttlMs = 60_000L, nowMs = 4_000L)
-
-        assertEquals(
-            "the failed oldest delete must not be subtracted from the budget",
-            listOf(oldest.name, secondOldest.name),
-            trackingDirectory.deleteAttempts,
-        )
-        assertTrue("the undeletable file remains", oldest.isFile)
-        assertFalse(secondOldest.exists())
-        assertTrue(third.isFile)
-        assertTrue(newest.isFile)
-        assertTrue(entryFiles(directory).sumOf { it.length() } <= budget)
-        assertNull(cache.get(cacheKey("second"), 4_000L))
+    private data class Seed(
+        val key: String, val doc: LyricsDocument, val stamp: Long, val file: File, val size: Long,
+    ) {
+        fun rewriteWith(cache: LyricsDiskCache) = cache.put(key, doc, ttlMs = TtlMs, nowMs = stamp)
     }
 
     /**
-     * Wraps the real cache directory only for observation. Production still writes to the same paths;
-     * the wrappers let the fixture count listings, mtime sort keys and delete attempts without seams.
+     * Eviction sees the actual paths, lengths, and delete outcomes, with deterministic mtime
+     * ordering. Returning entries newest-first ensures the test cannot pass because the
+     * filesystem happens to return oldest-first. No sleeps, wall-clock ordering, or chmod.
      */
     private class TrackingDirectory(
         delegate: File,
+        seeds: List<Seed>,
         private val undeletable: Set<String> = emptySet(),
     ) : File(delegate.path) {
+        private val stampByName = seeds.associate { it.file.name to it.stamp }
         var listFilesCalls = 0
             private set
         var lastModifiedReads = 0
             private set
         val deleteAttempts = mutableListOf<String>()
-        val deletedNames = mutableListOf<String>()
 
         override fun listFiles(): Array<File>? {
             listFilesCalls += 1
-            return super.listFiles()?.map { TrackingFile(it, this) }?.toTypedArray()
+            return super.listFiles()?.sortedByDescending { stampByName[it.name] ?: Long.MAX_VALUE }
+                ?.map { TrackingFile(it, this) }?.toTypedArray()
         }
 
-        fun recordLastModifiedRead() {
+        fun recordedStamp(file: File): Long {
             lastModifiedReads += 1
+            return checkNotNull(stampByName[file.name]) { "unexpected mtime read for a newly written entry" }
         }
 
-        fun recordDeleteAttempt(name: String) {
-            deleteAttempts += name
+        fun delete(file: File): Boolean {
+            deleteAttempts += file.name
+            return file.name !in undeletable && file.delete()
         }
-
-        fun recordDeleted(name: String) {
-            deletedNames += name
-        }
-
-        fun canDelete(name: String): Boolean = name !in undeletable
     }
 
     private class TrackingFile(
@@ -186,20 +173,13 @@ class LyricsDiskCacheTest {
         private val directory: TrackingDirectory,
     ) : File(delegate.path) {
         override fun isFile(): Boolean = delegate.isFile
-
         override fun length(): Long = delegate.length()
+        override fun lastModified(): Long = directory.recordedStamp(delegate)
+        override fun delete(): Boolean = directory.delete(delegate)
+    }
 
-        override fun lastModified(): Long {
-            directory.recordLastModifiedRead()
-            return delegate.lastModified()
-        }
-
-        override fun delete(): Boolean {
-            directory.recordDeleteAttempt(name)
-            if (!directory.canDelete(name)) return false
-            val deleted = delegate.delete()
-            if (deleted) directory.recordDeleted(name)
-            return deleted
-        }
+    private companion object {
+        const val FixtureStartMs = 1_700_000_000_000L
+        const val TtlMs = 60_000L
     }
 }

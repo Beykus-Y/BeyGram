@@ -99,6 +99,25 @@ class CameraQuickSettingsLayoutTest {
         compose.onNodeWithTag("camera-shutter").assertIsDisplayed()
     }
 
+    @Test
+    fun explicitVideoQualityIsReachableAndAutoIsStillSelectable() {
+        setContent(
+            viewportHeight = 420.dp,
+            mode = CameraCaptureMode.Video,
+            fontScale = 2f,
+            viewportWidth = 260.dp,
+            gestureInset = 24.dp,
+            availableProfiles = listOf(CameraCaptureController.VideoProfile.Uhd, CameraCaptureController.VideoProfile.Sd),
+        )
+        compose.onNodeWithContentDescription("720p").assertDoesNotExist()
+        val uhd = compose.onNodeWithContentDescription("4K")
+        uhd.performScrollTo().assertIsDisplayed().performClick()
+        uhd.assertIsSelected()
+        compose.onNodeWithContentDescription("Auto").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Auto · 1080p").assertIsSelected()
+        compose.onNodeWithTag("camera-shutter").assertIsDisplayed()
+    }
+
     private fun assertChromeFits() {
         val root = compose.onNodeWithTag("camera-root").fetchSemanticsNode().boundsInRoot
         val panelTitle = compose.onNodeWithText("Camera settings").fetchSemanticsNode().boundsInRoot
@@ -114,6 +133,7 @@ class CameraQuickSettingsLayoutTest {
         fontScale: Float = 1f,
         viewportWidth: Dp = 360.dp,
         gestureInset: Dp = 0.dp,
+        availableProfiles: List<CameraCaptureController.VideoProfile> = emptyList(),
     ) {
         compose.setContent {
             val density = LocalDensity.current
@@ -124,6 +144,7 @@ class CameraQuickSettingsLayoutTest {
                     design = designFor(DesignStyle.Default, GlassQuality.Balanced)
                 ) {
                     val compact = remember { mutableStateOf(false) }
+                    val manual = remember { mutableStateOf<CameraCaptureController.VideoProfile?>(null) }
                     val duration = remember { mutableIntStateOf(600) }
                     Box(Modifier.size(viewportWidth, viewportHeight).background(Color.Black)) {
                         Column(Modifier.fillMaxSize().padding(bottom = gestureInset).testTag("camera-root")) {
@@ -140,14 +161,17 @@ class CameraQuickSettingsLayoutTest {
                                         photoFlashModes = listOf(CameraPhotoFlash.Off, CameraPhotoFlash.Auto, CameraPhotoFlash.On),
                                         photoFlash = CameraPhotoFlash.Auto,
                                         compactVideo = compact.value,
-                                        boundVideoProfile = CameraCaptureController.VideoProfile.FullHd,
+                                        boundVideoProfile = manual.value ?: CameraCaptureController.VideoProfile.FullHd,
                                         videoLimitSeconds = duration.intValue,
                                         estimatedVideoSeconds = 45,
                                         onSelectPhotoMode = {},
                                         onNextTimer = {},
                                         onCyclePhotoFlash = {},
-                                        onSelectCompactVideo = { compact.value = it },
+                                        onSelectCompactVideo = { compact.value = it; manual.value = null },
                                         onSetVideoLimit = { duration.intValue = it },
+                                        manualVideoProfile = manual.value,
+                                        manualVideoProfiles = availableProfiles,
+                                        onSelectManualVideoProfile = { manual.value = it; compact.value = false },
                                     )
                                 }
                             ) {

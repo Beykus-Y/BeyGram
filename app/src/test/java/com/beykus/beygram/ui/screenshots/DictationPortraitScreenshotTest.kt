@@ -1,0 +1,193 @@
+package com.beykus.beygram.ui.screenshots
+
+import android.app.Application
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
+import com.beykus.beygram.R
+import com.beykus.beygram.data.appearance.DesignStyle
+import com.beykus.beygram.data.appearance.GlassQuality
+import com.beykus.beygram.data.media.ComposerRecordingMode
+import com.beykus.beygram.data.presence.LastSeenStyle
+import com.beykus.beygram.domain.UiText
+import com.beykus.beygram.domain.model.ChatMessage
+import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.CustomEmoji
+import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.model.ProfileInfo
+import com.beykus.beygram.domain.model.ProfilePresence
+import com.beykus.beygram.ui.components.beyGramPalette
+import com.beykus.beygram.ui.design.designFor
+import com.beykus.beygram.ui.screens.chat.ChatTopBar
+import com.beykus.beygram.ui.screens.chat.DictationPhase
+import com.beykus.beygram.ui.screens.chat.DictationInlineReview
+import com.beykus.beygram.ui.screens.chat.DictationUiState
+import com.beykus.beygram.ui.screens.chat.DictationVoiceRecordingDock
+import com.beykus.beygram.ui.screens.chat.MessageBubble
+import com.beykus.beygram.ui.screens.chat.RecordingControlButton
+import com.beykus.beygram.ui.screens.chat.chatBottomInsets
+import com.beykus.beygram.ui.theme.BeyGramTheme
+import com.beykus.beygram.ui.theme.LightTokens
+import com.github.takahirom.roborazzi.captureRoboImage
+import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Review-only app-viewport images. Real UI components, fake chat/dictation data, no account, TDLib, audio or IME. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "ru-rRU-w360dp-h780dp-xhdpi", application = Application::class)
+class DictationPortraitScreenshotTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun portraitChatShowsListeningAndEditableDictationInContext() {
+        val phase = mutableStateOf(DictationPhase.Reviewing)
+        compose.setContent {
+            BeyGramTheme(darkTheme = false, tokens = LightTokens, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {
+                PortraitChatFixture(phase.value)
+            }
+        }
+
+        compose.onNodeWithText(chat.title).assertIsDisplayed()
+        compose.onNodeWithText(messages.last().text).assertIsDisplayed()
+        compose.onNodeWithTag("dictation_review_text").assertIsDisplayed()
+        compose.onNodeWithTag("dictation_review_accept_text").assertIsDisplayed()
+        compose.onNodeWithTag("dictation_review_send_voice").assertIsDisplayed()
+        capture("editable-review")
+
+        compose.runOnIdle { phase.value = DictationPhase.Listening }
+        compose.onNodeWithText(chat.title).assertIsDisplayed()
+        compose.onNodeWithText(messages.last().text).assertIsDisplayed()
+        compose.onNodeWithTag("dictation_voice_recording_dock").assertIsDisplayed()
+        compose.onNodeWithTag("recording_control_dictation_indicator", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
+        compose.onNodeWithTag("dictation_pause").assertIsDisplayed()
+        capture("listening")
+    }
+
+    private fun capture(state: String) {
+        if (System.getProperty("roborazzi.test.record") != "true" &&
+            System.getProperty("roborazzi.test.compare") != "true") return
+        val path = "build/outputs/roborazzi/review/composer-dictation-portrait-ru-$state.png"
+        File(path).parentFile?.mkdirs()
+        compose.onNodeWithTag("portrait_chat_fixture").captureRoboImage(path)
+    }
+
+    @Composable
+    private fun PortraitChatFixture(phase: DictationPhase) {
+        val palette = beyGramPalette()
+        var transcript by remember { mutableStateOf("Пришли, пожалуйста, обновлённый план до обеда.") }
+        Column(
+            Modifier
+                .size(360.dp, 780.dp)
+                .background(palette.screen)
+                .testTag("portrait_chat_fixture")
+                .statusBarsPadding(),
+        ) {
+            ChatTopBar(
+                chat = chat, info = profile, lastSeenStyle = LastSeenStyle.Relative,
+                onBack = {}, onInfo = {}, onSearch = {}, observeFile = { unusedFile }, downloadFile = {},
+            )
+            // The real timeline is newest-first and reverse laid out so the newest message
+            // stays visible when the editor expands. A plain Column would crop it at the bottom.
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = 10.dp),
+                reverseLayout = true,
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom),
+            ) {
+                items(messages.asReversed(), key = { it.id }) { message ->
+                    MessageBubble(
+                        message = message, observeFile = { unusedFile }, onDownloadFile = {},
+                        isRead = true, onOpen = {}, onReaction = { _, _ -> },
+                        observeCustomEmoji = { noEmoji }, showSenderHeader = false,
+                    )
+                }
+            }
+            Box(
+                Modifier.fillMaxWidth().background(palette.surface).chatBottomInsets(WindowInsets.safeDrawing),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    if (phase == DictationPhase.Reviewing) {
+                        DictationInlineReview(
+                            ui = DictationUiState(phase = phase, reviewedText = transcript, hasVoice = true),
+                            focusEditor = false, allowCopy = true,
+                            onEdit = { transcript = it }, onAccept = {}, onSendVoice = {}, onCancel = {},
+                        )
+                    } else {
+                        DictationVoiceRecordingDock(
+                            ui = DictationUiState(phase = phase, stableText = transcript, elapsedMs = 12_400, level = 0.62f, hasVoice = true),
+                            locked = true, modifier = Modifier.weight(1f),
+                            onPause = {}, onResume = {}, onCancel = {}, onUseText = {}, onSendVoice = {}, inlineTranscript = true,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        RecordingControlButton(
+                            mode = ComposerRecordingMode.Voice, active = true, canceling = false, enabled = true,
+                            onTap = {}, onStart = {}, onAccessibleStart = {}, onCanceling = {}, onLock = {}, onRelease = {},
+                            activeDescription = stringResource(R.string.bg_speech_dictation),
+                            activeIcon = Icons.Rounded.GraphicEq, activeEnabled = false, activeIndicator = true,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private val chat = ChatPreview(
+        id = 100L, title = "Лена", initials = "Л", lastMessage = UiText.Raw("Успею до обеда."),
+        lastMessageTime = "10:28", unreadCount = 0, avatarColorArgb = 0xff7560ce,
+    )
+    private val profile = ProfileInfo(id = chat.id, title = chat.title, firstName = chat.title, status = ProfilePresence.Online)
+    private val unusedFile = MutableStateFlow(MediaFileState(0))
+    private val noEmoji = MutableStateFlow<CustomEmoji?>(null)
+    private val messages = listOf(
+        "Привет! Смотрела план?" to true,
+        "Да, только что дочитала." to false,
+        "Что стоит поменять?" to true,
+        "Я бы перенесла встречу на четверг." to false,
+        "Хорошо, тогда обновлю документ." to false,
+        "И добавь туда список вопросов." to true,
+        "Успею до обеда." to false,
+    ).mapIndexed { index, (text, outgoing) ->
+        ChatMessage(
+            id = index + 1L, chatId = chat.id, text = text,
+            time = "10:${21 + index}", isOutgoing = outgoing,
+        )
+    }
+}

@@ -3,7 +3,9 @@ package com.beykus.beygram.ui.screens.chat
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.text.TextRange
 import com.beykus.beygram.domain.model.CustomEmoji
+import com.beykus.beygram.domain.model.MessageDraft
 import com.beykus.beygram.domain.model.MessageTextEntity
+import com.beykus.beygram.domain.model.validTextEntities
 import com.beykus.beygram.domain.model.TextStyleKind
 import com.beykus.beygram.domain.model.adjustTextEntities
 import com.beykus.beygram.domain.model.adjustTextEntitiesForReplacement
@@ -23,30 +25,84 @@ internal data class ComposerTextEdit(
     }
 }
 
+/** Identifies the chat/topic/reply/edit target a dictation started in. */
+internal data class DictationDraftOwner(
+    val accountId: String,
+    val chatId: Long,
+    val topicId: Long,
+    val sendTopicId: Long,
+    val replyToMessageId: Long?,
+    val editMessageId: Long?,
+)
+
 /**
  * Shares the composer field's selection with the emoji panel, which edits the text from outside the field. It is a
  * holder observed only by the suggestions panel, so cursor moves do not recompose the chat screen.
  */
 internal class ComposerCursor {
     private data class Input(val text: String, val selection: TextRange, val composing: Boolean)
+    private data class DictationTarget(val owner: DictationDraftOwner, val text: String, val selection: TextRange)
 
     private val input = mutableStateOf<Input?>(null)
-    private var dictationTarget: Pair<String, TextRange>? = null
+    private var dictationTarget: DictationTarget? = null
 
     /** Snapshot before the recorder or microphone permission UI takes focus from the field. */
-    fun captureDictationTarget(text: String) {
-        dictationTarget = text to selectionFor(text)
+    fun captureDictationTarget(owner: DictationDraftOwner, text: String) {
+        dictationTarget = DictationTarget(owner, text, selectionFor(text))
     }
 
     fun clearDictationTarget() {
         dictationTarget = null
     }
 
-    fun consumeDictationSelection(text: String): TextRange? {
+    fun matchesDictationOwner(owner: DictationDraftOwner): Boolean = dictationTarget?.owner == owner
+
+    fun dictationSelection(owner: DictationDraftOwner, text: String): TextRange? {
         val target = dictationTarget ?: return null
+        // A late final result must not follow the user into another chat/topic/reply/edit target.
+        if (target.owner != owner) return null
+        // A newly changed draft can be appended to explicitly, never overwritten at stale offsets.
+        return if (target.text == text) target.selection else TextRange(text.length)
+    }
+
+    fun consumeDictationSelection(owner: DictationDraftOwner, text: String): TextRange? {
+        val selection = dictationSelection(owner, text)
         clearDictationTarget()
-        // An account-side draft update during recording must never be overwritten using old offsets.
-        return if (target.first == text) target.second else TextRange(text.length)
+        return selection
+    }
+
+    /**
+     * Accept only an insertion observed in the repository's synchronous draft flow. Compose may
+     * still display an older draft; it is never used as the update or acceptance precondition.
+     */
+    fun commitDictationDraft(
+        owner: DictationDraftOwner,
+        recognized: String,
+        readDraft: () -> MessageDraft,
+        updateDraft: ((MessageDraft) -> MessageDraft) -> Unit,
+    ): Boolean {
+        if (recognized.isBlank()) return false
+        val before = readDraft()
+        if (before.replyToMessageId != owner.replyToMessageId) return false
+        val selection = dictationSelection(owner, before.text) ?: return false
+        val edit = insertDictationText(before.text, selection, recognized)
+        val edited = before.copy(text = edit.text, entities = validTextEntities(
+            edit.text, edit.entitiesAfter(before.text, before.entities)
+        ))
+        if (edited == before) return false
+        var applied = false
+        try {
+            updateDraft { current ->
+                applied = current == before
+                if (applied) edited else current
+            }
+        } catch (_: Exception) {
+            return false
+        }
+        if (!applied || readDraft() != edited) return false
+        applyEdit(before.text, edit)
+        clearDictationTarget()
+        return true
     }
 
     /** Called by the field on every value change, including cursor moves. */

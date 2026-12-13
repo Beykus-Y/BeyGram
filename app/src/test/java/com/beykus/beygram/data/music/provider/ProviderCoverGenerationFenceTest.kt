@@ -293,6 +293,33 @@ class ProviderCoverGenerationFenceTest {
     }
 
     @Test
+    fun publishRemovesSupersededAndKeepsFreshUnrelatedCoverBelowBudget() = runBlocking {
+        val context = cacheContext()
+        val superseded = ProviderCovers.contentFileName(sha1(URL_TEXT), "superseded".toByteArray())
+        val runtime = runtime(
+            onAfterRenameBeforeRemember = {
+                File(cacheDirectory(context), superseded).writeBytes("superseded".toByteArray())
+            },
+            openConnection = { url -> FakeConnection(url, 200) },
+        )
+        ProviderCovers.clearForTest(context, runtime)
+        val directory = cacheDirectory(context).apply { mkdirs() }
+        val unrelatedBytes = "unrelated".toByteArray()
+        val unrelated = File(directory, ProviderCovers.contentFileName("b".repeat(40), unrelatedBytes)).apply {
+            writeBytes(unrelatedBytes)
+            assertTrue(setLastModified(1_000L))
+        }
+
+        val published = ProviderCovers.fileForTest(context, URL_TEXT, runtime)!!
+
+        assertTrue(published.isFile)
+        assertFalse("the replaced content file must not survive", File(directory, superseded).exists())
+        assertTrue("a fresh cover below the budget must stay untouched", unrelated.isFile)
+        assertEquals(unrelatedBytes.toList(), unrelated.readBytes().toList())
+        assertEquals(1_000L, unrelated.lastModified())
+    }
+
+    @Test
     fun downloadAndLegacyMigrationUseTheSameRawContentDigest() = runBlocking {
         val context = cacheContext()
         // Larger than the streaming buffer so a filename cannot accidentally describe just one chunk.

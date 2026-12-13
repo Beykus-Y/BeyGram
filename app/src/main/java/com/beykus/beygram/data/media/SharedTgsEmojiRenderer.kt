@@ -459,9 +459,18 @@ internal class SharedTgsEmojiRenderer(
                 if (shouldRender) {
                     scope.launch(workerDispatcher) {
                         try {
-                            val rendered = prepared.renderFrame(frameIndex.toFloat() / prepared.frameCount.toFloat())
+                            // Worker dispatch can lag behind a detach, pause, or cache fill.
+                            // Do not allocate a bitmap for work that was only valid at the scheduler tick.
+                            val stillRequested = synchronized(lock) {
+                                contexts[ctx.contextKey] === ctx && ctx.renderKey == renderKey &&
+                                    ctx.prepared === prepared && ctx.isPlaying()
+                            }
+                            if (!stillRequested) return@launch
+
+                            val rendered = frameCache.getFrame(renderKey, frameIndex)
+                                ?: prepared.renderFrame(frameIndex.toFloat() / prepared.frameCount.toFloat())
+                                    ?.also { frameCache.putFrame(renderKey, frameIndex, it) }
                             if (rendered != null) {
-                                frameCache.putFrame(renderKey, frameIndex, rendered)
                                 withContext(mainDispatcher) {
                                     synchronized(lock) {
                                         if (contexts[ctx.contextKey] === ctx && ctx.isPlaying()) {

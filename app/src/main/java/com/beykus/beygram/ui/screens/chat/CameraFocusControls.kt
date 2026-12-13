@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -62,6 +63,39 @@ internal enum class CameraFocusStatus { Pending, Focused, Metered, Unfocused }
 internal data class CameraFocusIndicator(val position: Offset, val request: Long, val status: CameraFocusStatus)
 internal data class CameraExposure(val range: IntRange, val index: Int)
 internal data class CameraExposureVerticalBounds(val minTopPx: Float, val maxTopPx: Float)
+
+internal val CameraFocusRingSize = 52.dp
+
+/**
+ * The focus ring cannot be drawn past the viewport, so its centre moves inward near an edge. The
+ * same centre must be used for metering; otherwise the locked area differs from the visible mark.
+ */
+internal fun cameraFocusRingCenter(
+    position: Offset,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+    ringSizePx: Float
+): Offset {
+    val half = ringSizePx / 2f
+    val left = (position.x - half).coerceIn(0f, (viewportWidthPx - ringSizePx).coerceAtLeast(0f))
+    val top = (position.y - half).coerceIn(0f, (viewportHeightPx - ringSizePx).coerceAtLeast(0f))
+    return Offset(left + half, top + half)
+}
+
+/** Tap focus and the drawn ring share [cameraFocusRingCenter], including near viewport edges. */
+internal fun Modifier.cameraFocusTap(key: Any?, onFocus: (Offset) -> Unit): Modifier = pointerInput(key) {
+    val ringSizePx = CameraFocusRingSize.toPx()
+    detectTapGestures { position ->
+        onFocus(
+            cameraFocusRingCenter(
+                position,
+                size.width.toFloat(),
+                size.height.toFloat(),
+                ringSizePx
+            )
+        )
+    }
+}
 
 internal fun cameraExposureRailHeightPx(
     heightPx: Float,
@@ -145,7 +179,7 @@ internal fun CameraFocusControls(
     val ringTint = if (indicator.status == CameraFocusStatus.Unfocused) {
         Color.White.copy(alpha = 0.6f)
     } else Color.White
-    val ringSize = 52.dp
+    val ringSize = CameraFocusRingSize
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val safeTop = with(density) { WindowInsets.safeDrawing.getTop(this).toDp() }
@@ -154,12 +188,18 @@ internal fun CameraFocusControls(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth
         val height = maxHeight
+        val viewportWidthPx = with(density) { width.toPx() }
+        val viewportHeightPx = with(density) { height.toPx() }
+        val ringWidthPx = with(density) { ringSize.toPx() }
+        val ringCenter = cameraFocusRingCenter(
+            indicator.position, viewportWidthPx, viewportHeightPx, ringWidthPx
+        )
         Canvas(
             Modifier.absoluteOffset {
-                val half = ringSize.toPx() / 2f
+                val half = ringWidthPx / 2f
                 IntOffset(
-                    (indicator.position.x - half).roundToInt().coerceIn(0, (width - ringSize).roundToPx().coerceAtLeast(0)),
-                    (indicator.position.y - half).roundToInt().coerceIn(0, (height - ringSize).roundToPx().coerceAtLeast(0))
+                    (ringCenter.x - half).roundToInt(),
+                    (ringCenter.y - half).roundToInt()
                 )
             }.size(ringSize).graphicsLayer {
                 scaleX = scale.value
@@ -174,16 +214,13 @@ internal fun CameraFocusControls(
         val preferredRailHeightPx = with(density) { 148.dp.toPx() }
         val minimumRailHeightPx = with(density) { 104.dp.toPx() }
         val horizontalGap = with(density) { ringSize.toPx() / 2f + 10.dp.toPx() }
-        val viewportWidthPx = with(density) { width.toPx() }
-        val ringWidthPx = with(density) { ringSize.toPx() }
         val railWidthPx = with(density) { railWidth.toPx() }
-        val viewportHeightPx = with(density) { height.toPx() }
         val safeTopPx = with(density) { safeTop.toPx() }
         val safeBottomPx = with(density) { safeBottom.toPx() }
         val safeLeftPx = WindowInsets.safeDrawing.getLeft(density, layoutDirection).toFloat()
         val safeRightPx = WindowInsets.safeDrawing.getRight(density, layoutDirection).toFloat()
         val horizontalLeftPx = cameraExposureRailLeftPx(
-            indicator.position.x, viewportWidthPx, ringWidthPx, railWidthPx, horizontalGap,
+            ringCenter.x, viewportWidthPx, ringWidthPx, railWidthPx, horizontalGap,
             safeLeftPx, safeRightPx
         )
         val edgeGapPx = with(density) { 8.dp.toPx() }
@@ -299,7 +336,7 @@ internal fun CameraFocusControls(
             val positionModifier = Modifier.absoluteOffset {
                     val x = requireNotNull(horizontalLeftPx)
                     val bounds = requireNotNull(verticalBounds)
-                    val y = (indicator.position.y - requireNotNull(railHeightPx) / 2f)
+                    val y = (ringCenter.y - requireNotNull(railHeightPx) / 2f)
                         .coerceIn(bounds.minTopPx, bounds.maxTopPx)
                     IntOffset(x.roundToInt(), y.roundToInt())
                 }

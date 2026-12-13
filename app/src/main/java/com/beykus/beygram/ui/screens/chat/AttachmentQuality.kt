@@ -329,9 +329,16 @@ internal fun MediaQualityPanel(
                     Text(stringResource(R.string.composer_quality_original_bytes, size), color = palette.textSecondary, fontSize = 12.sp)
                 }
                 prepared != null -> {
-                    val size = formatMediaSize(prepared.size)
-                    if (size.isNotEmpty()) {
-                        Text(stringResource(R.string.composer_quality_actual, size), color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    val resolution = if (kind == MediaQualityKind.Video) mediaResolutionText(prepared) else null
+                    val size = formatMediaSize(prepared.size).takeIf { it.isNotEmpty() }
+                    val details = listOfNotNull(resolution, size)
+                    if (details.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.composer_quality_actual, details.joinToString(" · ")),
+                            color = palette.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
                 else -> {
@@ -448,7 +455,7 @@ private fun QualityChoice(
 @Composable
 private fun mediaSourceText(item: OutgoingMedia): String {
     val parts = mutableListOf<String>()
-    if (item.width > 0 && item.height > 0) parts += stringResource(R.string.composer_quality_resolution, item.width, item.height)
+    mediaResolutionText(item)?.let { parts += it }
     if (item.durationSeconds > 0) parts += duration(item.durationSeconds)
     val bitrate = item.estimatedBitrate()
     if (bitrate > 0) parts += bitrateText(bitrate)
@@ -457,6 +464,12 @@ private fun mediaSourceText(item: OutgoingMedia): String {
     if (parts.isEmpty()) return ""
     return stringResource(R.string.composer_quality_source, parts.joinToString(" · "))
 }
+
+@Composable
+private fun mediaResolutionText(item: OutgoingMedia): String? =
+    if (item.width > 0 && item.height > 0) {
+        stringResource(R.string.composer_quality_resolution, item.width, item.height)
+    } else null
 
 @Composable
 private fun sourceSizeText(item: OutgoingMedia): String? = formatMediaSize(item.size).takeIf { it.isNotEmpty() }

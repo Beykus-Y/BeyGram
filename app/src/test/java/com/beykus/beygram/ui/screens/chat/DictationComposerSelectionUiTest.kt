@@ -38,6 +38,53 @@ import org.robolectric.annotation.Config
 class DictationComposerSelectionUiTest {
     @get:Rule val compose = createComposeRule()
 
+    private val owner = DictationDraftOwner("account", 1L, 0L, 0L, null, null)
+
+    @Test
+    fun reviewCommitUsesAcceptedRepositoryDraftNotAStaleComposerSnapshot() {
+        val owner = DictationDraftOwner("account", 11L, 3L, 3L, 12L, null)
+        val cursor = ComposerCursor()
+        val staleUi = com.beykus.beygram.domain.model.MessageDraft("old draft", replyToMessageId = 12L)
+        val current = kotlinx.coroutines.flow.MutableStateFlow(staleUi)
+        cursor.update(staleUi.text, TextRange(0, 3))
+        cursor.captureDictationTarget(owner, staleUi.text)
+
+        // The repository has moved the reply since the screen last observed the flow.
+        current.value = staleUi.copy(replyToMessageId = 99L)
+        assertFalse(cursor.commitDictationDraft(owner, "phrase", { current.value }) {
+            error("a stale reply cannot write a draft")
+        })
+        assertEquals(staleUi.copy(replyToMessageId = 99L), current.value)
+        assertTrue(cursor.matchesDictationOwner(owner))
+
+        current.value = staleUi.copy(text = "newer draft")
+        // A dropped transform is not an accepted handoff, even with an otherwise valid target.
+        assertFalse(cursor.commitDictationDraft(owner, "phrase", { current.value }) {})
+        assertEquals("newer draft", current.value.text)
+        assertTrue(cursor.matchesDictationOwner(owner))
+        assertTrue(cursor.commitDictationDraft(owner, "phrase", { current.value }) {
+            current.value = it(current.value)
+        })
+        assertEquals("newer draft phrase", current.value.text)
+        assertEquals(12L, current.value.replyToMessageId)
+        assertFalse(cursor.matchesDictationOwner(owner))
+    }
+
+    @Test
+    fun declinedTargetDoesNotConsumeCapturedDraftSelection() {
+        val original = DictationDraftOwner("account", 11L, 3L, 3L, 12L, null)
+        val cursor = ComposerCursor()
+        val text = "Keep chosen words"
+        cursor.update(text, TextRange(5, 11))
+        cursor.captureDictationTarget(original, text)
+        assertEquals(null, cursor.dictationSelection(original.copy(replyToMessageId = 99L), text))
+        assertEquals(TextRange(5, 11), cursor.dictationSelection(original, text))
+        assertEquals(TextRange("new draft".length), cursor.dictationSelection(original, "new draft"))
+        assertTrue(cursor.matchesDictationOwner(original))
+        cursor.clearDictationTarget()
+        assertFalse(cursor.matchesDictationOwner(original))
+    }
+
     @Test
     fun identicalDictationReplacementCollapsesSelectionWhenTheDraftReappears() {
         val draft = "Before formatted after"
@@ -76,12 +123,12 @@ class DictationComposerSelectionUiTest {
         })
         compose.runOnIdle {
             assertEquals(TextRange(start, end), cursor.selectionFor(draft))
-            cursor.captureDictationTarget(draft)
+            cursor.captureDictationTarget(owner, draft)
             recording = true
         }
         field.assertDoesNotExist()
         compose.runOnIdle {
-            val edit = insertDictationText(draft, checkNotNull(cursor.consumeDictationSelection(draft)), "formatted")
+            val edit = insertDictationText(draft, checkNotNull(cursor.consumeDictationSelection(owner, draft)), "formatted")
             assertEquals(draft, edit.text)
             assertFalse(cursor.applyEdit(draft, edit))
             recording = false
