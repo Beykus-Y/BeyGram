@@ -87,6 +87,26 @@ class ChatScrollAnchorTest {
         assertNull(chatScrollAnchorOf(items, null, 9, 0, bottomThresholdPx = 48, nowMs = 0L))
     }
 
+    @Test fun missingAnchorOlderThanTheLoadedWindowWaitsForTheNextPage() {
+        // The visit was left at message 10, but the latest window starts at message 20. A neighbour must not settle it.
+        val anchor = anchor("message:10", 10)
+        assertTrue(isAnchorOlderThanLoadedWindow(items, anchor))
+
+        val olderPage = listOf(row(19), row(10)) + items
+        assertFalse(isAnchorOlderThanLoadedWindow(olderPage, anchor))
+        assertEquals(1, resolveAnchorIndex(olderPage, anchor))
+    }
+
+    @Test fun missingAnchorInsideOrNewerThanTheWindowFallsBack() {
+        // A deleted message inside the loaded range, a newer anchor and a separator have no older page to load.
+        assertFalse(isAnchorOlderThanLoadedWindow(items, anchor("message:30", 30)))
+        assertFalse(isAnchorOlderThanLoadedWindow(items, anchor("message:60", 60)))
+        assertFalse(isAnchorOlderThanLoadedWindow(items, anchor(UNREAD_SEPARATOR_KEY, 0L)))
+        assertFalse(isAnchorOlderThanLoadedWindow(items, anchor("pending-text:-1", -1L)))
+        assertFalse(isAnchorOlderThanLoadedWindow(items, anchor("message:10", 10L, atBottom = true)))
+        assertFalse(isAnchorOlderThanLoadedWindow(emptyList(), anchor("message:10", 10)))
+    }
+
     @Test fun receivedMessageBetweenLayoutAndLeavingRestoresTheMeasuredMessage() {
         // The last layout still has message 30 at index 2; state already includes two incoming rows at the tail.
         val nextSnapshot = listOf(row(70), row(60)) + items
@@ -159,6 +179,78 @@ class ChatScrollAnchorTest {
         assertFalse(wasAtChatBottomForArrival(false, true, null, "message:50"))
         assertFalse(wasAtChatBottomForArrival(false, true, "message:40", "message:50"))
         assertFalse(wasAtChatBottomForArrival(false, false, "message:50", "message:50"))
+    }
+
+    @Test fun programmaticScrollIsNotReaderScroll() {
+        // A scroll in progress with no drag behind it is ours (restore, jump, or a follow animation).
+        assertFalse(userScrollInProgressAfter(previous = false, dragging = false, anyScrollInProgress = true))
+        assertFalse(userScrollInProgressAfter(previous = false, dragging = false, anyScrollInProgress = false))
+    }
+
+    @Test fun dragAndItsFlingStayReaderScrollUntilTheListSettles() {
+        assertTrue(userScrollInProgressAfter(previous = false, dragging = true, anyScrollInProgress = false))
+        assertTrue(userScrollInProgressAfter(previous = false, dragging = true, anyScrollInProgress = true))
+        // Finger released, momentum still running: still the reader's scroll.
+        assertTrue(userScrollInProgressAfter(previous = true, dragging = false, anyScrollInProgress = true))
+        assertFalse(userScrollInProgressAfter(previous = true, dragging = false, anyScrollInProgress = false))
+    }
+
+    @Test fun burstArrivalDuringOwnFollowAnimationKeepsTheBottom() {
+        // The first burst message was followed, so its row is the bottom marker. Mid-animation that row is first
+        // visible with the remaining animation distance as its offset, which is not a reader scrolling past it.
+        val wasAtBottom = wasAtChatBottomForArrival(
+            atBottomPosition = false, nearBottomOffset = false,
+            measuredFirstKey = "message:60", previousBottomKey = "message:60", followingToBottom = true,
+        )
+        assertTrue(wasAtBottom)
+        assertTrue(shouldFollowNewest(wasAtBottom, userScrollInProgressAfter(false, false, true),
+            newestOutgoing = false, localSendPending = false, hasNewerMessages = false))
+        // Without our animation in flight the same layout is a reader who scrolled past the old bottom.
+        assertFalse(wasAtChatBottomForArrival(false, false, "message:60", "message:60"))
+        // A different first row (a jump target) never counts as the bottom, animated follow or not.
+        assertFalse(wasAtChatBottomForArrival(false, false, "message:40", "message:60", followingToBottom = true))
+        assertFalse(wasAtChatBottomForArrival(false, true, null, "message:60", followingToBottom = true))
+    }
+
+    @Test fun burstArrivalMatchesTheFollowTargetRowMidAnimation() {
+        // The previous bottom marker still names the row before the burst (the follow updates it only when the
+        // animation completes), but the measured row is already the row being followed to.
+        val wasAtBottom = wasAtChatBottomForArrival(
+            atBottomPosition = false, nearBottomOffset = false,
+            measuredFirstKey = "message:201", previousBottomKey = "message:200",
+            followingToBottom = true, followingToBottomKey = "message:201",
+        )
+        assertTrue(wasAtBottom)
+        assertTrue(shouldFollowNewest(wasAtBottom, readerScrollBlocksFollow(false, true, true),
+            newestOutgoing = false, localSendPending = false, hasNewerMessages = false))
+        // The same layout with no follow in flight is a reader who scrolled past the old bottom.
+        assertFalse(wasAtChatBottomForArrival(false, false, "message:201", "message:200", followingToBottomKey = "message:201"))
+    }
+
+    @Test fun burstChainMatchesAnyRowInTheFollowingBottomRegion() {
+        // Third burst row arrives while the second follow is still running: the measured row can be the first burst
+        // row, which is neither the previous bottom marker nor the current follow target.
+        assertTrue(wasAtChatBottomForArrival(
+            atBottomPosition = false, nearBottomOffset = false,
+            measuredFirstKey = "message:201", previousBottomKey = "message:200",
+            followingToBottom = true, followingToBottomKey = "message:202", inFollowingBottomRegion = true,
+        ))
+        // Outside the following region, an unrelated measured row (a jump target) never counts as the bottom.
+        assertFalse(wasAtChatBottomForArrival(
+            atBottomPosition = false, nearBottomOffset = false,
+            measuredFirstKey = "message:201", previousBottomKey = "message:200",
+            followingToBottom = true, followingToBottomKey = "message:202", inFollowingBottomRegion = false,
+        ))
+    }
+
+    @Test fun readerScrollBlocksFollowUnlessItIsOurOwnFollowAnimation() {
+        // Tracked reader drag/fling.
+        assertTrue(readerScrollBlocksFollow(userScrollInProgress = true, anyScrollInProgress = false, followingToBottom = false))
+        // An accessibility scroll or other non-follow scroll in progress when the arrival lands.
+        assertTrue(readerScrollBlocksFollow(userScrollInProgress = false, anyScrollInProgress = true, followingToBottom = false))
+        // Our own follow animation still running: a burst arrival must not be read as the reader leaving.
+        assertFalse(readerScrollBlocksFollow(userScrollInProgress = false, anyScrollInProgress = true, followingToBottom = true))
+        assertFalse(readerScrollBlocksFollow(userScrollInProgress = false, anyScrollInProgress = false, followingToBottom = false))
     }
 
     @Test fun incomingWhileReadingHistoryDoesNotFollow() {

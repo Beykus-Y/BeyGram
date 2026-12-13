@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_voice_opt_in">Голосовые команды для плеера (эксперимент)</string>
+    <string name="music_voice_opt_in_detail">Только в открытом плеере и с установленной русской или английской моделью BG Speech. Команды обрабатываются на устройстве.</string>
+    <string name="music_voice_button">Голосовая команда</string>
+    <string name="music_voice_preparing">Подготовка микрофона…</string>
+    <string name="music_voice_listening">Говори: пауза, продолжи, следующий трек или предыдущий трек.</string>
+    <string name="music_voice_finish">Завершить команду</string>
+    <string name="music_voice_cancel">Отмена</string>
+    <string name="music_voice_processing">Распознаю команду…</string>
+    <string name="music_voice_applied">Команда принята</string>
+    <string name="music_voice_not_understood">Команда не распознана</string>
+    <string name="music_voice_grant_mic">Разреши доступ к микрофону и нажми ещё раз.</string>
+    <string name="music_voice_unavailable">Команда недоступна для текущего режима плеера или языка.</string>
+    <string name="music_voice_model_missing">Установи совместимую модель в настройках BG Speech.</string>
+    <string name="music_voice_interrupted">Не удалось записать команду. Проверь микрофон и попробуй снова, когда вокруг тихо.</string>
+</resources>

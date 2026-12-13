@@ -12,11 +12,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -490,16 +493,20 @@ internal fun BgKineticStage(
             }
         }
         val copyright = document.attribution.copyrightHolder
-        Text(
-            text = if (copyright.isNullOrBlank()) {
-                stringResource(R.string.lyrics_source_attribution, document.attribution.sourceDisplayName)
-            } else {
-                stringResource(R.string.lyrics_copyright, copyright)
-            },
-            color = palette.textSecondary,
-            fontSize = 12.sp,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        val attribution = if (copyright.isNullOrBlank()) {
+            stringResource(R.string.lyrics_source_attribution, document.attribution.sourceDisplayName)
+        } else {
+            stringResource(R.string.lyrics_copyright, copyright)
+        }
+        val showPlainFallback = phrase != null && !worldMode && (displayedScene == null || displayedText == null)
+        if (!showPlainFallback) {
+            Text(
+                text = attribution,
+                color = palette.textSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
         if (worldMode && current != null && phrase != null) {
             val currentScene = current
             val currentPlacement = worldLayout.placements.getOrNull(index)
@@ -680,14 +687,26 @@ internal fun BgKineticStage(
                 }
             }
         } else if (phrase != null) {
-            // No prepared scene yet: keep the current line readable instead of showing an empty
-            // frame or the previous phrase while the first measurement completes.
-            Text(
-                text = phrase.text,
-                style = style,
-                color = palette.textPrimary,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // The scene may be loading or genuinely too tall (e.g. RTL at a large font scale).
+            // Measure the attribution before the weighted scroll region: its wrapped, scaled
+            // text can be taller than the fixed reserve of the unchanged animated canvas.
+            key(trackKey, document, index) {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                            .testTag("bg-kinetic-fallback-viewport"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = phrase.text,
+                            style = style,
+                            color = palette.textPrimary,
+                            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        )
+                    }
+                    Text(text = attribution, color = palette.textSecondary, fontSize = 12.sp)
+                }
+            }
         }
         if (sceneArtworkImage != null && sceneCoverAlpha > 0.001f) {
             val coverShape = RoundedCornerShape(18.dp)

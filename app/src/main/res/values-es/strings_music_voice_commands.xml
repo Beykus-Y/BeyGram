@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_voice_opt_in">Comandos de voz del reproductor (experimental)</string>
+    <string name="music_voice_opt_in_detail">Solo en el reproductor abierto con un modelo de BG Speech en ruso o inglés instalado. Los comandos se quedan en este dispositivo.</string>
+    <string name="music_voice_button">Comando de voz</string>
+    <string name="music_voice_preparing">Preparando el micrófono…</string>
+    <string name="music_voice_listening">Di «pausa», «reanudar», «siguiente pista» o «pista anterior» en ruso o en inglés.</string>
+    <string name="music_voice_finish">Terminar comando</string>
+    <string name="music_voice_cancel">Cancelar</string>
+    <string name="music_voice_processing">Reconociendo el comando…</string>
+    <string name="music_voice_applied">Comando aceptado</string>
+    <string name="music_voice_not_understood">Comando no reconocido</string>
+    <string name="music_voice_grant_mic">Permite el acceso al micrófono y vuelve a pulsar.</string>
+    <string name="music_voice_unavailable">Los comandos de voz no están disponibles en este modo de reproducción o idioma.</string>
+    <string name="music_voice_model_missing">Instala un modelo compatible en los ajustes de BG Speech.</string>
+    <string name="music_voice_interrupted">No se pudo grabar el comando. Comprueba el micrófono e inténtalo en un lugar tranquilo.</string>
+</resources>

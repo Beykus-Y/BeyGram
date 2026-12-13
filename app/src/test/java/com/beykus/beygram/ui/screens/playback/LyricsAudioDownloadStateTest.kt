@@ -26,6 +26,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -105,7 +106,8 @@ class LyricsAudioDownloadStateTest {
         // Playback can read this prefix, but TrackIdentity intentionally exposes no complete local path.
         assertTrue(item.hasReadyLocalCopy)
         assertEquals(null, identity.localFilePath)
-        val hasCompletedAudio = hasCompletedLocalLyricsAudio(item, identity)
+        val speechTrack = lyricsSpeechTrack(item, identity, LyricsAudioDownloadStatus())
+        val hasCompletedAudio = speechTrack.localFilePath != null
         assertFalse(hasCompletedAudio)
         assertEquals(
             LyricsAnalysisBlockReason.LocalAudioUnavailable,
@@ -114,8 +116,50 @@ class LyricsAudioDownloadStateTest {
 
         val completeItem = item.copy(growing = null)
         val completeIdentity = TrackIdentity.fromPlaybackItem(completeItem, protectedChat = false)
-        assertTrue(hasCompletedLocalLyricsAudio(completeItem, completeIdentity))
-        assertEquals(null, lyricsAudioUsePolicy(completeIdentity, hasLocalAudio = true).analysisBlock)
+        val completeTrack = lyricsSpeechTrack(completeItem, completeIdentity, LyricsAudioDownloadStatus())
+        assertEquals(partial.absolutePath, completeTrack.localFilePath)
+        assertEquals(null, lyricsAudioUsePolicy(completeTrack, hasLocalAudio = true).analysisBlock)
+    }
+
+    @Test
+    fun sameGrowingItemUnlocksOnlyItsConfirmedFinalFileAndNeverLeaksItAcrossTracks() {
+        val first = ResolverTransfer().also { it.downloading.set(true) }
+        val second = ResolverTransfer()
+        val prefix = partialAudioFile()
+        val finalFile = java.io.File.createTempFile("lyrics-final", ".ogg").apply {
+            writeBytes(ByteArray(16))
+            deleteOnExit()
+        }
+        var item by mutableStateOf(
+            playbackItem("acct-a", "tg|same", first.source(), prefix.absolutePath, occurrenceId = "occurrence-1")
+        )
+        var observedPath: String? = null
+        compose.setContent {
+            val download by rememberLyricsAudioDownloadState(item)
+            val identity = TrackIdentity.fromPlaybackItem(item, protectedChat = false)
+            val track = lyricsSpeechTrack(item, identity, download)
+            androidx.compose.runtime.SideEffect { observedPath = track.localFilePath }
+            val policy = lyricsAudioUsePolicy(track, hasLocalAudio = track.localFilePath != null)
+            Text(when {
+                policy.canAnalyzeLocally -> "Audio ready"
+                download.downloading -> "Waiting for audio"
+                else -> "Audio unavailable"
+            })
+        }
+        compose.onNodeWithText("Waiting for audio").assertIsDisplayed()
+
+        // Transfer completion and final path may arrive in separate updates.
+        first.complete.set(true)
+        advanceTransferPoll()
+        compose.waitUntil(5_000) { isDisplayed("Audio unavailable") }
+        first.finalPath.set(finalFile.absolutePath)
+        advanceTransferPoll()
+        compose.waitUntil(5_000) { isDisplayed("Audio ready") }
+        compose.runOnIdle { assertEquals(finalFile.absolutePath, observedPath) }
+
+        item = playbackItem("acct-b", "tg|same", second.source(), prefix.absolutePath, occurrenceId = "occurrence-2")
+        compose.onNodeWithText("Audio unavailable").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(null, observedPath) }
     }
 
     private fun playbackItem(
@@ -153,6 +197,7 @@ class LyricsAudioDownloadStateTest {
         val downloading = AtomicBoolean(false)
         val complete = AtomicBoolean(false)
         val bytes = AtomicLong(0L)
+        val finalPath = AtomicReference<String?>(null)
 
         fun source() = GrowingPlaybackSource(
             totalSize = totalSize,
@@ -164,7 +209,7 @@ class LyricsAudioDownloadStateTest {
                 else (downloaded.toDouble() / total.toDouble()).toFloat()
             },
             isComplete = { complete.get() },
-            completedPath = { null },
+            completedPath = finalPath::get,
             isDownloading = { downloading.get() },
             onNeedMore = {},
         )

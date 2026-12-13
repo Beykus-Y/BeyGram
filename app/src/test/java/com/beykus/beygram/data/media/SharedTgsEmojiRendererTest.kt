@@ -2,6 +2,9 @@ package com.beykus.beygram.data.media
 
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import java.io.File
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -80,6 +83,111 @@ class SharedTgsEmojiRendererTest {
             assertEquals(0, renderer.totalTargetCount())
         } finally {
             scope.cancel()
+        }
+    }
+
+
+    @Test
+    fun queuedRasterDoesNotDrawForADetachedContextEvenIfTheSameFileIsReattached() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val worker = QueuedWorker(dispatcher)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val rendered = mutableListOf<Float>()
+        try {
+            val renderer = queuedFrameRenderer(scope, dispatcher, worker, { testScheduler.currentTime }, rendered)
+            val old = renderer.attach("acc-1", "/unused/stale-queued.tgs", sizePx = 64, playing = true)
+            runCurrent()
+            assertEquals(listOf(0f), rendered)
+
+            worker.hold = true
+            advanceTimeBy(140L)
+            runCurrent()
+            assertEquals(1, worker.waiting)
+
+            renderer.detach(old)
+            val replacement = renderer.attach("acc-1", "/unused/stale-queued.tgs", sizePx = 64, playing = true)
+            worker.release()
+            runCurrent()
+            assertEquals(listOf(0f), rendered)
+            assertNotNull(replacement.frameState.value)
+
+            // The replacement can still deliberately request and rasterize the same frame.
+            advanceTimeBy(140L)
+            runCurrent()
+            assertEquals(listOf(0f, 0.25f), rendered)
+            renderer.detach(replacement)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun queuedRasterUsesFrameThatEnteredCacheWhileWorkerWasWaiting() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val worker = QueuedWorker(dispatcher)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val file = File.createTempFile("bg-emoji-late-frame", ".tgs")
+        val rendered = mutableListOf<Float>()
+        try {
+            val renderer = queuedFrameRenderer(scope, dispatcher, worker, { testScheduler.currentTime }, rendered)
+            val target = renderer.attach("acc-1", file.path, sizePx = 64, playing = true)
+            runCurrent()
+
+            worker.hold = true
+            advanceTimeBy(140L)
+            runCurrent()
+            assertEquals(1, worker.waiting)
+            val key = EmojiRenderKey("acc-1", file.path, file.length(), file.lastModified(), 64)
+            val lateFrame = fakeFrame()
+            renderer.frameCache.putFrame(key, 1, lateFrame)
+
+            worker.release()
+            runCurrent()
+            assertEquals(listOf(0f), rendered)
+            assertSame(lateFrame.bitmap, target.frameState.value)
+            renderer.detach(target)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    private fun queuedFrameRenderer(
+        scope: CoroutineScope,
+        dispatcher: CoroutineDispatcher,
+        worker: QueuedWorker,
+        clock: () -> Long,
+        rendered: MutableList<Float>
+    ): SharedTgsEmojiRenderer = SharedTgsEmojiRenderer(
+        scope = scope,
+        mainDispatcher = dispatcher,
+        schedulerDispatcher = dispatcher,
+        workerDispatcher = worker,
+        rasterizer = object : EmojiFrameRasterizer {
+            override suspend fun prepare(path: String, sizePx: Int): Result<PreparedEmojiAnimation> =
+                Result.success(PreparedEmojiAnimation(4, 400L) { progress ->
+                    rendered += progress
+                    fakeFrame(sizePx)
+                })
+        },
+        clockMs = clock
+    )
+
+    private class QueuedWorker(private val delegate: CoroutineDispatcher) : CoroutineDispatcher() {
+        private val queue = ArrayDeque<Pair<CoroutineContext, Runnable>>()
+        var hold = false
+        val waiting: Int get() = queue.size
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (hold) queue.addLast(context to block) else delegate.dispatch(context, block)
+        }
+
+        fun release() {
+            hold = false
+            while (queue.isNotEmpty()) {
+                val (context, work) = queue.removeFirst()
+                delegate.dispatch(context, work)
+            }
         }
     }
 
