@@ -560,6 +560,7 @@ internal fun DictationVoiceRecordingDock(
         val compactTextAction = maxWidth < DictationVoiceTextActionMin * fontScale
         val inlineVoice = inlineTranscript && maxWidth >= 224.dp &&
             onSendVoice != null && (ui.canSendVoice || ui.sendingVoice)
+        val showUseTextIcon = compactTextAction || (inlineVoice && maxWidth < 282.dp * fontScale)
         val canUseText = ui.canFinish || ui.canInsertPartial
         val useTextLabel = stringResource(
             if (onSendVoice != null) R.string.bg_speech_edit_transcript else R.string.bg_speech_finish_and_use_text
@@ -720,7 +721,7 @@ internal fun DictationVoiceRecordingDock(
                     "dictation_live_send_voice", enabled = ui.canSendVoice, onClick = { onSendVoice?.invoke() },
                 )
                 Spacer(Modifier.weight(1f))
-                if (compactTextAction || (inlineVoice && maxWidth < 300.dp * fontScale)) {
+                if (showUseTextIcon) {
                     Box(
                         Modifier.size(48.dp)
                             .testTag("dictation_use_text")
