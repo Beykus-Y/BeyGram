@@ -38,7 +38,11 @@ private class SelectionProvider : TextContextMenuProvider {
 
 /** Compose 1.10 uses this provider instead of the old LocalTextToolbar. */
 @Composable
-internal fun SelectionMenuProvider(modifier: Modifier, content: @Composable () -> Unit) {
+internal fun SelectionMenuProvider(
+    modifier: Modifier,
+    clipboardExportAllowed: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     val provider = remember { SelectionProvider() }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     DisposableEffect(provider) { onDispose { provider.session?.close() } }
@@ -49,7 +53,9 @@ internal fun SelectionMenuProvider(modifier: Modifier, content: @Composable () -
             val anchor = coordinates
             if (session != null && anchor != null && anchor.isAttached) {
                 val bounds = session.data.contentBounds(anchor).translate(anchor.positionInWindow())
-                val items = session.data.data().components.filterIsInstance<TextContextMenuItem>()
+                val items = session.data.data().components.filterIsInstance<TextContextMenuItem>().filter {
+                    clipboardExportAllowed || (it.key != TextContextMenuKeys.CopyKey && it.key != TextContextMenuKeys.CutKey)
+                }
                 Popup(popupPositionProvider = SelectionPosition(bounds), onDismissRequest = session::close) {
                     Surface(shadowElevation = 6.dp, shape = styledShape(12.dp)) {
                         Column(Modifier.widthIn(max = 340.dp).padding(horizontal = 4.dp)) {
