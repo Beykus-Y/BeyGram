@@ -306,15 +306,34 @@ jobs:
           sudo chmod a+rw /dev/kvm
           "$sdkmanager" --install emulator platform-tools "$system_image"
           emulator -accel-check
+          # Both command-line tools must resolve the root AVD descriptor to the same location.
+          ANDROID_AVD_HOME="$(mktemp -d "$RUNNER_TEMP/bgvox-avd.XXXXXX")"
+          export ANDROID_AVD_HOME
           # Select a stock hardware profile to skip the interactive custom-profile question.
           timeout 45 "$avdmanager" create avd --name bgvox_synthetic --package "$system_image" --device pixel_2 </dev/null
           echo 'BG_VOX_AVD_CREATED'
+          if [[ ! -s "$ANDROID_AVD_HOME/bgvox_synthetic.ini" ]]; then
+            echo '::error::AVD creator did not write the descriptor under the shared ANDROID_AVD_HOME'
+            exit 1
+          fi
+          if ! timeout 15 emulator -list-avds | grep -Fx bgvox_synthetic; then
+            echo '::error::Emulator could not discover the AVD in the shared ANDROID_AVD_HOME'
+            exit 1
+          fi
+          echo 'BG_VOX_AVD_DISCOVERED'
           emulator -avd bgvox_synthetic -no-window -no-audio -no-snapshot -no-boot-anim \
             -accel on -gpu swiftshader_indirect -port 5554 > "$RUNNER_TEMP/bgvox-emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           export ANDROID_SERIAL=emulator-5554
-          if ! timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 3; done'; then
+          if ! timeout 300 bash -c '
+            while kill -0 "$1" 2>/dev/null; do
+              if [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; then exit 0; fi
+              sleep 3
+            done
+            echo "::error::Emulator process exited before Android completed boot" >&2
+            exit 1
+          ' bgvox-boot "$emulator_pid"; then
             adb devices -l || true
             tail -n 120 "$RUNNER_TEMP/bgvox-emulator.log"
             exit 1
