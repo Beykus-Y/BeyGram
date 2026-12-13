@@ -16,7 +16,9 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -28,6 +30,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.TextRange
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.media.ComposerRecordingMode
@@ -35,8 +38,11 @@ import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.LightTokens
 import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
+import com.beykus.beygram.domain.model.MessageDraft
+import com.beykus.beygram.ui.screens.chat.ComposerCursor
+import com.beykus.beygram.ui.screens.chat.DictationDraftOwner
 import com.beykus.beygram.ui.screens.chat.DictationPhase
-import com.beykus.beygram.ui.screens.chat.DictationReviewCard
+import com.beykus.beygram.ui.screens.chat.DictationInlineReview
 import com.beykus.beygram.ui.screens.chat.DictationUiState
 import com.beykus.beygram.ui.screens.chat.DictationVoiceRecordingDock
 import com.beykus.beygram.ui.screens.chat.RecordingControlButton
@@ -67,18 +73,19 @@ class DictationReviewCardScreenshotTest {
         compose.setContent {
             BeyGramTheme(darkTheme = false, tokens = LightTokens, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {
                 Box(Modifier.width(360.dp).height(350.dp)) {
-                DictationReviewCard(
-                    ui = state.value, focusEditor = false, allowCopy = true,
+                DictationInlineReview(
+                    ui = state.value, focusEditor = true, allowCopy = true,
                     onEdit = { state.value = state.value.copy(reviewedText = it) },
                     onAccept = { choice += "draft:${state.value.reviewedText}" },
-                    onSendVoice = { choice += "voice" }, onCopy = {}, onCancel = {},
+                    onSendVoice = { choice += "voice" }, onCancel = {},
                     )
                 }
             }
         }
-        compose.onNode(hasSetTextAction()).performTextReplacement("Please send the updated draft before lunch.")
-        compose.onNodeWithText("Insert into draft").performClick()
-        compose.onNodeWithText("Send voice message").performClick()
+        compose.onNode(hasSetTextAction(), useUnmergedTree = true)
+            .assertIsFocused().performTextReplacement("Please send the updated draft before lunch.")
+        compose.onNodeWithTag("dictation_review_accept_text").performClick()
+        compose.onNodeWithTag("dictation_review_send_voice").performClick()
         assertEquals(listOf("draft:Please send the updated draft before lunch.", "voice"), choice)
 
         if (System.getProperty("roborazzi.test.record") == "true" || System.getProperty("roborazzi.test.compare") == "true") {
@@ -97,19 +104,78 @@ class DictationReviewCardScreenshotTest {
                 LocalSystemReducedMotion provides true,
             ) {
                 Box(Modifier.width(250.dp).height(155.dp)) {
-                    DictationReviewCard(
-                        ui = DictationUiState(phase = DictationPhase.Reviewing, reviewedText = "Edited words", hasVoice = true),
+                    DictationInlineReview(
+                        ui = DictationUiState(phase = DictationPhase.Reviewing, reviewedText = "Draft", hasVoice = true),
                         focusEditor = false, allowCopy = false, onEdit = {},
                         onAccept = { choice += "draft" },
-                        onSendVoice = { choice += "voice" }, onCopy = {}, onCancel = {},
+                        onSendVoice = { choice += "voice" }, onCancel = {},
                     )
                 }
             }
         }
         compose.onNodeWithText("Send text").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Insert into draft").assertExists()
+        compose.onNodeWithContentDescription("Send voice message").assertExists()
         compose.onNodeWithTag("dictation_review_accept_text").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithTag("dictation_review_send_voice").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(listOf("draft", "voice"), choice)
+        if (System.getProperty("roborazzi.test.record") == "true" || System.getProperty("roborazzi.test.compare") == "true") {
+            val path = "build/outputs/roborazzi/review/composer-dictation-inline-250dp-font200.png"
+            java.io.File(path).parentFile?.mkdirs()
+            compose.onNodeWithTag("dictation_review").captureRoboImage(path)
+        }
+    }
+
+    @Test
+    fun editorDoesNotMutateDraftOrSendAndRefusesChangedReplyUntilExplicitHandoff() {
+        val reviewState = mutableStateOf(DictationUiState(phase = DictationPhase.Reviewing, reviewedText = "draft words", hasVoice = true))
+        val original = MessageDraft("keep this draft", replyToMessageId = 12L)
+        var repositoryDraft = original
+        val owner = DictationDraftOwner("account", 11L, 3L, 3L, 12L, null)
+        val cursor = ComposerCursor()
+        cursor.update(original.text, TextRange(original.text.length))
+        cursor.captureDictationTarget(owner, original.text)
+        val sends = AtomicInteger()
+        compose.setContent {
+            BeyGramTheme {
+                DictationInlineReview(
+                    ui = reviewState.value, focusEditor = false, allowCopy = true,
+                    onEdit = { reviewState.value = reviewState.value.copy(reviewedText = it, failure = null) },
+                    onAccept = {
+                        if (cursor.commitDictationDraft(owner, reviewState.value.reviewedText, { repositoryDraft }) {
+                                repositoryDraft = it(repositoryDraft)
+                            }) {
+                            reviewState.value = DictationUiState()
+                        } else {
+                            reviewState.value = reviewState.value.copy(failure = com.beykus.beygram.R.string.bg_speech_draft_target_changed)
+                        }
+                    },
+                    onSendVoice = { sends.incrementAndGet() }, onCancel = {},
+                )
+            }
+        }
+        val field = compose.onNode(hasSetTextAction(), useUnmergedTree = true)
+        field.performTextReplacement("edited words")
+        compose.runOnIdle {
+            assertEquals(original, repositoryDraft)
+            assertEquals(0, sends.get())
+            repositoryDraft = original.copy(text = "newer draft", replyToMessageId = 99L)
+        }
+        compose.onNodeWithTag("dictation_review_accept_text").performClick()
+        field.assertTextEquals("edited words")
+        compose.onNodeWithTag("dictation_review_send_voice").assertExists()
+        compose.runOnIdle {
+            assertEquals(original.copy(text = "newer draft", replyToMessageId = 99L), repositoryDraft)
+            assertEquals(true, reviewState.value.hasVoice)
+            assertEquals(0, sends.get())
+            repositoryDraft = original.copy(text = "newer draft")
+        }
+        compose.onNodeWithTag("dictation_review_accept_text").performClick()
+        compose.runOnIdle {
+            assertEquals(original.copy(text = "newer draft edited words"), repositoryDraft)
+            assertEquals(DictationPhase.Idle, reviewState.value.phase)
+            assertEquals(0, sends.get())
+        }
     }
 
     @Test

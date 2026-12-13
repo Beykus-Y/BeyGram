@@ -4,8 +4,6 @@ import com.beykus.beygram.ui.components.BeyGramDialog
 import com.beykus.beygram.ui.design.ComposerVariant
 import com.beykus.beygram.ui.design.signatureChrome
 import com.beykus.beygram.ui.design.HairlineEdge
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.widget.Toast
 import java.text.DateFormat
 import java.util.Date
@@ -483,18 +481,13 @@ internal fun ChatComposerSection(
             )) {
                 replyHeader?.invoke()
                 if (dictationReview) {
-                    DictationReviewCard(
+                    DictationInlineReview(
                         ui = dictationUi,
                         focusEditor = focusDictationReview,
                         allowCopy = !chat.isSecret && !chat.hasProtectedContent,
                         onEdit = dictation.editText,
                         onAccept = { dictation.acceptText() },
                         onSendVoice = dictation.sendVoice,
-                        onCopy = {
-                            context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                                ClipData.newPlainText(context.getString(R.string.bg_speech_review_transcript), dictationUi.reviewedText)
-                            )
-                        },
                         onCancel = dictation.cancel,
                     )
                 } else DictationVoiceRecordingDock(
@@ -510,6 +503,7 @@ internal fun ChatComposerSection(
                     },
                     canceling = recordingCanceling,
                     onSendVoice = dictation.sendVoice,
+                    inlineTranscript = true,
                 )
             }
         }
@@ -551,7 +545,7 @@ internal fun ChatComposerSection(
         // Keep the same pointer-input node mounted while recording. Removing the button here
         // cancels its gesture coroutine immediately after onStart changes active to true.
         if (dictationReview) {
-            // The review card owns its two labelled actions; there is no generic send arrow.
+            // The temporary inline text editor owns its actions. Nothing here sends text.
         } else if (recordingActive && recordingLocked && !dictationActive) Box(
             Modifier.size(ComposerButtonSize)
                 .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button) {

@@ -31,14 +31,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,9 +55,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -426,81 +422,96 @@ internal fun DictationComposerEntry(status: Int?, onClick: () -> Unit) {
 }
 
 /** Text stays editable here until an explicit, destination-checked action accepts it. */
+/** The current recording's own temporary composer field. It never writes the real draft on input. */
 @Composable
-internal fun DictationReviewCard(
+internal fun DictationInlineReview(
     ui: DictationUiState,
     focusEditor: Boolean,
     allowCopy: Boolean,
     onEdit: (String) -> Unit,
     onAccept: () -> Unit,
     onSendVoice: () -> Unit,
-    onCopy: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val palette = beyGramPalette()
     val type = androidx.compose.material3.MaterialTheme.typography
     val design = LocalDesignSystem.current
-    val editorFocus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(focusEditor) {
-        if (focusEditor && !ui.sendingVoice) {
-            editorFocus.requestFocus()
-            keyboard?.show()
-        }
-    }
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("dictation_review")
-            .padding(horizontal = design.spacing.sm, vertical = design.spacing.xs),
-        verticalArrangement = Arrangement.spacedBy(design.spacing.xs),
-    ) {
-        OutlinedTextField(
-            value = ui.reviewedText,
-            onValueChange = onEdit,
-            enabled = !ui.sendingVoice,
-            label = { Text(stringResource(R.string.bg_speech_review_transcript)) },
-            textStyle = type.bodyLarge,
-            minLines = 1,
-            maxLines = 3,
-            modifier = Modifier.fillMaxWidth().focusRequester(editorFocus).testTag("dictation_review_text"),
-        )
-        ui.failure?.let {
-            Text(stringResource(it), color = palette.danger, style = type.labelMedium,
-                modifier = Modifier.fillMaxWidth().statusAnnouncement())
-        }
-        Text(
-            stringResource(R.string.bg_speech_review_draft_hint),
-            color = palette.textSecondary, style = type.labelSmall,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Button(
-            enabled = !ui.sendingVoice && ui.reviewedText.isNotBlank(),
-            onClick = onAccept,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("dictation_review_accept_text"),
+    val transcriptLabel = stringResource(R.string.bg_speech_review_transcript)
+    val insertLabel = stringResource(R.string.bg_speech_insert_into_draft)
+    val voiceLabel = stringResource(R.string.bg_speech_send_voice)
+    val canInsert = !ui.sendingVoice && ui.reviewedText.isNotBlank()
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("dictation_review")) {
+        val fontScale = LocalDensity.current.fontScale
+        val showLabels = maxWidth >= 310.dp && fontScale <= 1.15f
+        val scrollWhenConstrained = maxHeight < 72.dp + 55.dp * fontScale
+        Column(
+            Modifier.fillMaxWidth().then(
+                if (scrollWhenConstrained) Modifier.verticalScroll(rememberScrollState()) else Modifier
+            ),
         ) {
-            Text(stringResource(R.string.bg_speech_insert_into_draft))
-        }
-        if (ui.hasVoice) {
-            MaterialTextButton(
-                enabled = ui.canSendVoice,
-                onClick = onSendVoice,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("dictation_review_send_voice"),
-            ) {
-                Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.bg_speech_send_voice))
-            }
-        }
-        if (ui.sendingVoice) {
-            CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), strokeWidth = 2.dp)
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (allowCopy && ui.reviewedText.isNotBlank()) {
-                MaterialTextButton(onClick = onCopy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.bg_speech_copy_text))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = transcriptLabel,
+                    color = palette.textSecondary,
+                    style = type.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = design.spacing.sm),
+                )
+                if (ui.sendingVoice) {
+                    CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), strokeWidth = 2.dp)
+                } else if (ui.hasVoice) {
+                    if (showLabels) {
+                        MaterialTextButton(
+                            onClick = onSendVoice,
+                            enabled = ui.canSendVoice,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_review_send_voice"),
+                        ) {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(voiceLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else DictationIconButton(
+                        Icons.Rounded.GraphicEq, voiceLabel, "dictation_review_send_voice",
+                        enabled = ui.canSendVoice, onClick = onSendVoice,
+                    )
                 }
+                DictationIconButton(
+                    Icons.Rounded.Close, stringResource(R.string.bg_speech_cancel_dictation),
+                    "dictation_review_cancel", onClick = onCancel,
+                )
             }
-            MaterialTextButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dictation_review_cancel")) {
-                Text(stringResource(R.string.bg_speech_cancel_dictation))
+            ui.failure?.let {
+                Text(stringResource(it), color = palette.danger, style = type.bodySmall,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = design.spacing.sm).statusAnnouncement())
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                // A private cursor avoids altering the saved draft selection on IME edits.
+                val cursor = remember { ComposerCursor() }
+                FormattingTextField(
+                    value = ui.reviewedText, entities = emptyList(), onChange = onEdit, onEntitiesChange = {},
+                    placeholder = transcriptLabel, locked = ui.sendingVoice, isError = ui.failure != null,
+                    modifier = Modifier.weight(1f),
+                    cursor = cursor, maxLines = 2, formattingAvailable = false, focusOnMount = focusEditor,
+                    clipboardExportAllowed = allowCopy,
+                    textFieldModifier = Modifier.testTag("dictation_review_text").semantics {
+                        contentDescription = transcriptLabel
+                    },
+                )
+                Spacer(Modifier.width(design.spacing.xs))
+                if (showLabels) {
+                    MaterialTextButton(
+                        onClick = onAccept, enabled = canInsert,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_review_accept_text"),
+                    ) {
+                        Icon(Icons.Rounded.Done, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.bg_speech_to_draft), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else DictationIconButton(
+                    Icons.Rounded.Done, insertLabel, "dictation_review_accept_text",
+                    enabled = canInsert, tint = palette.accent, onClick = onAccept,
+                )
             }
         }
     }
@@ -521,6 +532,7 @@ internal fun DictationVoiceRecordingDock(
     onUseText: () -> Unit,
     canceling: Boolean = false,
     onSendVoice: (() -> Unit)? = null,
+    inlineTranscript: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -546,6 +558,8 @@ internal fun DictationVoiceRecordingDock(
         // A labelled text action needs more room as the user's font grows. Below that room, keep the same 48 dp action
         // as an icon with an explicit accessibility label instead of clipping/overlapping the pause and cancel controls.
         val compactTextAction = maxWidth < DictationVoiceTextActionMin * fontScale
+        val inlineVoice = inlineTranscript && maxWidth >= 224.dp &&
+            onSendVoice != null && (ui.canSendVoice || ui.sendingVoice)
         val canUseText = ui.canFinish || ui.canInsertPartial
         val useTextLabel = stringResource(
             if (onSendVoice != null) R.string.bg_speech_edit_transcript else R.string.bg_speech_finish_and_use_text
@@ -600,7 +614,35 @@ internal fun DictationVoiceRecordingDock(
             return@BoxWithConstraints
         }
         val preview: @Composable (Modifier) -> Unit = { previewSpace ->
-            if (previewLines > 0) {
+            if (inlineTranscript && previewLines > 0) {
+                val fieldShape = RoundedCornerShape(design.shapes.composer)
+                Box(
+                    previewSpace.fillMaxWidth().heightIn(min = ComposerButtonSize).clip(fieldShape)
+                        .testTag("dictation_locked_preview")
+                        .clickable(enabled = canUseText, onClickLabel = useTextLabel, role = Role.Button, onClick = onUseText),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    ComposerMaterial(composerFieldContainer(design), fieldShape, false)
+                    if (ui.hasLiveText) {
+                        val previewScroll = rememberScrollState()
+                        val lineHeight = type.bodyMedium.lineHeight.takeIf { it.isSpecified } ?: 20.sp
+                        val previewHeight = with(LocalDensity.current) { lineHeight.toDp() } * previewLines
+                        // Show the newest words without growing the composer or retaining a live reader selection.
+                        LaunchedEffect(previewScroll) {
+                            snapshotFlow { previewScroll.maxValue }.collectLatest { maximum ->
+                                if (maximum != Int.MAX_VALUE) previewScroll.scrollTo(maximum)
+                            }
+                        }
+                        Text(annotated, style = type.bodyMedium, color = palette.textPrimary,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = design.spacing.xs)
+                                .heightIn(max = previewHeight).verticalScroll(previewScroll))
+                    } else {
+                        Text(stringResource(R.string.bg_speech_listening_hint), style = type.bodyMedium,
+                            color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                }
+            } else if (previewLines > 0) {
                 val previewScroll = rememberScrollState()
                 val lineHeight = type.bodyMedium.lineHeight.takeIf { it.isSpecified } ?: 20.sp
                 val previewHeight = with(LocalDensity.current) { lineHeight.toDp() } * previewLines
@@ -673,8 +715,12 @@ internal fun DictationVoiceRecordingDock(
                     enabled = true,
                     onClick = onCancel,
                 )
+                if (inlineVoice) DictationIconButton(
+                    Icons.Rounded.GraphicEq, stringResource(R.string.bg_speech_send_voice),
+                    "dictation_live_send_voice", enabled = ui.canSendVoice, onClick = { onSendVoice?.invoke() },
+                )
                 Spacer(Modifier.weight(1f))
-                if (compactTextAction) {
+                if (compactTextAction || (inlineVoice && maxWidth < 300.dp * fontScale)) {
                     Box(
                         Modifier.size(48.dp)
                             .testTag("dictation_use_text")
@@ -709,7 +755,7 @@ internal fun DictationVoiceRecordingDock(
                     }
                 }
             }
-            if (onSendVoice != null && (ui.canSendVoice || ui.sendingVoice)) {
+            if (onSendVoice != null && !inlineVoice && (ui.canSendVoice || ui.sendingVoice)) {
                 MaterialTextButton(
                     onClick = onSendVoice,
                     enabled = ui.canSendVoice,

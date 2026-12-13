@@ -48,7 +48,7 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.screens.chat.ChatTopBar
 import com.beykus.beygram.ui.screens.chat.DictationPhase
-import com.beykus.beygram.ui.screens.chat.DictationReviewCard
+import com.beykus.beygram.ui.screens.chat.DictationInlineReview
 import com.beykus.beygram.ui.screens.chat.DictationUiState
 import com.beykus.beygram.ui.screens.chat.DictationVoiceRecordingDock
 import com.beykus.beygram.ui.screens.chat.MessageBubble
@@ -74,7 +74,7 @@ class DictationPortraitScreenshotTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun portraitChatShowsReviewAndPausedDictationInContext() {
+    fun portraitChatShowsListeningAndEditableDictationInContext() {
         val phase = mutableStateOf(DictationPhase.Reviewing)
         compose.setContent {
             BeyGramTheme(darkTheme = false, tokens = LightTokens, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {
@@ -89,12 +89,14 @@ class DictationPortraitScreenshotTest {
         compose.onNodeWithTag("dictation_review_send_voice").assertIsDisplayed()
         capture("editable-review")
 
-        compose.runOnIdle { phase.value = DictationPhase.Paused }
+        compose.runOnIdle { phase.value = DictationPhase.Listening }
         compose.onNodeWithText(chat.title).assertIsDisplayed()
         compose.onNodeWithText(messages.last().text).assertIsDisplayed()
         compose.onNodeWithTag("dictation_voice_recording_dock").assertIsDisplayed()
         compose.onNodeWithTag("recording_control_dictation_indicator", useUnmergedTree = true).assertIsDisplayed()
-        capture("paused")
+        compose.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
+        compose.onNodeWithTag("dictation_pause").assertIsDisplayed()
+        capture("listening")
     }
 
     private fun capture(state: String) {
@@ -143,16 +145,16 @@ class DictationPortraitScreenshotTest {
                     verticalAlignment = Alignment.Bottom,
                 ) {
                     if (phase == DictationPhase.Reviewing) {
-                        DictationReviewCard(
+                        DictationInlineReview(
                             ui = DictationUiState(phase = phase, reviewedText = transcript, hasVoice = true),
                             focusEditor = false, allowCopy = true,
-                            onEdit = { transcript = it }, onAccept = {}, onSendVoice = {}, onCopy = {}, onCancel = {},
+                            onEdit = { transcript = it }, onAccept = {}, onSendVoice = {}, onCancel = {},
                         )
                     } else {
                         DictationVoiceRecordingDock(
-                            ui = DictationUiState(phase = phase, stableText = transcript, elapsedMs = 12_400, hasVoice = true),
+                            ui = DictationUiState(phase = phase, stableText = transcript, elapsedMs = 12_400, level = 0.62f, hasVoice = true),
                             locked = true, modifier = Modifier.weight(1f),
-                            onPause = {}, onResume = {}, onCancel = {}, onUseText = {}, onSendVoice = {},
+                            onPause = {}, onResume = {}, onCancel = {}, onUseText = {}, onSendVoice = {}, inlineTranscript = true,
                         )
                         Spacer(Modifier.width(8.dp))
                         RecordingControlButton(
