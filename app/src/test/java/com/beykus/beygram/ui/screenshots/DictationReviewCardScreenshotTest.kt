@@ -116,6 +116,7 @@ class DictationReviewCardScreenshotTest {
         compose.onNodeWithText("Send text").assertDoesNotExist()
         compose.onNodeWithContentDescription("Insert into draft").assertExists()
         compose.onNodeWithContentDescription("Send voice message").assertExists()
+        compose.onNodeWithTag("dictation_voice_send_badge", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("dictation_review_accept_text").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithTag("dictation_review_send_voice").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(listOf("draft", "voice"), choice)
@@ -123,6 +124,36 @@ class DictationReviewCardScreenshotTest {
             val path = "build/outputs/roborazzi/review/composer-dictation-inline-250dp-font200.png"
             java.io.File(path).parentFile?.mkdirs()
             compose.onNodeWithTag("dictation_review").captureRoboImage(path)
+        }
+    }
+
+    @Test
+    fun refusedDraftRemainsEditableAndRetryReachableInShortLargeFontViewport() {
+        val phrase = "A longer recovered transcript"
+        val state = mutableStateOf(DictationUiState(phase = DictationPhase.Reviewing, reviewedText = phrase, hasVoice = true))
+        val retries = AtomicInteger()
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                Box(Modifier.width(220.dp).height(182.dp)) {
+                    DictationInlineReview(
+                        ui = state.value, focusEditor = false, allowCopy = false,
+                        onEdit = { state.value = state.value.copy(reviewedText = it, failure = null) },
+                        onAccept = { retries.incrementAndGet() }, onSendVoice = {}, onCancel = {},
+                    )
+                }
+            }
+        }
+        compose.runOnIdle {
+            state.value = state.value.copy(failure = com.beykus.beygram.R.string.bg_speech_draft_target_changed)
+        }
+        val field = compose.onNodeWithTag("dictation_review_text", useUnmergedTree = true)
+        field.performScrollTo().assertIsDisplayed()
+        field.assertTextEquals(phrase)
+        compose.onNodeWithTag("dictation_review_accept_text").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(1, retries.get())
+            assertEquals(phrase, state.value.reviewedText)
+            assertEquals(true, state.value.hasVoice)
         }
     }
 
