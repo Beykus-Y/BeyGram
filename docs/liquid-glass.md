@@ -77,6 +77,8 @@ Target devices: Samsung M21 (or a comparable weak GPU), one Android 12+ flagship
 High really blurs (text behind the dock is unreadable but coloured), then Balanced/Lite/Auto, dark/light/AMOLED and
 3-button/gesture navigation. Cold start, typing, navigation and scrolling must not crash (#623).
 
+Frame statistics do not give layer-record counts. See the [#1120 source baseline and device trace protocol](liquid-glass-record-counts-1120.md).
+
 ## Liquid Glass V2 (experimental, #1120, #1125)
 
 - Off by default (`AppearanceConfig.liquidGlassV2`), API 33+, only the High level, and only the floating `GlassEdge.Rim` panels plus the full-width top headers that opt in with `lensOnFreeEdge` (Issue #1173): the chat list header and the chat's top header. Everything else keeps the plain blur, which is also the fallback when the shader does not compile or a panel has no size yet. The rules are in `GlassLensRules.kt` (`glassLensWanted`, `freeEdgeSides`).
@@ -89,7 +91,7 @@ High really blurs (text behind the dock is unreadable but coloured), then Balanc
 - `LiquidGlassLens.kt`: the shader models a circular bevel with Snell refraction (index 1.5) over the blurred sample. Light surfaces get a soft shade, dark ones a highlight. The constants (`LensEdgeThickness`, `LensStrength`) are unverified on a device.
 - A shader is created only for panels that sample the backdrop. Only the compile check is cached per process; each panel still has its own RuntimeShader, because its size and radii are its own uniforms.
 - While a panel's size is animating, it draws the plain blur. The lens drops out at once on a size change and cross-fades in over 240 ms (`crossfadeMillis`) after the size settles. Observed on a device (reviewer note): the blur jumps from about 6 dp to 30 dp when the lens drops out; to check on a device.
-- `LiquidGlassMetrics.kt`: counts shaders, compile failures, lens effects and fallback frames (frames where a lens panel drew the plain blur). Compile failures are logged under the tag `LiquidGlassV2`.
+- `LiquidGlassMetrics.kt`: counts shaders, compile failures, lens effects, and eligible fallback draw callbacks. The last counter is not a count of presented frames or layer records. Compile failures are logged under `LiquidGlassV2`.
 - The switch is kept by user presets and by the unsaved draft (draft version 5).
 - Not done: merging neighbouring glass panels into one shape (judged too costly for the engine at this stage).
 - Not verified on a device: the look over text, photos and avatars, light and dark themes, animation of size changes, and frame cost. These need a manual check on API 33+ hardware.
