@@ -57,9 +57,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    name: Bind Android DEV execution to the trusted branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.provenance.outputs.mode }}
+      commit: ${{ steps.provenance.outputs.commit }}
+      dev_head: ${{ steps.provenance.outputs.dev_head }}
+    steps:
+      - name: Refuse to run this channel from another branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != refs/heads/DEV ]; then
+            echo '::error::Android DEV jobs may only run from the DEV branch.' >&2
+            exit 1
+          fi
+      - name: Check out the trusted workflow commit and branch history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate workflow ref and candidate before build or signing
+        id: provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_CANDIDATE: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          dev_head=$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/DEV" --jq .object.sha)
+          python3 scripts/dev_ota_provenance.py resolve --ref "$GITHUB_REF" \
+            --event "$GITHUB_EVENT_NAME" --workflow-sha "$GITHUB_SHA" --dev-sha "$dev_head" \
+            --mode "$INPUT_MODE" --candidate "$INPUT_CANDIDATE" >> "$GITHUB_OUTPUT"
+
   unit-tests:
     name: Unit tests
-    if: github.event_name == 'push' || inputs.mode != 'promote'
+    needs: preflight
+    if: needs.preflight.outputs.mode != 'promote'
     env:
       BEYGRAM_ROBOLECTRIC_DIR: ${{ github.workspace }}-robolectric-deps
       BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
@@ -68,22 +108,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Validate candidate_sha input
-        if: github.event_name == 'workflow_dispatch' && inputs.candidate_sha != ''
-        run: |
-          if [ "${{ inputs.mode }}" != "candidate" ]; then
-            echo "::error::candidate_sha may only be specified with mode=candidate." >&2
-            exit 1
-          fi
-          if [[ ! "${{ inputs.candidate_sha }}" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::candidate_sha must be a full 40-hex commit SHA." >&2
-            exit 1
-          fi
-
       - name: Check out
         uses: actions/checkout@v4
         with:
-          ref: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'candidate' && inputs.candidate_sha != '') && inputs.candidate_sha || github.sha }}
+          ref: ${{ needs.preflight.outputs.commit }}
           token: ${{ secrets.GH_TOCKEN || secrets.GH_TOKEN || secrets.BG_MEDIA_TOKEN || github.token }}
           # The build runs code from the branch: the token must not stay in .git/config, where that code could read it.
           persist-credentials: false
@@ -196,7 +224,8 @@ jobs:
 
   build:
     name: Build DEV beta (unsigned)
-    if: github.event_name == 'push' || inputs.mode != 'promote'
+    needs: preflight
+    if: needs.preflight.outputs.mode != 'promote'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -209,7 +238,7 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
         with:
-          ref: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'candidate' && inputs.candidate_sha != '') && inputs.candidate_sha || github.sha }}
+          ref: ${{ needs.preflight.outputs.commit }}
           token: ${{ secrets.GH_TOCKEN || secrets.GH_TOKEN || secrets.BG_MEDIA_TOKEN || github.token }}
           # The build runs code from the branch: the token must not stay in .git/config, where that code could read it.
           persist-credentials: false
@@ -217,9 +246,12 @@ jobs:
 
       - name: Record actual checked-out commit and TDLib storageEpoch
         id: meta
+        env:
+          TRUSTED_COMMIT: ${{ needs.preflight.outputs.commit }}
         run: |
           set -euo pipefail
           commit=$(git rev-parse HEAD)
+          test "$commit" = "$TRUSTED_COMMIT"
           epoch=$(python3 scripts/dev_ota_gate.py read-storage-epoch --manifest docs/tdlib-artifacts.json)
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "storage_epoch=$epoch" >> "$GITHUB_OUTPUT"
@@ -340,8 +372,8 @@ jobs:
 
   publish:
     name: Sign and publish DEV beta
-    if: github.event_name == 'push' || inputs.mode != 'promote'
-    needs: [unit-tests, build]
+    if: needs.preflight.outputs.mode != 'promote'
+    needs: [preflight, unit-tests, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -356,6 +388,14 @@ jobs:
           fetch-depth: 0
           submodules: false
 
+      - name: Refuse a build commit different from preflight
+        env:
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
+          TRUSTED_COMMIT: ${{ needs.preflight.outputs.commit }}
+        run: |
+          set -euo pipefail
+          test -n "$TRUSTED_COMMIT"
+          test "$BUILT_COMMIT" = "$TRUSTED_COMMIT"
       - name: Check out candidate provenance data only
         uses: actions/checkout@v4
         with:
@@ -551,16 +591,18 @@ jobs:
 
   promote:
     name: Promote accepted closed DEV candidate (no rebuild)
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'promote'
+    needs: preflight
+    if: needs.preflight.outputs.mode == 'promote'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
       actions: read
     steps:
-      - name: Check out DEV
+      - name: Check out the validated DEV workflow commit
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           token: ${{ secrets.GH_TOCKEN || secrets.GH_TOKEN || secrets.BG_MEDIA_TOKEN || github.token }}
           persist-credentials: false
           fetch-depth: 0
@@ -573,6 +615,7 @@ jobs:
           PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
           EXPECTED_SHA: ${{ inputs.expected_apk_sha256 }}
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          VERIFIED_DEV_HEAD: ${{ needs.preflight.outputs.dev_head }}
         run: |
           set -euo pipefail
           if [[ ! "$PROMOTE_RUN_ID" =~ ^[0-9]+$ ]]; then
@@ -588,19 +631,16 @@ jobs:
             exit 1
           fi
 
-          run_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PROMOTE_RUN_ID")
-          run_path=$(printf '%s' "$run_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path",""))')
-          run_status=$(printf '%s' "$run_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
-          run_conclusion=$(printf '%s' "$run_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("conclusion",""))')
-          if [ "$run_path" != ".github/workflows/android-dev-channel.yml" ] || [ "$run_status" != "completed" ] || [ "$run_conclusion" != "success" ]; then
-            echo "::error::Run $PROMOTE_RUN_ID is invalid for promotion (path=$run_path, status=$run_status, conclusion=$run_conclusion)." >&2
-            exit 1
-          fi
-
-          if ! git merge-base --is-ancestor "$EXPECTED_COMMIT" HEAD; then
-            echo "::error::Candidate commit $EXPECTED_COMMIT is not an ancestor of DEV HEAD $(git rev-parse HEAD)." >&2
-            exit 1
-          fi
+          EXPECTED_COMMIT="${EXPECTED_COMMIT,,}"
+          # Re-read DEV: a force-update while this job was queued must not preserve old eligibility.
+          current_dev=$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/DEV" --jq .object.sha)
+          workflow_id=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/android-dev-channel.yml" --jq .id)
+          run_metadata="$RUNNER_TEMP/dev-source-run.json"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$PROMOTE_RUN_ID" > "$run_metadata"
+          python3 scripts/dev_ota_provenance.py verify-source --run-json "$run_metadata" \
+            --run-id "$PROMOTE_RUN_ID" --workflow-id "$workflow_id" --repo "$GITHUB_REPOSITORY" \
+            --commit "$EXPECTED_COMMIT" --dev-sha "$current_dev" --preflight-dev-sha "$VERIFIED_DEV_HEAD" \
+            --workflow-sha "$GITHUB_SHA"
 
           mkdir -p "$RUNNER_TEMP/dev-beta"
           gh run download "$PROMOTE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "dev-signed-$PROMOTE_RUN_ID" --dir "$RUNNER_TEMP/dev-beta"
