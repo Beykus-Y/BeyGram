@@ -1,0 +1,81 @@
+name: Android incoming timeline stage probe
+
+on:
+  pull_request:
+    paths:
+      - app/src/test/java/com/beykus/beygram/ui/screens/chat/IncomingTimelineStageProbeTest.kt
+      - .github/workflows/android-incoming-stage-probe.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: incoming-stage-probe-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: Trace synthetic open chat on hosted JVM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+          gradle-home-cache-excludes: caches/build-cache-1
+      - name: Install Android compile SDK
+        run: |
+          set -euo pipefail
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses > "$RUNNER_TEMP/licenses.txt" 2>&1 || true
+          "$sdkmanager" --install "platforms;android-36.1"
+      - name: Measure exact app pipeline without native TDLib or account
+        env:
+          BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+        run: |
+          set -euo pipefail
+          printf 'telegramApiId=0\ntelegramApiHash=\n' > secrets.properties
+          scripts/gradle-test-retry.sh app/build/test-results/testDevDebugUnitTest \
+            :app:testDevDebugUnitTest --tests 'com.beykus.beygram.ui.screens.chat.IncomingTimelineStageProbeTest'
+          python3 - <<'PY' | tee "$RUNNER_TEMP/incoming-stage-probe.txt"
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+
+          name = "TEST-com.beykus.beygram.ui.screens.chat.IncomingTimelineStageProbeTest.xml"
+          suite = ET.parse(Path("app/build/test-results/testDevDebugUnitTest") / name).getroot()
+          assert len(suite.findall("testcase")) == 1
+          assert not suite.findall(".//failure") and not suite.findall(".//error") and not suite.findall(".//skipped")
+          output = [line for line in (suite.findtext("system-out") or "").splitlines()
+                    if line.startswith("BG_INCOMING_PROBE ")]
+          assert len(output) == 9, f"Expected 9 stage records, got {len(output)}"
+          expected = {(n, stage) for n in (80, 600, 2400) for stage in ("store_to_publish", "publish_to_prepared", "burst")}
+          observed = set()
+          for line in output:
+              timing = re.fullmatch(r"BG_INCOMING_PROBE initial_rows=(\d+) samples=32 stage=(store_to_publish|publish_to_prepared) p50_ns=(\d+) p95_ns=(\d+) max_ns=(\d+)", line)
+              if timing:
+                  n, stage, p50, p95, maximum = timing.groups()
+                  assert 0 <= int(p50) <= int(p95) <= int(maximum)
+              else:
+                  burst = re.fullmatch(r"BG_INCOMING_PROBE initial_rows=(\d+) burst_newest_count=3 order=ok no_duplicates=true", line)
+                  assert burst is not None, "Unexpected probe record"
+                  n, stage = burst.group(1), "burst"
+              observed.add((int(n), stage))
+              print(line)
+          assert observed == expected
+          PY
+      - name: Upload numeric synthetic trace
+        uses: actions/upload-artifact@v4
+        with:
+          name: incoming-stage-probe-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/incoming-stage-probe.txt
+          if-no-files-found: error
+          retention-days: 7
