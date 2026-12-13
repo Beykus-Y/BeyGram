@@ -8,7 +8,7 @@ import java.util.Locale
  * incoming messages fall back to [Flow] when it is selected in the linked mode.
  */
 enum class MessageAnimationPreset {
-    None, Fade, Slide, Spring, Pop, Flow, Drift, Quick, Tilt, Sway, ComposerLaunch, Custom
+    None, Fade, Slide, Spring, Pop, Flow, Drift, Quick, Tilt, Sway, ComposerLaunch, Custom, Settle
 }
 
 /** Easing used by tween-based entrances. Spring presets expose [MessageAnimationTuning.springiness] instead. */
@@ -35,7 +35,7 @@ data class MessageAnimationTuning(
 
 /** One direction's preset and tuning. */
 data class MessageAnimationDirection(
-    val preset: MessageAnimationPreset = MessageAnimationPreset.Fade,
+    val preset: MessageAnimationPreset = MessageAnimationPreset.Settle,
     val tuning: MessageAnimationTuning = MessageAnimationTuning()
 )
 
@@ -115,6 +115,7 @@ enum class MessageAnimationControl { Speed, Intensity, Scale, Offset, Direction,
 
 fun MessageAnimationPreset.controls(): Set<MessageAnimationControl> = when (this) {
     MessageAnimationPreset.None -> emptySet()
+    MessageAnimationPreset.Settle -> setOf(MessageAnimationControl.Speed, MessageAnimationControl.Intensity)
     MessageAnimationPreset.Fade -> setOf(
         MessageAnimationControl.Speed, MessageAnimationControl.Intensity,
         MessageAnimationControl.Scale, MessageAnimationControl.Easing
