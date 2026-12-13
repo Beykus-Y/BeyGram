@@ -28,7 +28,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.beykus.beygram.R
 import com.beykus.beygram.data.speech.SpeechLanguage
 import com.beykus.beygram.data.speech.SpeechService
+import com.beykus.beygram.domain.model.ChatActivity
+import com.beykus.beygram.domain.model.MessageDraft
 import com.beykus.beygram.domain.model.OutgoingMedia
+import com.beykus.beygram.domain.repository.ConversationRepository
+import kotlinx.coroutines.flow.StateFlow
 import com.beykus.beygram.playback.CoexistenceAction
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.security.AppLockManager
@@ -103,6 +107,83 @@ internal fun DictationSetupDialog(
         dismissText = if (unavailable) null else stringResource(R.string.common_cancel),
         onDismiss = onCancel,
     )
+}
+
+/**
+ * The composer retains a single current draft source and recording scope. Keep this non-inline:
+ * ChatScreen is already close to the JVM bytecode limit, and this binding does not own the timeline.
+ */
+@Composable
+internal fun rememberComposerDictation(
+    service: SpeechService,
+    language: SpeechLanguage,
+    owner: DictationDraftOwner,
+    featureEnabled: Boolean,
+    composerAvailable: Boolean,
+    microphoneBusy: Boolean,
+    ordinaryVoiceActive: Boolean,
+    secure: Boolean,
+    cursor: ComposerCursor,
+    draft: StateFlow<MessageDraft>,
+    updateDraft: ((MessageDraft) -> MessageDraft) -> Unit,
+    conversation: ConversationRepository,
+    onError: (Int) -> Unit,
+    onDraftAccepted: () -> Unit,
+    onVoice: (OutgoingMedia) -> Unit,
+    onDictationActive: () -> Unit,
+): ChatDictation {
+    var captureUnavailable by remember(owner.accountId, owner.chatId, owner.topicId) { mutableStateOf(false) }
+    LaunchedEffect(featureEnabled) { captureUnavailable = false }
+    val session = rememberChatDictation(
+        service = service,
+        language = language,
+        accountId = owner.accountId,
+        chatId = owner.chatId,
+        topicId = owner.topicId,
+        enabled = featureEnabled && !captureUnavailable,
+        microphoneBusy = microphoneBusy,
+        secure = secure,
+        composerAvailable = composerAvailable,
+        onPermissionDenied = { onError(R.string.voice_recorder_permission_denied) },
+        onCaptureUnavailable = {
+            captureUnavailable = true
+            onError(R.string.voice_recorder_start_failed)
+        },
+        onStartRequested = {
+            val current = draft.value
+            if (current.replyToMessageId == owner.replyToMessageId) {
+                cursor.captureDictationTarget(owner, current.text)
+            } else cursor.clearDictationTarget()
+        },
+        onTargetAbandoned = cursor::clearDictationTarget,
+        onText = { recognized ->
+            if (!composerAvailable || !cursor.commitDictationDraft(owner, recognized, { draft.value }, updateDraft)) {
+                false
+            } else {
+                conversation.startChatActivity(owner.chatId, ChatActivity.Typing)
+                onDraftAccepted()
+                true
+            }
+        },
+        canHandOffVoice = {
+            composerAvailable && cursor.matchesDictationOwner(owner) && draft.value.replyToMessageId == owner.replyToMessageId
+        },
+        onVoice = {
+            cursor.clearDictationTarget()
+            onVoice(it)
+        },
+    )
+    val dictationMicActive = session.ui.value.phase == DictationPhase.Listening
+    LaunchedEffect(session.ui.value.isActive) {
+        if (session.ui.value.isActive) onDictationActive()
+    }
+    DisposableEffect(conversation, owner.chatId, ordinaryVoiceActive, dictationMicActive) {
+        val chatId = owner.chatId
+        val recording = ordinaryVoiceActive || dictationMicActive
+        if (recording) conversation.startChatActivity(chatId, ChatActivity.RecordingVoice)
+        onDispose { if (recording) conversation.endChatActivity(chatId, ChatActivity.RecordingVoice) }
+    }
+    return session
 }
 
 /** One inline dictation session for the current chat/topic/language; the composer owns the visible controls. */

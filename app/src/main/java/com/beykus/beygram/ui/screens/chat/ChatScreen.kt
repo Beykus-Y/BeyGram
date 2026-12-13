@@ -1106,71 +1106,25 @@ fun ChatScreen(
         }
         return true
     }
-    var pcmCaptureUnavailable by remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
-    LaunchedEffect(speech.settings.dictation) { pcmCaptureUnavailable = false }
-    // The explicit Dictation entry checks the model before microphone permission. The optional
-    // shared-PCM voice gesture can still offer its audio when ASR is unavailable, without model setup.
-    // The all-messages feed keeps forumTopicId 0 while the reply chooses the destination topic. Keep the full
-    // owner so a late result cannot land in a reply/topic selected after dictation began.
-    val dictationOwner = DictationDraftOwner(
-        accountId = accountId,
-        chatId = chat.id,
-        topicId = forumTopicId,
-        sendTopicId = sendForumTopicId,
-        replyToMessageId = replyId,
-        editMessageId = editMessage?.id,
-    )
-    fun acceptDictationText(recognized: String): Boolean {
-        if (editMessage != null || attachments.active || !canPostHere || hidingComposerForLaunch) return false
-        if (!composerCursor.commitDictationDraft(dictationOwner, recognized, { composerDraftFlow.value }, ::updateDraft)) return false
-        conversation.startChatActivity(chat.id, ChatActivity.Typing)
-        replyFocusRequest++
-        return true
-    }
-    val dictation = rememberChatDictation(
+    val dictation = rememberComposerDictation(
         service = speech.service,
         language = speech.settings.language,
-        accountId = accountId,
-        chatId = chat.id,
-        topicId = forumTopicId,
-        enabled = speech.settings.enabled && speech.settings.dictation && !pcmCaptureUnavailable && !secretChatClosed,
+        owner = DictationDraftOwner(accountId, chat.id, forumTopicId, sendForumTopicId, replyId, editMessage?.id),
+        featureEnabled = speech.settings.enabled && speech.settings.dictation && !secretChatClosed,
         composerAvailable = canPostHere && editMessage == null && !attachments.active && !hidingComposerForLaunch &&
             !search.searching && !selection.selectionMode && !deleting,
         microphoneBusy = audioNote.active || videoNote.active || attachments.cameraOpen,
+        ordinaryVoiceActive = audioNote.active,
         secure = chat.isSecret || chat.hasProtectedContent,
-        onPermissionDenied = { error = context.getString(R.string.voice_recorder_permission_denied) },
-        onCaptureUnavailable = {
-            pcmCaptureUnavailable = true
-            error = context.getString(R.string.voice_recorder_start_failed)
-        },
-        onStartRequested = {
-            val current = composerDraftFlow.value
-            if (current.replyToMessageId == dictationOwner.replyToMessageId) {
-                composerCursor.captureDictationTarget(dictationOwner, current.text)
-            } else composerCursor.clearDictationTarget()
-        },
-        onTargetAbandoned = composerCursor::clearDictationTarget,
-        onText = ::acceptDictationText,
-        canHandOffVoice = {
-            composerCursor.matchesDictationOwner(dictationOwner) &&
-                composerDraftFlow.value.replyToMessageId == dictationOwner.replyToMessageId &&
-                editMessage == null && !attachments.active && canPostHere
-        },
-        onVoice = {
-            composerCursor.clearDictationTarget()
-            capturedRecording(it, previewFirst = false)
-        },
+        cursor = composerCursor,
+        draft = composerDraftFlow,
+        updateDraft = ::updateDraft,
+        conversation = conversation,
+        onError = { error = context.getString(it) },
+        onDraftAccepted = { replyFocusRequest++ },
+        onVoice = { capturedRecording(it, previewFirst = false) },
+        onDictationActive = { stickerPanelOpen = false },
     )
-    LaunchedEffect(dictation.ui.value.isActive) {
-        if (dictation.ui.value.isActive) stickerPanelOpen = false
-    }
-    val dictationMicActive = dictation.ui.value.phase == DictationPhase.Listening
-    DisposableEffect(chat.id, audioNote.active, dictationMicActive) {
-        val chatId = chat.id
-        val recording = audioNote.active || dictationMicActive
-        if (recording) conversation.startChatActivity(chatId, ChatActivity.RecordingVoice)
-        onDispose { if (recording) conversation.endChatActivity(chatId, ChatActivity.RecordingVoice) }
-    }
     ChatMessageActionEffects(messageActions, conversation, chat.id, actionMessage?.id, reactionOwner?.id) {
         it.userMessage(context, R.string.err_chat_actions_load_failed)
     }
