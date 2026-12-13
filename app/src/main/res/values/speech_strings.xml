@@ -85,7 +85,6 @@
     <string name="bg_speech_open_settings">Настройки BG Speech</string>
     <string name="bg_speech_model_unavailable_title">Модель для выбранного языка недоступна</string>
     <string name="bg_speech_model_unavailable_detail">Выберите доступную модель или язык в настройках BG Speech.</string>
-    <string name="bg_speech_send_text">Отправить текст</string>
     <string name="bg_speech_edit_transcript">Править текст</string>
     <string name="bg_speech_review_transcript">Распознанный текст</string>
     <string name="bg_speech_model_ready">Модель готова</string>
@@ -94,4 +93,5 @@
     <string name="bg_speech_draft_target_changed">Черновик или ответ изменился. Текст и запись сохранены в этой панели.</string>
     <string name="bg_speech_copy_text">Копировать текст</string>
     <string name="bg_speech_insert_into_draft">Вставить в черновик</string>
+    <string name="bg_speech_review_draft_hint">Текст попадёт в поле сообщения. Отправка отдельной кнопкой.</string>
 </resources>

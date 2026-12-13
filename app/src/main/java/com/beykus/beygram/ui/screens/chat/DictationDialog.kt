@@ -118,7 +118,7 @@ internal class ChatDictation(
     val sendVoice: () -> Unit,
     val insertPartial: () -> Unit,
     val editText: (String) -> Unit = {},
-    val acceptText: (send: Boolean) -> Boolean = { false },
+    val acceptText: () -> Boolean = { false },
     val entryStatus: Int? = null,
 )
 
@@ -138,7 +138,6 @@ internal fun rememberChatDictation(
     onTargetAbandoned: () -> Unit = {},
     onText: (String) -> Boolean,
     onVoice: (OutgoingMedia) -> Unit,
-    onSendText: (String) -> Boolean = onText,
     canHandOffVoice: () -> Boolean = { true },
     composerAvailable: Boolean = true,
 ): ChatDictation = key(accountId, chatId, topicId, language) {
@@ -149,7 +148,6 @@ internal fun rememberChatDictation(
     val currentOnText by rememberUpdatedState(onText)
     val abandonTarget by rememberUpdatedState(onTargetAbandoned)
     val currentOnVoice by rememberUpdatedState(onVoice)
-    val currentOnSendText by rememberUpdatedState(onSendText)
     val currentCanHandOffVoice by rememberUpdatedState(canHandOffVoice)
     val currentOnCaptureUnavailable by rememberUpdatedState(onCaptureUnavailable)
     val currentEnabled by rememberUpdatedState(enabled)
@@ -181,7 +179,6 @@ internal fun rememberChatDictation(
             },
             onText = { currentOnText(it) },
             onVoice = { currentOnVoice(it) },
-            onSendText = { currentOnSendText(it) },
             canHandOffVoice = { currentCanHandOffVoice() },
             onCaptureUnavailable = { currentOnCaptureUnavailable() },
         )

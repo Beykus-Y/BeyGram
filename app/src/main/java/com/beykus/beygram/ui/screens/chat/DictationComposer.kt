@@ -429,11 +429,10 @@ internal fun DictationComposerEntry(status: Int?, onClick: () -> Unit) {
 @Composable
 internal fun DictationReviewCard(
     ui: DictationUiState,
-    canSendTextDirect: Boolean,
     focusEditor: Boolean,
     allowCopy: Boolean,
     onEdit: (String) -> Unit,
-    onAccept: (Boolean) -> Unit,
+    onAccept: () -> Unit,
     onSendVoice: () -> Unit,
     onCopy: () -> Unit,
     onCancel: () -> Unit,
@@ -468,12 +467,17 @@ internal fun DictationReviewCard(
             Text(stringResource(it), color = palette.danger, style = type.labelMedium,
                 modifier = Modifier.fillMaxWidth().statusAnnouncement())
         }
+        Text(
+            stringResource(R.string.bg_speech_review_draft_hint),
+            color = palette.textSecondary, style = type.labelSmall,
+            modifier = Modifier.fillMaxWidth(),
+        )
         Button(
             enabled = !ui.sendingVoice && ui.reviewedText.isNotBlank(),
-            onClick = { onAccept(canSendTextDirect) },
+            onClick = onAccept,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("dictation_review_accept_text"),
         ) {
-            Text(stringResource(if (canSendTextDirect) R.string.bg_speech_send_text else R.string.bg_speech_insert_into_draft))
+            Text(stringResource(R.string.bg_speech_insert_into_draft))
         }
         if (ui.hasVoice) {
             MaterialTextButton(

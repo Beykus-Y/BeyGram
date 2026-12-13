@@ -3,7 +3,9 @@ package com.beykus.beygram.ui.screens.chat
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.text.TextRange
 import com.beykus.beygram.domain.model.CustomEmoji
+import com.beykus.beygram.domain.model.MessageDraft
 import com.beykus.beygram.domain.model.MessageTextEntity
+import com.beykus.beygram.domain.model.validTextEntities
 import com.beykus.beygram.domain.model.TextStyleKind
 import com.beykus.beygram.domain.model.adjustTextEntities
 import com.beykus.beygram.domain.model.adjustTextEntitiesForReplacement
@@ -55,18 +57,52 @@ internal class ComposerCursor {
 
     fun matchesDictationOwner(owner: DictationDraftOwner): Boolean = dictationTarget?.owner == owner
 
-    fun dictationSelection(owner: DictationDraftOwner, text: String, unchangedOnly: Boolean = false): TextRange? {
+    fun dictationSelection(owner: DictationDraftOwner, text: String): TextRange? {
         val target = dictationTarget ?: return null
         // A late final result must not follow the user into another chat/topic/reply/edit target.
         if (target.owner != owner) return null
         // A newly changed draft can be appended to explicitly, never overwritten at stale offsets.
-        return if (target.text == text) target.selection else if (unchangedOnly) null else TextRange(text.length)
+        return if (target.text == text) target.selection else TextRange(text.length)
     }
 
     fun consumeDictationSelection(owner: DictationDraftOwner, text: String): TextRange? {
         val selection = dictationSelection(owner, text)
         clearDictationTarget()
         return selection
+    }
+
+    /**
+     * Accept only an insertion observed in the repository's synchronous draft flow. Compose may
+     * still display an older draft; it is never used as the update or acceptance precondition.
+     */
+    fun commitDictationDraft(
+        owner: DictationDraftOwner,
+        recognized: String,
+        readDraft: () -> MessageDraft,
+        updateDraft: ((MessageDraft) -> MessageDraft) -> Unit,
+    ): Boolean {
+        if (recognized.isBlank()) return false
+        val before = readDraft()
+        if (before.replyToMessageId != owner.replyToMessageId) return false
+        val selection = dictationSelection(owner, before.text) ?: return false
+        val edit = insertDictationText(before.text, selection, recognized)
+        val edited = before.copy(text = edit.text, entities = validTextEntities(
+            edit.text, edit.entitiesAfter(before.text, before.entities)
+        ))
+        if (edited == before) return false
+        var applied = false
+        try {
+            updateDraft { current ->
+                applied = current == before
+                if (applied) edited else current
+            }
+        } catch (_: Exception) {
+            return false
+        }
+        if (!applied || readDraft() != edited) return false
+        applyEdit(before.text, edit)
+        clearDictationTarget()
+        return true
     }
 
     /** Called by the field on every value change, including cursor moves. */

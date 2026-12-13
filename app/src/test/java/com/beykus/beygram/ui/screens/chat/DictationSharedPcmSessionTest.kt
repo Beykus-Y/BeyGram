@@ -189,16 +189,18 @@ class DictationSharedPcmSessionTest {
         val scope = CoroutineScope(job + Dispatchers.Unconfined)
         val rawPath = CompletableDeferred<File>()
         var canAccept = false
-        var sentText: String? = null
+        var committedText: String? = null
         var textInsertions = 0
         var voiceHandoffs = 0
         val session = DictationSession(
             context, scope, SpeechService.get(context), language,
             canCapture = { true },
             onRecording = {},
-            onText = { textInsertions++; false },
+            onText = {
+                textInsertions++
+                if (canAccept) { committedText = it; true } else false
+            },
             onVoice = { voiceHandoffs++ },
-            onSendText = { if (canAccept) { sentText = it; true } else false },
             canHandOffVoice = { false },
             captureAudio = { raw, _, finished, _, _ ->
                 raw.writeBytes(byteArrayOf(1, 2, 3, 4))
@@ -218,10 +220,10 @@ class DictationSharedPcmSessionTest {
             session.finish()
             awaitPhase(session, DictationPhase.Reviewing)
             assertEquals("Example", session.ui.value.reviewedText)
-            assertEquals(null, sentText)
+            assertEquals(null, committedText)
 
             session.editReviewedText("Corrected")
-            assertFalse(session.acceptReviewedText(send = false))
+            assertFalse(session.acceptReviewedText())
             assertEquals(1, textInsertions)
             assertEquals("Corrected", session.ui.value.reviewedText)
             assertTrue(raw.isFile)
@@ -232,8 +234,8 @@ class DictationSharedPcmSessionTest {
             assertTrue(raw.isFile)
 
             canAccept = true
-            assertTrue(session.acceptReviewedText(send = true))
-            assertEquals("Corrected", sentText)
+            assertTrue(session.acceptReviewedText())
+            assertEquals("Corrected", committedText)
             assertEquals(DictationPhase.Idle, session.ui.value.phase)
             assertFalse(raw.exists())
         } finally {

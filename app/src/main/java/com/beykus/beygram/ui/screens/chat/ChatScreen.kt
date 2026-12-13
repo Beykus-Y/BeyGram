@@ -219,9 +219,10 @@ fun ChatScreen(
     profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderSource? = null
 ) {
     // One persistent state source for text, rich formatting and the selected reply target.
-    val composerDraftState = remember(conversation, chat.id, forumTopicId) {
+    val composerDraftFlow = remember(conversation, chat.id, forumTopicId) {
         if (forumTopicId > 0L) conversation.observeForumTopicDraft(chat.id, forumTopicId) else conversation.observeMessageDraft(chat.id)
-    }.collectAsStateWithLifecycle()
+    }
+    val composerDraftState = composerDraftFlow.collectAsStateWithLifecycle()
     val composerDraft by composerDraftState
     // Read where used, not here: a keystroke then invalidates only the composer scope, not the whole screen.
     val draft by remember(composerDraftState) { derivedStateOf { composerDraftState.value.text } }
@@ -1119,13 +1120,11 @@ fun ChatScreen(
         replyToMessageId = replyId,
         editMessageId = editMessage?.id,
     )
-    fun acceptDictationText(recognized: String, send: Boolean): Boolean {
-        if (recognized.isBlank() || editMessage != null || attachments.active || !canPostHere) return false
-        if (send && draft.isNotEmpty()) return false  // Never send older text along with a dictated phrase.
-        val selection = composerCursor.dictationSelection(dictationOwner, draft, unchangedOnly = send) ?: return false
-        if (!editComposerText { text, _ -> insertDictationText(text, selection, recognized) }) return false
-        composerCursor.clearDictationTarget()
-        if (!send) replyFocusRequest++
+    fun acceptDictationText(recognized: String): Boolean {
+        if (editMessage != null || attachments.active || !canPostHere || hidingComposerForLaunch) return false
+        if (!composerCursor.commitDictationDraft(dictationOwner, recognized, { composerDraftFlow.value }, ::updateDraft)) return false
+        conversation.startChatActivity(chat.id, ChatActivity.Typing)
+        replyFocusRequest++
         return true
     }
     val dictation = rememberChatDictation(
@@ -1144,12 +1143,18 @@ fun ChatScreen(
             pcmCaptureUnavailable = true
             error = context.getString(R.string.voice_recorder_start_failed)
         },
-        onStartRequested = { composerCursor.captureDictationTarget(dictationOwner, draft) },
+        onStartRequested = {
+            val current = composerDraftFlow.value
+            if (current.replyToMessageId == dictationOwner.replyToMessageId) {
+                composerCursor.captureDictationTarget(dictationOwner, current.text)
+            } else composerCursor.clearDictationTarget()
+        },
         onTargetAbandoned = composerCursor::clearDictationTarget,
-        onText = { acceptDictationText(it, send = false) },
-        onSendText = { acceptDictationText(it, send = true) },
+        onText = ::acceptDictationText,
         canHandOffVoice = {
-            composerCursor.matchesDictationOwner(dictationOwner) && editMessage == null && !attachments.active && canPostHere
+            composerCursor.matchesDictationOwner(dictationOwner) &&
+                composerDraftFlow.value.replyToMessageId == dictationOwner.replyToMessageId &&
+                editMessage == null && !attachments.active && canPostHere
         },
         onVoice = {
             composerCursor.clearDictationTarget()

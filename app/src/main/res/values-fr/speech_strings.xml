@@ -85,7 +85,6 @@
     <string name="bg_speech_open_settings">Réglages BG Speech</string>
     <string name="bg_speech_model_unavailable_title">Aucun modèle disponible pour cette langue</string>
     <string name="bg_speech_model_unavailable_detail">Choisissez un modèle ou une langue disponible dans les réglages BG Speech.</string>
-    <string name="bg_speech_send_text">Envoyer le texte</string>
     <string name="bg_speech_edit_transcript">Modifier le texte</string>
     <string name="bg_speech_review_transcript">Texte reconnu</string>
     <string name="bg_speech_model_ready">Modèle prêt</string>
@@ -94,4 +93,5 @@
     <string name="bg_speech_draft_target_changed">Le brouillon ou la réponse a changé. Le texte et l’enregistrement restent dans ce panneau.</string>
     <string name="bg_speech_copy_text">Copier le texte</string>
     <string name="bg_speech_insert_into_draft">Insérer dans le brouillon</string>
+    <string name="bg_speech_review_draft_hint">Le texte est placé dans le champ de saisie. Envoyez-le séparément ensuite.</string>
 </resources>

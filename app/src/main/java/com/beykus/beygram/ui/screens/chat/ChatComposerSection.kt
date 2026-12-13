@@ -336,12 +336,13 @@ internal fun ChatComposerSection(
     })
     val editing = editMessage != null
     val busy = sending || inlineSending || editBusy || attachments.sending || textQueueWriting
-    val dictationAction = dictation.start?.takeIf {
+    val dictationAction: (() -> Unit)? = dictation.start?.takeIf {
         !dictationActive && !busy && !editing && !attachments.active && !hidingComposerForLaunch
     }?.let { start ->
         {
             beginHandsFreeDictation(dictationLockedState, start)
             keyboard?.hide()
+            Unit
         }
     }
     val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({ replyHeader?.invoke() })
@@ -484,17 +485,10 @@ internal fun ChatComposerSection(
                 if (dictationReview) {
                     DictationReviewCard(
                         ui = dictationUi,
-                        canSendTextDirect = draft.isEmpty(),
                         focusEditor = focusDictationReview,
                         allowCopy = !chat.isSecret && !chat.hasProtectedContent,
                         onEdit = dictation.editText,
-                        onAccept = { send ->
-                            if (send) {
-                                sendGuard.run {
-                                    if (dictation.acceptText(true)) composerSend.sendCurrentDraft(MessageSendOptions())
-                                }
-                            } else dictation.acceptText(false)
-                        },
+                        onAccept = { dictation.acceptText() },
                         onSendVoice = dictation.sendVoice,
                         onCopy = {
                             context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
@@ -577,6 +571,7 @@ internal fun ChatComposerSection(
             enabled = !sending && !busy && (!dictationActive || !dictationUi.sendingVoice),
             activeDescription = if (dictationActive) stringResource(R.string.bg_speech_dictation) else null,
             activeIcon = if (dictationActive) Icons.Rounded.GraphicEq else null,
+            activeIndicator = dictationActive,
             activeEnabled = if (dictationActive) false else null,
             idleActionLabel = if (dictationAction != null) stringResource(R.string.bg_speech_entry_title) else null,
             onIdleAction = dictationAction,

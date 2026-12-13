@@ -2,15 +2,22 @@ package com.beykus.beygram.ui.screenshots
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -19,6 +26,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
+import com.beykus.beygram.data.media.ComposerRecordingMode
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.LightTokens
@@ -26,6 +34,8 @@ import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
 import com.beykus.beygram.ui.screens.chat.DictationPhase
 import com.beykus.beygram.ui.screens.chat.DictationReviewCard
 import com.beykus.beygram.ui.screens.chat.DictationUiState
+import com.beykus.beygram.ui.screens.chat.DictationVoiceRecordingDock
+import com.beykus.beygram.ui.screens.chat.RecordingControlButton
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -42,7 +52,7 @@ class DictationReviewCardScreenshotTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun directlyEditableTextAndVoiceAreDistinctAndRendered() {
+    fun editableTextReturnsToDraftAndVoiceHasItsOwnAction() {
         val state = mutableStateOf(DictationUiState(
             phase = DictationPhase.Reviewing,
             reviewedText = "Could you send the updated draft before lunch?",
@@ -53,18 +63,18 @@ class DictationReviewCardScreenshotTest {
             BeyGramTheme(darkTheme = false, tokens = LightTokens, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {
                 Box(Modifier.width(360.dp).height(350.dp)) {
                 DictationReviewCard(
-                    ui = state.value, canSendTextDirect = true, focusEditor = false, allowCopy = true,
+                    ui = state.value, focusEditor = false, allowCopy = true,
                     onEdit = { state.value = state.value.copy(reviewedText = it) },
-                    onAccept = { choice += if (it) "text:${state.value.reviewedText}" else "draft" },
+                    onAccept = { choice += "draft:${state.value.reviewedText}" },
                     onSendVoice = { choice += "voice" }, onCopy = {}, onCancel = {},
                     )
                 }
             }
         }
-        compose.onNodeWithTag("dictation_review_text").performTextReplacement("Please send the updated draft before lunch.")
-        compose.onNodeWithText("Send text").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("Please send the updated draft before lunch.")
+        compose.onNodeWithText("Insert into draft").performClick()
         compose.onNodeWithText("Send voice message").performClick()
-        assertEquals(listOf("text:Please send the updated draft before lunch.", "voice"), choice)
+        assertEquals(listOf("draft:Please send the updated draft before lunch.", "voice"), choice)
 
         if (System.getProperty("roborazzi.test.record") == "true" || System.getProperty("roborazzi.test.compare") == "true") {
             val path = "build/outputs/roborazzi/review/composer-dictation-editable-text.png"
@@ -84,8 +94,8 @@ class DictationReviewCardScreenshotTest {
                 Box(Modifier.width(250.dp).height(155.dp)) {
                     DictationReviewCard(
                         ui = DictationUiState(phase = DictationPhase.Reviewing, reviewedText = "Edited words", hasVoice = true),
-                        canSendTextDirect = false, focusEditor = false, allowCopy = false, onEdit = {},
-                        onAccept = { choice += if (it) "unexpected-send" else "draft" },
+                        focusEditor = false, allowCopy = false, onEdit = {},
+                        onAccept = { choice += "draft" },
                         onSendVoice = { choice += "voice" }, onCopy = {}, onCancel = {},
                     )
                 }
@@ -96,4 +106,39 @@ class DictationReviewCardScreenshotTest {
         compose.onNodeWithTag("dictation_review_send_voice").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(listOf("draft", "voice"), choice)
     }
+
+    @Test
+    fun actualRecorderShowsWaveformWithNoSendClickAndDockOwnsVoiceAction() {
+        var voiceActions = 0
+        compose.setContent {
+            BeyGramTheme(darkTheme = false, tokens = LightTokens, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {
+                Row(Modifier.width(360.dp).height(230.dp).testTag("recording_indicator_fixture")) {
+                    DictationVoiceRecordingDock(
+                        ui = DictationUiState(phase = DictationPhase.Paused, stableText = "Editable sample text", hasVoice = true),
+                        locked = true,
+                        modifier = Modifier.weight(1f),
+                        onPause = {}, onResume = {}, onCancel = {}, onUseText = {},
+                        onSendVoice = { voiceActions++ },
+                    )
+                    RecordingControlButton(
+                        mode = ComposerRecordingMode.Voice, active = true, canceling = false, enabled = true,
+                        onTap = {}, onStart = {}, onAccessibleStart = {}, onCanceling = {}, onLock = {}, onRelease = {},
+                        activeDescription = "Dictation active", activeIcon = Icons.Rounded.GraphicEq,
+                        activeEnabled = false, activeIndicator = true,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("recording_control_dictation_indicator", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("dictation_audio_send_indicator", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Dictation active").assertHasNoClickAction()
+        compose.onNodeWithText("Send voice message").performClick()
+        assertEquals(1, voiceActions)
+        if (System.getProperty("roborazzi.test.record") == "true" || System.getProperty("roborazzi.test.compare") == "true") {
+            val path = "build/outputs/roborazzi/review/composer-dictation-recording-indicator.png"
+            java.io.File(path).parentFile?.mkdirs()
+            compose.onNodeWithTag("recording_indicator_fixture").captureRoboImage(path)
+        }
+    }
+
 }

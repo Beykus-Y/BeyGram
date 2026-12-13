@@ -86,7 +86,6 @@ internal class DictationSession(
     private val onRecording: (Boolean) -> Unit,
     private val onText: (String) -> Boolean,
     private val onVoice: (OutgoingMedia) -> Unit,
-    private val onSendText: (String) -> Boolean = onText,
     private val canHandOffVoice: () -> Boolean = { true },
     /** Called only if the opt-in PCM microphone cannot start before it has captured any audio. */
     private val onCaptureUnavailable: () -> Unit = {},
@@ -298,11 +297,11 @@ internal class DictationSession(
     }
 
     /** Only clear the captured material after the current composer accepted the explicit text action. */
-    fun acceptReviewedText(send: Boolean): Boolean {
+    fun acceptReviewedText(): Boolean {
         val state = mutableUi.value
         val text = state.reviewedText.trim()
         if (state.phase != DictationPhase.Reviewing || text.isEmpty()) return false
-        if (!(if (send) onSendText(text) else onText(text))) {
+        if (!onText(text)) {
             mutableUi.value = state.copy(failure = R.string.bg_speech_draft_target_changed)
             return false
         }
