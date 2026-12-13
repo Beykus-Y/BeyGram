@@ -364,10 +364,9 @@ jobs:
       - name: Upload unsigned DEV beta
         uses: actions/upload-artifact@v4
         with:
-          name: dev-unsigned-${{ github.run_id }}
+          name: dev-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
           path: app/build/outputs/apk/dev/release/*-unsigned.apk
           retention-days: 1
-          overwrite: true
           if-no-files-found: error
 
   publish:
@@ -408,10 +407,10 @@ jobs:
       - name: Download unsigned DEV beta
         uses: actions/download-artifact@v4
         with:
-          name: dev-unsigned-${{ github.run_id }}
+          name: dev-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dev-unsigned
 
-      - name: Verify unsigned digest and versionCode of the candidate build
+      - name: Verify digest, DEV package and version before signing
         env:
           EXPECTED_UNSIGNED_SHA: ${{ needs.build.outputs.unsigned_sha256 }}
         run: |
@@ -423,13 +422,10 @@ jobs:
             echo "::error::Unsigned APK SHA-256 '$actual_unsigned_sha' != build output '$EXPECTED_UNSIGNED_SHA'." >&2
             exit 1
           fi
-          IFS=. read -r a b c d <<< "$(sed -n 's/^versionName=//p' .candidate-src/release-version.properties | head -n 1)"
-          expected=$(( a * 100000000 + b * 1000000 + c * 10000 + d + ${{ github.run_number }} ))
-          actual=$("$build_tools/aapt" dump badging "$unsigned" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)
-          if [ "$actual" != "$expected" ]; then
-            echo "::error::versionCode $actual does not match the expected $expected (Stable version + run number); not publishing." >&2
-            exit 1
-          fi
+          badging="$RUNNER_TEMP/unsigned-dev-badging.txt"
+          "$build_tools/aapt" dump badging "$unsigned" > "$badging"
+          python3 scripts/dev_ota_provenance.py verify-badging --badging "$badging" \
+            --version-properties .candidate-src/release-version.properties --build-number "$GITHUB_RUN_NUMBER"
 
       - name: Sign and verify DEV beta
         id: sign
@@ -464,31 +460,29 @@ jobs:
             echo "::error::DEV beta is signed with an unexpected certificate; not publishing." >&2
             exit 1
           fi
-          "$build_tools/aapt" dump badging "$out" | head -n 2 | sed 's/^/::notice::/'
+          signed_badging="$RUNNER_TEMP/signed-dev-badging.txt"
+          "$build_tools/aapt" dump badging "$out" > "$signed_badging"
+          metadata=$(python3 scripts/dev_ota_provenance.py verify-badging --badging "$signed_badging" \
+            --version-properties .candidate-src/release-version.properties --build-number "$GITHUB_RUN_NUMBER")
           python3 scripts/verify_tdlib_artifacts.py --manifest .candidate-src/docs/tdlib-artifacts.json --root .candidate-src --apk "$out" --require-storage-epoch --min-storage-epoch 60
           candidate_epoch=$(python3 scripts/dev_ota_gate.py read-storage-epoch --manifest .candidate-src/docs/tdlib-artifacts.json)
           mkdir -p "$RUNNER_TEMP/dev-beta"
           cp "$out" "$RUNNER_TEMP/dev-beta/BeyGram-dev-beta.apk"
           size=$(stat -c %s "$out")
           sha=$(sha256sum "$out" | awk '{print $1}')
-          code=$("$build_tools/aapt" dump badging "$out" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)
-          test -n "$code"
-          base_version=$(sed -n 's/^versionName=//p' .candidate-src/release-version.properties | head -n 1)
-          expected_name="$base_version-dev"
-          name=$("$build_tools/aapt" dump badging "$out" | sed -n "/^package:/s/.*[[:space:]]versionName='\([^']*\)'.*/\1/p" | head -n 1)
-          if [ -z "$base_version" ] || [ "$name" != "$expected_name" ]; then
-            echo "::error::versionName '$name' does not match '$expected_name'; DEV beta is not published." >&2
-            exit 1
-          fi
-          printf '{"package":"com.beykus.beygram.dev","versionCode":%s,"sha256":"%s","size":%s,"commit":"%s","signerSha256":"%s","versionName":"%s","buildNumber":%s,"baseVersion":"%s","runId":%s,"storageEpoch":%s}\n' \
-            "$code" "$sha" "$size" "$CANDIDATE_COMMIT" "$DEV_SIGNER_SHA256" "$name" "${{ github.run_number }}" "$base_version" "${{ github.run_id }}" "$candidate_epoch" > "$RUNNER_TEMP/dev-beta/manifest.json"
+          code=$(jq -er .versionCode <<< "$metadata")
+          name=$(jq -er .versionName <<< "$metadata")
+          package=$(jq -er .package <<< "$metadata")
+          base_version=${name%-dev}
+          printf '{"package":"%s","versionCode":%s,"sha256":"%s","size":%s,"commit":"%s","signerSha256":"%s","versionName":"%s","buildNumber":%s,"baseVersion":"%s","runId":%s,"runAttempt":%s,"storageEpoch":%s}\n' \
+            "$package" "$code" "$sha" "$size" "$CANDIDATE_COMMIT" "$DEV_SIGNER_SHA256" "$name" "$GITHUB_RUN_NUMBER" "$base_version" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$candidate_epoch" > "$RUNNER_TEMP/dev-beta/manifest.json"
           echo "apk_sha256=$sha" >> "$GITHUB_OUTPUT"
           echo "storage_epoch=$candidate_epoch" >> "$GITHUB_OUTPUT"
 
       - name: Upload signed DEV beta artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dev-signed-${{ github.run_id }}
+          name: dev-signed-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dev-beta/
           retention-days: 30
           if-no-files-found: error
@@ -525,7 +519,7 @@ jobs:
           record_tag=$(printf '%s' "$gate_json" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin)["recordEpochTag"] else "false")')
           echo "publish_allowed=$allowed" >> "$GITHUB_OUTPUT"
           if [ "$allowed" != "true" ]; then
-            echo "::notice::Public DEV OTA skipped because storageEpoch bumped to $CANDIDATE_EPOCH. Signed candidate artifact dev-signed-${{ github.run_id }} is uploaded and ready for workflow_dispatch(mode=promote, promote_run_id=${{ github.run_id }})."
+            echo "::notice::Public DEV OTA skipped because storageEpoch bumped to $CANDIDATE_EPOCH. Signed candidate artifact dev-signed-${{ github.run_id }}-${{ github.run_attempt }} is uploaded and ready for workflow_dispatch(mode=promote, promote_run_id=${{ github.run_id }})."
             exit 0
           fi
           if [ "$record_tag" = "true" ]; then
@@ -637,13 +631,26 @@ jobs:
           workflow_id=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/android-dev-channel.yml" --jq .id)
           run_metadata="$RUNNER_TEMP/dev-source-run.json"
           gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$PROMOTE_RUN_ID" > "$run_metadata"
-          python3 scripts/dev_ota_provenance.py verify-source --run-json "$run_metadata" \
+          artifact_name=$(python3 scripts/dev_ota_provenance.py verify-source --run-json "$run_metadata" \
             --run-id "$PROMOTE_RUN_ID" --workflow-id "$workflow_id" --repo "$GITHUB_REPOSITORY" \
             --commit "$EXPECTED_COMMIT" --dev-sha "$current_dev" --preflight-dev-sha "$VERIFIED_DEV_HEAD" \
-            --workflow-sha "$GITHUB_SHA"
+            --workflow-sha "$GITHUB_SHA")
+          artifact_list="$RUNNER_TEMP/dev-source-artifacts.json"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$PROMOTE_RUN_ID/artifacts" \
+            -f name="$artifact_name" -f per_page=100 > "$artifact_list"
+          artifact_id=$(python3 scripts/dev_ota_provenance.py artifact-id --run-json "$run_metadata" \
+            --artifact-list "$artifact_list")
+          archive="$RUNNER_TEMP/dev-source-artifact.zip"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$archive"
+          python3 scripts/dev_ota_provenance.py extract-artifact --run-json "$run_metadata" \
+            --artifact-list "$artifact_list" --archive "$archive" --dest "$RUNNER_TEMP/dev-beta"
 
-          mkdir -p "$RUNNER_TEMP/dev-beta"
-          gh run download "$PROMOTE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "dev-signed-$PROMOTE_RUN_ID" --dir "$RUNNER_TEMP/dev-beta"
+          # A new attempt started between lookup and download must not authorize old bytes.
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$PROMOTE_RUN_ID" \
+            --jq '[.run_attempt,.status,.conclusion] | @tsv' > "$RUNNER_TEMP/dev-source-latest.tsv"
+          jq -r '[.run_attempt,.status,.conclusion] | @tsv' "$run_metadata" \
+            | cmp -s - "$RUNNER_TEMP/dev-source-latest.tsv"
+
           apk="$RUNNER_TEMP/dev-beta/BeyGram-dev-beta.apk"
           manifest="$RUNNER_TEMP/dev-beta/manifest.json"
           build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)

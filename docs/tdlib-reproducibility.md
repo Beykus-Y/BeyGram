@@ -83,7 +83,7 @@ Inspected upstream `tdlib/td` diff `a17f87c4cff7..d18edaa2992e9caf2968d44b5fb8be
 The [DEV channel workflow](../.github/workflows/android-dev-channel.yml) and [epoch gate script](../scripts/dev_ota_gate.py) use a durable floor: the maximum of the baseline epoch (60), the highest remote `tdlib-dev-epoch-<N>` tag, and `storageEpoch` in the latest published DEV `manifest.json`. There is no repository variable to set.
 
 - **Same epoch:** a successful push to `DEV` can publish its signed OTA automatically.
-- **Higher epoch:** after build, tests and signing succeed, an automatic push completes without public OTA or an epoch-tag write. It keeps the signed `dev-signed-<run_id>` artifact, as does a closed `mode=candidate` run. After accepting the exact signed candidate, use explicit `mode=promote` with its run ID, tested commit and APK SHA-256. The workflow verifies the artifact and records the new epoch tag before it publishes, without rebuilding or re-signing.
+- **Higher epoch:** after build, tests and signing succeed, an automatic push completes without public OTA or an epoch-tag write. It keeps the signed `dev-signed-<run_id>-<attempt>` artifact, as does a closed `mode=candidate` run. After accepting the exact signed candidate, use explicit `mode=promote` with its run ID, tested commit and APK SHA-256. The workflow verifies the artifact and records the new epoch tag before it publishes, without rebuilding or re-signing.
 - **Manual `mode=publish`:** an unapproved epoch increase fails closed. This mode is not candidate acceptance or promotion.
 - **Lower epoch:** rejected even when the candidate's Android `versionCode` is higher. A code revert is not a data rollback.
 
@@ -157,3 +157,9 @@ synthetic or test-account** data only. Do not copy users' chats into CI or a pub
 Neither a green PR nor this checklist authorizes a Stable epoch bump. Only the release owner
 can approve the exact epoch after reviewing the acceptance evidence. The incoming-message
 latency verification on M21 is separate; this checklist does not close #1634.
+
+Closed DEV candidates carry the workflow run ID, attempt and build number in the manifest.
+Promote uses only the signed artifact from the latest completed successful source attempt,
+never another attempt's output. Legacy artifacts without attempt binding are not promotable;
+rebuild a closed candidate from the trusted branch. Run all jobs again rather than relying on
+an unsigned package from an earlier attempt.
