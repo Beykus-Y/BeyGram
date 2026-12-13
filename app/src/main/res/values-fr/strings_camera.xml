@@ -50,6 +50,8 @@
     <string name="camera_permission_title">Accès à l’appareil photo requis</string>
     <string name="camera_permission_message">Autorisez BeyGram à utiliser l’appareil photo pour prendre des photos et des vidéos sans quitter la discussion.</string>
     <string name="camera_permission_audio_missing">Sans accès au microphone, la vidéo sera enregistrée sans son.</string>
+    <string name="camera_permission_audio_status">Vidéo sans son</string>
+    <string name="camera_permission_audio_action">Autoriser le micro</string>
     <string name="camera_permission_action">Autoriser</string>
     <string name="camera_permission_denied">L’accès à l’appareil photo n’a pas été accordé</string>
     <string name="camera_permission_settings_hint">Autorisez l’accès à l’appareil photo dans les réglages de l’application BeyGram.</string>
