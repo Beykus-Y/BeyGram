@@ -77,6 +77,10 @@ Target devices: Samsung M21 (or a comparable weak GPU), one Android 12+ flagship
 High really blurs (text behind the dock is unreadable but coloured), then Balanced/Lite/Auto, dark/light/AMOLED and
 3-button/gesture navigation. Cold start, typing, navigation and scrolling must not crash (#623).
 
+`dumpsys gfxinfo` gives a frame total, not the number of `GraphicsLayer` records behind it. Which layer is written on
+which draw pass, what a JVM test can and cannot count, and the trace protocol for Issue #1120 are in
+[liquid-glass-record-counts-1120.md](liquid-glass-record-counts-1120.md).
+
 ## Liquid Glass V2 (experimental, #1120, #1125)
 
 - Off by default (`AppearanceConfig.liquidGlassV2`), API 33+, only the High level, and only the floating `GlassEdge.Rim` panels plus the full-width top headers that opt in with `lensOnFreeEdge` (Issue #1173): the chat list header and the chat's top header. Everything else keeps the plain blur, which is also the fallback when the shader does not compile or a panel has no size yet. The rules are in `GlassLensRules.kt` (`glassLensWanted`, `freeEdgeSides`).
