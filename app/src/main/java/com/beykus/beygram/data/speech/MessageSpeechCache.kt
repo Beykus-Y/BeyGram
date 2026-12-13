@@ -1,18 +1,10 @@
 package com.beykus.beygram.data.speech
 
-import android.content.Context
-import android.util.AtomicFile
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import java.io.File
-import java.io.IOException
-import java.security.MessageDigest
+import java.nio.file.Files
+import java.util.Comparator
 
 internal data class MessageSpeechKey(
-    val account: String,
     val chatId: Long,
     val messageId: Long,
     val fileId: Int,
@@ -20,78 +12,65 @@ internal data class MessageSpeechKey(
     val revision: String,
 )
 
-internal class MessageSpeechCache(context: Context) {
-    private val directory = File(context.cacheDir, "bg-speech-transcripts-v1")
+/** Transcripts do not survive authorization loss or a process restart. No speech text is written here. */
+internal class MessageSpeechCache {
+    internal class Session internal constructor(internal val account: String, internal val owner: Any)
 
-    suspend fun read(key: MessageSpeechKey): SpeechTranscript? = withContext(Dispatchers.IO) {
-        disk.withLock {
-            val file = fileFor(key)
-            if (file.length() !in 1..maxEntryBytes || file.lastModified() < cutoff()) return@withLock null
-            try {
-                val json = JSONArray(AtomicFile(file).readFully().decodeToString())
-                val words = List(json.length()) { index ->
-                    val word = json.getJSONArray(index)
-                    SpeechWord(word.getString(0), word.getLong(1), word.getLong(2), word.getBoolean(3))
-                }
-                file.setLastModified(System.currentTimeMillis())
-                SpeechTranscript(key.language.code, words)
-            } catch (_: Exception) {
-                null
+    private data class Entry(val session: Session, val key: MessageSpeechKey)
+    private val sessions = mutableMapOf<String, Session>()
+    private val transcripts = LinkedHashMap<Entry, SpeechTranscript>(16, 0.75f, true)
+
+    @Synchronized
+    fun authorized(account: String, owner: Any) {
+        if (sessions[account]?.owner === owner) return
+        revoke(account)
+        sessions[account] = Session(account, owner)
+    }
+
+    @Synchronized
+    fun revoke(account: String, owner: Any? = null) {
+        val session = sessions[account] ?: return
+        if (owner != null && session.owner !== owner) return
+        sessions.remove(account)
+        transcripts.keys.removeAll { it.session === session }
+    }
+
+    @Synchronized
+    fun current(account: String): Session? = sessions[account]
+
+    @Synchronized
+    fun isCurrent(session: Session): Boolean = sessions[session.account] === session
+
+    @Synchronized
+    fun read(session: Session, key: MessageSpeechKey): SpeechTranscript? =
+        if (sessions[session.account] === session) transcripts[Entry(session, key)] else null
+
+    @Synchronized
+    fun save(session: Session, key: MessageSpeechKey, transcript: SpeechTranscript, canCommit: () -> Boolean) {
+        if (sessions[session.account] !== session || !canCommit()) return
+        // Bound both the number of entries and their estimated contents.
+        if (transcript.words.sumOf { 32L + 2L * it.text.length } > MAX_ENTRY_BYTES) return
+        transcripts[Entry(session, key)] = transcript
+        if (transcripts.size > MAX_ENTRIES) transcripts.entries.iterator().apply { next(); remove() }
+    }
+
+    @Synchronized
+    fun whileCurrent(session: Session, publish: () -> Unit) {
+        if (sessions[session.account] === session) publish()
+    }
+
+    companion object {
+        val shared = MessageSpeechCache()
+        private const val MAX_ENTRY_BYTES = 64L * 1024
+        private const val MAX_ENTRIES = 32
+
+        /** Only the obsolete app-private cache is removed. Files.walk does not follow symlinks. */
+        fun purgeLegacy(cacheDir: File) {
+            val obsolete = File(cacheDir, "bg-speech-transcripts-v1").toPath()
+            if (!Files.exists(obsolete, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+            Files.walk(obsolete).use { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
             }
         }
-    }
-
-    suspend fun save(
-        key: MessageSpeechKey,
-        transcript: SpeechTranscript,
-        canCommit: () -> Boolean = { true },
-    ) = withContext(Dispatchers.IO) {
-        disk.withLock {
-            if (!canCommit()) return@withLock
-            val row = JSONArray()
-            transcript.words.forEach { word ->
-                row.put(JSONArray().put(word.text).put(word.startMs).put(word.endMs).put(word.join))
-            }
-            val bytes = row.toString().encodeToByteArray()
-            if (bytes.size > maxEntryBytes || (!directory.mkdirs() && !directory.isDirectory)) return@withLock
-            val file = AtomicFile(fileFor(key))
-            try {
-                val output = file.startWrite()
-                try {
-                    output.write(bytes)
-                    // Cancellation during staging must not publish the temporary entry over the cache.
-                    if (!canCommit()) {
-                        file.failWrite(output)
-                        return@withLock
-                    }
-                    file.finishWrite(output)
-                } catch (failure: IOException) {
-                    file.failWrite(output)
-                    throw failure
-                }
-            } catch (_: IOException) {
-                // Storage pressure must not hide a successful result.
-                return@withLock
-            }
-            val files = directory.listFiles { item -> item.name.endsWith(".json") }.orEmpty()
-            val cutoff = cutoff()
-            files.sortedByDescending(File::lastModified).forEachIndexed { index, cached ->
-                if (index >= maxEntries || cached.lastModified() < cutoff) AtomicFile(cached).delete()
-            }
-        }
-    }
-
-    private fun fileFor(key: MessageSpeechKey): File {
-        val fields = listOf(key.account, key.chatId, key.messageId, key.fileId, key.language.modelId, key.language.code, key.revision)
-        val digest = MessageDigest.getInstance("SHA-256").digest(fields.joinToString("\u0000").encodeToByteArray())
-        return File(directory, digest.joinToString("") { "%02x".format(it) } + ".json")
-    }
-
-    private fun cutoff() = System.currentTimeMillis() - 7 * 24 * 60 * 60 * 1000L
-
-    private companion object {
-        val disk = Mutex()
-        const val maxEntryBytes = 128L * 1024
-        const val maxEntries = 128
     }
 }

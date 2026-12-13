@@ -1,6 +1,5 @@
 package com.beykus.beygram.ui.screens.chat
 
-import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -46,7 +45,7 @@ internal fun rememberChatSpeech(accountId: String, chatId: Long, protectedChat: 
     val service = remember(context) { SpeechService.get(context) }
     val settings by service.settings.settings.collectAsStateWithLifecycle()
     val messages = remember(accountId, chatId, protectedChat, settings.enabled, settings.language) {
-        LocalMessageSpeech(context, accountId, scope, service)
+        LocalMessageSpeech(accountId, scope, service)
     }
     val transcriptions by messages.states.collectAsStateWithLifecycle()
     DisposableEffect(messages) {
@@ -76,12 +75,12 @@ internal fun ChatMessage.canTranscribeLocally(): Boolean =
         media?.hasSpoiler != true && (media?.kind == MediaKind.Voice || media?.kind == MediaKind.VideoNote)
 
 internal class LocalMessageSpeech(
-    context: Context,
-    private val account: String,
+    account: String,
     scope: CoroutineScope,
     private val service: SpeechService,
 ) {
-    private val cache = MessageSpeechCache(context.applicationContext)
+    private val cache = MessageSpeechCache.shared
+    private val session = cache.current(account)
     private val attempts = LocalSpeechAttempts(scope)
     val states = attempts.states
 
@@ -93,17 +92,21 @@ internal class LocalMessageSpeech(
         downloadFile: (Int) -> Unit,
         retry: Boolean = false,
     ) {
-        if (!message.canTranscribeLocally()) return
+        val authorization = session ?: return
+        if (!cache.isCurrent(authorization) || !message.canTranscribeLocally()) return
         val media = message.media ?: return
         val previousFailure = states.value[message.id] as? LocalSpeechState.Failed
         val repairModel = retry && previousFailure?.reason == SpeechError.Integrity
-        attempts.start(message.id) { publish, ownsResult ->
+        attempts.start(message.id) { publishState, ownsResult ->
+            val publish: (LocalSpeechState?) -> Unit = { state ->
+                cache.whileCurrent(authorization) { publishState(state) }
+            }
             try {
                 if (!service.isSupported()) throw SpeechException(SpeechError.Unsupported)
                 val model = service.models.models.firstOrNull { it.id == language.modelId && language.code in it.languages }
                     ?: throw SpeechException(SpeechError.LanguageUnavailable)
-                val key = MessageSpeechKey(account, message.chatId, message.id, media.fileId, language, model.revision)
-                val cached = if (persist && !retry) cache.read(key) else null
+                val key = MessageSpeechKey(message.chatId, message.id, media.fileId, language, model.revision)
+                val cached = if (persist && !retry) cache.read(authorization, key) else null
                 if (cached != null) {
                     publish(LocalSpeechState.Ready(cached))
                     return@start
@@ -122,6 +125,7 @@ internal class LocalMessageSpeech(
                         }
                     }
                 }
+                if (!cache.isCurrent(authorization)) return@start
                 val file = observeFile(media.fileId)
                 val path = file.value.localPath ?: run {
                     publish(LocalSpeechState.Pending(null, LocalSpeechPhase.DownloadingInput))
@@ -131,6 +135,7 @@ internal class LocalMessageSpeech(
                 }
                 publish(LocalSpeechState.Pending(null))
                 var lastProgress = -1
+                if (!cache.isCurrent(authorization)) return@start
                 val result = service.recognize(language, progress = { fraction ->
                     val step = (fraction * 20).toInt()
                     if (step > lastProgress) {
@@ -138,7 +143,7 @@ internal class LocalMessageSpeech(
                         publish(LocalSpeechState.Pending(fraction))
                     }
                 }) { decodeSpeechAudio(path) }
-                if (persist) cache.save(key, result, canCommit = ownsResult)
+                if (persist) cache.save(authorization, key, result, canCommit = ownsResult)
                 publish(LocalSpeechState.Ready(result))
             } catch (cancelled: CancellationException) {
                 publish(null)
