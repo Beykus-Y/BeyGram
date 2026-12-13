@@ -78,6 +78,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -162,6 +163,8 @@ internal fun CameraCaptureScreen(
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     }
     var cameraPermissionSettingsRequired by remember { mutableStateOf(false) }
+    var audioPermissionSettingsRequired by rememberSaveable { mutableStateOf(false) }
+    var audioPermissionPending by remember { mutableStateOf(false) }
     val activity = remember(context) { context.findActivity() }
     val cameraPreviewDescription = stringResource(R.string.camera_preview_description)
     val currentPhoto by rememberUpdatedState(onPhoto)
@@ -188,7 +191,14 @@ internal fun CameraCaptureScreen(
     }
     val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         AppLockManager.get(context).clearExpectedExternalActivity()
+        audioPermissionPending = false
         audioGranted = granted
+        audioPermissionSettingsRequired = cameraPermissionNeedsSettings(
+            granted = granted,
+            showRationale = activity != null && ActivityCompat.shouldShowRequestPermissionRationale(
+                activity, Manifest.permission.RECORD_AUDIO
+            ),
+        )
     }
     LaunchedEffect(Unit) {
         if (!cameraGranted) {
@@ -203,6 +213,7 @@ internal fun CameraCaptureScreen(
         val cameraNowGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         cameraGranted = cameraNowGranted
         audioGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (audioGranted) audioPermissionSettingsRequired = false
         if (cameraNowGranted) {
             cameraPermissionSettingsRequired = false
             if (!wasGranted) error = null
@@ -305,15 +316,27 @@ internal fun CameraCaptureScreen(
                     )
                 }
             }
+            fun canNavigateForAudio() = controller.mode == CameraCaptureMode.Video && !audioGranted &&
+                !audioPermissionPending && !controller.recording && !controller.startingRecording &&
+                controller.videoShutterState != CameraVideoShutterState.Finalizing
             CameraChrome(
                 controller = controller,
                 settingsExpanded = settingsExpanded,
                 onBottomControlsTopChanged = { bottomChromeTopPx = it },
                 onSettingsExpandedChange = { settingsExpanded = it },
                 audioGranted = audioGranted,
+                audioPermissionSettingsRequired = audioPermissionSettingsRequired,
+                audioPermissionPending = audioPermissionPending,
                 error = error,
                 onDismissError = { error = null },
-                onRequestAudio = { AppLockManager.get(context).expectExternalActivity(); audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                onRequestAudio = {
+                    if (canNavigateForAudio()) {
+                        audioPermissionPending = true
+                        AppLockManager.get(context).expectExternalActivity()
+                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                onOpenAudioSettings = { if (canNavigateForAudio()) context.openAppSettings() },
                 onClose = { controller.close(); onClose() }
             )
             if (controller.countdown > 0) CountdownOverlay(controller)
@@ -355,9 +378,12 @@ private fun CameraChrome(
     onBottomControlsTopChanged: (Float) -> Unit,
     onSettingsExpandedChange: (Boolean) -> Unit,
     audioGranted: Boolean,
+    audioPermissionSettingsRequired: Boolean,
+    audioPermissionPending: Boolean,
     error: String?,
     onDismissError: () -> Unit,
     onRequestAudio: () -> Unit,
+    onOpenAudioSettings: () -> Unit,
     onClose: () -> Unit
 ) {
     val recording = controller.recording || controller.startingRecording
@@ -439,13 +465,15 @@ private fun CameraChrome(
                         CameraIconControl(Icons.Rounded.Close, stringResource(R.string.common_close), onDismissError)
                     }
                 }
-                if (controller.mode == CameraCaptureMode.Video && !audioGranted) {
-                    Text(
-                        stringResource(R.string.camera_permission_audio_missing),
-                        color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    )
-                }
+                CameraAudioPermissionNotice(
+                    mode = controller.mode,
+                    granted = audioGranted,
+                    settingsRequired = audioPermissionSettingsRequired,
+                    pending = audioPermissionPending,
+                    takeActive = recording || controller.videoShutterState == CameraVideoShutterState.Finalizing,
+                    onRequest = onRequestAudio,
+                    onOpenSettings = onOpenAudioSettings,
+                )
                 if (recording) {
                     val elapsed = (controller.elapsedMs / 1000L).toInt()
                     Text(
@@ -474,7 +502,7 @@ private fun CameraChrome(
                     Spacer(Modifier.height(8.dp))
                 }
                 if (!recording) {
-                    ModeSwitch(controller, audioGranted, onRequestAudio)
+                    CameraModeSwitch(controller.mode, controller::selectMode)
                     CameraCaptureSummary(controller)
                     Spacer(Modifier.height(6.dp))
                 } else {
@@ -1040,24 +1068,67 @@ private fun CameraDurationChips(videoLimitSeconds: Int, onSetVideoLimit: (Int) -
     }
 }
 
+/** Selecting an optional recording mode never requests the microphone. */
 @Composable
-private fun ModeSwitch(controller: CameraCaptureController, audioGranted: Boolean, onRequestAudio: () -> Unit) {
+internal fun CameraModeSwitch(
+    mode: CameraCaptureMode,
+    onSelectMode: (CameraCaptureMode) -> Unit,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         CameraValueChip(
             text = stringResource(R.string.camera_mode_photo),
-            selected = controller.mode == CameraCaptureMode.Photo,
+            selected = mode == CameraCaptureMode.Photo,
             description = stringResource(R.string.camera_mode_photo_description),
-            onClick = { controller.selectMode(CameraCaptureMode.Photo) }
+            onClick = { onSelectMode(CameraCaptureMode.Photo) }
         )
         CameraValueChip(
             text = stringResource(R.string.camera_mode_video),
-            selected = controller.mode == CameraCaptureMode.Video,
+            selected = mode == CameraCaptureMode.Video,
             description = stringResource(R.string.camera_mode_video_description),
-            onClick = {
-                controller.selectMode(CameraCaptureMode.Video)
-                if (!audioGranted) onRequestAudio()
-            }
+            onClick = { onSelectMode(CameraCaptureMode.Video) }
         )
+    }
+}
+
+/** Actionable recovery for optional video audio, without blocking silent recording. */
+@Composable
+internal fun CameraAudioPermissionNotice(
+    mode: CameraCaptureMode,
+    granted: Boolean,
+    settingsRequired: Boolean,
+    pending: Boolean,
+    takeActive: Boolean,
+    onRequest: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    if (mode != CameraCaptureMode.Video || granted) return
+    val explanation = stringResource(R.string.camera_permission_audio_missing)
+    FlowRow(
+        modifier = Modifier.padding(bottom = 6.dp).clip(styledShape(16.dp))
+            .background(Color.Black.copy(alpha = 0.72f)).padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.camera_permission_audio_status),
+            color = Color.White, fontSize = 12.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(vertical = 8.dp).clearAndSetSemantics { contentDescription = explanation },
+        )
+        if (!takeActive) {
+            TextButton(
+                onClick = if (settingsRequired) onOpenSettings else onRequest,
+                enabled = !pending,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("camera_audio_permission_action"),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (settingsRequired) R.string.camera_permission_settings_action else R.string.camera_permission_audio_action,
+                    ),
+                    color = Color.White.copy(alpha = if (pending) 0.55f else 1f),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
 }
 
@@ -1073,9 +1144,20 @@ private fun CameraShutter(controller: CameraCaptureController) {
         else -> stringResource(R.string.camera_record_start_description)
     }
     val enabled = if (video) videoShutter.enabled else controller.ready && !controller.photoBusy
+    CameraShutterFace(video, videoShutter, description, enabled, controller::shutter)
+}
+
+@Composable
+internal fun CameraShutterFace(
+    video: Boolean,
+    videoShutter: CameraVideoShutterState,
+    description: String,
+    enabled: Boolean,
+    onShutter: () -> Unit,
+) {
     Box(
         Modifier.size(76.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f))
-            .clickable(enabled = enabled, role = Role.Button, onClick = controller::shutter)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onShutter)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
@@ -1156,7 +1238,10 @@ private fun Context.openAppSettings() {
         .setData(Uri.parse("package:$packageName"))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { startActivity(intent) }
-        .onFailure { Log.w("BGCamera", "camera_permission_settings_unavailable") }
+        .onFailure {
+            AppLockManager.get(this).clearExpectedExternalActivity()
+            Log.w("BGCamera", "camera_permission_settings_unavailable")
+        }
 }
 
 internal const val CameraRecordedPreviewTag = "cameraRecordedPreview"

@@ -50,6 +50,8 @@
     <string name="camera_permission_title">Camera access needed</string>
     <string name="camera_permission_message">Allow BeyGram to use the camera so you can take photos and videos without leaving the chat.</string>
     <string name="camera_permission_audio_missing">Without microphone access the video will be recorded silently.</string>
+    <string name="camera_permission_audio_status">Video without sound</string>
+    <string name="camera_permission_audio_action">Allow microphone</string>
     <string name="camera_permission_action">Allow</string>
     <string name="camera_permission_denied">Camera access was not granted</string>
     <string name="camera_permission_settings_hint">Allow camera access in the BeyGram app settings.</string>
