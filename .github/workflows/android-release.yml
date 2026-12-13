@@ -306,13 +306,20 @@ jobs:
           sudo chmod a+rw /dev/kvm
           "$sdkmanager" --install emulator platform-tools "$system_image"
           emulator -accel-check
-          printf 'no\n' | "$avdmanager" create avd --name bgvox_synthetic --package "$system_image"
+          # Select a stock hardware profile to skip the interactive custom-profile question.
+          timeout 45 "$avdmanager" create avd --name bgvox_synthetic --package "$system_image" --device pixel_2 </dev/null
+          echo 'BG_VOX_AVD_CREATED'
           emulator -avd bgvox_synthetic -no-window -no-audio -no-snapshot -no-boot-anim \
             -accel on -gpu swiftshader_indirect -port 5554 > "$RUNNER_TEMP/bgvox-emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           export ANDROID_SERIAL=emulator-5554
-          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 3; done'
+          if ! timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 3; done'; then
+            adb devices -l || true
+            tail -n 120 "$RUNNER_TEMP/bgvox-emulator.log"
+            exit 1
+          fi
+          echo 'BG_VOX_GUEST_BOOT_COMPLETED'
           guest_abis="$(adb shell getprop ro.product.cpu.abilist | tr -d '\r')"
           [[ ",$guest_abis," == *",arm64-v8a,"* ]]
           # Disconnect guest egress before installing/starting either fresh APK. No microphone grant or account.
