@@ -57,6 +57,138 @@ def _brace_block(source: str, opener: str) -> str:
     raise AssertionError(f"Unbalanced block starting at {opener!r}")
 
 
+def _strip_comments(source: str) -> str:
+    """Remove Kotlin/Gradle comments while leaving string literals byte-for-byte intact.
+
+    A plain ``re.sub(r"//.*", ...)`` would also delete ``//`` inside a URL or a string and
+    could unbalance quotes. This scanner copies normal, triple-quoted and character literals
+    verbatim and only drops real ``//`` line and ``/* ... */`` block comments.
+    """
+    result = []
+    index = 0
+    length = len(source)
+    while index < length:
+        char = source[index]
+        next_char = source[index + 1] if index + 1 < length else ""
+        if source.startswith('"""', index):
+            end = source.find('"""', index + 3)
+            if end == -1:
+                result.append(source[index:])
+                break
+            result.append(source[index:end + 3])
+            index = end + 3
+        elif char == '"':
+            end = index + 1
+            while end < length:
+                if source[end] == "\\":
+                    end += 2
+                    continue
+                if source[end] == '"':
+                    end += 1
+                    break
+                end += 1
+            result.append(source[index:end])
+            index = end
+        elif char == "'":
+            end = index + 1
+            while end < length:
+                if source[end] == "\\":
+                    end += 2
+                    continue
+                if source[end] == "'":
+                    end += 1
+                    break
+                end += 1
+            result.append(source[index:end])
+            index = end
+        elif char == "/" and next_char == "/":
+            newline = source.find("\n", index)
+            index = length if newline == -1 else newline
+        elif char == "/" and next_char == "*":
+            end = source.find("*/", index + 2)
+            if end == -1:
+                result.append(source[index:])
+                break
+            result.append("\n" * source.count("\n", index, end))
+            index = end + 2
+        else:
+            result.append(char)
+            index += 1
+    return "".join(result)
+
+
+def _call_blocks(source: str, name: str) -> list:
+    """Return each balanced ``name(...)`` call, ignoring parentheses inside quoted strings.
+
+    ``source`` should already have comments stripped; otherwise a commented-out call would be
+    returned as if it were live code.
+    """
+    blocks = []
+    search_from = 0
+    while True:
+        start = source.find(name, search_from)
+        if start == -1:
+            return blocks
+        cursor = start + len(name)
+        while cursor < len(source) and source[cursor].isspace():
+            cursor += 1
+        if cursor >= len(source) or source[cursor] != "(":
+            search_from = start + len(name)
+            continue
+        depth = 0
+        quote = ""
+        escaped = False
+        for index in range(cursor, len(source)):
+            char = source[index]
+            if quote:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == quote:
+                    quote = ""
+                continue
+            if char in ('"', "'"):
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    blocks.append(source[start:index + 1])
+                    search_from = index + 1
+                    break
+        else:
+            raise AssertionError(f"Unbalanced call to {name!r} at offset {start}")
+
+
+def _measurement_problems(source: str, metric: str) -> list:
+    """Return protocol violations for every ``measureRepeated`` block in a scenario file.
+
+    The 5-run rule lives in the ``ITERATIONS`` constant, but only an actual
+    ``iterations = ITERATIONS`` argument inside each measured block applies it. A hardcoded
+    ``iterations = 1`` next to an unused constant must be reported, not ignored.
+    """
+    blocks = _call_blocks(_strip_comments(source), "measureRepeated")
+    if not blocks:
+        return ["no measureRepeated(...) call found"]
+    problems = []
+    for number, block in enumerate(blocks, 1):
+        if "iterations = ITERATIONS" not in block:
+            problems.append(
+                f"measureRepeated #{number}: iterations is not assigned from ITERATIONS"
+            )
+        if f"metrics = listOf({metric}())" not in block:
+            problems.append(
+                f"measureRepeated #{number}: metrics does not configure {metric}()"
+            )
+        if re.search(r"iterations\s*=\s*\d+", block):
+            problems.append(
+                f"measureRepeated #{number}: iterations is a hardcoded number"
+            )
+    return problems
+
+
 class MacrobenchmarkInfrastructureTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -84,9 +216,14 @@ class MacrobenchmarkInfrastructureTest(unittest.TestCase):
 
     def test_benchmark_never_shares_the_product_application_id(self):
         # The single most dangerous regression: a shared id would install this debug-signed
-        # build over Dev or Stable and destroy the owner's account.
+        # build over Dev or Stable and destroy the owner's account. Comments are stripped so a
+        # commented-out assignment cannot satisfy the isolation guard.
         block = _brace_block(self.app, 'create("benchmark")')
-        self.assertIn('applicationIdSuffix = ".benchmark"', block)
+        self.assertIn(
+            'applicationIdSuffix = ".benchmark"',
+            _strip_comments(block),
+            "the benchmark build must set its own applicationIdSuffix in code, not only in a comment",
+        )
 
     def test_profileable_overlay_is_present(self):
         tree = ET.parse(BENCHMARK_MANIFEST)
@@ -107,6 +244,8 @@ class MacrobenchmarkInfrastructureTest(unittest.TestCase):
         self.assertIn("fun coldStartupWithBaselineProfile()", source)
         self.assertIn("StartupTimingMetric()", source)
         self.assertEqual("5", self._iterations(source))
+        # The constant is unused unless every measured block assigns it and keeps the metric.
+        self.assertEqual([], _measurement_problems(source, "StartupTimingMetric"))
 
     def test_navigation_and_scroll_scenarios_exist_with_five_iterations(self):
         source = _read(MACROBENCHMARK_SRC / "ChatNavigationBenchmark.kt")
@@ -115,6 +254,54 @@ class MacrobenchmarkInfrastructureTest(unittest.TestCase):
                 self.assertIn(f"fun {scenario}()", source)
         self.assertIn("FrameTimingMetric()", source)
         self.assertEqual("5", self._iterations(source))
+        self.assertEqual([], _measurement_problems(source, "FrameTimingMetric"))
+
+    # -- regression controls for the comment-aware guards ------------------
+
+    def test_commented_application_id_suffix_is_not_accepted(self):
+        # P2 control: the old assertIn matched this commented line and passed.
+        source = (
+            'create("benchmark") {\n'
+            '    // applicationIdSuffix = ".benchmark"\n'
+            '}\n'
+        )
+        block = _brace_block(source, 'create("benchmark")')
+        self.assertNotIn(
+            'applicationIdSuffix = ".benchmark"',
+            _strip_comments(block),
+            "a commented applicationIdSuffix must not satisfy the isolation guard",
+        )
+
+    def test_comment_stripping_preserves_string_literals(self):
+        source = (
+            'val marker = "applicationIdSuffix = \\".benchmark\\""\n'
+            '// applicationIdSuffix = ".benchmark"\n'
+            'val scheme = "https://example.test/*not-a-comment*/"\n'
+        )
+        stripped = _strip_comments(source)
+        self.assertIn('"applicationIdSuffix = \\".benchmark\\""', stripped)
+        self.assertIn('"https://example.test/*not-a-comment*/"', stripped)
+        self.assertNotIn("// applicationIdSuffix", stripped)
+
+    def test_hardcoded_iterations_in_measure_block_are_rejected(self):
+        # P2 control: an unused ITERATIONS constant used to hide a hardcoded iterations = 1.
+        source = """
+class FakeBenchmark {
+    @Test
+    fun scenario() = benchmarkRule.measureRepeated(
+        packageName = packageName,
+        metrics = listOf(StartupTimingMetric()),
+        iterations = 1,
+    ) { }
+
+    private companion object {
+        const val ITERATIONS = 5
+    }
+}
+"""
+        problems = _measurement_problems(source, "StartupTimingMetric")
+        self.assertTrue(any("hardcoded" in problem for problem in problems), problems)
+        self.assertTrue(any("ITERATIONS" in problem for problem in problems), problems)
 
     def test_baseline_generator_stays_wired(self):
         source = _read(MACROBENCHMARK_SRC / "BaselineProfileGenerator.kt")
