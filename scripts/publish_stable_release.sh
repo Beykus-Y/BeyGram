@@ -10,13 +10,26 @@ test -s "apks/$apk_name"
 jq -e --arg apk "$apk_name" --arg version "$VERSION" \
   '.apkName == $apk and .versionName == $version' apks/BeyGram-stable-update.json >/dev/null
 
-# Read-only tag/release preflight, including idempotent public release retries.
+# Resolve only the exact Git tag ref, never a branch or an abbreviated commit.
+# HTTP 404 is absence for this route; validation/permission/transport errors are not.
 tag_err="$RUNNER_TEMP/tag.err"
-if tag_sha=$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>"$tag_err"); then
-  [[ "$tag_sha" =~ ^[0-9a-f]{40}$ ]]
-elif grep -qE 'HTTP (404|422)' "$tag_err"; then
-  tag_sha=""
-else
+tag_sha=""
+if tag_ref=$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>"$tag_err"); then
+  jq -e --arg ref "refs/tags/$tag" '.ref == $ref' <<< "$tag_ref" >/dev/null
+  object=$(jq -ec '.object' <<< "$tag_ref")
+  for depth in {0..4}; do
+    kind=$(jq -er '.type' <<< "$object")
+    object_sha=$(jq -er '.sha' <<< "$object")
+    [[ "$object_sha" =~ ^[0-9a-f]{40}$ ]]
+    if [ "$kind" = commit ]; then
+      tag_sha="$object_sha"
+      break
+    fi
+    [ "$kind" = tag ] || { echo '::error::Stable version tag is not a commit.' >&2; exit 1; }
+    object=$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/tags/$object_sha" --jq .object)
+  done
+  test -n "$tag_sha"
+elif ! grep -qE 'HTTP 404([^0-9]|$)' "$tag_err"; then
   echo '::error::Cannot verify the Stable release tag.' >&2
   exit 1
 fi
@@ -27,17 +40,28 @@ fi
 
 release_err="$RUNNER_TEMP/release.err"
 release_exists=false
-if release=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets 2>"$release_err"); then
+if release=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,isDraft,assets 2>"$release_err"); then
+  jq -e --arg tag "$tag" '.tagName == $tag' <<< "$release" >/dev/null
   release_exists=true
   draft=$(jq -er '.isDraft | if type == "boolean" then tostring else error("invalid isDraft") end' <<< "$release")
   if [ "$draft" = false ]; then
+    # A published release has a real, immutable version tag.
+    test -n "$tag_sha"
     # Public releases are immutable and a retry must not advance any durable epoch.
     jq -e --arg apk "$apk_name" '([.assets[].name] | index($apk) != null) and
       ([.assets[].name] | index("BeyGram-stable-update.json") != null)' <<< "$release" >/dev/null
     echo "::notice::Release $tag is already published; leaving it unchanged."
     exit 0
   fi
-elif ! grep -qiE '(^release not found$|HTTP 404)' "$release_err"; then
+  if [ -z "$tag_sha" ]; then
+    # A draft can exist without a Git tag. A mutable branch name or stale target
+    # would let a retry publish assets for a different commit.
+    jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha' <<< "$release" >/dev/null || {
+      echo '::error::Tagless Stable draft is not pinned to this APK commit.' >&2
+      exit 1
+    }
+  fi
+elif ! grep -qiE '(^release not found$|HTTP 404([^0-9]|$))' "$release_err"; then
   echo '::error::Cannot verify whether a Stable release already exists.' >&2
   exit 1
 fi

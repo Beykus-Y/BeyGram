@@ -32,11 +32,30 @@ class StableReleaseMutationTest(unittest.TestCase):
         exit 12
         """)
         self.write_bin("gh", r"""
-        if [ "$1" = api ]; then echo "$TAG_SHA"; exit 0; fi
+        if [ "$1" = api ]; then
+          case "$TAG_STATUS" in
+            missing) echo "HTTP 404" >&2; exit 1 ;;
+            ambiguous) echo "HTTP 422" >&2; exit 1 ;;
+            annotated)
+              if [[ "$4" == */git/ref/tags/* ]]; then
+                printf '{"ref":"refs/tags/v0.0.8.0","object":{"type":"tag","sha":"%s"}}\n' "$TAG_OBJECT"
+              else
+                printf '{"type":"%s","sha":"%s"}\n' "$PEELED_TYPE" "$TAG_SHA"
+              fi
+              exit 0 ;;
+
+            found) printf '{"ref":"refs/tags/v0.0.8.0","object":{"type":"commit","sha":"%s"}}\n' "$TAG_SHA"; exit 0 ;;
+          esac
+          exit 13
+        fi
         if [ "$1 $2" = "release view" ]; then
           if [ "$VIEW" = inaccessible ]; then echo "HTTP 403" >&2; exit 1; fi
           if [ "$VIEW" = public ]; then
-            echo '{"isDraft":false,"assets":[{"name":"BeyGram-0.0.8.0-prod-release.apk"},{"name":"BeyGram-stable-update.json"}]}'
+            echo '{"tagName":"v0.0.8.0","isDraft":false,"assets":[{"name":"BeyGram-0.0.8.0-prod-release.apk"},{"name":"BeyGram-stable-update.json"}]}'
+            exit 0
+          fi
+          if [ "$VIEW" = draft ] && { [ ! -f "$MUTATIONS" ] || ! grep -q 'release upload' "$MUTATIONS"; }; then
+            printf '{"tagName":"v0.0.8.0","targetCommitish":"%s","isDraft":true,"assets":[]}\n' "$DRAFT_TARGET"
             exit 0
           fi
           if [ -f "$MUTATIONS" ] && grep -q 'release upload' "$MUTATIONS"; then
@@ -59,6 +78,7 @@ class StableReleaseMutationTest(unittest.TestCase):
         env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}", GH_TOKEN="fixture",
                    GITHUB_REPOSITORY="fixture/example", GITHUB_EVENT_NAME="workflow_dispatch",
                    GITHUB_SHA=TARGET, TAG_SHA=TARGET, VERSION="0.0.8.0", VIEW="missing",
+                   TAG_STATUS="found", DRAFT_TARGET=TARGET, TAG_OBJECT="d" * 40, PEELED_TYPE="commit",
                    APPROVE_STORAGE_EPOCH="61", MUTATIONS=str(mutations), RUNNER_TEMP=str(self.root))
         result = subprocess.run(["bash", str(SCRIPTS / "publish_stable_release.sh")],
                                 env=env | overrides, cwd=self.root, capture_output=True, text=True)
@@ -66,6 +86,9 @@ class StableReleaseMutationTest(unittest.TestCase):
 
     def test_conflict_unverifiable_state_and_missing_approval_do_not_mutate(self):
         for kwargs in ({"TAG_SHA": "b" * 40}, {"VIEW": "inaccessible"}, {"APPROVE_STORAGE_EPOCH": ""},
+                       {"TAG_STATUS": "ambiguous"}, {"TAG_STATUS": "annotated", "PEELED_TYPE": "blob"},
+                       {"TAG_STATUS": "annotated", "TAG_SHA": "b" * 40}, {"TAG_STATUS": "missing", "VIEW": "draft", "DRAFT_TARGET": "main"},
+                       {"TAG_STATUS": "missing", "VIEW": "draft", "DRAFT_TARGET": "b" * 40},
                        {"GITHUB_EVENT_NAME": "push"}):
             with self.subTest(kwargs=kwargs):
                 result, mutations = self.invoke(**kwargs)
@@ -82,6 +105,16 @@ class StableReleaseMutationTest(unittest.TestCase):
         result, mutations = self.invoke(VIEW="public")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(mutations, [])
+
+    def test_tagless_draft_retry_requires_exact_sha_and_does_not_create_new_release(self):
+        result, mutations = self.invoke(TAG_STATUS="missing", VIEW="draft", DRAFT_TARGET=TARGET)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(mutations, ["floor", "release edit", "release upload", "release edit"])
+
+    def test_annotated_tag_resolves_exact_commit(self):
+        result, mutations = self.invoke(TAG_STATUS="annotated")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(mutations, ["floor", "release create", "release upload", "release edit"])
 
     def test_approved_preflight_records_floor_before_release_mutations(self):
         result, mutations = self.invoke()
