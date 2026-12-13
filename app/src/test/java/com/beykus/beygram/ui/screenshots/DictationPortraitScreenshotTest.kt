@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.runtime.Composable
@@ -118,11 +120,14 @@ class DictationPortraitScreenshotTest {
                 chat = chat, info = profile, lastSeenStyle = LastSeenStyle.Relative,
                 onBack = {}, onInfo = {}, onSearch = {}, observeFile = { unusedFile }, downloadFile = {},
             )
-            Column(
-                Modifier.weight(1f).fillMaxWidth().padding(bottom = 10.dp),
+            // The real timeline is newest-first and reverse laid out so the newest message
+            // stays visible when the editor expands. A plain Column would crop it at the bottom.
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = 10.dp),
+                reverseLayout = true,
                 verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom),
             ) {
-                messages.forEach { message ->
+                items(messages.asReversed(), key = { it.id }) { message ->
                     MessageBubble(
                         message = message, observeFile = { unusedFile }, onDownloadFile = {},
                         isRead = true, onOpen = {}, onReaction = { _, _ -> },
@@ -170,11 +175,10 @@ class DictationPortraitScreenshotTest {
     private val unusedFile = MutableStateFlow(MediaFileState(0))
     private val noEmoji = MutableStateFlow<CustomEmoji?>(null)
     private val messages = listOf(
-        "Привет! Ты посмотрела план на неделю?" to true,
+        "Привет! Смотрела план?" to true,
         "Да, только что дочитала." to false,
         "Что стоит поменять?" to true,
         "Я бы перенесла встречу на четверг." to false,
-        "Так даже удобнее. Давай на 14:00?" to true,
         "Хорошо, тогда обновлю документ." to false,
         "И добавь туда список вопросов." to true,
         "Успею до обеда." to false,
