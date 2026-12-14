@@ -3,11 +3,13 @@ package com.beykus.beygram.ui.screens.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Videocam
@@ -47,6 +49,19 @@ import android.os.SystemClock
 import kotlin.math.abs
 import android.util.Log
 
+internal data class DictationTrailingVoiceAction(
+    val ui: DictationUiState,
+    val locked: Boolean,
+    val onSend: () -> Unit,
+) {
+    val indicatorOnly: Boolean
+        get() = !locked && (ui.phase == DictationPhase.Preparing || ui.phase == DictationPhase.Listening)
+    val canSend: Boolean
+        get() = !indicatorOnly && ui.canSendVoice && (ui.hasVoice || ui.elapsedMs > 0L)
+    val busy: Boolean
+        get() = ui.phase == DictationPhase.Preparing || ui.phase == DictationPhase.Finalizing || ui.sendingVoice
+}
+
 @Composable
 internal fun RecordingControlButton(
     mode: ComposerRecordingMode,
@@ -70,6 +85,7 @@ internal fun RecordingControlButton(
     onIdleAction: (() -> Unit)? = null,
     idleDictationAvailable: Boolean = false,
     activeIndicator: Boolean = false,
+    dictationVoice: DictationTrailingVoiceAction? = null,
 ) {
     val palette = beyGramPalette()
     // Material 3 draws the idle voice control as a filled tonal circle, apart from the grey field beside it.
@@ -85,9 +101,11 @@ internal fun RecordingControlButton(
     val dragOffset by rememberUpdatedState(onDragOffset)
     val activeClick by rememberUpdatedState(onActiveClick)
     val activeAction by rememberUpdatedState(onActiveAction)
-    val currentActiveEnabled by rememberUpdatedState(activeEnabled)
+    val showingIndicator = active && (dictationVoice?.indicatorOnly ?: activeIndicator)
+    val currentVoice by rememberUpdatedState(dictationVoice.takeIf { active })
+    val currentActiveEnabled by rememberUpdatedState(dictationVoice?.let { it.canSend && !canceling } ?: activeEnabled)
     // Do not key pointerInput on this state: the first hold must keep its release callback.
-    val ignoreNewIndicatorGesture by rememberUpdatedState(active && activeIndicator)
+    val ignoreNewIndicatorGesture by rememberUpdatedState(showingIndicator)
     val idleAction by rememberUpdatedState(onIdleAction)
     val cancelDistance = with(LocalDensity.current) { 92.dp.toPx() }
     val lockDistance = with(LocalDensity.current) { 72.dp.toPx() }
@@ -100,32 +118,40 @@ internal fun RecordingControlButton(
     val modeLabel = stringResource(R.string.recording_a11y_switch_mode)
     val cancelLabel = stringResource(R.string.recording_a11y_cancel)
     val sendLabel = stringResource(R.string.recording_a11y_send)
+    val activeLabel = if (dictationVoice != null) {
+        stringResource(if (showingIndicator) R.string.bg_speech_dictation else R.string.bg_speech_send_voice)
+    } else activeDescription ?: lockLabel
+    val currentActiveIcon = if (dictationVoice != null) Icons.Rounded.GraphicEq else activeIcon
+    val primaryTag = if (active && dictationVoice != null && !showingIndicator) {
+        Modifier.testTag("dictation_primary_send")
+    } else Modifier
 
     // Semantics OnClick is used by TalkBack/Switch Access; it is deliberately
     // separate from raw tap/long-press so physical Telegram-style gestures stay intact.
-    Box(Modifier.size(ComposerButtonSize).semantics(mergeDescendants = true) {
-            val showingIndicator = active && activeIndicator
+    Box(Modifier.size(ComposerButtonSize).then(primaryTag).semantics(mergeDescendants = true) {
             if (!showingIndicator) role = Role.Button
-            contentDescription = if (active) activeDescription ?: lockLabel else startLabel
+            contentDescription = if (active) activeLabel else startLabel
             val clickEnabled = !showingIndicator && enabled && !(active && currentActiveEnabled == false)
             if (!clickEnabled) {
                 if (!showingIndicator) disabled()
             }
             else {
-                onClick(label = if (active) activeDescription ?: lockLabel else startLabel) {
+                onClick(label = if (active) activeLabel else startLabel) {
                     if (!enabled || (active && currentActiveEnabled == false)) false
                     else {
-                        if (active) (activeClick ?: lock).invoke() else accessibleStart()
+                        if (active) (currentVoice?.onSend ?: activeClick ?: lock).invoke() else accessibleStart()
                         true
                     }
                 }
-                customActions = if (active) listOf(
-                    CustomAccessibilityAction(cancelLabel) { release(true); true },
-                    CustomAccessibilityAction(activeActionLabel ?: sendLabel) {
-                        if (activeActionLabel != null) activeAction?.invoke() else release(false)
-                        true
+                customActions = if (active) buildList {
+                    add(CustomAccessibilityAction(cancelLabel) { release(true); true })
+                    if (dictationVoice == null) {
+                        add(CustomAccessibilityAction(activeActionLabel ?: sendLabel) {
+                            if (activeActionLabel != null) activeAction?.invoke() else release(false)
+                            true
+                        })
                     }
-                ) else buildList {
+                } else buildList {
                     add(CustomAccessibilityAction(modeLabel) { tap(); true })
                     if (idleActionLabel != null && idleAction != null) {
                         add(CustomAccessibilityAction(idleActionLabel) {
@@ -140,6 +166,18 @@ internal fun RecordingControlButton(
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 if (ignoreNewIndicatorGesture) return@awaitEachGesture
+                if (currentVoice != null) {
+                    // A standalone tap uses the same primary action as accessibility. The
+                    // gesture that originally started capture still follows the hold logic below.
+                    if (currentActiveEnabled != true) return@awaitEachGesture
+                    val up = waitForUpOrCancellation()
+                    val voice = currentVoice
+                    if (up != null && voice != null && currentActiveEnabled == true) {
+                        up.consume()
+                        voice.onSend()
+                    }
+                    return@awaitEachGesture
+                }
                 var change = down
                 val deadline = SystemClock.uptimeMillis() + longPressTimeout
                 while (change.pressed && SystemClock.uptimeMillis() < deadline) {
@@ -198,20 +236,22 @@ internal fun RecordingControlButton(
         }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(ComposerButtonSize).graphicsLayer { translationX = dragX.floatValue; translationY = dragY.floatValue }
             .clip(CircleShape).testTag("recording_control_button"), contentAlignment = Alignment.Center) {
-            if (active && activeIndicator && activeIcon != null) {
-                // Dictation sends only via the labelled dock action. This node keeps the ongoing
-                // microphone gesture, but its face and semantics are a status indicator, not Send.
+            if (showingIndicator && currentActiveIcon != null) {
+                // While the original press is held, this face indicates capture, not Send.
                 ComposerMaterial(
                     if (canceling) palette.danger else palette.accentSoft,
                     CircleShape, embedded = true, compactControl = true,
                 )
                 Icon(
-                    activeIcon, contentDescription = null,
+                    currentActiveIcon, contentDescription = null,
                     tint = if (canceling) palette.onAccent else palette.accentInk,
                     modifier = Modifier.size(ComposerIconSize).testTag("recording_control_dictation_indicator"),
                 )
-            } else if (active && activeIcon != null) {
-                DictationVoiceSendControlFace(canSend = currentActiveEnabled ?: enabled)
+            } else if (active && currentActiveIcon != null) {
+                DictationVoiceSendControlFace(
+                    canSend = enabled && (currentActiveEnabled ?: true),
+                    busy = dictationVoice?.busy == true,
+                )
             } else {
                 ComposerMaterial(
                     when {

@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -449,7 +448,9 @@ internal fun ChatComposerSection(
             }
         }
     }
-    if (dictationAction != null && !recordingActive) {
+    val dictationModelReady = dictation.entryStatus == R.string.bg_speech_model_ready
+    val dictationInRecorder = dictationModelReady && showRecord && recordingMode == ComposerRecordingMode.Voice
+    if (dictationAction != null && !recordingActive && !dictationModelReady) {
         DictationComposerEntry(dictation.entryStatus, onClick = dictationAction)
     }
     val embeddedAttachments = !editing && attachments.active && !attachments.menuOpen && !stickerPanelOpen
@@ -471,6 +472,12 @@ internal fun ChatComposerSection(
                 }
                 AttachmentButton(attachments, enabled = !sending && !inlineSending, embedded = embeddedAttachments)
                 Spacer(Modifier.width(8.dp))
+                // A typed draft or the video button already occupies Send/Record. Keep a compact dictation
+                // entry in those states only; the ready voice recorder itself is the entry when it fits.
+                if (dictationAction != null && dictationModelReady && !dictationInRecorder) {
+                    DictationEntryAction(enabled = true, onClick = dictationAction)
+                    Spacer(Modifier.width(8.dp))
+                }
             } else Spacer(Modifier.width(8.dp))
         }
         if (audioNote.active) AudioNoteRecordingDock(audioNote, Modifier.weight(1f), onCancel = audioNote::discardLocked)
@@ -487,7 +494,6 @@ internal fun ChatComposerSection(
                         allowCopy = !chat.isSecret && !chat.hasProtectedContent,
                         onEdit = dictation.editText,
                         onAccept = { dictation.acceptText() },
-                        onSendVoice = dictation.sendVoice,
                         onCancel = dictation.cancel,
                     )
                 } else DictationVoiceRecordingDock(
@@ -502,8 +508,8 @@ internal fun ChatComposerSection(
                         dictation.finish()
                     },
                     canceling = recordingCanceling,
-                    onSendVoice = dictation.sendVoice,
                     inlineTranscript = true,
+                    sendVoiceInComposer = true,
                 )
             }
         }
@@ -541,12 +547,10 @@ internal fun ChatComposerSection(
                 }
             } else null)
         }
-        if (!dictationReview) Spacer(Modifier.width(8.dp))
-        // Keep the same pointer-input node mounted while recording. Removing the button here
-        // cancels its gesture coroutine immediately after onStart changes active to true.
-        if (dictationReview) {
-            // The temporary inline text editor owns its actions. Nothing here sends text.
-        } else if (recordingActive && recordingLocked && !dictationActive) Box(
+        Spacer(Modifier.width(8.dp))
+        // Keep the same pointer-input node mounted while recording. It owns the hold/release gesture,
+        // then switches to the composer’s actual Send action after the recording is locked or ready.
+        if (recordingActive && recordingLocked && !dictationActive) Box(
             Modifier.size(ComposerButtonSize)
                 .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button) {
                     if (recordingMode == ComposerRecordingMode.Voice) audioNote.finishLocked() else videoNote.sendLocked()
@@ -560,16 +564,13 @@ internal fun ChatComposerSection(
             mode = recordingMode,
             active = recordingActive,
             canceling = recordingCanceling,
-            // Keep the pointerInput node alive from onStart (Preparing) through the current hold/release gesture;
-            // the dictation face is only a recording indicator. Sending is a separate labelled dock action.
             enabled = !sending && !busy && (!dictationActive || !dictationUi.sendingVoice),
-            activeDescription = if (dictationActive) stringResource(R.string.bg_speech_dictation) else null,
-            activeIcon = if (dictationActive) Icons.Rounded.GraphicEq else null,
-            activeIndicator = dictationActive,
-            activeEnabled = if (dictationActive) false else null,
-            idleActionLabel = if (dictationAction != null) stringResource(R.string.bg_speech_entry_title) else null,
-            onIdleAction = dictationAction,
-            idleDictationAvailable = dictationAction != null,
+            dictationVoice = if (dictationActive) DictationTrailingVoiceAction(
+                ui = dictationUi, locked = dictationLocked, onSend = dictation.sendVoice,
+            ) else null,
+            idleActionLabel = if (dictationInRecorder && dictationAction != null) stringResource(R.string.bg_speech_entry_title) else null,
+            onIdleAction = dictationAction.takeIf { dictationInRecorder },
+            idleDictationAvailable = dictationInRecorder && dictationAction != null,
             onTap = {
                 if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice)
             },

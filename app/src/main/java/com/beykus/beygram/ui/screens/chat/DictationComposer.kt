@@ -430,7 +430,7 @@ internal fun DictationInlineReview(
     allowCopy: Boolean,
     onEdit: (String) -> Unit,
     onAccept: () -> Unit,
-    onSendVoice: () -> Unit,
+    onSendVoice: (() -> Unit)? = null,
     onCancel: () -> Unit,
 ) {
     val palette = beyGramPalette()
@@ -478,9 +478,9 @@ internal fun DictationInlineReview(
                         enabled = canInsert, tint = palette.accent, onClick = onAccept,
                     )
                 }
-                if (ui.sendingVoice) {
+                if (onSendVoice != null && ui.sendingVoice) {
                     CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), strokeWidth = 2.dp)
-                } else if (ui.hasVoice) {
+                } else if (onSendVoice != null && ui.hasVoice) {
                     DictationSendVoiceButton(
                         label = voiceLabel, enabled = ui.canSendVoice, onClick = onSendVoice,
                         tag = "dictation_review_send_voice",
@@ -528,6 +528,7 @@ internal fun DictationVoiceRecordingDock(
     canceling: Boolean = false,
     onSendVoice: (() -> Unit)? = null,
     inlineTranscript: Boolean = false,
+    sendVoiceInComposer: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -553,12 +554,14 @@ internal fun DictationVoiceRecordingDock(
         // A labelled text action needs more room as the user's font grows. Below that room, keep the same 48 dp action
         // as an icon with an explicit accessibility label instead of clipping/overlapping the pause and cancel controls.
         val compactTextAction = maxWidth < DictationVoiceTextActionMin * fontScale
+        val dockVoiceSend = onSendVoice.takeUnless { sendVoiceInComposer }
+        val canEditTranscript = sendVoiceInComposer || dockVoiceSend != null
         val inlineVoice = inlineTranscript && maxWidth >= 224.dp &&
-            onSendVoice != null && (ui.canSendVoice || ui.sendingVoice)
+            dockVoiceSend != null && (ui.canSendVoice || ui.sendingVoice)
         val showUseTextIcon = compactTextAction || (inlineVoice && maxWidth < 282.dp * fontScale)
         val canUseText = ui.canFinish || ui.canInsertPartial
         val useTextLabel = stringResource(
-            if (onSendVoice != null) R.string.bg_speech_edit_transcript else R.string.bg_speech_finish_and_use_text
+            if (canEditTranscript) R.string.bg_speech_edit_transcript else R.string.bg_speech_finish_and_use_text
         )
         val annotated = remember(ui.stableText, ui.draftText, palette.textPrimary, palette.textSecondary) {
             buildAnnotatedString {
@@ -659,7 +662,7 @@ internal fun DictationVoiceRecordingDock(
                         color = palette.textPrimary,
                         style = type.bodyMedium,
                         modifier = slot.testTag("dictation_locked_preview")
-                            .then(if (onSendVoice == null) Modifier else Modifier.clickable(
+                            .then(if (!canEditTranscript) Modifier else Modifier.clickable(
                                 enabled = canUseText, onClickLabel = useTextLabel, role = Role.Button, onClick = onUseText
                             ))
                             .verticalScroll(previewScroll).padding(horizontal = design.spacing.md),
@@ -668,7 +671,7 @@ internal fun DictationVoiceRecordingDock(
             }
         }
         // A very short IME pane can scroll to both labelled actions instead of clipping.
-        val scrollActions = onSendVoice != null && boundedHeight && maxHeight < 170.dp
+        val scrollActions = canEditTranscript && boundedHeight && maxHeight < 170.dp
         Column(Modifier.fillMaxWidth().then(if (scrollActions) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
             if (boundedHeight && !scrollActions) {
                 // Outer Column measures the non-weighted 48 dp actions first. Even a live status
@@ -713,7 +716,7 @@ internal fun DictationVoiceRecordingDock(
                 )
                 if (inlineVoice) DictationSendVoiceButton(
                     label = stringResource(R.string.bg_speech_send_voice), enabled = ui.canSendVoice,
-                    onClick = { onSendVoice?.invoke() }, tag = "dictation_live_send_voice",
+                    onClick = { dockVoiceSend?.invoke() }, tag = "dictation_live_send_voice",
                 )
                 Spacer(Modifier.weight(1f))
                 if (showUseTextIcon) {
@@ -746,14 +749,14 @@ internal fun DictationVoiceRecordingDock(
                             contentColor = palette.textSecondary,
                         ),
                     ) {
-                        Text(if (onSendVoice != null) useTextLabel else stringResource(R.string.bg_speech_to_draft),
+                        Text(if (canEditTranscript) useTextLabel else stringResource(R.string.bg_speech_to_draft),
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
-            if (onSendVoice != null && !inlineVoice && (ui.canSendVoice || ui.sendingVoice)) {
+            if (dockVoiceSend != null && !inlineVoice && (ui.canSendVoice || ui.sendingVoice)) {
                 MaterialTextButton(
-                    onClick = onSendVoice,
+                    onClick = dockVoiceSend,
                     enabled = ui.canSendVoice,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("dictation_live_send_voice"),
                 ) {
@@ -768,13 +771,13 @@ internal fun DictationVoiceRecordingDock(
 
 /** Draw the normal composer send face with a small audio cue; semantics remain “send voice message”. */
 @Composable
-internal fun DictationVoiceSendControlFace(canSend: Boolean) {
+internal fun DictationVoiceSendControlFace(canSend: Boolean, busy: Boolean = false) {
     val design = LocalDesignSystem.current
     val palette = beyGramPalette()
     val indicatorTint = if (design.usesGlassPanels || !design.composerTonal) palette.onAccent else palette.accentInk
     Box(Modifier.size(ComposerButtonSize), contentAlignment = Alignment.Center) {
-        SendControlFace(busy = false, canSend = canSend, editing = false)
-        Icon(
+        SendControlFace(busy = busy, canSend = canSend, editing = false)
+        if (!busy) Icon(
             Icons.Rounded.GraphicEq,
             contentDescription = null,
             tint = indicatorTint,
