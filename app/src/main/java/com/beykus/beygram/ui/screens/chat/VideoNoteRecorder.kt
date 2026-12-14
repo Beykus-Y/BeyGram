@@ -153,8 +153,11 @@ private const val FPS_CHECK_RELEASE_TIMEOUT_MS = 8_000L
 private const val GPU_MAX_DURATION_MS = 15_000L
 private const val GPU_PREVIEW_TIMEOUT_MS = 8_000L
 private const val GPU_PREVIEW_RELEASE_TIMEOUT_MS = 20_000L
-internal fun videoNoteRecordingDurationLimitMs(settings: VideoMessageSettings): Long = when {
-    settings.gpuVideoNotesEnabled -> GPU_MAX_DURATION_MS
+internal fun videoNoteRecordingDurationLimitMs(
+    settings: VideoMessageSettings,
+    usingGpu: Boolean = settings.gpuVideoNotesEnabled
+): Long = when {
+    usingGpu -> GPU_MAX_DURATION_MS
     settings.longRecordingEnabled -> LONG_MAX_DURATION_MS
     else -> NORMAL_MAX_DURATION_MS
 }
@@ -204,18 +207,25 @@ private fun Throwable.hasGpuCleanupTimeout(): Boolean = generateSequence(this) {
 
 internal sealed interface GpuLegacyStart {
     data object Started : GpuLegacyStart
-    data class NotStarted(val failure: Throwable?, val retryRequired: Boolean) : GpuLegacyStart
+    data class NotStarted(
+        val failure: Throwable?,
+        val retryRequired: Boolean,
+        val insufficientStorage: Boolean = false
+    ) : GpuLegacyStart
 }
 
 /**
  * A prepared GPU session owns the camera lease until [releaseGpu] acknowledges cleanup. The
- * existing take may enter the legacy CameraX path only after that acknowledgement; a failed
- * release keeps the same take identity and reports a retry instead of binding the regular camera.
+ * existing take may enter the legacy CameraX path only after that acknowledgement and a disk
+ * check for the actual legacy duration. Never carry the GPU experiment's 15-second budget
+ * into a legacy take. A failed release keeps the same identity and reports a retry.
  */
 internal suspend fun <T> releaseGpuThenStartLegacy(
     take: T,
+    settings: VideoMessageSettings,
     releaseGpu: suspend () -> Throwable?,
-    startLegacy: suspend (T) -> Boolean
+    availableBytes: () -> Long,
+    startLegacy: suspend (take: T, durationLimitMs: Long) -> Boolean
 ): GpuLegacyStart {
     val releaseFailure = releaseGpu()
     if (releaseFailure != null) {
@@ -224,14 +234,25 @@ internal suspend fun <T> releaseGpuThenStartLegacy(
             retryRequired = releaseFailure.hasGpuCleanupTimeout()
         )
     }
-    return if (startLegacy(take)) GpuLegacyStart.Started
+    val durationLimitMs = videoNoteRecordingDurationLimitMs(settings, usingGpu = false)
+    val requiredBytes = videoPeakStorageBytes(videoCameraBitrate(settings), durationLimitMs / 1000)
+    val freeBytes = runCatching(availableBytes).getOrElse {
+        return GpuLegacyStart.NotStarted(failure = it, retryRequired = false)
+    }
+    if (freeBytes < requiredBytes) {
+        return GpuLegacyStart.NotStarted(failure = null, retryRequired = false, insufficientStorage = true)
+    }
+    return if (startLegacy(take, durationLimitMs)) GpuLegacyStart.Started
     else GpuLegacyStart.NotStarted(failure = null, retryRequired = false)
 }
 
 /** Explicit cleanup retry when the prepared GPU lease cannot prove that its camera was released. */
 internal fun gpuLegacyFailureMessage(cleanupUnconfirmed: Boolean, fallback: GpuLegacyStart.NotStarted): Int =
-    if (cleanupUnconfirmed || fallback.retryRequired) R.string.video_note_gpu_cleanup_failed
-    else R.string.recorder_start_failed
+    when {
+        cleanupUnconfirmed || fallback.retryRequired -> R.string.video_note_gpu_cleanup_failed
+        fallback.insufficientStorage -> R.string.recorder_storage_low
+        else -> R.string.recorder_start_failed
+    }
 
 /** Запись кружка через CameraX: квадратный кадр по центру (ViewPort 1:1). Отпускание отправляет, сдвиг влево отменяет. */
 internal class VideoNoteRecorder(
@@ -745,17 +766,20 @@ internal class VideoNoteRecorder(
                 if (active && currentAttempt == attempt && !lifecycleRegistration.hasLifecycleEnded && !current.gpuStarted && selection?.hasStarted != true && !cleanupUnconfirmed) {
                     val fallbackStart = releaseGpuThenStartLegacy(
                         take = current,
+                        settings = current.settings,
                         releaseGpu = {
                             withContext(Dispatchers.IO) {
                                 runCatching { selection?.let { dispatcher.releaseGpuBeforeLegacyFallback(it) {} } }
                                     .exceptionOrNull()
                             }
                         },
-                        startLegacy = { fallbackTake ->
+                        availableBytes = { StatFs(context.filesDir.absolutePath).availableBytes },
+                        startLegacy = { fallbackTake, durationLimitMs ->
                             withContext(Dispatchers.Main.immediate) {
                                 if (active && currentAttempt == attempt && !lifecycleRegistration.hasLifecycleEnded) {
                                     current.gpuSelection = null
                                     current.gpuRequested = false
+                                    maxDurationMs = durationLimitMs
                                     take = null
                                     legacyFallbackTake = fallbackTake
                                     gpuStartJob = null

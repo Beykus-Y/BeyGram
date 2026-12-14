@@ -10,6 +10,7 @@ import com.beykus.beygram.data.media.VideoNoteBackendSession
 import com.beykus.beygram.data.media.VideoNoteCaptureRequest
 import com.beykus.beygram.data.media.VideoNoteCaptureResult
 import com.beykus.beygram.data.media.VideoNoteDestinationSnapshot
+import com.beykus.beygram.data.media.VideoQualityPreset
 import com.beykus.beygram.data.media.camera.note.gpu.GpuResourceReleaseTimeoutException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -32,11 +33,14 @@ class VideoNoteGpuLegacyHandoffTest {
 
         val result = releaseGpuThenStartLegacy(
             take = take,
+            settings = request().settings,
             releaseGpu = {
                 runCatching { backend.releaseGpuBeforeLegacyFallback(selection) {} }
                     .exceptionOrNull()
             },
-            startLegacy = { fallbackTake ->
+            availableBytes = { events += "disk-check"; Long.MAX_VALUE },
+            startLegacy = { fallbackTake, durationLimitMs ->
+                assertEquals(60_000L, durationLimitMs)
                 events += "legacy-prepare"
                 legacyTake = fallbackTake
                 true
@@ -44,7 +48,7 @@ class VideoNoteGpuLegacyHandoffTest {
         )
 
         assertEquals(GpuLegacyStart.Started, result)
-        assertEquals(listOf("gpu-cancel", "legacy-prepare"), events)
+        assertEquals(listOf("gpu-cancel", "disk-check", "legacy-prepare"), events)
         assertSame(take, legacyTake)
         assertEquals("existing-take.mp4", legacyTake?.output?.path)
         assertEquals("existing-session", legacyTake?.sessionName)
@@ -60,11 +64,13 @@ class VideoNoteGpuLegacyHandoffTest {
 
         val result = releaseGpuThenStartLegacy(
             take = take,
+            settings = request().settings,
             releaseGpu = {
                 runCatching { backend.releaseGpuBeforeLegacyFallback(selection) {} }
                     .exceptionOrNull()
             },
-            startLegacy = { events += "legacy-prepare"; true }
+            availableBytes = { error("Unreleased GPU take must not progress to storage admission") },
+            startLegacy = { _, _ -> events += "legacy-prepare"; true }
         )
 
         val notStarted = result as GpuLegacyStart.NotStarted
@@ -73,6 +79,47 @@ class VideoNoteGpuLegacyHandoffTest {
         assertEquals(R.string.video_note_gpu_cleanup_failed, gpuLegacyFailureMessage(false, notStarted))
         assertEquals(listOf("gpu-cancel"), events)
         assertFalse(selection.hasStarted)
+    }
+
+    @Test
+    fun unsupportedGpuLongModeContinuesTheRequestedHourOnLegacy() = runTest {
+        val settings = request().settings.copy(preset = VideoQualityPreset.High, longRecordingEnabled = true)
+        val take = ExistingTake(File("existing-take.mp4"), "existing-session")
+        val requiredBytes = videoPeakStorageBytes(videoCameraBitrate(settings), durationSeconds = 3_600)
+        var legacyStarts = 0
+
+        // Long GPU preflight rejects before creating a session; the release callback is a no-op.
+        val result = releaseGpuThenStartLegacy(
+            take = take,
+            settings = settings,
+            releaseGpu = { null },
+            availableBytes = { requiredBytes },
+            startLegacy = { fallbackTake, durationLimitMs ->
+                assertSame(take, fallbackTake)
+                assertEquals(3_600_000L, durationLimitMs)
+                legacyStarts++
+                true
+            }
+        )
+
+        assertEquals(GpuLegacyStart.Started, result)
+        assertEquals(1, legacyStarts)
+    }
+
+    @Test
+    fun freeSpaceForTheShortGpuExperimentDoesNotAdmitALongLegacyTake() = runTest {
+        val settings = request().settings.copy(preset = VideoQualityPreset.High, longRecordingEnabled = true)
+        val gpuBudget = videoPeakStorageBytes(videoCameraBitrate(settings), durationSeconds = 15)
+        assertTrue(gpuBudget < videoPeakStorageBytes(videoCameraBitrate(settings), durationSeconds = 3_600))
+        val result = releaseGpuThenStartLegacy(
+            take = ExistingTake(File("existing-take.mp4"), "existing-session"),
+            settings = settings,
+            releaseGpu = { null },
+            availableBytes = { gpuBudget },
+            startLegacy = { _, _ -> error("CameraX opened without the required free space") }
+        ) as GpuLegacyStart.NotStarted
+
+        assertEquals(R.string.recorder_storage_low, gpuLegacyFailureMessage(false, result))
     }
 
     private fun dispatcher(gpu: VideoNoteBackendSession) = VideoNoteBackendDispatcher(
