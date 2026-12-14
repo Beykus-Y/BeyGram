@@ -1,8 +1,12 @@
 package com.beykus.beygram.data.media
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import androidx.compose.ui.graphics.asImageBitmap
@@ -88,6 +92,52 @@ class MediaPerformanceTierSourceTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(MediaPerformanceTier.High, source.tier)
         assertEquals(listOf(MediaPerformanceTier.Low, MediaPerformanceTier.High), changes)
+    }
+
+
+    @Test
+    fun theFirstGifAdmissionsUseTheModeThatChangedDuringReceiverRegistration() {
+        val app = RuntimeEnvironment.getApplication()
+        val power = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+        Shadows.shadowOf(power).setIsPowerSaveMode(false)
+        var registered: BroadcastReceiver? = null
+        val context = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+
+            override fun registerReceiver(
+                receiver: BroadcastReceiver?,
+                filter: IntentFilter,
+                broadcastPermission: String?,
+                scheduler: Handler?,
+                flags: Int,
+            ): Intent? {
+                check(filter.hasAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+                // Save switched after the initial sample, before registration, with no event replay.
+                Shadows.shadowOf(power).setIsPowerSaveMode(true)
+                return super.registerReceiver(receiver, filter, broadcastPermission, scheduler, flags)
+                    .also { registered = receiver }
+            }
+        }
+
+        try {
+            val budget = GifAnimationBudget.followingTier { onChanged ->
+                // Keep the result independent of CI host cores and the shadow device's memory class.
+                MediaPerformanceTierSource(
+                    isLowRam = false, memoryClassMb = 512, cpuCores = 8,
+                    powerSaveMode = power.isPowerSaveMode, onChanged = onChanged,
+                ).also { assertTrue(it.follow(context, power)) }
+            }
+            val receiver = checkNotNull(registered)
+            val handles = List(4) { budget.acquire(priority = 0) }
+            assertEquals(listOf(true, true, false, false), handles.map { it.granted.value })
+
+            Shadows.shadowOf(power).setIsPowerSaveMode(false)
+            receiver.onReceive(context, Intent(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+            assertEquals(listOf(true, true, true, true), handles.map { it.granted.value })
+        } finally {
+            registered?.let(context::unregisterReceiver)
+            Shadows.shadowOf(power).setIsPowerSaveMode(false)
+        }
     }
 
     @Test
