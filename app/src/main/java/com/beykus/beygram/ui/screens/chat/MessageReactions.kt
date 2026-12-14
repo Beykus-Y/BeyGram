@@ -65,6 +65,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -237,7 +238,14 @@ internal fun ReactionGlyph(
         return
     }
     val custom by remember(option.customEmojiId) { observeCustomEmoji(option.customEmojiId) }.collectAsStateWithLifecycle()
-    val emoji = custom
+    ReactionCustomGlyph(custom, size, fontSize, observeFile, downloadFile, animated)
+}
+
+@Composable
+private fun ReactionCustomGlyph(
+    emoji: CustomEmoji?, size: Dp, fontSize: TextUnit,
+    observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit, animated: Boolean,
+) {
     // A chip must never collapse to an empty box while TDLib looks the sticker up, or after it reports that the id is gone.
     if (emoji == null) {
         Text(emojiPresentation(CUSTOM_EMOJI_FALLBACK), fontSize = fontSize, fontFamily = SystemEmojiFont)
@@ -491,11 +499,22 @@ internal fun ReactionPickerCell(
             if (isChosen) R.string.chat_reaction_remove_description else R.string.chat_reaction_pick_description, option.emoji
         )
     }
+    val isCustom = !option.isPaid && option.customEmojiId != 0L
+    val custom = if (isCustom) {
+        val current by remember(option.customEmojiId, observeCustomEmoji) {
+            observeCustomEmoji(option.customEmojiId)
+        }.collectAsStateWithLifecycle()
+        current?.takeIf { it.customEmojiId == option.customEmojiId }
+    } else null
+    val glyphLabel = custom?.emoji?.takeIf { it.isNotBlank() }
     val coordinates = remember(option) { arrayOfNulls<LayoutCoordinates>(1) }
     Box(
         Modifier.size(48.dp).clip(CircleShape)
             .background(if (isChosen) palette.accentSoft else Color.Transparent)
-            .semantics { contentDescription = description; selected = isChosen }
+            .semantics {
+                this[SemanticsProperties.ContentDescription] = listOfNotNull(description, glyphLabel)
+                selected = isChosen
+            }
             .clickable(role = Role.Button) {
                 val source = coordinates[0]?.mediaScreenBounds()?.center
                 if (onPickAt != null && source != null) onPickAt(option, source) else onPick(option)
@@ -503,7 +522,14 @@ internal fun ReactionPickerCell(
         contentAlignment = Alignment.Center
     ) {
         Box(if (onPickAt == null) Modifier else Modifier.onGloballyPositioned { coordinates[0] = it }) {
-            ReactionGlyph(option, 26.dp, 23.sp, observeCustomEmoji, observeFile, downloadFile, animated = false)
+            if (isCustom) {
+                // Keep one focus description while the fallback text switches to decorative artwork.
+                Box(Modifier.clearAndSetSemantics {}) {
+                    ReactionCustomGlyph(custom, 26.dp, 23.sp, observeFile, downloadFile, animated = false)
+                }
+            } else {
+                ReactionGlyph(option, 26.dp, 23.sp, observeCustomEmoji, observeFile, downloadFile, animated = false)
+            }
         }
     }
 }
