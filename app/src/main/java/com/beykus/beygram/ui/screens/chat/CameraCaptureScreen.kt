@@ -162,7 +162,10 @@ internal fun CameraCaptureScreen(
     var audioGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     }
-    var cameraPermissionSettingsRequired by remember { mutableStateOf(false) }
+    // The launcher restores its request identity after activity recreation; preserve which
+    // automatic prompt this screen already sent and the subsequent recovery action, not the grant.
+    var cameraPermissionPrompted by rememberSaveable { mutableStateOf(false) }
+    var cameraPermissionSettingsRequired by rememberSaveable { mutableStateOf(false) }
     var audioPermissionSettingsRequired by rememberSaveable { mutableStateOf(false) }
     var audioPermissionPending by remember { mutableStateOf(false) }
     val activity = remember(context) { context.findActivity() }
@@ -201,7 +204,8 @@ internal fun CameraCaptureScreen(
         )
     }
     LaunchedEffect(Unit) {
-        if (!cameraGranted) {
+        if (!cameraGranted && !cameraPermissionPrompted && !cameraPermissionSettingsRequired) {
+            cameraPermissionPrompted = true
             AppLockManager.get(context).expectExternalActivity()
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
