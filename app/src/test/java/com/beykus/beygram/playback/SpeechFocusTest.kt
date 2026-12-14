@@ -27,7 +27,7 @@ import org.robolectric.shadows.ShadowToast
 /**
  * Audio focus of voice messages and video notes. Speech asks for focus even when the other audio is set to Continue,
  * so a call or an alarm pauses it, and only a transient loss may be resumed by a later gain.
- * No ExoPlayer is created here: the speech state is set directly, as in [PlaybackEngineFocusTest].
+ * Focus-only tests may set speech state directly, as in [PlaybackEngineFocusTest]. Local WAV tests use ExoPlayer.
  */
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -209,6 +209,49 @@ class SpeechFocusTest {
         assertTrue(engine.speechState.value.intentPlaying)
         assertFalse(engine.speechState.value.waitingForFocus)
         assertEquals(toastCount, ShadowToast.shownToastCount())
+    }
+
+    @Test
+    fun recordingCancelsPendingSpeechFocusWithoutDiscardingTheMessage() {
+        AudioCoexistenceSettings.update(context) {
+            it.copy(policies = it.policies + (
+                CoexistenceAction.RecordVoice to
+                    CoexistencePolicy(MusicInterference.Continue, external = ExternalAudioInterference.Continue)
+                ))
+        }
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val item = localSpeechFixture(voice)
+        engine.toggle(context, item)
+        assertTrue("fixture must hold a real delayed-focus speech request", engine.speechState.value.waitingForFocus)
+        val delayed = audio.lastAudioFocusRequest
+        // Cold start initially exposes optimistic play intent until the first player publication.
+        // Another tap on this still-queued message publishes the real paused player synchronously.
+        engine.toggle(context, item)
+        assertTrue(engine.speechState.value.waitingForFocus)
+        assertFalse(engine.speechState.value.intentPlaying)
+        assertEquals(delayed.audioFocusRequest, audio.lastAudioFocusRequest.audioFocusRequest)
+        assertTrue(field("focusQueued").getBoolean(engine))
+        assertEquals(item.key, field("resumeSpeechOnFocus").get(engine))
+
+        try {
+            engine.updateRecording(context, owner, CoexistenceAction.RecordVoice)
+            assertFalse("a take must clear the old speech wait", engine.speechState.value.waitingForFocus)
+            assertNull(field("resumeSpeechOnFocus").get(engine))
+            assertEquals(delayed.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+
+            delayed.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            assertFalse(engine.speechState.value.intentPlaying)
+        } finally {
+            engine.updateRecording(context, owner, null)
+        }
+
+        delayed.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(item.key, engine.speechState.value.item?.key)
+        assertFalse(engine.speechState.value.waitingForFocus)
+        assertFalse(engine.speechState.value.intentPlaying)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.toggle(context, item)
+        assertTrue("explicit Play after recording must still work", engine.speechState.value.intentPlaying)
     }
 
     // Real local PCM keeps the media source valid; the test asserts focus and play intent, not rendered audio.
