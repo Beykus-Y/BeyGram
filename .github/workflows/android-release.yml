@@ -298,6 +298,88 @@ jobs:
         timeout-minutes: 14
         run: |
           set -euo pipefail
+          # Verify the same raw-status parser against positive/negative controls before booting a guest.
+          adapter="$RUNNER_TEMP/bgvox-raw-result.cjs"
+          cat > "$adapter" <<'BG_VOX_RAW_ADAPTER'
+          const testClass = 'com.beykus.beygram.media.bgmedia.BgVoxStreamInstrumentedTest';
+          const testMethod = 'explicitDenoiseHasOneFrameDelayOrClearlyReportsBypassWithoutNativeVox';
+          
+          function validate(raw) {
+            const lines = raw.replace(/\r/g, '').trimEnd().split('\n');
+            if (lines.some(line => /FAILURES!!!|INSTRUMENTATION_(?:FAILED|ABORTED)|Process crashed|^onError:|^INSTRUMENTATION_(?:RESULT|STATUS): (?:shortMsg|longMsg|stack)=/.test(line))) {
+              throw new Error('instrumentation reported failure');
+            }
+            const events = [];
+            let fields = new Map();
+            let finished = false;
+            for (const [index, line] of lines.entries()) {
+              const field = /^INSTRUMENTATION_STATUS: ([^=]+)=(.*)$/.exec(line);
+              if (field) {
+                if (finished || fields.has(field[1])) throw new Error('duplicate or late status field');
+                fields.set(field[1], field[2]);
+              } else if (line.startsWith('INSTRUMENTATION_STATUS_CODE:')) {
+                const expectedCode = ['1', '0'][events.length];
+                if (finished || !expectedCode || line !== 'INSTRUMENTATION_STATUS_CODE: ' + expectedCode ||
+                    fields.get('class') !== testClass || fields.get('test') !== testMethod ||
+                    fields.get('numtests') !== '1' || fields.get('current') !== '1') {
+                  throw new Error('unexpected test identity or status');
+                }
+                events.push(expectedCode);
+                fields = new Map();
+              } else if (line.startsWith('INSTRUMENTATION_CODE:')) {
+                if (finished || events.length !== 2 || fields.size || line !== 'INSTRUMENTATION_CODE: -1' ||
+                    index !== lines.length - 1) {
+                  throw new Error('invalid or out-of-order instrumentation footer');
+                }
+                finished = true;
+              }
+            }
+            if (!finished) throw new Error('missing raw instrumentation footer');
+          }
+          
+          function fixtures() {
+            const status = (code, klass = testClass, method = testMethod) => [
+              'INSTRUMENTATION_STATUS: class=' + klass,
+              'INSTRUMENTATION_STATUS: current=1',
+              'INSTRUMENTATION_STATUS: id=AndroidJUnitRunner',
+              'INSTRUMENTATION_STATUS: numtests=1',
+              'INSTRUMENTATION_STATUS: stream=' + (code === 0 ? '.' : '\n' + klass + ':'),
+              'INSTRUMENTATION_STATUS: test=' + method,
+              'INSTRUMENTATION_STATUS_CODE: ' + code,
+            ].join('\n') + '\n';
+            const footer = 'INSTRUMENTATION_RESULT: stream=\n\nTime: 0.1\n\nOK (1 test)\n\nINSTRUMENTATION_CODE: -1\n';
+            const success = status(1) + status(0) + footer;
+            validate(success.replace(/\n/g, '\r\n'));
+            const negatives = {
+              'pretty-only': 'OK (1 test)\n',
+              'footer-only': footer,
+              'truncated-run': status(1) + status(0),
+              'assertion-failure-even-with-final-minus-one': status(1) + status(-2) + footer,
+              'skipped-test': status(1) + status(-3) + footer,
+              'wrong-test': status(1) + status(0, testClass, 'differentTest') + footer,
+              'duplicate-test': status(1) + status(0) + status(1) + status(0) + footer,
+              'process-crash-despite-status': status(1) + status(0) +
+                'INSTRUMENTATION_RESULT: shortMsg=Process crashed.\n' + footer,
+              'bad-run-result': success.replace('INSTRUMENTATION_CODE: -1', 'INSTRUMENTATION_CODE: 0'),
+              'duplicate-footer': success + 'INSTRUMENTATION_CODE: -1\n',
+            };
+            for (const [name, raw] of Object.entries(negatives)) {
+              let rejected = false;
+              try { validate(raw); } catch { rejected = true; }
+              if (!rejected) throw new Error('invalid fixture accepted: ' + name);
+            }
+            return Object.keys(negatives).length;
+          }
+          
+          const file = process.argv[2];
+          if (file === '--fixtures') {
+            console.log('BG_VOX_RAW_ADAPTER_FIXTURES_OK negative=' + fixtures());
+          } else {
+            validate(require('node:fs').readFileSync(file, 'utf8'));
+            console.log('BG_VOX_RAW_TEST_RESULT_OK statuses=1,0 final=-1 tests=1');
+          }
+          BG_VOX_RAW_ADAPTER
+          node "$adapter" --fixtures
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
@@ -353,13 +435,11 @@ jobs:
           adb install -t "$app"
           adb install -t "$test_apk"
           output="$RUNNER_TEMP/bgvox-instrumentation.txt"
-          timeout 100 adb shell am instrument -w \
+          timeout 100 adb shell am instrument -w -r \
             -e class com.beykus.beygram.media.bgmedia.BgVoxStreamInstrumentedTest \
             -e bgVoxRequireNative true \
-            com.beykus.beygram.dev.test/androidx.test.runner.AndroidJUnitRunner | tee "$output"
-          grep -Fq 'OK (1 test)' "$output"
-          grep -Fq 'INSTRUMENTATION_CODE: -1' "$output"
-          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$output"; then exit 1; fi
+            com.beykus.beygram.dev.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee "$output"
+          node "$adapter" "$output"
           echo "BEYGRAM_BGVOX_ANDROID_NATIVE_SYNTHETIC_PASSED api=30 guest_abis=$guest_abis frame_rates=16000,48000"
 
       - name: Compile the macrobenchmark module
