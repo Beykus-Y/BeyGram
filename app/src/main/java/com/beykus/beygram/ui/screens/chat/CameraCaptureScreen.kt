@@ -144,7 +144,9 @@ import java.io.File
 internal fun CameraCaptureScreen(
     onClose: () -> Unit,
     onPhoto: (File) -> Unit,
-    onVideo: (File, Boolean) -> Unit
+    onVideo: (File, Boolean) -> Unit,
+    cameraPermissionRecovery: CameraPermissionRecovery?,
+    onCameraPermissionRecovery: (CameraPermissionRecovery?) -> Unit,
 ) {
     val context = LocalContext.current
     val hostView = LocalView.current
@@ -162,10 +164,6 @@ internal fun CameraCaptureScreen(
     var audioGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     }
-    // The launcher restores its request identity after activity recreation; preserve which
-    // automatic prompt this screen already sent and the subsequent recovery action, not the grant.
-    var cameraPermissionPrompted by rememberSaveable { mutableStateOf(false) }
-    var cameraPermissionSettingsRequired by rememberSaveable { mutableStateOf(false) }
     var audioPermissionSettingsRequired by rememberSaveable { mutableStateOf(false) }
     var audioPermissionPending by remember { mutableStateOf(false) }
     val activity = remember(context) { context.findActivity() }
@@ -186,10 +184,11 @@ internal fun CameraCaptureScreen(
     val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         AppLockManager.get(context).clearExpectedExternalActivity()
         cameraGranted = granted
-        cameraPermissionSettingsRequired = cameraPermissionNeedsSettings(
+        val needsSettings = cameraPermissionNeedsSettings(
             granted = granted,
             showRationale = activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
         )
+        onCameraPermissionRecovery(CameraPermissionRecovery.NeedsSettings.takeIf { needsSettings })
         error = if (granted) null else context.getString(R.string.camera_permission_denied)
     }
     val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -203,12 +202,14 @@ internal fun CameraCaptureScreen(
             ),
         )
     }
+    fun requestCameraPermission() {
+        if (cameraPermissionRecovery != null) return
+        onCameraPermissionRecovery(CameraPermissionRecovery.WaitingForResult)
+        AppLockManager.get(context).expectExternalActivity()
+        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    }
     LaunchedEffect(Unit) {
-        if (!cameraGranted && !cameraPermissionPrompted && !cameraPermissionSettingsRequired) {
-            cameraPermissionPrompted = true
-            AppLockManager.get(context).expectExternalActivity()
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
+        if (!cameraGranted) requestCameraPermission()
     }
     // Returning from the system permission dialog or app settings is the only reliable signal that
     // access was granted or revoked while this screen stayed composed.
@@ -218,14 +219,14 @@ internal fun CameraCaptureScreen(
         cameraGranted = cameraNowGranted
         audioGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (audioGranted) audioPermissionSettingsRequired = false
-        if (cameraNowGranted) {
-            cameraPermissionSettingsRequired = false
-            if (!wasGranted) error = null
-        }
+        if (cameraNowGranted && !wasGranted) error = null
         onPauseOrDispose { }
     }
     LaunchedEffect(cameraGranted, controller) {
-        if (cameraGranted) controller.start()
+        if (cameraGranted) {
+            if (cameraPermissionRecovery != null) onCameraPermissionRecovery(null)
+            controller.start()
+        }
     }
     LaunchedEffect(controller, controller.mode, controller.videoLimitSeconds, audioGranted) {
         controller.refreshVideoBudget(audioGranted)
@@ -347,8 +348,8 @@ internal fun CameraCaptureScreen(
         } else {
             CameraPermissionPanel(
                 error = error,
-                settingsRequired = cameraPermissionSettingsRequired,
-                onRequest = { AppLockManager.get(context).expectExternalActivity(); cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                settingsRequired = cameraPermissionRecovery == CameraPermissionRecovery.NeedsSettings,
+                onRequest = ::requestCameraPermission,
                 onOpenSettings = { context.openAppSettings() },
                 onClose = onClose
             )
