@@ -546,6 +546,14 @@ object PlaybackEngine {
     private var focusSuspended = false
     private var resumeMusicOnFocus = false
     private var resumeSpeechOnFocus: String? = null
+    // Do not replace Android's only accepted request during the wait or its GAIN handoff.
+    // Once playing, a new policy edit supersedes any edit deferred during the wait.
+    private data class DelayedSpeechPolicy(
+        val key: String,
+        val requested: ExternalAudioInterference,
+        val configuredWhenGranted: ExternalAudioInterference? = null,
+    )
+    private var delayedSpeechPolicy: DelayedSpeechPolicy? = null
     private var headsetPausedSpeechKey: String? = null
     private var headsetPauseExpiry: Job? = null
     private val _speechTransportState = MutableStateFlow(PlatformPlaybackState.STATE_NONE)
@@ -575,15 +583,21 @@ object PlaybackEngine {
     private fun onSpeechActivityChanged(item: PlaybackItem?) {
         // A terminal player event or privacy stop can close the session without calling stopSpeech().
         // Keep a transient resume only for the same, still-owned session; otherwise release focus now.
-        if (resumeSpeechOnFocus != speechState.value.item?.key) resumeSpeechOnFocus = null
-        if (headsetPausedSpeechKey != speechState.value.item?.key) clearHeadsetSpeechPause()
-        speechAction = when (item?.kind) {
-            MediaKind.Voice -> CoexistenceAction.PlayVoice
-            MediaKind.VideoNote -> CoexistenceAction.PlayVideoNote
-            else -> null
-        }
+        val snapshot = speechState.value
+        if (resumeSpeechOnFocus != snapshot.item?.key) resumeSpeechOnFocus = null
+        if (headsetPausedSpeechKey != snapshot.item?.key) clearHeadsetSpeechPause()
+        if (delayedSpeechPolicy?.key != snapshot.item?.key ||
+            (item == null && !snapshot.waitingForFocus && resumeSpeechOnFocus == null)
+        ) delayedSpeechPolicy = null
+        speechAction = speechCoexistenceAction(item)
         syncSpeechService()
         refreshCoexistence()
+    }
+
+    private fun speechCoexistenceAction(item: PlaybackItem?): CoexistenceAction? = when (item?.kind) {
+        MediaKind.Voice -> CoexistenceAction.PlayVoice
+        MediaKind.VideoNote -> CoexistenceAction.PlayVideoNote
+        else -> null
     }
 
     private fun ensureCoexistence(context: Context) {
@@ -604,8 +618,7 @@ object PlaybackEngine {
         val policies = (recordingOwners.values + listOfNotNull(speechAction)).map(preferences::policy)
         if (policies.any { it.music == MusicInterference.Pause }) beginInterruption(coexistencePauseOwner)
         else endInterruption(coexistencePauseOwner)
-        val external = policies.maxOfOrNull { it.external } ?: ExternalAudioInterference.Continue
-        reconcileFocus(external)
+        reconcileFocus()
         val target = coexistenceAttenuation(policies)
         if (target == coexistenceTarget) return
         coexistenceTarget = target
@@ -683,6 +696,7 @@ object PlaybackEngine {
         if (recordingOwners.isNotEmpty() || (item.viewOnce && item.key in consumedViewOnceSpeech)) return
         clearHeadsetSpeechPause()
         resumeSpeechOnFocus = null
+        delayedSpeechPolicy = null
         val media = mediaItemFor(item)
         val firstStart = if (item.viewOnce) {
             {
@@ -2383,12 +2397,25 @@ object PlaybackEngine {
     private val speechNeedsFocus: Boolean
         get() = speechAction != null || speechState.value.waitingForFocus
 
-    private fun reconcileFocus(
-        mode: ExternalAudioInterference = (recordingOwners.values + listOfNotNull(speechAction))
-            .maxOfOrNull { AudioCoexistenceSettings.state.value.policy(it).external }
-            ?: ExternalAudioInterference.Continue,
-    ): Boolean {
+    private fun reconcileFocus(): Boolean {
         val audio = coexistenceContext?.getSystemService(AudioManager::class.java) ?: return false
+        val speechSnapshot = speechState.value
+        // A delayed request still belongs to this speech item. Keep its external gain while waiting,
+        // without applying the in-app music policy until the speech actually requests playback again.
+        val focusSpeechAction = speechAction ?: if (speechSnapshot.waitingForFocus) {
+            speechCoexistenceAction(speechSnapshot.item)
+        } else null
+        val preferences = AudioCoexistenceSettings.state.value
+        val configuredSpeech = focusSpeechAction?.let { preferences.policy(it).external }
+            ?: ExternalAudioInterference.Continue
+        val delayed = delayedSpeechPolicy?.takeIf { it.key == speechSnapshot.item?.key }
+        if (delayed?.configuredWhenGranted?.let { it != configuredSpeech } == true) delayedSpeechPolicy = null
+        val speechPolicy = delayedSpeechPolicy?.takeIf {
+            focusSpeechAction != null && it.key == speechSnapshot.item?.key
+        }?.requested ?: configuredSpeech
+        val recordingPolicy = recordingOwners.values.maxOfOrNull { preferences.policy(it).external }
+            ?: ExternalAudioInterference.Continue
+        val mode = maxOf(speechPolicy, recordingPolicy)
         val gain = when {
             musicWantsFocus -> AudioManager.AUDIOFOCUS_GAIN
             interruption?.owners?.any { it !== coexistencePauseOwner } == true -> 0
@@ -2437,7 +2464,10 @@ object PlaybackEngine {
         focusQueued = result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
         // A delayed request stays registered so that its callback arrives. It is abandoned once speech no longer needs
         // the focus (stop, pause) or the gain changes, see the early return above.
-        if (focusGranted || result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) actionFocus = request
+        if (focusGranted || focusQueued) actionFocus = request
+        if (focusQueued && speechNeedsFocus && !musicWantsFocus && focusSpeechAction != null) {
+            speechSnapshot.item?.let { delayedSpeechPolicy = DelayedSpeechPolicy(it.key, speechPolicy) }
+        }
         return focusGranted
     }
 
@@ -2454,7 +2484,16 @@ object PlaybackEngine {
                 val restoreSpeech = resumeSpeechOnFocus
                 resumeMusicOnFocus = false
                 resumeSpeechOnFocus = null
-                if (restoreSpeech != null && recordingOwners.isEmpty()) speech.toggle(restoreSpeech)
+                if (restoreSpeech != null && recordingOwners.isEmpty()) {
+                    val delayed = delayedSpeechPolicy?.takeIf { it.key == restoreSpeech }
+                    val action = speechCoexistenceAction(speechState.value.item)
+                    if (delayed != null && action != null) {
+                        val configured = AudioCoexistenceSettings.state.value.policy(action).external
+                        delayedSpeechPolicy = if (configured == delayed.requested) null
+                        else delayed.copy(configuredWhenGranted = configured)
+                    }
+                    speech.toggle(restoreSpeech)
+                }
                 if (restoreMusic) {
                     if (bgMixActive()) bgMixPlay() else controls?.play()
                 }
