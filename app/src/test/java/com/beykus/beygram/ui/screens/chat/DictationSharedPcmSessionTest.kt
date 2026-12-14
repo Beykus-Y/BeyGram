@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.chat
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.beykus.beygram.R
 import com.beykus.beygram.data.speech.SpeechLanguage
 import com.beykus.beygram.data.speech.SpeechPcm
 import com.beykus.beygram.data.speech.SpeechService
@@ -14,9 +15,12 @@ import com.beykus.beygram.domain.model.OutgoingMedia
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -241,6 +246,157 @@ class DictationSharedPcmSessionTest {
         } finally {
             session.dispose()
             job.cancel()
+        }
+    }
+
+
+    @Test
+    fun explicitVoiceSendAfterCancelWaitsForPreviousEncoderAndHandsOffOnlyTheNewAudio() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val captured = List(2) { CompletableDeferred<Unit>() }
+        val finishCapture = List(2) { CompletableDeferred<Unit>() }
+        val firstEncoderStarted = CompletableDeferred<File>()
+        val releaseFirstEncoder = CompletableDeferred<Unit>()
+        val outgoing = CompletableDeferred<OutgoingMedia>()
+        val captureIndex = AtomicInteger()
+        val encoderCount = AtomicInteger()
+        val handoffCount = AtomicInteger()
+        val session = DictationSession(
+            context, scope, SpeechService.get(context), language,
+            canCapture = { true },
+            onRecording = {},
+            onText = { false },
+            onVoice = { handoffCount.incrementAndGet(); outgoing.complete(it) },
+            captureAudio = { raw, _, finished, _, _ ->
+                val index = captureIndex.getAndIncrement()
+                raw.writeBytes(byteArrayOf((index + 1).toByte(), 0))
+                captured[index].complete(Unit)
+                finishCapture[index].await()
+                check(finished())
+                4_800
+            },
+            recognizeAudio = { SpeechTranscript("en", listOf(SpeechWord("Example", 0, 100, false))) },
+            encodeAudio = { raw, target ->
+                target.writeBytes(raw.readBytes())
+                if (encoderCount.incrementAndGet() == 1) {
+                    // Simulate a codec call that cannot return immediately on coroutine cancellation.
+                    withContext(NonCancellable) {
+                        firstEncoderStarted.complete(target)
+                        releaseFirstEncoder.await()
+                    }
+                }
+            },
+        )
+        var abandonedUpload: File? = null
+        var sentUpload: File? = null
+        try {
+            session.startVoiceNote()
+            withTimeout(2_000) { captured[0].await() }
+            session.sendVoice()
+            finishCapture[0].complete(Unit)
+            abandonedUpload = withTimeout(2_000) { firstEncoderStarted.await() }
+            session.cancel()
+
+            session.startVoiceNote()
+            withTimeout(2_000) { captured[1].await() }
+            session.finish()
+            finishCapture[1].complete(Unit)
+            awaitPhase(session, DictationPhase.Reviewing)
+            session.sendVoice()
+
+            assertEquals("a previous cancelled encoder must not swallow a new explicit send",
+                DictationPhase.Finalizing, session.ui.value.phase)
+            assertTrue(session.ui.value.sendingVoice)
+            assertEquals(1, encoderCount.get())
+            assertEquals(0, handoffCount.get())
+            releaseFirstEncoder.complete(Unit)
+
+            sentUpload = File(withTimeout(2_000) { outgoing.await() }.path)
+            awaitPhase(session, DictationPhase.Idle)
+            assertEquals(listOf<Byte>(2, 0), sentUpload.readBytes().toList())
+            assertEquals(2, encoderCount.get())
+            assertEquals(1, handoffCount.get())
+        } finally {
+            releaseFirstEncoder.complete(Unit)
+            session.dispose()
+            job.cancelAndJoin()
+            sentUpload?.parentFile?.deleteRecursively()
+        }
+        assertFalse("a cancelled voice must not retain an encoded upload", checkNotNull(abandonedUpload).exists())
+    }
+
+
+    @Test
+    fun firstVisibleVoiceRetryWorksAfterRejectedUploadCleanup() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val captured = CompletableDeferred<File>()
+        val finishCapture = CompletableDeferred<Unit>()
+        val cleanupStarted = CompletableDeferred<File>()
+        val releaseCleanup = CompletableDeferred<Unit>()
+        val outgoing = CompletableDeferred<OutgoingMedia>()
+        val handoffChecks = AtomicInteger()
+        val handoffs = AtomicInteger()
+        val session = DictationSession(
+            context, scope, SpeechService.get(context), language,
+            canCapture = { true },
+            onRecording = {},
+            onText = { false },
+            onVoice = { handoffs.incrementAndGet(); outgoing.complete(it) },
+            canHandOffVoice = { handoffChecks.incrementAndGet() > 1 },
+            captureAudio = { raw, _, finished, _, _ ->
+                raw.writeBytes(byteArrayOf(3, 0))
+                captured.complete(raw)
+                finishCapture.await()
+                check(finished())
+                4_800
+            },
+            recognizeAudio = { SpeechTranscript("en", listOf(SpeechWord("Example", 0, 100, false))) },
+            encodeAudio = { raw, target -> target.writeBytes(raw.readBytes()) },
+            deleteUnsentUpload = { directory ->
+                cleanupStarted.complete(directory)
+                releaseCleanup.await()
+                directory.deleteRecursively()
+            },
+        )
+        var sentUpload: File? = null
+        try {
+            session.startVoiceNote()
+            val raw = withTimeout(2_000) { captured.await() }
+            session.finish()
+            finishCapture.complete(Unit)
+            awaitPhase(session, DictationPhase.Reviewing)
+            session.editReviewedText("Keep this")
+            session.sendVoice()
+
+            val rejectedUpload = withTimeout(2_000) { cleanupStarted.await() }
+            assertTrue(rejectedUpload.isDirectory)
+            assertTrue(raw.isFile)
+            assertEquals(0, handoffs.get())
+            assertEquals(DictationPhase.Finalizing, session.ui.value.phase)
+            assertFalse("retry must not be exposed while the prior job still owns cleanup",
+                session.ui.value.canSendVoice)
+            releaseCleanup.complete(Unit)
+
+            awaitPhase(session, DictationPhase.Reviewing)
+            assertFalse(rejectedUpload.exists())
+            assertEquals(R.string.bg_speech_draft_target_changed, session.ui.value.failure)
+            assertEquals("Keep this", session.ui.value.reviewedText)
+            assertTrue(session.ui.value.canSendVoice)
+            session.sendVoice()
+
+            sentUpload = File(withTimeout(2_000) { outgoing.await() }.path)
+            awaitPhase(session, DictationPhase.Idle)
+            assertEquals(listOf<Byte>(3, 0), sentUpload.readBytes().toList())
+            assertEquals(2, handoffChecks.get())
+            assertEquals(1, handoffs.get())
+            withTimeout(2_000) { while (raw.exists()) delay(5) }
+        } finally {
+            releaseCleanup.complete(Unit)
+            session.dispose()
+            job.cancelAndJoin()
+            sentUpload?.parentFile?.deleteRecursively()
         }
     }
 
