@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -99,8 +101,16 @@ class CameraShutterMotionTest {
 
     private fun transition(fixture: Fixture) {
         compose.mainClock.autoAdvance = false
-        compose.runOnUiThread { fixture.stopping.value = true }
-        compose.mainClock.advanceTimeByFrame()
+        compose.runOnUiThread { Snapshot.withMutableSnapshot { fixture.stopping.value = true } }
+        compose.waitForIdle()
+        // The first clock tick can schedule recomposition before the updated semantics are
+        // observable. Sample the first frame that actually shows Stop, not the old Start frame.
+        repeat(2) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            if (compose.onAllNodesWithContentDescription("Stop recording").fetchSemanticsNodes().size == 1) return
+        }
+        error("Stop was not available after the resumed composition frames")
     }
 
     private fun shutterBounds(description: String): Rect = compose.onNodeWithContentDescription(description)
