@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -31,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -125,6 +127,70 @@ class DictationSharedPcmSessionTest {
             assertEquals(DictationPhase.Idle, session.ui.value.phase)
         } finally {
             releasePreparation.complete(Unit)
+            session.dispose()
+            job.cancelAndJoin()
+        }
+    }
+
+
+    @Test
+    fun cancelledReadCannotClearTheNextTakesRecordingPolicyWhenItFinallyExits() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val firstReadStarted = CompletableDeferred<Unit>()
+        val unblockFirstRead = CompletableDeferred<Unit>()
+        val secondPreparing = CompletableDeferred<Unit>()
+        val releaseSecondPreparation = CompletableDeferred<Unit>()
+        val secondReadGate = CompletableDeferred<() -> Boolean>()
+        val attempts = AtomicInteger()
+        val preparations = AtomicInteger()
+        val policy = CopyOnWriteArrayList<Boolean>()
+        val session = session(scope, capture = { _, paused, _, _, _ ->
+            if (attempts.incrementAndGet() == 1) {
+                withContext(NonCancellable) {
+                    firstReadStarted.complete(Unit)
+                    unblockFirstRead.await()
+                }
+                0
+            } else {
+                secondReadGate.complete(paused)
+                awaitCancellation()
+            }
+        }, prepareDirectory = { cacheDirectory ->
+            if (preparations.incrementAndGet() == 2) {
+                secondPreparing.complete(Unit)
+                releaseSecondPreparation.await()
+            }
+            java.nio.file.Files.createTempDirectory(cacheDirectory.toPath(), "dictation-test-").toFile()
+        }, onRecording = { policy += it })
+
+        try {
+            session.startVoiceNote()
+            withTimeout(2_000) { firstReadStarted.await() }
+            val oldCapture = job.children.single()
+            assertEquals(listOf(true), policy.toList())
+            session.cancel()
+            assertEquals(listOf(true, false), policy.toList())
+
+            session.startVoiceNote()
+            withTimeout(2_000) { secondPreparing.await() }
+            session.pause()
+            releaseSecondPreparation.complete(Unit)
+            val gate = withTimeout(2_000) { secondReadGate.await() }
+            assertTrue(gate())
+            session.resume()
+            assertFalse(gate())
+            assertEquals(listOf(true, false, true), policy.toList())
+
+            unblockFirstRead.complete(Unit)
+            withTimeout(2_000) { oldCapture.join() }
+            assertEquals("stale finally must not clear the new owner", listOf(true, false, true), policy.toList())
+            assertEquals(DictationPhase.Listening, session.ui.value.phase)
+            session.cancel()
+            assertEquals(listOf(true, false, true, false), policy.toList())
+        } finally {
+            unblockFirstRead.complete(Unit)
+            releaseSecondPreparation.complete(Unit)
             session.dispose()
             job.cancelAndJoin()
         }

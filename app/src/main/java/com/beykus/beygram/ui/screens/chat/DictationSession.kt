@@ -126,6 +126,7 @@ internal class DictationSession(
     private var reviewTiming: DictationCaptureTiming? = null
     private val paused = AtomicBoolean(false)
     private var applyingResumePolicy = false
+    private var recordingPolicyOwner: Long? = null
     private val pauseRequestedDuringPreparation = AtomicBoolean(false)
     private val finishRequested = AtomicBoolean(false)
     private val voiceRequested = AtomicBoolean(false)
@@ -234,21 +235,21 @@ internal class DictationSession(
         if (mutableUi.value.phase != DictationPhase.Listening) return
         paused.set(true)
         mutableUi.value = mutableUi.value.copy(phase = DictationPhase.Paused, level = 0f)
-        onRecording(false)
+        clearRecordingPolicy(runId)
     }
 
     /** Lifecycle stop is not a user pause: it invalidates all pending work and never resumes by itself. */
     fun stopForLifecycle() {
         when (dictationLifecycleStopAction(mutableUi.value.phase)) {
             DictationLifecycleStopAction.CancelPending -> {
-                runId++
+                val cancelledToken = runId++
                 captureTiming = null
                 preparationJob?.cancel()
                 preparationJob = null
                 sessionJob?.cancel()
                 sessionJob = null
                 mutableUi.value = DictationUiState()
-                onRecording(false)
+                clearRecordingPolicy(cancelledToken)
             }
             DictationLifecycleStopAction.PauseActive -> pause()
             DictationLifecycleStopAction.None -> Unit
@@ -262,13 +263,13 @@ internal class DictationSession(
         // may start recording (including the first frame after a hold released during preparation).
         applyingResumePolicy = true
         try {
-            onRecording(true)
+            applyRecordingPolicy(token)
         } finally {
             applyingResumePolicy = false
         }
         if (runId != token || mutableUi.value.phase != DictationPhase.Paused) return
         if (!canCapture()) {
-            onRecording(false)
+            clearRecordingPolicy(token)
             return
         }
         mutableUi.value = mutableUi.value.copy(phase = DictationPhase.Listening)
@@ -332,24 +333,37 @@ internal class DictationSession(
     }
 
     fun cancel() {
+        val cancelledToken = runId++
         stopSession()
-        runId++
         voiceJob?.cancel()
         voiceJob = null
         mutableSetup.value = null
         mutableUi.value = DictationUiState()
-        onRecording(false)
+        clearRecordingPolicy(cancelledToken)
         cleanup()
     }
 
     fun dispose() {
+        val cancelledToken = runId++
         stopSession()
-        runId++
         voiceJob?.cancel()
         voiceJob = null
         mutableUi.value = DictationUiState()
-        onRecording(false)
+        clearRecordingPolicy(cancelledToken)
         cleanup()
+    }
+
+    private fun applyRecordingPolicy(token: Long) {
+        if (runId != token || recordingPolicyOwner == token) return
+        recordingPolicyOwner = token
+        onRecording(true)
+    }
+
+    private fun clearRecordingPolicy(token: Long) {
+        // A cancelled read can unwind after another take has already applied its policy.
+        if (recordingPolicyOwner != token) return
+        recordingPolicyOwner = null
+        onRecording(false)
     }
 
     private fun stopSession() {
@@ -408,7 +422,7 @@ internal class DictationSession(
                 return
             }
             mutableUi.value = mutableUi.value.copy(phase = if (paused.get()) DictationPhase.Paused else DictationPhase.Listening)
-            onRecording(!paused.get())
+            if (!paused.get()) applyRecordingPolicy(token)
             coroutineScope {
                 val live = async {
                     try {
@@ -440,13 +454,13 @@ internal class DictationSession(
                         }
                     }
                 }
-                onRecording(false)
+                if (runId == token) clearRecordingPolicy(token)
                 tap.close()
                 if (runId != token) return@coroutineScope
                 rawAudio = raw.takeIf { frames > 0 }
                 elapsedMs = lastElapsedMs
                 if (frames <= 0) {
-                    fail(R.string.voice_recorder_too_short, keepVoice = false)
+                    fail(token, R.string.voice_recorder_too_short, keepVoice = false)
                     return@coroutineScope
                 }
                 mutableUi.value = mutableUi.value.copy(
@@ -479,6 +493,7 @@ internal class DictationSession(
                     showReview(text, timing)
                 } else {
                     fail(
+                        token,
                         if (result == null) R.string.bg_speech_recognition_error else R.string.bg_speech_no_words,
                         keepVoice = true,
                     )
@@ -499,14 +514,14 @@ internal class DictationSession(
                 sessionJob = null
                 mutableUi.value = DictationUiState()
                 cleanup()
-                onRecording(false)
-                onCaptureUnavailable()
+                clearRecordingPolicy(token)
+                if (runId == token) onCaptureUnavailable()
             } else {
-                fail(R.string.voice_recorder_start_failed, keepVoice = true)
+                fail(token, R.string.voice_recorder_start_failed, keepVoice = true)
             }
         } finally {
             tap.close()
-            onRecording(false)
+            if (runId == token) clearRecordingPolicy(token)
         }
     }
 
@@ -519,7 +534,7 @@ internal class DictationSession(
         if (timing != null && (stable.isNotBlank() || draft.isNotBlank())) timing.firstPartial()
     }
 
-    private fun fail(message: Int, keepVoice: Boolean) {
+    private fun fail(token: Long, message: Int, keepVoice: Boolean) {
         if (mutableUi.value.phase == DictationPhase.Idle) return
         mutableUi.value = mutableUi.value.copy(
             phase = DictationPhase.Failed,
@@ -527,7 +542,7 @@ internal class DictationSession(
             failure = message,
             hasVoice = keepVoice && rawAudio != null,
         )
-        onRecording(false)
+        clearRecordingPolicy(token)
     }
 
     private fun showReview(text: String, timing: DictationCaptureTiming? = null) {
