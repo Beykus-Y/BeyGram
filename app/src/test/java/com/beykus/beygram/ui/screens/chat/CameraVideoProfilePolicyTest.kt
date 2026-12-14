@@ -44,6 +44,52 @@ class CameraVideoProfilePolicyTest {
     }
 
     @Test
+    fun returningToACompatibleLensRestoresItsManualResolution() {
+        val preferences = CameraManualVideoPreferences()
+        val rear = "rear-camera"
+        val front = "front-camera"
+        val rearQualities = listOf(Quality.UHD, Quality.FHD, Quality.HD)
+        val frontQualities = listOf(Quality.HD, Quality.SD)
+        preferences.set(rear, VideoProfile.Uhd)
+
+        fun bindFirst(key: String, qualities: List<Quality>): VideoProfile {
+            val requested = preferences.requested(key)
+            val actual = cameraVideoProfileOrder(false, requested, qualities).first()
+            assertFalse(preferences.rejectIfNotBound(key, requested, actual))
+            return actual
+        }
+
+        assertEquals(VideoProfile.Uhd, bindFirst(rear, rearQualities))
+        assertEquals(null, preferences.requested(front))
+        assertEquals(VideoProfile.Hd, bindFirst(front, frontQualities))
+        preferences.set(front, VideoProfile.Sd)
+        assertEquals(VideoProfile.Sd, bindFirst(front, frontQualities))
+        assertEquals(VideoProfile.Uhd, bindFirst(rear, rearQualities))
+        assertEquals(VideoProfile.Sd, bindFirst(front, frontQualities))
+    }
+
+    @Test
+    fun incompatibleSelectionAndAutoOnlyClearTheirOwnCamera() {
+        val preferences = CameraManualVideoPreferences()
+        preferences.set("wide", VideoProfile.Uhd)
+        preferences.set("front", VideoProfile.FullHd)
+        preferences.set("tele", VideoProfile.Hd)
+
+        val frontRequest = preferences.requested("front")
+        val frontFallback = cameraVideoProfileOrder(false, frontRequest, listOf(Quality.HD)).first()
+        assertTrue(preferences.rejectIfNotBound("front", frontRequest, frontFallback))
+        assertEquals(null, preferences.requested("front"))
+        assertEquals(VideoProfile.Hd, preferences.requested("tele"))
+
+        preferences.set("tele", null)
+        assertEquals(null, preferences.requested("tele"))
+        assertEquals(null, preferences.requested("wide", compact = true))
+        assertEquals(VideoProfile.Uhd, preferences.requested("wide"))
+        assertFalse(preferences.rejectIfNotBound("front", VideoProfile.Uhd, frontFallback))
+        assertEquals(VideoProfile.Uhd, preferences.requested("wide"))
+    }
+
+    @Test
     fun manualPreviewTimeoutRetriesAutoWithoutReusingFailedQualityOnSameCamera() {
         val failures = CameraVideoPreviewFailures()
         val supported = listOf(Quality.FHD, Quality.HD)
