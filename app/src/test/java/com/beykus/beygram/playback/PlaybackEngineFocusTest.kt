@@ -29,6 +29,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -93,6 +94,10 @@ class PlaybackEngineFocusTest {
         field("systemFocusGain").setFloat(engine, 1f)
         field("actionFocus").set(engine, null)
         field("coexistenceContext").set(engine, null)
+        // ShadowApplication records requests; tests that don't deliver a Service callback must not leave one pending.
+        field("speechServiceStarting").set(engine, null)
+        field("speechServiceRunning").setBoolean(engine, false)
+        field("speechServiceRejectedKey").set(engine, null)
         engine.setTopResumedActivity(false)
         (field("recordingOwners").get(engine) as MutableMap<*, *>).clear()
     }
@@ -487,11 +492,20 @@ class PlaybackEngineFocusTest {
             looper.idle()
             assertEquals(2, probe.speechServiceStarts)
             assertTrue(engine.speechState.value.intentPlaying)
-            assertTrue(engine.speechTransportState.value != android.media.session.PlaybackState.STATE_NONE)
-            engine.setForeground(false)
-            looper.idle()
-            assertTrue("accepted service preserves background playback", engine.speechState.value.intentPlaying)
-            assertFalse(music.playWhenReady)
+            val intent = takeSpeechServiceIntent(context)
+            val controller = Robolectric.buildService(SpeechForegroundService::class.java).create()
+            try {
+                controller.get().onStartCommand(intent, 0, 1)
+                assertTrue(engine.speechTransportState.value != android.media.session.PlaybackState.STATE_NONE)
+                engine.setForeground(false)
+                looper.idle()
+                assertTrue("promoted service preserves background playback", engine.speechState.value.intentPlaying)
+                assertFalse(music.playWhenReady)
+            } finally {
+                engine.stopAll()
+                looper.idle()
+                controller.destroy()
+            }
         }
 
     @Test
@@ -511,6 +525,89 @@ class PlaybackEngineFocusTest {
             assertFalse(music.playWhenReady)
             assertEquals(android.media.session.PlaybackState.STATE_NONE, engine.speechTransportState.value)
         }
+
+    @Test
+    @Config(application = SpeechServiceProbeApplication::class)
+    fun enqueuedSpeechServiceRejectionDuringPromotionKeepsForegroundOnly() =
+        withMusicInterruptedBySpeech { context, music, voice ->
+            val looper = shadowOf(Looper.getMainLooper())
+            looper.idle()
+            val intent = takeSpeechServiceIntent(context)
+            assertEquals(android.media.session.PlaybackState.STATE_NONE, engine.speechTransportState.value)
+            val controller = Robolectric.buildService(SpeechForegroundService::class.java).create()
+            try {
+                val instance = controller.get()
+                val shadow = shadowOf(instance)
+                shadow.setThrowInStartForeground(SecurityException("fixture denied promotion"))
+                instance.onStartCommand(intent, 0, 3)
+
+                assertEquals(3, shadow.stopSelfResultId)
+                assertTrue(engine.speechState.value.intentPlaying)
+                assertEquals(context.getString(com.beykus.beygram.R.string.speech_foreground_only),
+                    ShadowToast.getTextOfLatestToast())
+                engine.setForeground(false)
+                looper.idle()
+                assertEquals(voice.key, engine.speechState.value.item?.key)
+                assertFalse(engine.speechState.value.intentPlaying)
+                assertFalse(music.playWhenReady)
+                assertEquals(1, (context as SpeechServiceProbeApplication).speechServiceStarts)
+            } finally {
+                controller.destroy()
+            }
+        }
+
+    @Test
+    @Config(application = SpeechServiceProbeApplication::class)
+    fun homeBetweenEnqueueAndPromotionDoesNotLetAnOldStartProtectOrPauseNewSpeech() =
+        withMusicInterruptedBySpeech { context, music, voice ->
+            val main = shadowOf(Looper.getMainLooper())
+            val noTransport = android.media.session.PlaybackState.STATE_NONE
+            main.idle()
+            val stale = takeSpeechServiceIntent(context)
+            engine.setForeground(false)
+            main.idle()
+            assertFalse("enqueued is not background protection", engine.speechState.value.intentPlaying)
+            assertFalse(music.playWhenReady)
+            val probe = context as SpeechServiceProbeApplication
+            assertEquals(1, probe.speechServiceStarts)
+
+            engine.setForeground(true)
+            val next = voice.copy(key = "speech-after-stale-start")
+            engine.play(context, next)
+            main.idle()
+            assertEquals(1, probe.speechServiceStarts)
+            val oldService = Robolectric.buildService(SpeechForegroundService::class.java).create()
+            try {
+                oldService.get().onStartCommand(stale, 0, 4)
+                assertEquals(4, shadowOf(oldService.get()).stopSelfResultId)
+                assertEquals(noTransport, engine.speechTransportState.value)
+                assertEquals(next.key, engine.speechState.value.item?.key)
+                assertTrue(engine.speechState.value.intentPlaying)
+            } finally {
+                oldService.destroy()
+            }
+            main.idle()
+            assertEquals(2, probe.speechServiceStarts)
+            val intent = takeSpeechServiceIntent(context)
+            val newService = Robolectric.buildService(SpeechForegroundService::class.java).create()
+            try {
+                newService.get().onStartCommand(intent, 0, 1)
+                assertTrue(engine.speechTransportState.value != noTransport)
+                engine.setForeground(false)
+                main.idle()
+                assertTrue(engine.speechState.value.intentPlaying)
+            } finally {
+                engine.stopAll()
+                main.idle()
+                newService.destroy()
+            }
+        }
+
+    private fun takeSpeechServiceIntent(context: Application): Intent {
+        val app = shadowOf(context)
+        return generateSequence { app.nextStartedService }
+            .first { it.component?.className == SpeechForegroundService::class.java.name }
+    }
 
     @Test
     fun noisySpeechRouteDoesNotResumeInterruptedMusicInTheBackground() =

@@ -1,5 +1,6 @@
 package com.beykus.beygram.playback
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.beykus.beygram.MainActivity
@@ -18,6 +20,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+
+internal const val SPEECH_SERVICE_GENERATION = "beygram.speech_service_generation"
 
 /**
  * Keeps the process in the foreground while a voice message or video note plays, so that leaving the app or locking
@@ -57,7 +61,23 @@ class SpeechForegroundService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .build()
-        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        val generation = intent?.getLongExtra(SPEECH_SERVICE_GENERATION, 0L) ?: 0L
+        val rejection = try {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            null
+        } catch (error: SecurityException) {
+            error.javaClass.simpleName
+        } catch (error: IllegalStateException) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                error !is ForegroundServiceStartNotAllowedException
+            ) throw error
+            error.javaClass.simpleName
+        }
+        if (!PlaybackEngine.finishSpeechServiceStart(generation, rejection)) {
+            // Don't expose transport for a rejected or superseded start. Don't stop a newer startId.
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         if (mediaSession == null) {
             val session = MediaSession(this, "BeyGramSpeech")
             // Transport only. Do not publish a message id, chat, title, artwork or position.

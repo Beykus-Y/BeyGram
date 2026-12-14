@@ -700,6 +700,7 @@ object PlaybackEngine {
         resumeSpeechOnFocus = null
         delayedSpeechPolicy = null
         speechServiceRejectedKey = null
+        speechServiceGeneration++
         val media = mediaItemFor(item)
         val firstStart = if (item.viewOnce) {
             {
@@ -732,7 +733,10 @@ object PlaybackEngine {
         if (speechState.value.item?.key == key) clearHeadsetSpeechPause()
         resumeSpeechOnFocus = null
         val manualPlay = speechState.value.item?.key == key && !speechState.value.intentPlaying
-        if (manualPlay) speechServiceRejectedKey = null
+        if (manualPlay) {
+            speechServiceRejectedKey = null
+            speechServiceGeneration++
+        }
         if (manualPlay && focusSuspended) {
             // Ручной Play снимает приостановку после потери фокуса, иначе кнопка молча ничего не делает.
             focusSuspended = false
@@ -856,44 +860,71 @@ object PlaybackEngine {
     private fun applySpeechService(wanted: Boolean) {
         val context = coexistenceContext ?: return
         if (!wanted) speechServiceRejectedKey = null
-        if (wanted == speechServiceRunning) return
+        // Do not stop a queued FGS before onStartCommand calls startForeground. The service
+        // stops that startId itself if the speech request is no longer current at promotion.
+        if (speechServiceStarting != null || wanted == speechServiceRunning) return
         val intent = Intent(context, SpeechForegroundService::class.java)
-        if (wanted) {
-            val item = speechState.value.item ?: return
-            // Player callbacks can repeat while the item buffers. Retry only on an explicit Play/new item.
-            if (speechServiceRejectedKey == item.key) return
-            val rejection = try {
-                if (ContextCompat.startForegroundService(context, intent) == null) "no_component" else null
-            } catch (error: SecurityException) {
-                error.javaClass.simpleName
-            } catch (error: IllegalStateException) {
-                // Older Android used IllegalStateException for restricted service starts.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    error !is ForegroundServiceStartNotAllowedException
-                ) throw error
-                error.javaClass.simpleName
-            }
-            if (rejection == null) {
-                speechServiceRunning = true
-            } else {
-                speechServiceRejectedKey = item.key
-                Log.w("SpeechForegroundService", "start_rejected reason=$rejection foreground=$foreground")
-                if (foreground) {
-                    Toast.makeText(context, R.string.speech_foreground_only, Toast.LENGTH_SHORT).show()
-                } else {
-                    pauseSpeechWithoutForegroundService()
-                }
-            }
-        } else {
+        if (!wanted) {
             runCatching { context.stopService(intent) }
             speechServiceRunning = false
+            return
         }
+        val item = speechState.value.item ?: return
+        if (speechServiceRejectedKey == item.key) return // Wait for explicit Play, not renderer callbacks.
+        val start = SpeechServiceStart(++speechServiceGeneration, item.key)
+        speechServiceStarting = start
+        val rejection = try {
+            val component = ContextCompat.startForegroundService(
+                context, intent.putExtra(SPEECH_SERVICE_GENERATION, start.generation),
+            )
+            if (component == null) "no_component" else null
+        } catch (error: SecurityException) {
+            error.javaClass.simpleName
+        } catch (error: IllegalStateException) {
+            // Older Android used IllegalStateException for restricted service launches.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                error !is ForegroundServiceStartNotAllowedException
+            ) throw error
+            error.javaClass.simpleName
+        }
+        if (rejection != null) finishSpeechServiceStart(start.generation, rejection)
+    }
+
+    /** Resolves only this pending start. Success means startForeground itself returned. */
+    internal fun finishSpeechServiceStart(generation: Long, rejection: String?): Boolean {
+        val start = speechServiceStarting?.takeIf { it.generation == generation } ?: return false
+        speechServiceStarting = null
+        val state = speechPlatformState()
+        if (generation != speechServiceGeneration || speechState.value.item?.key != start.key ||
+            state == PlatformPlaybackState.STATE_NONE
+        ) {
+            // A newer Play may have waited for this old start to finish.
+            syncSpeechService()
+            return false
+        }
+        if (rejection == null) {
+            speechServiceRunning = true
+            _speechTransportState.value = state
+            return true
+        }
+        speechServiceRejectedKey = start.key
+        Log.w("SpeechForegroundService", "start_rejected reason=$rejection foreground=$foreground")
+        if (foreground) {
+            coexistenceContext?.let { Toast.makeText(it, R.string.speech_foreground_only, Toast.LENGTH_SHORT).show() }
+        } else {
+            pauseSpeechWithoutForegroundService()
+        }
+        return false
     }
 
     private fun pauseSpeechWithoutForegroundService() {
         val snapshot = speechState.value
         val item = snapshot.item ?: return
-        if (speechServiceRejectedKey != item.key || speechServiceRunning) return
+        if (item.systemPrivate) return
+        val unconfirmed = speechServiceStarting != null || speechServiceRejectedKey == item.key
+        if (!unconfirmed || speechServiceRunning) return
+        // A later acknowledgement must not rearm the speech that Home paused.
+        speechServiceGeneration++
         clearHeadsetSpeechPause()
         if (!speechPlayRequested(snapshot, item.key) && !snapshot.playing) return
         // This is a forced interruption, not the user's Pause / handoff back to music.
@@ -903,6 +934,9 @@ object PlaybackEngine {
         speech.pause()
     }
 
+    private data class SpeechServiceStart(val generation: Long, val key: String)
+    private var speechServiceGeneration = 0L
+    private var speechServiceStarting: SpeechServiceStart? = null
     private var speechServiceRunning = false
     private var speechServicePending = false
     private var speechServiceRejectedKey: String? = null
