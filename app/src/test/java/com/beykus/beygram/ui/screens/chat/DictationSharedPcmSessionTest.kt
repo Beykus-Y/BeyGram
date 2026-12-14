@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.chat
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.beykus.beygram.R
 import com.beykus.beygram.data.speech.SpeechLanguage
 import com.beykus.beygram.data.speech.SpeechPcm
 import com.beykus.beygram.data.speech.SpeechService
@@ -323,6 +324,80 @@ class DictationSharedPcmSessionTest {
             sentUpload?.parentFile?.deleteRecursively()
         }
         assertFalse("a cancelled voice must not retain an encoded upload", checkNotNull(abandonedUpload).exists())
+    }
+
+
+    @Test
+    fun firstVisibleVoiceRetryWorksAfterRejectedUploadCleanup() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val captured = CompletableDeferred<File>()
+        val finishCapture = CompletableDeferred<Unit>()
+        val cleanupStarted = CompletableDeferred<File>()
+        val releaseCleanup = CompletableDeferred<Unit>()
+        val outgoing = CompletableDeferred<OutgoingMedia>()
+        val handoffChecks = AtomicInteger()
+        val handoffs = AtomicInteger()
+        val session = DictationSession(
+            context, scope, SpeechService.get(context), language,
+            canCapture = { true },
+            onRecording = {},
+            onText = { false },
+            onVoice = { handoffs.incrementAndGet(); outgoing.complete(it) },
+            canHandOffVoice = { handoffChecks.incrementAndGet() > 1 },
+            captureAudio = { raw, _, finished, _, _ ->
+                raw.writeBytes(byteArrayOf(3, 0))
+                captured.complete(raw)
+                finishCapture.await()
+                check(finished())
+                4_800
+            },
+            recognizeAudio = { SpeechTranscript("en", listOf(SpeechWord("Example", 0, 100, false))) },
+            encodeAudio = { raw, target -> target.writeBytes(raw.readBytes()) },
+            deleteUnsentUpload = { directory ->
+                cleanupStarted.complete(directory)
+                releaseCleanup.await()
+                directory.deleteRecursively()
+            },
+        )
+        var sentUpload: File? = null
+        try {
+            session.startVoiceNote()
+            val raw = withTimeout(2_000) { captured.await() }
+            session.finish()
+            finishCapture.complete(Unit)
+            awaitPhase(session, DictationPhase.Reviewing)
+            session.editReviewedText("Keep this")
+            session.sendVoice()
+
+            val rejectedUpload = withTimeout(2_000) { cleanupStarted.await() }
+            assertTrue(rejectedUpload.isDirectory)
+            assertTrue(raw.isFile)
+            assertEquals(0, handoffs.get())
+            assertEquals(DictationPhase.Finalizing, session.ui.value.phase)
+            assertFalse("retry must not be exposed while the prior job still owns cleanup",
+                session.ui.value.canSendVoice)
+            releaseCleanup.complete(Unit)
+
+            awaitPhase(session, DictationPhase.Reviewing)
+            assertFalse(rejectedUpload.exists())
+            assertEquals(R.string.bg_speech_draft_target_changed, session.ui.value.failure)
+            assertEquals("Keep this", session.ui.value.reviewedText)
+            assertTrue(session.ui.value.canSendVoice)
+            session.sendVoice()
+
+            sentUpload = File(withTimeout(2_000) { outgoing.await() }.path)
+            awaitPhase(session, DictationPhase.Idle)
+            assertEquals(listOf<Byte>(3, 0), sentUpload.readBytes().toList())
+            assertEquals(2, handoffChecks.get())
+            assertEquals(1, handoffs.get())
+            assertFalse(raw.exists())
+        } finally {
+            releaseCleanup.complete(Unit)
+            session.dispose()
+            job.cancelAndJoin()
+            sentUpload?.parentFile?.deleteRecursively()
+        }
     }
 
     @Test
