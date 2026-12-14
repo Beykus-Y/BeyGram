@@ -650,6 +650,7 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
             personalChatId = full?.personalChatId?.toLong() ?: 0L,
             personalChatTitle = full?.personalChatId?.let { chats[it]?.title }.orEmpty(),
             isSelf = user.id == myId, isPremium = user.isPremium, isVerified = user.verificationStatus?.isVerified == true,
+            ownIdentityKnown = myId > 0L && user.id > 0L,
             isBlocked = user.id != myId && full?.blockList is TdApi.BlockListMain,
             profileAudios = profileAudios[user.id].orEmpty(),
             profileAccentTheme = accentTheme,

@@ -2812,7 +2812,7 @@ internal fun BeyGramAppContent(
             onDispose { if (chatInfoSecure) changeSecureScreenClaims(-1) }
         }
         val infoFlow = remember(repository, selectedChatId) { repository.observeChatInfo(selectedChatId) }
-        val info by infoFlow.collectAsStateWithLifecycle()
+        val info = key(selectedAccountId, repository, selectedChatId) { infoFlow.collectAsStateWithLifecycle().value }
         LaunchedEffect(repository, selectedChatId) { repository.refreshChatInfo(selectedChatId) }
         // The chat's tracks in the library, as a collection of their own. No row for a protected chat, nor while the chat is loading.
         val openChatMusic: (Long) -> Unit = { chatId ->
@@ -2954,7 +2954,7 @@ internal fun BeyGramAppContent(
     }
     val memberProfileRoute: @Composable () -> Unit = {
         val infoFlow = remember(repository, memberChatId) { repository.observeChatInfo(memberChatId) }
-        val info by infoFlow.collectAsStateWithLifecycle()
+        val info = key(selectedAccountId, repository, memberChatId) { infoFlow.collectAsStateWithLifecycle().value }
         LaunchedEffect(repository, memberChatId) { repository.refreshChatInfo(memberChatId) }
         var memberShowcaseGifts by remember(selectedAccountId, memberChatId) {
             mutableStateOf(emptyList<com.beykus.beygram.domain.model.ReceivedGiftItem>())
