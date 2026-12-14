@@ -36,6 +36,7 @@ internal class MediaPerformanceTierSource(
      * Applies a new power-save state and reports the tier when it actually changed. Returns the current tier, so a
      * caller can use the result without reading [tier] again.
      */
+    @Synchronized
     fun updatePowerSaveMode(powerSaveMode: Boolean): MediaPerformanceTier {
         val next = tierFor(powerSaveMode)
         val previous = tier
@@ -44,6 +45,16 @@ internal class MediaPerformanceTierSource(
             onChanged(next)
         }
         return tier
+    }
+
+    @Synchronized
+    internal fun applyCurrentTier(apply: (MediaPerformanceTier) -> Unit) {
+        apply(tier)
+    }
+
+    @Synchronized
+    private fun refreshPowerSaveMode(powerManager: PowerManager?) {
+        updatePowerSaveMode(powerManager?.isPowerSaveMode == true)
     }
 
     /**
@@ -58,7 +69,7 @@ internal class MediaPerformanceTierSource(
         val application = context.applicationContext ?: return false
         val created = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                updatePowerSaveMode(powerManager?.isPowerSaveMode == true)
+                refreshPowerSaveMode(powerManager)
             }
         }
         val registered = runCatching {
@@ -71,7 +82,12 @@ internal class MediaPerformanceTierSource(
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )
         }.isSuccess
-        if (registered) receiver = created
+        if (registered) {
+            receiver = created
+            // A non-sticky event can have landed after the constructor sample but before
+            // registration. Re-read once the receiver can cover all subsequent transitions.
+            refreshPowerSaveMode(powerManager)
+        }
         return registered
     }
 

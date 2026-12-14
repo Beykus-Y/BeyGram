@@ -46,25 +46,30 @@ class DictationComposerSelectionUiTest {
         val cursor = ComposerCursor()
         val staleUi = com.beykus.beygram.domain.model.MessageDraft("old draft", replyToMessageId = 12L)
         val current = kotlinx.coroutines.flow.MutableStateFlow(staleUi)
+        var typingCalls = 0
+        val typing = { typingCalls++; Unit }
         cursor.update(staleUi.text, TextRange(0, 3))
         cursor.captureDictationTarget(owner, staleUi.text)
 
         // The repository has moved the reply since the screen last observed the flow.
         current.value = staleUi.copy(replyToMessageId = 99L)
-        assertFalse(cursor.commitDictationDraft(owner, "phrase", { current.value }) {
+        assertFalse(cursor.commitDictationDraft(owner, "phrase", { current.value }, onDraftChanged = typing) {
             error("a stale reply cannot write a draft")
         })
+        assertEquals(0, typingCalls)
         assertEquals(staleUi.copy(replyToMessageId = 99L), current.value)
         assertTrue(cursor.matchesDictationOwner(owner))
 
         current.value = staleUi.copy(text = "newer draft")
         // A dropped transform is not an accepted handoff, even with an otherwise valid target.
-        assertFalse(cursor.commitDictationDraft(owner, "phrase", { current.value }) {})
+        assertFalse(cursor.commitDictationDraft(owner, "phrase", { current.value }, onDraftChanged = typing) {})
+        assertEquals(0, typingCalls)
         assertEquals("newer draft", current.value.text)
         assertTrue(cursor.matchesDictationOwner(owner))
-        assertTrue(cursor.commitDictationDraft(owner, "phrase", { current.value }) {
+        assertTrue(cursor.commitDictationDraft(owner, "phrase", { current.value }, onDraftChanged = typing) {
             current.value = it(current.value)
         })
+        assertEquals(1, typingCalls)
         assertEquals("newer draft phrase", current.value.text)
         assertEquals(12L, current.value.replyToMessageId)
         assertFalse(cursor.matchesDictationOwner(owner))
@@ -91,6 +96,10 @@ class DictationComposerSelectionUiTest {
         val start = draft.indexOf("formatted")
         val end = start + "formatted".length
         val bold = MessageTextEntity(start, end - start, TextStyleKind.Bold)
+        val replyOwner = owner.copy(replyToMessageId = 57L)
+        val authoritative = com.beykus.beygram.domain.model.MessageDraft(
+            draft, replyToMessageId = 57L, entities = listOf(bold),
+        )
         val cursor = ComposerCursor()
         var recording by mutableStateOf(false)
         compose.setContent {
@@ -123,14 +132,24 @@ class DictationComposerSelectionUiTest {
         })
         compose.runOnIdle {
             assertEquals(TextRange(start, end), cursor.selectionFor(draft))
-            cursor.captureDictationTarget(owner, draft)
+            cursor.captureDictationTarget(replyOwner, authoritative.text)
             recording = true
         }
         field.assertDoesNotExist()
         compose.runOnIdle {
-            val edit = insertDictationText(draft, checkNotNull(cursor.consumeDictationSelection(owner, draft)), "formatted")
-            assertEquals(draft, edit.text)
-            assertFalse(cursor.applyEdit(draft, edit))
+            assertFalse(cursor.commitDictationDraft(
+                replyOwner.copy(replyToMessageId = 99L), "formatted", { authoritative },
+            ) { error("A changed target must not write the draft") })
+            assertTrue(cursor.matchesDictationOwner(replyOwner))
+            assertTrue(cursor.commitDictationDraft(
+                replyOwner, "formatted", { authoritative },
+                onDraftChanged = { error("Identical replacement must not advertise typing") },
+            ) {
+                error("Identical replacement must not rewrite the authoritative draft")
+            })
+            assertEquals(57L, authoritative.replyToMessageId)
+            assertEquals(listOf(bold), authoritative.entities)
+            assertFalse(cursor.matchesDictationOwner(replyOwner))
             recording = false
         }
 

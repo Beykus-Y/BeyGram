@@ -157,13 +157,15 @@ internal fun rememberComposerDictation(
         },
         onTargetAbandoned = cursor::clearDictationTarget,
         onText = { recognized ->
-            if (!composerAvailable || !cursor.commitDictationDraft(owner, recognized, { draft.value }, updateDraft)) {
-                false
-            } else {
-                conversation.startChatActivity(owner.chatId, ChatActivity.Typing)
-                onDraftAccepted()
-                true
-            }
+            val accepted = composerAvailable && cursor.commitDictationDraft(
+                owner = owner,
+                recognized = recognized,
+                readDraft = { draft.value },
+                onDraftChanged = { conversation.startChatActivity(owner.chatId, ChatActivity.Typing) },
+                updateDraft = updateDraft,
+            )
+            if (accepted) onDraftAccepted()
+            accepted
         },
         canHandOffVoice = {
             composerAvailable && cursor.matchesDictationOwner(owner) && draft.value.replyToMessageId == owner.replyToMessageId
