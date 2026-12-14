@@ -577,13 +577,15 @@ object PlaybackEngine {
         // Keep a transient resume only for the same, still-owned session; otherwise release focus now.
         if (resumeSpeechOnFocus != speechState.value.item?.key) resumeSpeechOnFocus = null
         if (headsetPausedSpeechKey != speechState.value.item?.key) clearHeadsetSpeechPause()
-        speechAction = when (item?.kind) {
-            MediaKind.Voice -> CoexistenceAction.PlayVoice
-            MediaKind.VideoNote -> CoexistenceAction.PlayVideoNote
-            else -> null
-        }
+        speechAction = speechCoexistenceAction(item)
         syncSpeechService()
         refreshCoexistence()
+    }
+
+    private fun speechCoexistenceAction(item: PlaybackItem?): CoexistenceAction? = when (item?.kind) {
+        MediaKind.Voice -> CoexistenceAction.PlayVoice
+        MediaKind.VideoNote -> CoexistenceAction.PlayVideoNote
+        else -> null
     }
 
     private fun ensureCoexistence(context: Context) {
@@ -604,8 +606,7 @@ object PlaybackEngine {
         val policies = (recordingOwners.values + listOfNotNull(speechAction)).map(preferences::policy)
         if (policies.any { it.music == MusicInterference.Pause }) beginInterruption(coexistencePauseOwner)
         else endInterruption(coexistencePauseOwner)
-        val external = policies.maxOfOrNull { it.external } ?: ExternalAudioInterference.Continue
-        reconcileFocus(external)
+        reconcileFocus()
         val target = coexistenceAttenuation(policies)
         if (target == coexistenceTarget) return
         coexistenceTarget = target
@@ -2383,12 +2384,17 @@ object PlaybackEngine {
     private val speechNeedsFocus: Boolean
         get() = speechAction != null || speechState.value.waitingForFocus
 
-    private fun reconcileFocus(
-        mode: ExternalAudioInterference = (recordingOwners.values + listOfNotNull(speechAction))
-            .maxOfOrNull { AudioCoexistenceSettings.state.value.policy(it).external }
-            ?: ExternalAudioInterference.Continue,
-    ): Boolean {
+    private fun reconcileFocus(): Boolean {
         val audio = coexistenceContext?.getSystemService(AudioManager::class.java) ?: return false
+        val speechSnapshot = speechState.value
+        // A delayed request still belongs to this speech item. Keep its external gain while waiting,
+        // without applying the in-app music policy until the speech actually requests playback again.
+        val focusSpeechAction = speechAction ?: if (speechSnapshot.waitingForFocus) {
+            speechCoexistenceAction(speechSnapshot.item)
+        } else null
+        val preferences = AudioCoexistenceSettings.state.value
+        val mode = (recordingOwners.values + listOfNotNull(focusSpeechAction))
+            .maxOfOrNull { preferences.policy(it).external } ?: ExternalAudioInterference.Continue
         val gain = when {
             musicWantsFocus -> AudioManager.AUDIOFOCUS_GAIN
             interruption?.owners?.any { it !== coexistencePauseOwner } == true -> 0

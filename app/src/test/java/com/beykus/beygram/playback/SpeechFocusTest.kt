@@ -182,6 +182,31 @@ class SpeechFocusTest {
     }
 
     @Test
+    fun delayedSpeechKeepsItsExternalPauseRequestAndResumesFromThatCallback() {
+        AudioCoexistenceSettings.update(context) {
+            it.copy(policies = it.policies + (
+                CoexistenceAction.PlayVoice to
+                    CoexistencePolicy(MusicInterference.Continue, external = ExternalAudioInterference.Pause)
+                ))
+        }
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val item = localSpeechFixture(voice)
+        engine.toggle(context, item)
+
+        assertTrue(engine.speechState.value.waitingForFocus)
+        val request = checkNotNull(audio.lastAudioFocusRequest)
+        // The rejected first attempt used to be replaced with MAY_DUCK when the renderer went idle.
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, request.durationHint)
+        assertNull(audio.lastAbandonedAudioFocusRequest)
+        assertEquals(context.getString(R.string.speech_waiting_for_focus), ShadowToast.getTextOfLatestToast())
+
+        request.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(request.audioFocusRequest, audio.lastAudioFocusRequest.audioFocusRequest)
+        assertTrue(engine.speechState.value.intentPlaying)
+        assertFalse(engine.speechState.value.waitingForFocus)
+    }
+
+    @Test
     fun programmaticSpeechStartWithDelayedFocusWaitsWithoutTheManualToast() {
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
         val circle = localSpeechFixture(voice.copy(key = "speech-focus-circle", kind = MediaKind.VideoNote))
