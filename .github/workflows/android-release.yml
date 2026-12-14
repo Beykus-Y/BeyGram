@@ -275,22 +275,34 @@ jobs:
 
       - name: Validate source scope and generate offline video fixture for #1121
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/video-buffer-1121-15b351fb'
+        env:
+          QA_EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          QA_EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          base=15b351fbd6dbcfd417a85edd94fc947138d41233
+          base=c5d1299b1673c76a410f58359987c6eacf45ee7b
+          test "$QA_EVENT_BASE_SHA" = "$base"
           git fetch --no-tags --depth=1 origin "$base"
           test "$(git rev-parse FETCH_HEAD)" = "$base"
+          # Read the merge parents from the raw commit; checkout is shallow.
+          parents="$(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p')"
+          test "$parents" = "$(printf '%s\n%s' "$base" "$QA_EVENT_HEAD_SHA")"
           test "$(git rev-parse HEAD:third_party/bg-media)" = "$(git rev-parse "$base:third_party/bg-media")"
-          diff -u <(cat <<'PATHS'
-          .github/workflows/android-release.yml
-          app/src/androidTest/java/com/beykus/beygram/ui/screens/chat/VideoStartBufferQaTest.kt
-          app/src/debug/AndroidManifest.xml
-          app/src/debug/java/com/beykus/beygram/VideoBufferQaActivity.kt
-          app/src/main/java/com/beykus/beygram/ui/screens/chat/MediaViews.kt
+          expected="$(cat <<'PATHS' | LC_ALL=C sort
           scripts/qa/video-buffer-1121.sh
           scripts/qa/verify-video-buffer-1121.cjs
+          app/src/main/java/com/beykus/beygram/ui/screens/chat/MediaViews.kt
+          app/src/debug/java/com/beykus/beygram/VideoBufferQaActivity.kt
+          app/src/debug/AndroidManifest.xml
+          app/src/androidTest/java/com/beykus/beygram/ui/screens/chat/VideoStartBufferQaTest.kt
+          .github/workflows/android-release.yml
           PATHS
-          ) <(git diff --name-only "$base" HEAD)
+          )"
+          actual="$(git diff --no-renames --name-only "$base" HEAD | LC_ALL=C sort)"
+          diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
+          # The production growing-file source changes only test visibility.
+          source=app/src/main/java/com/beykus/beygram/ui/screens/chat/MediaViews.kt
+          diff -u <(git show "$base:$source" | sed 's/^private class ProgressiveFileDataSource($/internal class ProgressiveFileDataSource(/') "$source"
           bash scripts/qa/video-buffer-1121.sh fixture
 
       - name: Build debug, release and instrumented-test APKs (no device tests)
