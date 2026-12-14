@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,8 +64,10 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -438,11 +441,31 @@ internal fun DictationInlineReview(
     val design = LocalDesignSystem.current
     val transcriptLabel = stringResource(R.string.bg_speech_review_transcript)
     val insertLabel = stringResource(R.string.bg_speech_insert_into_draft)
+    val draftLabel = stringResource(R.string.bg_speech_to_draft)
+    val draftButtonPadding = 12.dp
+    val draftIconSize = 18.dp
+    val draftIconGap = 4.dp
+    val textMeasurer = rememberTextMeasurer()
     val voiceLabel = stringResource(R.string.bg_speech_send_voice)
     val canInsert = !ui.sendingVoice && ui.reviewedText.isNotBlank()
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("dictation_review")) {
         val fontScale = LocalDensity.current.fontScale
-        val showLabels = maxWidth >= 310.dp && fontScale <= 1.15f
+        val showTitle = maxWidth >= 310.dp && fontScale <= 1.15f
+        // The title can yield to the draft action. Measure the actual localized label and reserve
+        // only its button, Cancel, and (where used) the legacy inline voice control.
+        val labelWidth = with(LocalDensity.current) {
+            textMeasurer.measure(
+                AnnotatedString(draftLabel), style = type.labelLarge, maxLines = 1, softWrap = false,
+            ).size.width.toDp()
+        }
+        val draftButtonWidth = maxOf(48.dp, labelWidth + draftIconSize + draftIconGap + draftButtonPadding * 2)
+        val inlineVoiceWidth = when {
+            onSendVoice == null -> 0.dp
+            ui.sendingVoice -> 18.dp
+            ui.hasVoice -> 48.dp
+            else -> 0.dp
+        }
+        val showDraftLabel = maxWidth >= draftButtonWidth + 48.dp + inlineVoiceWidth
         // A multiline refusal/status can use the space that normally fits the two rows.
         // Keep the editor and retry reachable even just above the normal size threshold.
         val scrollWhenConstrained = maxHeight.value.isFinite() &&
@@ -454,7 +477,7 @@ internal fun DictationInlineReview(
             ),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (showLabels) {
+                if (showTitle) {
                     Text(
                         text = stringResource(R.string.bg_speech_dictation),
                         color = palette.textSecondary,
@@ -463,16 +486,18 @@ internal fun DictationInlineReview(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(start = design.spacing.sm),
                     )
+                } else Spacer(Modifier.weight(1f))
+                if (showDraftLabel) {
                     MaterialTextButton(
                         onClick = onAccept, enabled = canInsert,
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_review_accept_text"),
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("dictation_review_accept_text"),
+                        contentPadding = PaddingValues(horizontal = draftButtonPadding),
                     ) {
-                        Icon(Icons.Rounded.Done, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.bg_speech_to_draft), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Rounded.Done, contentDescription = null, modifier = Modifier.size(draftIconSize))
+                        Spacer(Modifier.width(draftIconGap))
+                        Text(draftLabel, style = type.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
-                    Spacer(Modifier.weight(1f))
                     DictationIconButton(
                         Icons.Rounded.Done, insertLabel, "dictation_review_accept_text",
                         enabled = canInsert, tint = palette.accent, onClick = onAccept,

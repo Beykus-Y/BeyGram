@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -40,6 +42,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.media.ComposerRecordingMode
@@ -73,6 +76,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -86,19 +90,29 @@ class DictationPortraitScreenshotTest {
     @Test
     fun portraitChatShowsListeningAndEditableDictationInContext() {
         val phase = mutableStateOf(DictationPhase.Reviewing)
+        var accepted = 0
+        var sent = 0
         compose.setContent {
             BeyGramTheme(darkTheme = false, tokens = LightTokens, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {
-                PortraitChatFixture(phase.value)
+                PortraitChatFixture(phase.value, onAccept = { accepted++ }, onSend = { sent++ })
             }
         }
 
         compose.onNodeWithText(chat.title).assertIsDisplayed()
         compose.onNodeWithText(messages.last().text).assertIsDisplayed()
         compose.onNodeWithTag("dictation_review_text").assertIsDisplayed()
-        compose.onNodeWithTag("dictation_review_accept_text").assertIsDisplayed()
+        val draftLabel = RuntimeEnvironment.getApplication().getString(R.string.bg_speech_to_draft)
+        val draftAction = compose.onNodeWithTag("dictation_review_accept_text")
+        compose.onNodeWithText(draftLabel, useUnmergedTree = true).assertIsDisplayed()
+        draftAction.assertIsDisplayed().assertHeightIsEqualTo(48.dp)
         assertRightVoiceAction()
         compose.onNodeWithTag("dictation_review_send_voice").assertDoesNotExist()
         capture("editable-review")
+        draftAction.performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(1, accepted)
+            assertEquals(0, sent)
+        }
 
         compose.runOnIdle { phase.value = DictationPhase.Listening }
         compose.onNodeWithText(chat.title).assertIsDisplayed()
@@ -109,6 +123,11 @@ class DictationPortraitScreenshotTest {
         compose.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
         compose.onNodeWithTag("dictation_pause").assertIsDisplayed()
         capture("listening")
+        compose.onNodeWithTag("dictation_primary_send").performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(1, accepted)
+            assertEquals(1, sent)
+        }
     }
 
     @Test
@@ -139,7 +158,10 @@ class DictationPortraitScreenshotTest {
             assertEquals(0, accepted)
             phase.value = DictationPhase.Reviewing
         }
-        compose.onNodeWithTag("dictation_review_accept_text").performClick()
+        val compactDraftAction = compose.onNodeWithTag("dictation_review_accept_text")
+        compactDraftAction.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+            .assertContentDescriptionEquals(RuntimeEnvironment.getApplication().getString(R.string.bg_speech_insert_into_draft))
+        compactDraftAction.performClick()
         send.performClick()
         compose.runOnIdle {
             assertEquals(2, sends)
