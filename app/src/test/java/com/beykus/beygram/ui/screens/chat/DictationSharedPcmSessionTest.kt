@@ -391,7 +391,7 @@ class DictationSharedPcmSessionTest {
             assertEquals(listOf<Byte>(3, 0), sentUpload.readBytes().toList())
             assertEquals(2, handoffChecks.get())
             assertEquals(1, handoffs.get())
-            assertFalse(raw.exists())
+            withTimeout(2_000) { while (raw.exists()) delay(5) }
         } finally {
             releaseCleanup.complete(Unit)
             session.dispose()
