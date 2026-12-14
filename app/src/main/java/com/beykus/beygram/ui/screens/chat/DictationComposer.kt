@@ -158,17 +158,13 @@ internal fun ComposerDictationTransition(
     }
 }
 
-/** Ready dictation has one physical input action; other states keep the full setup/status entry. */
+/** A ready model uses the microphone gesture only; keep status and setup for every other state. */
 @Composable
-internal fun DictationIdleEntry(status: Int?, compactSlot: Boolean, onClick: (() -> Unit)?) {
-    if (onClick == null || compactSlot != (status == R.string.bg_speech_model_ready)) return
-    if (compactSlot) {
-        DictationEntryAction(enabled = true, onClick = onClick)
-    } else {
+internal fun DictationSetupEntry(status: Int?, onClick: (() -> Unit)?) {
+    if (status != R.string.bg_speech_model_ready && onClick != null) {
         DictationComposerEntry(status = status, onClick = onClick)
     }
 }
-
 /** Compact 48 dp dictation action in the existing recorder/input action geometry (no idle header row). */
 @Composable
 internal fun DictationEntryAction(enabled: Boolean, onClick: () -> Unit) {
@@ -556,6 +552,7 @@ internal fun DictationVoiceRecordingDock(
     onSendVoice: (() -> Unit)? = null,
     inlineTranscript: Boolean = false,
     sendVoiceInComposer: Boolean = false,
+    showDictationSwipeHint: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -636,7 +633,18 @@ internal fun DictationVoiceRecordingDock(
         // A held microphone already owns the pointer. Keep one recording row, and show separate
         // text/voice choices only after release or in the hands-free recorder.
         if (held) {
-            status()
+            Column(Modifier.fillMaxWidth()) {
+                status()
+                if (showDictationSwipeHint && !canceling) {
+                    Text(
+                        text = stringResource(R.string.bg_speech_swipe_to_dictate_hint),
+                        color = palette.textSecondary, style = type.labelMedium, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.End).padding(end = design.spacing.md, bottom = design.spacing.xs)
+                            .testTag("dictation_swipe_hint"),
+                    )
+                }
+            }
             return@BoxWithConstraints
         }
         val unified = sendVoiceInComposer && inlineTranscript

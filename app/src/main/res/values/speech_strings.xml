@@ -94,4 +94,5 @@
     <string name="bg_speech_copy_text">Копировать текст</string>
     <string name="bg_speech_insert_into_draft">Вставить в черновик</string>
     <string name="bg_speech_review_draft_hint">Текст попадёт в поле сообщения. Отправка отдельной кнопкой.</string>
+    <string name="bg_speech_swipe_to_dictate_hint">Потяните ↖ для диктовки</string>
 </resources>

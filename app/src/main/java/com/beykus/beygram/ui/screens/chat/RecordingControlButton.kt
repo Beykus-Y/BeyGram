@@ -86,6 +86,7 @@ internal fun RecordingControlButton(
     idleDictationAvailable: Boolean = false,
     activeIndicator: Boolean = false,
     dictationVoice: DictationTrailingVoiceAction? = null,
+    onDictationSwipe: (() -> Boolean)? = null,
 ) {
     val palette = beyGramPalette()
     // Material 3 draws the idle voice control as a filled tonal circle, apart from the grey field beside it.
@@ -107,6 +108,8 @@ internal fun RecordingControlButton(
     // Do not key pointerInput on this state: the first hold must keep its release callback.
     val ignoreNewIndicatorGesture by rememberUpdatedState(showingIndicator)
     val idleAction by rememberUpdatedState(onIdleAction)
+    val dictationSwipe by rememberUpdatedState(onDictationSwipe.takeIf { mode == ComposerRecordingMode.Voice })
+    val dictationDistance = with(LocalDensity.current) { 64.dp.toPx() }
     val cancelDistance = with(LocalDensity.current) { 92.dp.toPx() }
     val lockDistance = with(LocalDensity.current) { 72.dp.toPx() }
     val longPressTimeout = LocalViewConfiguration.current.longPressTimeoutMillis
@@ -192,7 +195,10 @@ internal fun RecordingControlButton(
                     return@awaitEachGesture
                 }
                 Log.i(TAG, "recording_gesture_long_press mode=$mode")
+                // Bind to the gesture that started this take; a later state change cannot arm an old press.
+                val canDictateThisTake = dictationSwipe != null
                 start()
+                var committedDictation = false
                 var locked = false
                 var cancel = false
                 var finished = false
@@ -201,14 +207,22 @@ internal fun RecordingControlButton(
                     val dy = position.y - down.position.y
                     dragX.floatValue = dx.coerceIn(-cancelDistance * 1.4f, cancelDistance * 0.4f)
                     dragY.floatValue = dy.coerceIn(-lockDistance * 1.8f, lockDistance * 0.5f)
-                    cancel = dx < -cancelDistance
+                    val left = -dx
+                    val up = -dy
+                    // Diagonal is its own lane, between straight up (lock) and straight left (cancel).
+                    val aimingForDictation = canDictateThisTake && dictationSwipe != null &&
+                        left > 0f && up > 0f && up >= left * 0.6f && left >= up * 0.6f
+                    if (change.pressed && aimingForDictation && (left + up) * 0.7071f >= dictationDistance) {
+                        committedDictation = dictationSwipe?.invoke() == true
+                    }
+                    cancel = dx < -cancelDistance && !aimingForDictation
                     dragOffset(dragX.floatValue, dragY.floatValue)
                     cancelState(cancel)
                 }
                 try {
                     updateGesture(change.position)
                     var pressed = change.pressed
-                    while (pressed) {
+                    while (pressed && !committedDictation) {
                         val event = awaitPointerEvent()
                         change = event.changes.firstOrNull { it.id == down.id } ?: break
                         updateGesture(change.position)
@@ -216,7 +230,7 @@ internal fun RecordingControlButton(
                     }
                     finished = true
                 } finally {
-                    locked = finished && !cancel && change.position.let {
+                    locked = finished && !committedDictation && !cancel && change.position.let {
                         val dy = it.y - down.position.y
                         val dx = it.x - down.position.x
                         dy < -lockDistance && -dy >= abs(dx)
@@ -230,7 +244,9 @@ internal fun RecordingControlButton(
                     dragY.floatValue = 0f
                     dragOffset(0f, 0f)
                     cancelState(false)
-                    release(!finished || (cancel && !locked))
+                    // The same capture has moved to hands-free dictation. Lifting this finger must
+                    // never run the original voice release (and cannot send or discard the audio).
+                    if (!committedDictation) release(!finished || (cancel && !locked))
                 }
             }
         }, contentAlignment = Alignment.Center) {

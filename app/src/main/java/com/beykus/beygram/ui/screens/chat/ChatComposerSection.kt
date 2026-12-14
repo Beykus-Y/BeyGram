@@ -359,6 +359,9 @@ internal fun ChatComposerSection(
     val sendLabel = if (editing) stringResource(R.string.common_save) else stringResource(R.string.common_send)
     val sendState = if (busy) stringResource(R.string.chat_sending_description) else null
     val recordingActive = videoNote.active || audioNote.active || dictationActive
+    val canSwipeToDictation = recordingMode == ComposerRecordingMode.Voice &&
+        dictation.start != null && dictation.entryStatus == R.string.bg_speech_model_ready &&
+        !videoNote.active && !audioNote.active
     val recordingLocked = when {
         dictationActive -> dictationLocked
         recordingMode == ComposerRecordingMode.Voice -> audioNote.locked
@@ -448,8 +451,8 @@ internal fun ChatComposerSection(
             }
         }
     }
-    DictationIdleEntry(
-        status = dictation.entryStatus, compactSlot = false,
+    DictationSetupEntry(
+        status = dictation.entryStatus,
         onClick = dictationAction.takeUnless { recordingActive },
     )
     val embeddedAttachments = !editing && attachments.active && !attachments.menuOpen && !stickerPanelOpen
@@ -503,6 +506,7 @@ internal fun ChatComposerSection(
                     canceling = recordingCanceling,
                     inlineTranscript = true,
                     sendVoiceInComposer = true,
+                    showDictationSwipeHint = canSwipeToDictation,
                 )
             }
         }
@@ -520,8 +524,6 @@ internal fun ChatComposerSection(
             trailingAction = if (!editing && !attachments.active) {
                 {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // A ready model is a field accessory, not a second floating button or header.
-                        DictationIdleEntry(status = dictation.entryStatus, compactSlot = true, onClick = dictationAction)
                         StickerPanelEntryButton(
                             open = stickerPanelOpen,
                             enabled = !busy && !attachments.active,
@@ -565,6 +567,18 @@ internal fun ChatComposerSection(
             dictationVoice = if (dictationActive) DictationTrailingVoiceAction(
                 ui = dictationUi, locked = dictationLocked, onSend = dictation.sendVoice,
             ) else null,
+            onDictationSwipe = if (canSwipeToDictation) {
+                {
+                    val phase = dictation.ui.value.phase
+                    if (!dictationLockedState.value && (phase == DictationPhase.Preparing || phase == DictationPhase.Listening)) {
+                        // This take already owns shared PCM; keep it and switch to hands-free.
+                        dictationLockedState.value = true
+                        true
+                    } else false
+                }
+            } else null,
+            idleActionLabel = if (canSwipeToDictation && dictationAction != null) stringResource(R.string.bg_speech_entry_title) else null,
+            onIdleAction = dictationAction.takeIf { canSwipeToDictation },
             onTap = {
                 if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice)
             },

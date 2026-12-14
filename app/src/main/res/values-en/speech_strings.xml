@@ -94,4 +94,5 @@
     <string name="bg_speech_copy_text">Copy text</string>
     <string name="bg_speech_insert_into_draft">Insert into draft</string>
     <string name="bg_speech_review_draft_hint">Text goes into the composer. Send it separately when ready.</string>
+    <string name="bg_speech_swipe_to_dictate_hint">Swipe ↖ to dictate</string>
 </resources>

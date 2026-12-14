@@ -24,7 +24,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -62,7 +65,7 @@ import com.beykus.beygram.ui.screens.chat.StickerPanelEntryButton
 import com.beykus.beygram.ui.screens.chat.rememberAttachmentState
 import com.beykus.beygram.ui.screens.chat.ChatTopBar
 import com.beykus.beygram.ui.screens.chat.DictationPhase
-import com.beykus.beygram.ui.screens.chat.DictationIdleEntry
+import com.beykus.beygram.ui.screens.chat.DictationSetupEntry
 import com.beykus.beygram.ui.screens.chat.DictationInlineReview
 import com.beykus.beygram.ui.screens.chat.DictationTrailingVoiceAction
 import com.beykus.beygram.ui.screens.chat.DictationUiState
@@ -75,6 +78,7 @@ import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.LightTokens
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -107,8 +111,8 @@ class DictationPortraitScreenshotTest {
         compose.onNodeWithText(chat.title).assertIsDisplayed()
         compose.onNodeWithText(messages.last().text).assertIsDisplayed()
         compose.onNodeWithTag("dictation_composer_entry").assertDoesNotExist()
-        val entry = compose.onNodeWithTag("dictation_entry_action")
-        entry.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        compose.onNodeWithTag("dictation_entry_action").assertDoesNotExist()
+        compose.onNodeWithTag("dictation_swipe_hint").assertDoesNotExist()
         compose.onNodeWithTag("attachment_composer_button", useUnmergedTree = true).assertIsDisplayed()
         val microphone = compose.onNodeWithTag("recording_control_button", useUnmergedTree = true)
             .assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -189,49 +193,103 @@ class DictationPortraitScreenshotTest {
     }
 
     @Test
-    fun readyEmptyComposerHasOnePhysicalDictationActionAndRetainsMicrophoneTap() {
-        var dictations = 0
-        var micTaps = 0
-        val status = mutableStateOf(R.string.bg_speech_model_ready)
+    fun originalMicGestureShowsHintAndSeparatesDictationLockCancelAndVideo() {
+        val phase = mutableStateOf(DictationPhase.Idle)
+        val locked = mutableStateOf(false)
+        val mode = mutableStateOf(ComposerRecordingMode.Voice)
+        val modelStatus = mutableStateOf(R.string.bg_speech_model_ready)
+        val dictations = AtomicInteger()
+        val holds = AtomicInteger()
+        var taps = 0
+        var voiceLocks = 0
+        var sends = 0
+        var setupClicks = 0
+        val releases = mutableListOf<Boolean>()
         compose.setContent {
-            BeyGramTheme(darkTheme = false, tokens = LightTokens, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {
-                Column(Modifier.width(360.dp)) {
-                    DictationIdleEntry(status.value, compactSlot = false, onClick = { dictations++ })
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        FormattingTextField(
-                            value = "", entities = emptyList(), onChange = {}, onEntitiesChange = {},
-                            placeholder = stringResource(R.string.chat_message), locked = false, isError = false,
-                            modifier = Modifier.weight(1f),
-                            trailingAction = {
-                                DictationIdleEntry(status.value, compactSlot = true, onClick = { dictations++ })
-                            },
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        RecordingControlButton(
-                            mode = ComposerRecordingMode.Voice, active = false, canceling = false, enabled = true,
-                            onTap = { micTaps++ }, onStart = {}, onAccessibleStart = {},
-                            onCanceling = {}, onLock = {}, onRelease = {},
-                        )
-                    }
+            val system = LocalViewConfiguration.current
+            CompositionLocalProvider(LocalViewConfiguration provides object : ViewConfiguration by system {
+                override val longPressTimeoutMillis: Long = 75
+            }) {
+                BeyGramTheme(darkTheme = false, tokens = LightTokens, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {
+                    PortraitChatFixture(
+                        phase.value, locked = locked.value, mode = mode.value, modelStatus = modelStatus.value,
+                        onStartHold = { holds.incrementAndGet(); phase.value = DictationPhase.Listening },
+                        onMicTap = { taps++ }, onVoiceLock = { voiceLocks++ },
+                        onVoiceRelease = { releases += it }, onSend = { sends++ },
+                        onDictation = { dictations.incrementAndGet(); locked.value = true; true },
+                        onSetup = { setupClicks++ },
+                    )
                 }
             }
         }
-        compose.onNodeWithTag("dictation_composer_entry").assertDoesNotExist()
-        val entry = compose.onNodeWithTag("dictation_entry_action")
-        entry.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
-        entry.performTouchInput { click() }
-        compose.onNodeWithTag("recording_control_button", useUnmergedTree = true).performTouchInput { click() }
-        compose.runOnIdle {
-            assertEquals(1, dictations)
-            assertEquals(1, micTaps)
-            status.value = R.string.bg_speech_model_missing
+        val mic = compose.onNodeWithTag("recording_control_button", useUnmergedTree = true)
+        val hint = compose.onNodeWithTag("dictation_swipe_hint")
+        mic.performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, taps); assertEquals(0, holds.get()) }
+        hint.assertDoesNotExist()
+
+        fun hold(number: Int) {
+            mic.performTouchInput { down(center) }
+            compose.waitUntil(5_000) { holds.get() == number }
         }
-        entry.assertDoesNotExist()
+        fun reset() = compose.runOnIdle {
+            phase.value = DictationPhase.Idle
+            locked.value = false
+        }
+        hold(1)
+        hint.assertIsDisplayed()
+        capture("gesture-hint")
+        mic.performTouchInput { moveBy(Offset(-65.dp.toPx(), -65.dp.toPx())) }
+        compose.waitUntil(5_000) { dictations.get() == 1 } // selection happens before finger lifts
+        mic.performTouchInput { up() }
+        hint.assertDoesNotExist()
+        assertRightVoiceAction()
+        compose.runOnIdle {
+            assertEquals(0, sends)
+            assertEquals(0, voiceLocks)
+            assertTrue(releases.isEmpty())
+        }
+
+        reset()
+        hold(2)
+        mic.performTouchInput { moveBy(Offset(0f, -100.dp.toPx())); up() }
+        compose.runOnIdle {
+            assertEquals(1, voiceLocks)
+            assertEquals(listOf(false), releases)
+        }
+
+        reset()
+        hold(3)
+        mic.performTouchInput { moveBy(Offset(-115.dp.toPx(), 0f)); up() }
+        compose.runOnIdle { assertEquals(listOf(false, true), releases) }
+
+        reset()
+        hold(4)
+        mic.performTouchInput { up() }
+        compose.runOnIdle { assertEquals(listOf(false, true, false), releases) }
+
+        reset()
+        compose.runOnIdle { mode.value = ComposerRecordingMode.Video }
+        hold(5)
+        hint.assertDoesNotExist()
+        mic.performTouchInput { moveBy(Offset(-65.dp.toPx(), -65.dp.toPx())); up() }
+        compose.runOnIdle {
+            assertEquals(1, dictations.get())
+            assertEquals(0, sends)
+            assertEquals(listOf(false, true, false, false), releases)
+        }
+
+        reset()
+        compose.runOnIdle {
+            mode.value = ComposerRecordingMode.Voice
+            modelStatus.value = R.string.bg_speech_model_missing
+        }
+        compose.onNodeWithTag("dictation_entry_action").assertDoesNotExist()
         compose.onNodeWithTag("dictation_composer_entry").assertIsDisplayed().performClick()
-        compose.runOnIdle {
-            assertEquals(2, dictations)
-            assertEquals(1, micTaps)
-        }
+        hold(6)
+        hint.assertDoesNotExist()
+        mic.performTouchInput { moveBy(Offset(-65.dp.toPx(), -65.dp.toPx())); up() }
+        compose.runOnIdle { assertEquals(1, setupClicks); assertEquals(1, dictations.get()); assertEquals(0, sends) }
     }
 
     private fun assertRightVoiceAction() {
@@ -256,6 +314,15 @@ class DictationPortraitScreenshotTest {
         width: Dp = 360.dp,
         onAccept: () -> Unit = {},
         onSend: () -> Unit = {},
+        locked: Boolean = true,
+        mode: ComposerRecordingMode = ComposerRecordingMode.Voice,
+        modelStatus: Int = R.string.bg_speech_model_ready,
+        onStartHold: () -> Unit = {},
+        onMicTap: () -> Unit = {},
+        onVoiceLock: () -> Unit = {},
+        onVoiceRelease: (Boolean) -> Unit = {},
+        onDictation: () -> Boolean = { false },
+        onSetup: () -> Unit = {},
     ) {
         val palette = beyGramPalette()
         var transcript by remember { mutableStateOf("Пришли, пожалуйста, обновлённый план до обеда.") }
@@ -289,9 +356,11 @@ class DictationPortraitScreenshotTest {
                     )
                 }
             }
-            Box(
+            Column(
                 Modifier.fillMaxWidth().background(palette.surface).chatBottomInsets(WindowInsets.safeDrawing),
             ) {
+                val canDictate = mode == ComposerRecordingMode.Voice && modelStatus == R.string.bg_speech_model_ready
+                if (phase == DictationPhase.Idle) DictationSetupEntry(modelStatus, onClick = onSetup)
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.Bottom,
@@ -308,10 +377,7 @@ class DictationPortraitScreenshotTest {
                             placeholder = stringResource(R.string.chat_message), locked = false, isError = false,
                             modifier = Modifier.weight(1f),
                             trailingAction = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    DictationIdleEntry(R.string.bg_speech_model_ready, compactSlot = true, onClick = {})
-                                    StickerPanelEntryButton(open = false, enabled = true, onClick = {})
-                                }
+                                StickerPanelEntryButton(open = false, enabled = true, onClick = {})
                             },
                         )
                     } else if (phase == DictationPhase.Reviewing) {
@@ -323,16 +389,20 @@ class DictationPortraitScreenshotTest {
                         }
                     } else {
                         DictationVoiceRecordingDock(
-                            ui = ui, locked = true, modifier = Modifier.weight(1f),
+                            ui = ui, locked = locked, modifier = Modifier.weight(1f),
                             onPause = {}, onResume = {}, onCancel = {}, onUseText = {},
-                            inlineTranscript = true, sendVoiceInComposer = true,
+                            inlineTranscript = true, sendVoiceInComposer = true, showDictationSwipeHint = canDictate,
                         )
                     }
                     Spacer(Modifier.width(8.dp))
                     RecordingControlButton(
-                        mode = ComposerRecordingMode.Voice, active = phase != DictationPhase.Idle, canceling = false, enabled = true,
-                        onTap = {}, onStart = {}, onAccessibleStart = {}, onCanceling = {}, onLock = {}, onRelease = {},
-                        dictationVoice = if (phase == DictationPhase.Idle) null else DictationTrailingVoiceAction(ui, locked = true, onSend = onSend),
+                        mode = mode, active = phase != DictationPhase.Idle, canceling = false, enabled = true,
+                        onTap = onMicTap, onStart = onStartHold, onAccessibleStart = {}, onCanceling = {},
+                        onLock = onVoiceLock, onRelease = onVoiceRelease,
+                        dictationVoice = if (phase == DictationPhase.Idle) null else DictationTrailingVoiceAction(ui, locked = locked, onSend = onSend),
+                        onDictationSwipe = onDictation.takeIf { canDictate },
+                        idleActionLabel = if (canDictate) stringResource(R.string.bg_speech_entry_title) else null,
+                        onIdleAction = { onDictation() },
                     )
                 }
             }
