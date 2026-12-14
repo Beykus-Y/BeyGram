@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -279,7 +280,7 @@ private fun CustomEmojiPoster(
     downloadFile: (Int) -> Unit,
     fallback: @Composable () -> Unit
 ) {
-    val thumbnail by remember(thumbnailFileId) { observeFile(thumbnailFileId) }.collectAsStateWithLifecycle()
+    val thumbnail by remember(thumbnailFileId, observeFile) { observeFile(thumbnailFileId) }.collectAsStateWithLifecycle()
     val thumbnailPath = thumbnail.localPath
     if (thumbnailPath == null) {
         CustomEmojiAutoDownload(
@@ -290,7 +291,14 @@ private fun CustomEmojiPoster(
         )
         fallback()
     } else {
-        LocalMediaImage(thumbnailPath, modifier, fit = true, maxDimension = maxDimensionPx, animate = false)
+        // A static emoji poster is tied to this asset: do not hold artwork from the previous path
+        // while a replacement decodes, or retain it if the replacement fails.
+        key(thumbnailFileId, thumbnailPath) {
+            LocalMediaImage(
+                thumbnailPath, modifier, fit = true, maxDimension = maxDimensionPx, animate = false,
+                failurePlaceholder = fallback,
+            )
+        }
     }
 }
 
