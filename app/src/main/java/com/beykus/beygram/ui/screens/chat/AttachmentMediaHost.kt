@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.chat
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 
@@ -24,11 +25,15 @@ internal fun Modifier.overlayPointerBarrier(): Modifier = pointerInput(Unit) {
 internal fun AttachmentMediaHost(state: AttachmentState) {
     AttachmentDiscardDialog(state)
     if (state.cameraOpen) {
-        CameraCaptureScreen(
-            onClose = state::closeCamera,
-            onPhoto = state::capturePhoto,
-            onVideo = { file, _ -> state.acceptVideoCapture(file) }
-        )
+        key(state.cameraPermissionOwnerKey) {
+            CameraCaptureScreen(
+                onClose = state::closeCamera,
+                onPhoto = state::capturePhoto,
+                onVideo = { file, _ -> state.acceptVideoCapture(file) },
+                cameraPermissionRecovery = state.cameraPermissionRecovery,
+                onCameraPermissionRecovery = state::updateCameraPermissionRecovery,
+            )
+        }
     }
     state.editor?.let { session ->
         PhotoEditorScreen(
