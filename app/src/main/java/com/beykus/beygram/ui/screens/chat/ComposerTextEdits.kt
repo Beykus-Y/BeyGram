@@ -79,6 +79,7 @@ internal class ComposerCursor {
         owner: DictationDraftOwner,
         recognized: String,
         readDraft: () -> MessageDraft,
+        onDraftChanged: () -> Unit = {},
         updateDraft: ((MessageDraft) -> MessageDraft) -> Unit,
     ): Boolean {
         if (recognized.isBlank()) return false
@@ -110,6 +111,7 @@ internal class ComposerCursor {
         if (!applied || readDraft() != edited) return false
         applyEdit(before.text, edit)
         clearDictationTarget()
+        onDraftChanged()
         return true
     }
 
