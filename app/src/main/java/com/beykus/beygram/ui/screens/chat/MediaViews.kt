@@ -364,6 +364,8 @@ internal fun LocalMediaImage(
     sharedAlbumImage: AlbumThumbnailSource? = null,
     /** Shown until the first decode, and under the drawable while it fades in. Null keeps the spinner. */
     placeholder: (@Composable () -> Unit)? = null,
+    /** Optional caller-specific placeholder after a terminal decode failure, instead of the generic image error. */
+    failurePlaceholder: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // A still frame has its own cache key, so it can never be taken for the animated drawable.
@@ -445,6 +447,7 @@ internal fun LocalMediaImage(
             failed && allowVideoFrame ->
                 Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.media_image_read_failed),
                     tint = Color.LightGray, modifier = Modifier.size(32.dp))
+            failed && failurePlaceholder != null -> failurePlaceholder()
             failed -> Text(stringResource(R.string.media_image_read_failed), color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
             placeholder == null -> CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
             else -> Unit
