@@ -211,6 +211,43 @@ class SpeechFocusTest {
         assertEquals(toastCount, ShadowToast.shownToastCount())
     }
 
+    @Test
+    fun recordingCancelsPendingSpeechFocusWithoutDiscardingTheMessage() {
+        AudioCoexistenceSettings.update(context) {
+            it.copy(policies = it.policies + (
+                CoexistenceAction.RecordVoice to
+                    CoexistencePolicy(MusicInterference.Continue, external = ExternalAudioInterference.Continue)
+                ))
+        }
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val item = localSpeechFixture(voice)
+        engine.toggle(context, item)
+        assertTrue("fixture must hold a real delayed-focus speech request", engine.speechState.value.waitingForFocus)
+        assertFalse(engine.speechState.value.intentPlaying)
+        val delayed = audio.lastAudioFocusRequest
+        assertEquals(item.key, field("resumeSpeechOnFocus").get(engine))
+
+        try {
+            engine.updateRecording(context, owner, CoexistenceAction.RecordVoice)
+            assertFalse("a take must clear the old speech wait", engine.speechState.value.waitingForFocus)
+            assertNull(field("resumeSpeechOnFocus").get(engine))
+            assertEquals(delayed.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+
+            delayed.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            assertFalse(engine.speechState.value.intentPlaying)
+        } finally {
+            engine.updateRecording(context, owner, null)
+        }
+
+        delayed.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(item.key, engine.speechState.value.item?.key)
+        assertFalse(engine.speechState.value.waitingForFocus)
+        assertFalse(engine.speechState.value.intentPlaying)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.toggle(context, item)
+        assertTrue("explicit Play after recording must still work", engine.speechState.value.intentPlaying)
+    }
+
     // Real local PCM keeps the media source valid; the test asserts focus and play intent, not rendered audio.
     private fun localSpeechFixture(item: PlaybackItem): PlaybackItem {
         engine.setActiveAccount(item.accountId)

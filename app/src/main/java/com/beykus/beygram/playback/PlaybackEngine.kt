@@ -627,7 +627,12 @@ object PlaybackEngine {
         else {
             recordingOwners[owner] = action
             clearHeadsetSpeechPause()
-            if (speechState.value.intentPlaying) speechState.value.item?.key?.let(speech::toggle)
+            // A voice awaiting delayed focus is not playing yet. Recording cancels that pending
+            // resume as well, so a GAIN during the take cannot leave a stale waiting voice behind.
+            resumeSpeechOnFocus = null
+            val speechBeforeRecording = speechState.value
+            if (speechBeforeRecording.intentPlaying) speech.pause()
+            else if (speechBeforeRecording.waitingForFocus) speech.abandonFocusWait()
         }
         refreshCoexistence()
         if (action != null && AudioCoexistenceSettings.state.value.policy(action).music == MusicInterference.Pause) {
