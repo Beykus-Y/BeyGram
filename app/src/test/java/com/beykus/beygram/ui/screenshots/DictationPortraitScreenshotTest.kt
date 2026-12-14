@@ -57,6 +57,9 @@ import com.beykus.beygram.domain.model.ProfileInfo
 import com.beykus.beygram.domain.model.ProfilePresence
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.designFor
+import com.beykus.beygram.ui.screens.chat.AttachmentButton
+import com.beykus.beygram.ui.screens.chat.StickerPanelEntryButton
+import com.beykus.beygram.ui.screens.chat.rememberAttachmentState
 import com.beykus.beygram.ui.screens.chat.ChatTopBar
 import com.beykus.beygram.ui.screens.chat.DictationPhase
 import com.beykus.beygram.ui.screens.chat.DictationIdleEntry
@@ -92,7 +95,7 @@ class DictationPortraitScreenshotTest {
 
     @Test
     fun portraitChatShowsListeningAndEditableDictationInContext() {
-        val phase = mutableStateOf(DictationPhase.Reviewing)
+        val phase = mutableStateOf(DictationPhase.Idle)
         var accepted = 0
         var sent = 0
         compose.setContent {
@@ -103,13 +106,24 @@ class DictationPortraitScreenshotTest {
 
         compose.onNodeWithText(chat.title).assertIsDisplayed()
         compose.onNodeWithText(messages.last().text).assertIsDisplayed()
-        compose.onNodeWithTag("dictation_review_text").assertIsDisplayed()
+        compose.onNodeWithTag("dictation_composer_entry").assertDoesNotExist()
+        val entry = compose.onNodeWithTag("dictation_entry_action")
+        entry.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        compose.onNodeWithTag("attachment_composer_button", useUnmergedTree = true).assertIsDisplayed()
+        val microphone = compose.onNodeWithTag("recording_control_button", useUnmergedTree = true)
+            .assertIsDisplayed().getUnclippedBoundsInRoot()
+        capture("idle")
+        compose.runOnIdle { phase.value = DictationPhase.Reviewing }
+        val editor = compose.onNodeWithTag("dictation_review_text").assertIsDisplayed().getUnclippedBoundsInRoot()
         val draftLabel = RuntimeEnvironment.getApplication().getString(R.string.bg_speech_to_draft)
         val draftAction = compose.onNodeWithTag("dictation_review_accept_text")
         compose.onNodeWithText(draftLabel, useUnmergedTree = true).assertIsDisplayed()
         draftAction.assertIsDisplayed().assertHeightIsEqualTo(48.dp)
         assertRightVoiceAction()
         compose.onNodeWithTag("dictation_review_send_voice").assertDoesNotExist()
+        val reviewSend = compose.onNodeWithTag("dictation_primary_send").getUnclippedBoundsInRoot()
+        assertEquals(microphone, reviewSend)
+        assertTrue("The words precede the actions", editor.bottom <= draftAction.getUnclippedBoundsInRoot().top)
         capture("editable-review")
         draftAction.performTouchInput { click() }
         compose.runOnIdle {
@@ -125,6 +139,7 @@ class DictationPortraitScreenshotTest {
         compose.onNodeWithTag("recording_control_dictation_indicator", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
         compose.onNodeWithTag("dictation_pause").assertIsDisplayed()
+        assertEquals(microphone, compose.onNodeWithTag("dictation_primary_send").getUnclippedBoundsInRoot())
         capture("listening")
         compose.onNodeWithTag("dictation_primary_send").performTouchInput { click() }
         compose.runOnIdle {
@@ -164,6 +179,7 @@ class DictationPortraitScreenshotTest {
         val compactDraftAction = compose.onNodeWithTag("dictation_review_accept_text")
         compactDraftAction.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
             .assertContentDescriptionEquals(RuntimeEnvironment.getApplication().getString(R.string.bg_speech_insert_into_draft))
+        capture("editable-review-narrow-large-text")
         compactDraftAction.performClick()
         send.performClick()
         compose.runOnIdle {
@@ -182,11 +198,13 @@ class DictationPortraitScreenshotTest {
                 Column(Modifier.width(360.dp)) {
                     DictationIdleEntry(status.value, compactSlot = false, onClick = { dictations++ })
                     Row(verticalAlignment = Alignment.Bottom) {
-                        DictationIdleEntry(status.value, compactSlot = true, onClick = { dictations++ })
                         FormattingTextField(
                             value = "", entities = emptyList(), onChange = {}, onEntitiesChange = {},
                             placeholder = stringResource(R.string.chat_message), locked = false, isError = false,
                             modifier = Modifier.weight(1f),
+                            trailingAction = {
+                                DictationIdleEntry(status.value, compactSlot = true, onClick = { dictations++ })
+                            },
                         )
                         Spacer(Modifier.width(8.dp))
                         RecordingControlButton(
@@ -278,7 +296,25 @@ class DictationPortraitScreenshotTest {
                     Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    if (phase == DictationPhase.Reviewing) {
+                    if (phase == DictationPhase.Idle) {
+                        val attachments = rememberAttachmentState(
+                            chatId = chat.id, sendMedia = { _, _, _, _ -> error("No sends") },
+                            sendSticker = { _, _ -> error("No stickers") }, sendExtra = { _, _ -> error("No extras") },
+                        )
+                        AttachmentButton(attachments)
+                        Spacer(Modifier.width(8.dp))
+                        FormattingTextField(
+                            value = "", entities = emptyList(), onChange = {}, onEntitiesChange = {},
+                            placeholder = stringResource(R.string.chat_message), locked = false, isError = false,
+                            modifier = Modifier.weight(1f),
+                            trailingAction = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    DictationIdleEntry(R.string.bg_speech_model_ready, compactSlot = true, onClick = {})
+                                    StickerPanelEntryButton(open = false, enabled = true, onClick = {})
+                                }
+                            },
+                        )
+                    } else if (phase == DictationPhase.Reviewing) {
                         Box(Modifier.weight(1f)) {
                             DictationInlineReview(
                                 ui = ui, focusEditor = false, allowCopy = true,
@@ -294,9 +330,9 @@ class DictationPortraitScreenshotTest {
                     }
                     Spacer(Modifier.width(8.dp))
                     RecordingControlButton(
-                        mode = ComposerRecordingMode.Voice, active = true, canceling = false, enabled = true,
+                        mode = ComposerRecordingMode.Voice, active = phase != DictationPhase.Idle, canceling = false, enabled = true,
                         onTap = {}, onStart = {}, onAccessibleStart = {}, onCanceling = {}, onLock = {}, onRelease = {},
-                        dictationVoice = DictationTrailingVoiceAction(ui, locked = true, onSend = onSend),
+                        dictationVoice = if (phase == DictationPhase.Idle) null else DictationTrailingVoiceAction(ui, locked = true, onSend = onSend),
                     )
                 }
             }

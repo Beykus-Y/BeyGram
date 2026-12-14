@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.chat
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.expandVertically
@@ -81,7 +82,6 @@ import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.styledShape
-import com.beykus.beygram.ui.design.usesGlassPanels
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import kotlinx.coroutines.flow.collect
@@ -164,7 +164,6 @@ internal fun DictationIdleEntry(status: Int?, compactSlot: Boolean, onClick: (()
     if (onClick == null || compactSlot != (status == R.string.bg_speech_model_ready)) return
     if (compactSlot) {
         DictationEntryAction(enabled = true, onClick = onClick)
-        Spacer(Modifier.width(8.dp))
     } else {
         DictationComposerEntry(status = status, onClick = onClick)
     }
@@ -179,7 +178,6 @@ internal fun DictationEntryAction(enabled: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.size(48.dp)
             .clip(CircleShape)
-            .background(if (enabled) palette.accentSoft else palette.surface2)
             .testTag("dictation_entry_action")
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
@@ -189,21 +187,11 @@ internal fun DictationEntryAction(enabled: Boolean, onClick: () -> Unit) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(ComposerIconSize), contentAlignment = Alignment.Center) {
-            Icon(
-                Icons.Rounded.RecordVoiceOver,
-                contentDescription = null,
-                tint = if (enabled) palette.accentInk else palette.disabled,
-                modifier = Modifier.size(ComposerIconSize),
-            )
-            Icon(
-                Icons.Rounded.Subtitles,
-                contentDescription = null,
-                tint = if (enabled) palette.accentInk else palette.disabled,
-                modifier = Modifier.align(Alignment.BottomEnd).size(12.dp)
-                    .background(palette.accentSoft, CircleShape),
-            )
-        }
+        Icon(
+            Icons.Rounded.RecordVoiceOver, contentDescription = null,
+            tint = if (enabled) palette.accent else palette.disabled,
+            modifier = Modifier.size(ComposerIconSize),
+        )
     }
 }
 
@@ -462,9 +450,7 @@ internal fun DictationInlineReview(
     val canInsert = !ui.sendingVoice && ui.reviewedText.isNotBlank()
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("dictation_review")) {
         val fontScale = LocalDensity.current.fontScale
-        val showTitle = maxWidth >= 310.dp && fontScale <= 1.15f
-        // The title can yield to the draft action. Measure the actual localized label and reserve
-        // only its button, Cancel, and (where used) the legacy inline voice control.
+        // Reserve room for Cancel and, in standalone previews, the inline voice action.
         val labelWidth = with(LocalDensity.current) {
             textMeasurer.measure(
                 AnnotatedString(draftLabel), style = type.labelLarge, maxLines = 1, softWrap = false,
@@ -479,27 +465,51 @@ internal fun DictationInlineReview(
         }
         // At elevated accessibility scales, reserve the short row for predictable 48 dp actions.
         val showDraftLabel = fontScale <= 1.15f && maxWidth >= draftButtonWidth + 48.dp + inlineVoiceWidth
+        val showDuration = ui.hasVoice && ui.elapsedMs > 0 && maxWidth - inlineVoiceWidth -
+            (if (showDraftLabel) draftButtonWidth else 48.dp) - 48.dp >= 84.dp * fontScale
         // A multiline refusal/status can use the space that normally fits the two rows.
         // Keep the editor and retry reachable even just above the normal size threshold.
         val scrollWhenConstrained = maxHeight.value.isFinite() &&
             (ui.failure != null || maxHeight < 72.dp + 55.dp * fontScale)
         val scroll = rememberScrollState()
+        // One surface: the transcript is first and remains at the same origin as the live words.
+        // Keep actions outside the editable semantics / selection handling of BasicTextField.
+        val shape = RoundedCornerShape(design.shapes.composer)
         Column(
-            Modifier.fillMaxWidth().then(
+            Modifier.fillMaxWidth().clip(shape).background(composerFieldContainer(design)).then(
                 if (scrollWhenConstrained) Modifier.verticalScroll(scroll) else Modifier
             ),
         ) {
+            ui.failure?.let {
+                Text(stringResource(it), color = palette.danger, style = type.bodySmall,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = design.spacing.sm).statusAnnouncement())
+            }
+            // No trailing actions take space from the transcript. A private cursor avoids
+            // altering the saved draft selection on IME edits.
+            val cursor = remember { ComposerCursor() }
+            FormattingTextField(
+                value = ui.reviewedText, entities = emptyList(), onChange = onEdit, onEntitiesChange = {},
+                placeholder = transcriptLabel, locked = ui.sendingVoice, isError = ui.failure != null,
+                modifier = Modifier.fillMaxWidth(), embedded = true,
+                cursor = cursor, maxLines = 2, formattingAvailable = false, focusOnMount = focusEditor,
+                clipboardExportAllowed = allowCopy,
+                textFieldModifier = Modifier.testTag("dictation_review_text").semantics {
+                    contentDescription = transcriptLabel
+                },
+            )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (showTitle) {
-                    Text(
-                        text = stringResource(R.string.bg_speech_dictation),
-                        color = palette.textSecondary,
-                        style = type.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(start = design.spacing.sm),
-                    )
-                } else Spacer(Modifier.weight(1f))
+                DictationIconButton(
+                    Icons.Rounded.Close, stringResource(R.string.bg_speech_cancel_dictation),
+                    "dictation_review_cancel", onClick = onCancel,
+                )
+                if (showDuration) {
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = null,
+                        tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(duration((ui.elapsedMs / 1000).toInt()), style = type.labelMedium,
+                        color = palette.textSecondary, maxLines = 1)
+                }
+                Spacer(Modifier.weight(1f))
                 if (showDraftLabel) {
                     MaterialTextButton(
                         onClick = onAccept, enabled = canInsert,
@@ -524,28 +534,7 @@ internal fun DictationInlineReview(
                         tag = "dictation_review_send_voice",
                     )
                 }
-                DictationIconButton(
-                    Icons.Rounded.Close, stringResource(R.string.bg_speech_cancel_dictation),
-                    "dictation_review_cancel", onClick = onCancel,
-                )
             }
-            ui.failure?.let {
-                Text(stringResource(it), color = palette.danger, style = type.bodySmall,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = design.spacing.sm).statusAnnouncement())
-            }
-            // No trailing actions take space from the transcript. A private cursor avoids
-            // altering the saved draft selection on IME edits.
-            val cursor = remember { ComposerCursor() }
-            FormattingTextField(
-                value = ui.reviewedText, entities = emptyList(), onChange = onEdit, onEntitiesChange = {},
-                placeholder = transcriptLabel, locked = ui.sendingVoice, isError = ui.failure != null,
-                modifier = Modifier.fillMaxWidth(),
-                cursor = cursor, maxLines = 2, formattingAvailable = false, focusOnMount = focusEditor,
-                clipboardExportAllowed = allowCopy,
-                textFieldModifier = Modifier.testTag("dictation_review_text").semantics {
-                    contentDescription = transcriptLabel
-                },
-            )
         }
     }
 }
@@ -650,6 +639,11 @@ internal fun DictationVoiceRecordingDock(
             status()
             return@BoxWithConstraints
         }
+        val unified = sendVoiceInComposer && inlineTranscript
+        val compactTransport = unified && fontScale <= 1.15f && maxWidth >= 276.dp &&
+            (ui.phase == DictationPhase.Listening || ui.phase == DictationPhase.Paused)
+        val editWidth = (maxWidth - 166.dp).coerceAtLeast(48.dp)
+        val liveStyle = if (unified) type.bodyLarge.copy(fontSize = 16.sp, lineHeight = 24.sp) else type.bodyMedium
         val preview: @Composable (Modifier) -> Unit = { previewSpace ->
             if (inlineTranscript && previewLines > 0) {
                 val fieldShape = RoundedCornerShape(design.shapes.composer)
@@ -659,10 +653,10 @@ internal fun DictationVoiceRecordingDock(
                         .clickable(enabled = canUseText, onClickLabel = useTextLabel, role = Role.Button, onClick = onUseText),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    ComposerMaterial(composerFieldContainer(design), fieldShape, false)
+                    if (!unified) ComposerMaterial(composerFieldContainer(design), fieldShape, false)
                     if (ui.hasLiveText) {
                         val previewScroll = rememberScrollState()
-                        val lineHeight = type.bodyMedium.lineHeight.takeIf { it.isSpecified } ?: 20.sp
+                        val lineHeight = liveStyle.lineHeight.takeIf { it.isSpecified } ?: 20.sp
                         val previewHeight = with(LocalDensity.current) { lineHeight.toDp() } * previewLines
                         // Show the newest words without growing the composer or retaining a live reader selection.
                         LaunchedEffect(previewScroll) {
@@ -670,8 +664,8 @@ internal fun DictationVoiceRecordingDock(
                                 if (maximum != Int.MAX_VALUE) previewScroll.scrollTo(maximum)
                             }
                         }
-                        Text(annotated, style = type.bodyMedium, color = palette.textPrimary,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = design.spacing.xs)
+                        Text(annotated, style = liveStyle, color = palette.textPrimary,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (unified) 12.dp else design.spacing.xs)
                                 .heightIn(max = previewHeight).verticalScroll(previewScroll))
                     } else {
                         Text(stringResource(R.string.bg_speech_listening_hint), style = type.bodyMedium,
@@ -710,23 +704,37 @@ internal fun DictationVoiceRecordingDock(
         }
         // A very short IME pane can scroll to both labelled actions instead of clipping.
         val scrollActions = canEditTranscript && boundedHeight && maxHeight < 170.dp
-        Column(Modifier.fillMaxWidth().then(if (scrollActions) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+        val surface = if (unified) Modifier.clip(RoundedCornerShape(design.shapes.composer))
+            .background(composerFieldContainer(design)) else Modifier
+        Column(Modifier.fillMaxWidth().then(surface).then(if (scrollActions) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
             if (boundedHeight && !scrollActions) {
                 // Outer Column measures the non-weighted 48 dp actions first. Even a live status
                 // can be taller than the remaining strip above the IME at large font scales.
                 Column(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-                    status()
+                    if (!compactTransport) status()
                     preview(Modifier.weight(1f, fill = false))
                 }
             } else {
-                status()
+                if (!compactTransport) status()
                 preview(Modifier)
             }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = design.spacing.xs, vertical = design.spacing.xxs),
+                Modifier.fillMaxWidth().then(if (unified) Modifier else
+                    Modifier.padding(horizontal = design.spacing.xs, vertical = design.spacing.xxs)),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(design.spacing.xxs),
             ) {
+                val cancelAction: @Composable () -> Unit = {
+                    DictationIconButton(
+                        icon = Icons.Rounded.Close,
+                        label = stringResource(R.string.bg_speech_cancel_dictation),
+                        tag = "dictation_cancel",
+                        tint = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
+                        enabled = true,
+                        onClick = onCancel,
+                    )
+                }
+                if (unified) cancelAction()
                 if (ui.canPause) DictationIconButton(
                     icon = Icons.Rounded.Pause,
                     label = stringResource(R.string.bg_speech_pause),
@@ -744,19 +752,24 @@ internal fun DictationVoiceRecordingDock(
                     // Pause is no longer available, but Cancel must not move under the same pointer.
                     DictationControlSlot {}
                 }
-                DictationIconButton(
-                    icon = Icons.Rounded.Close,
-                    label = stringResource(R.string.bg_speech_cancel_dictation),
-                    tag = "dictation_cancel",
-                    tint = if (ui.phase == DictationPhase.Failed) palette.danger else palette.textSecondary,
-                    enabled = true,
-                    onClick = onCancel,
-                )
+                if (!unified) cancelAction()
+                if (compactTransport) {
+                    val statusLabel = stringResource(dictationStatus(ui))
+                    Row(
+                        Modifier.weight(1f).testTag("dictation_voice_status")
+                            .statusAnnouncement().semantics(mergeDescendants = true) { contentDescription = statusLabel },
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        DictationLevelMeter(ui.level, ui.phase == DictationPhase.Listening)
+                        Text(duration((ui.elapsedMs / 1000).toInt()), style = type.labelMedium,
+                            color = palette.textSecondary, maxLines = 1)
+                    }
+                }
                 if (inlineVoice) DictationSendVoiceButton(
                     label = stringResource(R.string.bg_speech_send_voice), enabled = ui.canSendVoice,
                     onClick = { dockVoiceSend?.invoke() }, tag = "dictation_live_send_voice",
                 )
-                Spacer(Modifier.weight(1f))
+                if (!compactTransport) Spacer(Modifier.weight(1f))
                 if (showUseTextIcon) {
                     Box(
                         Modifier.size(48.dp)
@@ -780,11 +793,12 @@ internal fun DictationVoiceRecordingDock(
                     MaterialTextButton(
                         onClick = onUseText,
                         enabled = canUseText,
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_use_text"),
-                        // Keep the text choice discoverable while leaving the composer's send control as the visual
-                        // primary action. The 48 dp target remains unchanged for touch and accessibility.
+                        modifier = Modifier.heightIn(min = 48.dp).then(
+                            if (compactTransport) Modifier.widthIn(max = editWidth) else Modifier
+                        ).testTag("dictation_use_text"),
+                        contentPadding = PaddingValues(horizontal = if (compactTransport) 6.dp else 12.dp),
                         colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
-                            contentColor = palette.textSecondary,
+                            contentColor = if (unified) palette.accent else palette.textSecondary,
                         ),
                     ) {
                         Text(if (canEditTranscript) useTextLabel else stringResource(R.string.bg_speech_to_draft),
@@ -807,23 +821,28 @@ internal fun DictationVoiceRecordingDock(
     }
 }
 
-/** Draw the normal composer send face with a small audio cue; semantics remain “send voice message”. */
+/** A single 48 dp audio send target. Neither glyph is a second action. */
 @Composable
 internal fun DictationVoiceSendControlFace(canSend: Boolean, busy: Boolean = false) {
-    val design = LocalDesignSystem.current
     val palette = beyGramPalette()
-    val indicatorTint = if (design.usesGlassPanels || !design.composerTonal) palette.onAccent else palette.accentInk
+    val motion = rememberMotionSpec(MotionToken.MicroFeedback)
+    val tint by animateColorAsState(
+        targetValue = if (canSend || busy) palette.accentInk else palette.disabled,
+        animationSpec = motion.animationSpec(), label = "dictation_voice_tint",
+    )
     Box(Modifier.size(ComposerButtonSize), contentAlignment = Alignment.Center) {
-        SendControlFace(busy = busy, canSend = canSend, editing = false)
-        if (!busy) Icon(
-            Icons.Rounded.GraphicEq,
-            contentDescription = null,
-            tint = indicatorTint,
-            modifier = Modifier.align(Alignment.BottomStart)
-                .padding(start = 7.dp, bottom = 7.dp)
-                .size(12.dp)
-                .testTag("dictation_audio_send_indicator"),
-        )
+        ComposerMaterial(if (canSend || busy) palette.accentSoft else palette.surface2,
+            CircleShape, embedded = true, compactControl = true)
+        if (busy) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = tint, strokeWidth = 2.dp)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = tint,
+                    modifier = Modifier.size(18.dp).testTag("dictation_audio_send_indicator"))
+                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = tint,
+                    modifier = Modifier.size(16.dp))
+            }
+        }
     }
 }
 

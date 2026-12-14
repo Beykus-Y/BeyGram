@@ -471,9 +471,6 @@ internal fun ChatComposerSection(
                 }
                 AttachmentButton(attachments, enabled = !sending && !inlineSending, embedded = embeddedAttachments)
                 Spacer(Modifier.width(8.dp))
-                // The microphone keeps its ordinary tap/hold gestures. Dictation has its own
-                // compact action without duplicating the full model-setup row.
-                DictationIdleEntry(status = dictation.entryStatus, compactSlot = true, onClick = dictationAction)
             } else Spacer(Modifier.width(8.dp))
         }
         if (audioNote.active) AudioNoteRecordingDock(audioNote, Modifier.weight(1f), onCancel = audioNote::discardLocked)
@@ -522,24 +519,28 @@ internal fun ChatComposerSection(
             embedded = embeddedAttachments,
             trailingAction = if (!editing && !attachments.active) {
                 {
-                    StickerPanelEntryButton(
-                        open = stickerPanelOpen,
-                        enabled = !busy && !attachments.active,
-                        onClick = {
-                            if (stickerPanelOpen) {
-                                setStickerPanelOpen(false)
-                                onReplyFocusRequest()
-                            } else if (!busy && !attachments.active) {
-                                attachments.menuOpen = false
-                                val keyboardHeight = imeInsets.getBottom(imeDensity)
-                                if (keyboardHeight > 0) {
-                                    val replacementHeight = chatKeyboardReplacementHeight(keyboardHeight, bottomSystemInsets.getBottom(imeDensity))
-                                    setStickerPanelKeyboardHeight(with(imeDensity) { replacementHeight.toDp().value })
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // A ready model is a field accessory, not a second floating button or header.
+                        DictationIdleEntry(status = dictation.entryStatus, compactSlot = true, onClick = dictationAction)
+                        StickerPanelEntryButton(
+                            open = stickerPanelOpen,
+                            enabled = !busy && !attachments.active,
+                            onClick = {
+                                if (stickerPanelOpen) {
+                                    setStickerPanelOpen(false)
+                                    onReplyFocusRequest()
+                                } else if (!busy && !attachments.active) {
+                                    attachments.menuOpen = false
+                                    val keyboardHeight = imeInsets.getBottom(imeDensity)
+                                    if (keyboardHeight > 0) {
+                                        val replacementHeight = chatKeyboardReplacementHeight(keyboardHeight, bottomSystemInsets.getBottom(imeDensity))
+                                        setStickerPanelKeyboardHeight(with(imeDensity) { replacementHeight.toDp().value })
+                                    }
+                                    setStickerPanelOpen(true)
                                 }
-                                setStickerPanelOpen(true)
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             } else null)
         }
