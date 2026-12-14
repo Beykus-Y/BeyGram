@@ -29,6 +29,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.Files
@@ -93,6 +95,7 @@ internal class DictationSession(
         File, () -> Boolean, () -> Boolean, () -> Boolean, (SpeechPcm, Long) -> Unit
     ) -> Int = ::captureDictation,
     private val encodeAudio: suspend (File, File) -> Unit = ::encodeDictationVoice,
+    private val deleteUnsentUpload: suspend (File) -> Unit = { it.deleteRecursively() },
     private val recognizeAudio: suspend (File) -> SpeechTranscript = { raw ->
         service.recognize(language) { readDictationPcm(raw) }
     },
@@ -115,13 +118,15 @@ internal class DictationSession(
     private var rawAudio: File? = null
     private var elapsedMs = 0L
     private var lastElapsedMs = 0L
-    private var encoding = false
+    private val voiceEncoding = Mutex()
     private var voiceJob: Job? = null
     // Invalidates any capture/encoding coroutine that outlives a cancel or a new session.
     private var runId = 0L
     private var captureTiming: DictationCaptureTiming? = null
     private var reviewTiming: DictationCaptureTiming? = null
     private val paused = AtomicBoolean(false)
+    private var applyingResumePolicy = false
+    private var recordingPolicyOwner: Long? = null
     private val pauseRequestedDuringPreparation = AtomicBoolean(false)
     private val finishRequested = AtomicBoolean(false)
     private val voiceRequested = AtomicBoolean(false)
@@ -230,21 +235,21 @@ internal class DictationSession(
         if (mutableUi.value.phase != DictationPhase.Listening) return
         paused.set(true)
         mutableUi.value = mutableUi.value.copy(phase = DictationPhase.Paused, level = 0f)
-        onRecording(false)
+        clearRecordingPolicy(runId)
     }
 
     /** Lifecycle stop is not a user pause: it invalidates all pending work and never resumes by itself. */
     fun stopForLifecycle() {
         when (dictationLifecycleStopAction(mutableUi.value.phase)) {
             DictationLifecycleStopAction.CancelPending -> {
-                runId++
+                val cancelledToken = runId++
                 captureTiming = null
                 preparationJob?.cancel()
                 preparationJob = null
                 sessionJob?.cancel()
                 sessionJob = null
                 mutableUi.value = DictationUiState()
-                onRecording(false)
+                clearRecordingPolicy(cancelledToken)
             }
             DictationLifecycleStopAction.PauseActive -> pause()
             DictationLifecycleStopAction.None -> Unit
@@ -252,10 +257,23 @@ internal class DictationSession(
     }
 
     fun resume() {
-        if (mutableUi.value.phase != DictationPhase.Paused || !canCapture()) return
-        paused.set(false)
+        if (applyingResumePolicy || mutableUi.value.phase != DictationPhase.Paused || !canCapture()) return
+        val token = runId
+        // The PCM worker observes the atomic gate independently. Apply playback policy before it
+        // may start recording (including the first frame after a hold released during preparation).
+        applyingResumePolicy = true
+        val applied = try {
+            applyRecordingPolicy(token)
+        } finally {
+            applyingResumePolicy = false
+        }
+        if (!applied || runId != token || mutableUi.value.phase != DictationPhase.Paused) return
+        if (!canCapture()) {
+            rollbackRecordingPolicy(token)
+            return
+        }
         mutableUi.value = mutableUi.value.copy(phase = DictationPhase.Listening)
-        onRecording(true)
+        paused.set(false)
     }
 
     fun finish() {
@@ -315,24 +333,53 @@ internal class DictationSession(
     }
 
     fun cancel() {
+        val cancelledToken = runId++
         stopSession()
-        runId++
         voiceJob?.cancel()
         voiceJob = null
         mutableSetup.value = null
         mutableUi.value = DictationUiState()
-        onRecording(false)
+        clearRecordingPolicy(cancelledToken)
         cleanup()
     }
 
     fun dispose() {
+        val cancelledToken = runId++
         stopSession()
-        runId++
         voiceJob?.cancel()
         voiceJob = null
         mutableUi.value = DictationUiState()
-        onRecording(false)
+        clearRecordingPolicy(cancelledToken)
         cleanup()
+    }
+
+    private fun applyRecordingPolicy(token: Long): Boolean {
+        if (runId != token) return false
+        if (recordingPolicyOwner == token) return true
+        recordingPolicyOwner = token
+        return try {
+            onRecording(true)
+            runId == token && recordingPolicyOwner == token
+        } catch (_: Exception) {
+            rollbackRecordingPolicy(token)
+            false
+        }
+    }
+
+    private fun rollbackRecordingPolicy(token: Long) {
+        try {
+            clearRecordingPolicy(token)
+        } catch (_: Exception) {
+            // The token was already released locally. A retry must call the policy again,
+            // even if the best-effort callback to undo a partial application also failed.
+        }
+    }
+
+    private fun clearRecordingPolicy(token: Long) {
+        // A cancelled read can unwind after another take has already applied its policy.
+        if (recordingPolicyOwner != token) return
+        recordingPolicyOwner = null
+        onRecording(false)
     }
 
     private fun stopSession() {
@@ -391,7 +438,13 @@ internal class DictationSession(
                 return
             }
             mutableUi.value = mutableUi.value.copy(phase = if (paused.get()) DictationPhase.Paused else DictationPhase.Listening)
-            onRecording(!paused.get())
+            if (!paused.get() && !applyRecordingPolicy(token)) {
+                if (runId == token) {
+                    cleanup()
+                    fail(token, R.string.voice_recorder_start_failed, keepVoice = false)
+                }
+                return
+            }
             coroutineScope {
                 val live = async {
                     try {
@@ -423,13 +476,13 @@ internal class DictationSession(
                         }
                     }
                 }
-                onRecording(false)
+                if (runId == token) clearRecordingPolicy(token)
                 tap.close()
                 if (runId != token) return@coroutineScope
                 rawAudio = raw.takeIf { frames > 0 }
                 elapsedMs = lastElapsedMs
                 if (frames <= 0) {
-                    fail(R.string.voice_recorder_too_short, keepVoice = false)
+                    fail(token, R.string.voice_recorder_too_short, keepVoice = false)
                     return@coroutineScope
                 }
                 mutableUi.value = mutableUi.value.copy(
@@ -462,6 +515,7 @@ internal class DictationSession(
                     showReview(text, timing)
                 } else {
                     fail(
+                        token,
                         if (result == null) R.string.bg_speech_recognition_error else R.string.bg_speech_no_words,
                         keepVoice = true,
                     )
@@ -482,14 +536,14 @@ internal class DictationSession(
                 sessionJob = null
                 mutableUi.value = DictationUiState()
                 cleanup()
-                onRecording(false)
-                onCaptureUnavailable()
+                clearRecordingPolicy(token)
+                if (runId == token) onCaptureUnavailable()
             } else {
-                fail(R.string.voice_recorder_start_failed, keepVoice = true)
+                fail(token, R.string.voice_recorder_start_failed, keepVoice = true)
             }
         } finally {
             tap.close()
-            onRecording(false)
+            if (runId == token) clearRecordingPolicy(token)
         }
     }
 
@@ -502,7 +556,7 @@ internal class DictationSession(
         if (timing != null && (stable.isNotBlank() || draft.isNotBlank())) timing.firstPartial()
     }
 
-    private fun fail(message: Int, keepVoice: Boolean) {
+    private fun fail(token: Long, message: Int, keepVoice: Boolean) {
         if (mutableUi.value.phase == DictationPhase.Idle) return
         mutableUi.value = mutableUi.value.copy(
             phase = DictationPhase.Failed,
@@ -510,7 +564,7 @@ internal class DictationSession(
             failure = message,
             hasVoice = keepVoice && rawAudio != null,
         )
-        onRecording(false)
+        clearRecordingPolicy(token)
     }
 
     private fun showReview(text: String, timing: DictationCaptureTiming? = null) {
@@ -526,8 +580,7 @@ internal class DictationSession(
 
     private fun encodeAndSend() {
         val raw = rawAudio ?: return
-        if (encoding) return
-        encoding = true
+        if (voiceJob?.isActive == true) return
         val token = runId
         mutableUi.value = mutableUi.value.copy(
             phase = DictationPhase.Finalizing,
@@ -537,19 +590,19 @@ internal class DictationSession(
         voiceJob = scope.launch {
             val target = File(appContext.filesDir, "uploads/${UUID.randomUUID()}/voice-note.ogg")
             var handedOff = false
+            var retryFailure: Int? = null
             try {
                 withContext(Dispatchers.IO) {
-                    check(target.parentFile?.mkdirs() == true)
-                    encodeAudio(raw, target)
+                    // A cancelled codec can still be releasing. Queue the new session's explicit send
+                    // instead of dropping it, without running two encoders or reviving the old handoff.
+                    voiceEncoding.withLock {
+                        check(target.parentFile?.mkdirs() == true)
+                        encodeAudio(raw, target)
+                    }
                 }
                 if (runId != token) return@launch
                 if (!canHandOffVoice()) {
-                    mutableUi.value = mutableUi.value.copy(
-                        phase = if (mutableUi.value.reviewedText.isNotBlank()) DictationPhase.Reviewing else DictationPhase.Failed,
-                        sendingVoice = false,
-                        hasVoice = true,
-                        failure = R.string.bg_speech_draft_target_changed,
-                    )
+                    retryFailure = R.string.bg_speech_draft_target_changed
                     return@launch
                 }
                 onVoice(OutgoingMedia(
@@ -568,16 +621,21 @@ internal class DictationSession(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (runId == token) {
+                retryFailure = R.string.bg_speech_voice_encode_error
+            } finally {
+                if (!handedOff) withContext(NonCancellable + Dispatchers.IO) {
+                    target.parentFile?.let { deleteUnsentUpload(it) }
+                }
+                val failure = retryFailure
+                if (failure != null && runId == token) {
+                    // The first tap on an enabled retry must not be fenced by the old job's cleanup.
+                    voiceJob = null
                     mutableUi.value = mutableUi.value.copy(
                         phase = if (mutableUi.value.reviewedText.isNotBlank()) DictationPhase.Reviewing else DictationPhase.Failed,
                         sendingVoice = false,
-                        failure = R.string.bg_speech_voice_encode_error,
+                        failure = failure,
                     )
                 }
-            } finally {
-                if (!handedOff) withContext(NonCancellable + Dispatchers.IO) { target.parentFile?.deleteRecursively() }
-                encoding = false
             }
         }
     }

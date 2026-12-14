@@ -84,6 +84,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -1173,12 +1176,26 @@ internal fun CameraShutterFace(
             if (videoShutter == CameraVideoShutterState.Finalizing) {
                 CircularProgressIndicator(modifier = Modifier.size(26.dp), color = Color(0xFFE53935), strokeWidth = 2.dp)
             } else if (video) {
-                val stoppingAvailable = videoShutter == CameraVideoShutterState.Stop
+                val target = if (videoShutter == CameraVideoShutterState.Stop) 1f else 0f
+                val motion = rememberMotionSpec(MotionToken.MicroFeedback)
+                val animatedProgress = if (motion.isInstant) null else animateFloatAsState(
+                    targetValue = target,
+                    animationSpec = motion.animationSpec(),
+                    label = "camera shutter morph"
+                )
+                // Keep the 76dp button and 60dp ring stationary; only invalidate drawing for the morph.
                 Box(
-                    Modifier
-                        .size(if (stoppingAvailable) 26.dp else 44.dp)
-                        .clip(if (stoppingAvailable) RoundedCornerShape(6.dp) else CircleShape)
-                        .background(Color(0xFFE53935))
+                    Modifier.size(44.dp).drawBehind {
+                        val progress = animatedProgress?.value ?: target
+                        val side = (44.dp - 18.dp * progress).toPx()
+                        val radius = (22.dp - 16.dp * progress).toPx()
+                        drawRoundRect(
+                            color = Color(0xFFE53935),
+                            topLeft = Offset((size.width - side) / 2f, (size.height - side) / 2f),
+                            size = Size(side, side),
+                            cornerRadius = CornerRadius(radius)
+                        )
+                    }
                 )
             }
         }

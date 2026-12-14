@@ -273,14 +273,14 @@ jobs:
           path: ${{ runner.temp }}/beygram-openssl
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
-      - name: Validate source scope and generate offline video fixture for #1121
+      - name: Validate source scope and pinned offline video fixture for #1121
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/video-buffer-1121-15b351fb'
         env:
           QA_EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           QA_EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          base=c5d1299b1673c76a410f58359987c6eacf45ee7b
+          base=6a21af5da5f85acdc123a1c3f62a765584b9d1a2
           test "$QA_EVENT_BASE_SHA" = "$base"
           git fetch --no-tags --depth=1 origin "$base"
           test "$(git rev-parse FETCH_HEAD)" = "$base"
@@ -290,6 +290,7 @@ jobs:
           test "$(git rev-parse HEAD:third_party/bg-media)" = "$(git rev-parse "$base:third_party/bg-media")"
           expected="$(cat <<'PATHS' | LC_ALL=C sort
           scripts/qa/video-buffer-1121.sh
+          app/src/androidTest/assets/video-buffer-qa-1121.mp4
           scripts/qa/verify-video-buffer-1121.cjs
           app/src/main/java/com/beykus/beygram/ui/screens/chat/MediaViews.kt
           app/src/debug/java/com/beykus/beygram/VideoBufferQaActivity.kt

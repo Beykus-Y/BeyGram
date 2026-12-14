@@ -117,7 +117,9 @@ data class ProfileInfo(
     /** Active collectible usernames are marked using explicit TDLib metadata. */
     val collectibleUsernames: List<String> = emptyList(),
     /** Published business schedule in the business time zone; null when unavailable. */
-    val businessHours: ProfileBusinessHours? = null
+    val businessHours: ProfileBusinessHours? = null,
+    /** A cached chat shell or a user loaded before GetMe is not evidence that the peer is someone else. */
+    val ownIdentityKnown: Boolean = false,
 ) {
     val initials: String get() = initialsOf(title)
 }
