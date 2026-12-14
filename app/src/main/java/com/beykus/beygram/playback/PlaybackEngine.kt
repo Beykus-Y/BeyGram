@@ -546,6 +546,9 @@ object PlaybackEngine {
     private var focusSuspended = false
     private var resumeMusicOnFocus = false
     private var resumeSpeechOnFocus: String? = null
+    // An accepted delayed request keeps its policy for this play attempt. A later settings change
+    // applies on the next play, rather than abandoning its only valid GAIN callback while waiting.
+    private var delayedSpeechPolicy: Pair<String, ExternalAudioInterference>? = null
     private var headsetPausedSpeechKey: String? = null
     private var headsetPauseExpiry: Job? = null
     private val _speechTransportState = MutableStateFlow(PlatformPlaybackState.STATE_NONE)
@@ -575,8 +578,12 @@ object PlaybackEngine {
     private fun onSpeechActivityChanged(item: PlaybackItem?) {
         // A terminal player event or privacy stop can close the session without calling stopSpeech().
         // Keep a transient resume only for the same, still-owned session; otherwise release focus now.
-        if (resumeSpeechOnFocus != speechState.value.item?.key) resumeSpeechOnFocus = null
-        if (headsetPausedSpeechKey != speechState.value.item?.key) clearHeadsetSpeechPause()
+        val snapshot = speechState.value
+        if (resumeSpeechOnFocus != snapshot.item?.key) resumeSpeechOnFocus = null
+        if (headsetPausedSpeechKey != snapshot.item?.key) clearHeadsetSpeechPause()
+        if (delayedSpeechPolicy?.first != snapshot.item?.key ||
+            (item == null && !snapshot.waitingForFocus && resumeSpeechOnFocus == null)
+        ) delayedSpeechPolicy = null
         speechAction = speechCoexistenceAction(item)
         syncSpeechService()
         refreshCoexistence()
@@ -684,6 +691,7 @@ object PlaybackEngine {
         if (recordingOwners.isNotEmpty() || (item.viewOnce && item.key in consumedViewOnceSpeech)) return
         clearHeadsetSpeechPause()
         resumeSpeechOnFocus = null
+        delayedSpeechPolicy = null
         val media = mediaItemFor(item)
         val firstStart = if (item.viewOnce) {
             {
@@ -2393,8 +2401,13 @@ object PlaybackEngine {
             speechCoexistenceAction(speechSnapshot.item)
         } else null
         val preferences = AudioCoexistenceSettings.state.value
-        val mode = (recordingOwners.values + listOfNotNull(focusSpeechAction))
-            .maxOfOrNull { preferences.policy(it).external } ?: ExternalAudioInterference.Continue
+        val speechPolicy = focusSpeechAction?.let { action ->
+            delayedSpeechPolicy?.takeIf { it.first == speechSnapshot.item?.key }?.second
+                ?: preferences.policy(action).external
+        } ?: ExternalAudioInterference.Continue
+        val recordingPolicy = recordingOwners.values.maxOfOrNull { preferences.policy(it).external }
+            ?: ExternalAudioInterference.Continue
+        val mode = maxOf(speechPolicy, recordingPolicy)
         val gain = when {
             musicWantsFocus -> AudioManager.AUDIOFOCUS_GAIN
             interruption?.owners?.any { it !== coexistencePauseOwner } == true -> 0
@@ -2443,7 +2456,10 @@ object PlaybackEngine {
         focusQueued = result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
         // A delayed request stays registered so that its callback arrives. It is abandoned once speech no longer needs
         // the focus (stop, pause) or the gain changes, see the early return above.
-        if (focusGranted || result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) actionFocus = request
+        if (focusGranted || focusQueued) actionFocus = request
+        if (focusQueued && speechNeedsFocus && !musicWantsFocus && focusSpeechAction != null) {
+            speechSnapshot.item?.let { delayedSpeechPolicy = it.key to speechPolicy }
+        }
         return focusGranted
     }
 
