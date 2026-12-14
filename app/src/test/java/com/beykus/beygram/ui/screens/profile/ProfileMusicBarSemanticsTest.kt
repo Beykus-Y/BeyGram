@@ -1,6 +1,8 @@
 package com.beykus.beygram.ui.screens.profile
 
 import android.app.Application
+import android.media.AudioManager
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -14,13 +16,27 @@ import androidx.compose.ui.test.onNodeWithTag
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.ProfileAudio
+import com.beykus.beygram.playback.LocalPlaybackAccountId
+import com.beykus.beygram.playback.PlaybackEngine
+import com.beykus.beygram.playback.PlaybackOrigin
+import com.beykus.beygram.playback.PlaybackQueueSource
+import com.beykus.beygram.playback.PlaybackRepeatMode
+import com.beykus.beygram.playback.playbackItem
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -74,20 +90,82 @@ class ProfileMusicBarSemanticsTest {
         compose.onNodeWithText(label(R.string.profile_music_title)).assertIsDisplayed()
     }
 
+    @Test
+    fun playFromProfileExplainsTemporaryFocusLossUntilTheRegisteredGain() {
+        val app = RuntimeEnvironment.getApplication()
+        val audio = shadowOf(app.getSystemService(AudioManager::class.java))
+        val appShadow = shadowOf(app)
+        val engine = PlaybackEngine
+        val accountId = engine.activeAccount() ?: "profile-focus-test"
+        val file = File.createTempFile("profile-focus", ".wav", app.cacheDir)
+        try {
+            val dataSize = 48_000 // 3 s of silence, 8 kHz mono PCM16.
+            file.writeBytes(ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray()).putInt(36 + dataSize).put("WAVEfmt ".toByteArray())
+                putInt(16).putShort(1).putShort(1).putInt(8_000).putInt(16_000).putShort(2).putShort(16)
+                put("data".toByteArray()).putInt(dataSize)
+            }.array())
+            val wav = track.copy(fileName = "song.wav", mimeType = "audio/wav", durationSeconds = 3)
+            val item = wav.playbackItem(accountId, 1L, file.path)
+                .copy(origin = PlaybackOrigin(1, 2, accountId))
+            showBar(listOf(wav), accountId)
+            val focus = compose.runOnIdle {
+                engine.setForeground(true)
+                engine.setTopResumedActivity(true)
+                val source = PlaybackQueueSource(
+                    accountId = accountId,
+                    observeFile = { MutableStateFlow(MediaFileState(id = it)) },
+                    download = {},
+                    loadMore = null,
+                )
+                engine.restoreQueue(app, listOf(item), 0, source, 0, false, PlaybackRepeatMode.Off)
+                assertEquals(item.key, engine.state.value.item?.key)
+                audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                engine.togglePlayPauseFromUi()
+                assertTrue(engine.player(app).playWhenReady)
+                val request = checkNotNull(audio.lastAudioFocusRequest)
+                request.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+                assertFalse(engine.player(app).playWhenReady)
+                while (appShadow.nextStartedService != null) Unit
+                request
+            }
+
+            compose.onNodeWithTag(ProfileMusicRowTag).performClick()
+            compose.runOnIdle {
+                assertEquals(label(R.string.music_waiting_for_audio_focus), ShadowToast.getTextOfLatestToast())
+                assertEquals(focus.audioFocusRequest, audio.lastAudioFocusRequest.audioFocusRequest)
+                assertNull(appShadow.nextStartedService)
+                assertFalse(engine.player(app).playWhenReady)
+
+                focus.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+                assertTrue(engine.player(app).playWhenReady)
+            }
+        } finally {
+            compose.runOnIdle {
+                engine.setTopResumedActivity(false)
+                engine.setForeground(false)
+                engine.stopAll()
+            }
+            file.delete()
+        }
+    }
+
     private fun label(id: Int): String = RuntimeEnvironment.getApplication().getString(id)
 
-    private fun showBar(tracks: List<ProfileAudio>) {
+    private fun showBar(tracks: List<ProfileAudio>, accountId: String = "profile-focus-test") {
         compose.setContent {
-            ProfileMusicBar(
-                ownerId = 1L,
-                tracks = tracks,
-                own = false,
-                observeFile = { fileId -> MutableStateFlow(MediaFileState(fileId)) },
-                downloadFile = {},
-                autoDownloadFile = null,
-                removeTrack = { Result.success(Unit) },
-                moveTrackToFront = { Result.success(Unit) }
-            )
+            CompositionLocalProvider(LocalPlaybackAccountId provides accountId) {
+                ProfileMusicBar(
+                    ownerId = 1L,
+                    tracks = tracks,
+                    own = false,
+                    observeFile = { fileId -> MutableStateFlow(MediaFileState(fileId)) },
+                    downloadFile = {},
+                    autoDownloadFile = null,
+                    removeTrack = { Result.success(Unit) },
+                    moveTrackToFront = { Result.success(Unit) }
+                )
+            }
         }
     }
 }
