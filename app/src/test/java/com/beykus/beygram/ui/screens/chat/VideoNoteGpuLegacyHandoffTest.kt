@@ -12,6 +12,11 @@ import com.beykus.beygram.data.media.VideoNoteCaptureResult
 import com.beykus.beygram.data.media.VideoNoteDestinationSnapshot
 import com.beykus.beygram.data.media.VideoQualityPreset
 import com.beykus.beygram.data.media.camera.note.gpu.GpuResourceReleaseTimeoutException
+import com.beykus.beygram.data.media.camera.note.gpu.isCurrentGpuVideoNoteLifecycleCallback
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -120,6 +125,57 @@ class VideoNoteGpuLegacyHandoffTest {
         ) as GpuLegacyStart.NotStarted
 
         assertEquals(R.string.recorder_storage_low, gpuLegacyFailureMessage(false, result))
+    }
+
+    @Test
+    fun cancellingWhileGpuReleaseIsDelayedDoesNotBindLegacyOrBlockTheNextPress() = runTest {
+        val events = mutableListOf<String>()
+        val oldTake = ExistingTake(File("existing-take.mp4"), "existing-session")
+        var activeTake: ExistingTake? = oldTake
+        var generation = 1
+        val gpu = FakeSession(events)
+        val backend = dispatcher(gpu)
+        val selection = backend.prepareGpuOnly(request())
+        val releaseEntered = CompletableDeferred<Unit>()
+        val finishRelease = CompletableDeferred<Unit>()
+
+        val startup = launch {
+            runGpuVideoNoteStartup(onCancellation = {
+                events += "cancel-cleanup"
+                if (isCurrentGpuVideoNoteLifecycleCallback(1, generation, oldTake, activeTake)) activeTake = null
+            }) {
+                releaseGpuThenStartLegacy(
+                    take = oldTake,
+                    settings = request().settings,
+                    releaseGpu = {
+                        // Model the synchronous, bounded GPU release that cannot be interrupted mid-call.
+                        withContext(NonCancellable) {
+                            releaseEntered.complete(Unit)
+                            finishRelease.await()
+                            backend.releaseGpuBeforeLegacyFallback(selection) {}
+                        }
+                        null
+                    },
+                    availableBytes = { error("Cancelled startup must not reach disk admission") },
+                    startLegacy = { _, _ -> error("Cancelled startup must not bind CameraX") }
+                )
+            }
+        }
+
+        releaseEntered.await()
+        startup.cancel()
+        assertSame(oldTake, activeTake) // Retain the owner's gate until its camera release settles.
+        finishRelease.complete(Unit)
+        startup.join()
+
+        assertTrue(startup.isCancelled)
+        assertEquals(listOf("gpu-cancel", "cancel-cleanup"), events)
+        val nextTake = ExistingTake(File("next-take.mp4"), "next-session")
+        check(activeTake == null) { "A cancelled handoff left the next recording blocked" }
+        generation++
+        activeTake = nextTake
+        assertFalse(isCurrentGpuVideoNoteLifecycleCallback(1, generation, oldTake, activeTake))
+        assertSame(nextTake, activeTake)
     }
 
     private fun dispatcher(gpu: VideoNoteBackendSession) = VideoNoteBackendDispatcher(
