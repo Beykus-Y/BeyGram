@@ -362,10 +362,10 @@ internal fun LocalMediaImage(
     cacheDecodedBitmap: Boolean = true,
     /** Eligible stills share one bounded decode; every caller still receives its own drawable. */
     sharedAlbumImage: AlbumThumbnailSource? = null,
-    /** Shown until the first decode, and under the drawable while it fades in. Null keeps the spinner. */
-    placeholder: (@Composable () -> Unit)? = null,
     /** Optional caller-specific placeholder after a terminal decode failure, instead of the generic image error. */
     failurePlaceholder: (@Composable () -> Unit)? = null,
+    /** Shown until the first decode, and under the drawable while it fades in. Null keeps the spinner. */
+    placeholder: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // A still frame has its own cache key, so it can never be taken for the animated drawable.
