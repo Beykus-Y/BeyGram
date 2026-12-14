@@ -329,6 +329,56 @@ class SharedTgsEmojiRendererTest {
     }
 
     @Test
+    fun firstAdmissionsUseSaverTierSetWhileBindingBeforePublication() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val animationFrames = mutableSetOf<String>()
+        val paths = (1..16).map { "/tmp/saver-admission-$it.tgs" }
+        try {
+            val renderer = SharedTgsEmojiRenderer(
+                scope = scope,
+                mainDispatcher = dispatcher,
+                schedulerDispatcher = dispatcher,
+                workerDispatcher = dispatcher,
+                performanceTier = MediaPerformanceTier.High,
+                rasterizer = object : EmojiFrameRasterizer {
+                    override suspend fun prepare(path: String, sizePx: Int): Result<PreparedEmojiAnimation> =
+                        Result.success(PreparedEmojiAnimation(20, 1_000L) { progress ->
+                            // Every target may prepare a first still. Only changing phases are scheduler admissions.
+                            if (progress > 0f) animationFrames += path
+                            fakeFrame(sizePx)
+                        })
+                },
+                clockMs = { testScheduler.currentTime },
+            )
+            lateinit var source: MediaPerformanceTierSource
+            renderer.followPerformanceTier { changed ->
+                MediaPerformanceTierSource(
+                    isLowRam = false, memoryClassMb = 512, cpuCores = 8,
+                    powerSaveMode = false, onChanged = changed,
+                ).also {
+                    source = it
+                    it.updatePowerSaveMode(true)
+                }
+            }
+
+            val targets = paths.map { renderer.attach("fixture", it, sizePx = 64, playing = true) }
+            runCurrent()
+            advanceTimeBy(180L)
+            runCurrent()
+            assertEquals(paths.take(10).toSet(), animationFrames)
+
+            source.updatePowerSaveMode(false)
+            advanceTimeBy(180L)
+            runCurrent()
+            assertEquals(paths.toSet(), animationFrames)
+            targets.forEach(renderer::detach)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun previewPriorityTargetIsAdmittedAheadOfGridTargetsWhenBudgetExceeded() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val scope = CoroutineScope(SupervisorJob() + dispatcher)
