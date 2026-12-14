@@ -1,4 +1,5 @@
 <resources>
+    <string name="speech_foreground_only">Фоновое воспроизведение недоступно. Голос продолжит играть, пока приложение открыто.</string>
     <string name="bg_speech_title">BG Speech</string>
     <string name="bg_speech_intro">Для расшифровки и диктовки аудио обрабатывается на устройстве. После загрузки языкового пакета интернет не нужен.</string>
     <string name="bg_speech_unsupported">BG Speech недоступен на этом устройстве.</string>

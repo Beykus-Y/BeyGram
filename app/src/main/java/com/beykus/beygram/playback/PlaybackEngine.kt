@@ -1,5 +1,6 @@
 package com.beykus.beygram.playback
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
@@ -8,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.session.PlaybackState as PlatformPlaybackState
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -697,6 +699,7 @@ object PlaybackEngine {
         clearHeadsetSpeechPause()
         resumeSpeechOnFocus = null
         delayedSpeechPolicy = null
+        speechServiceRejectedKey = null
         val media = mediaItemFor(item)
         val firstStart = if (item.viewOnce) {
             {
@@ -729,6 +732,7 @@ object PlaybackEngine {
         if (speechState.value.item?.key == key) clearHeadsetSpeechPause()
         resumeSpeechOnFocus = null
         val manualPlay = speechState.value.item?.key == key && !speechState.value.intentPlaying
+        if (manualPlay) speechServiceRejectedKey = null
         if (manualPlay && focusSuspended) {
             // Ручной Play снимает приостановку после потери фокуса, иначе кнопка молча ничего не делает.
             focusSuspended = false
@@ -832,8 +836,8 @@ object PlaybackEngine {
         scope.launch {
             speechServicePending = false
             val state = speechPlatformState()
-            _speechTransportState.value = state
             applySpeechService(state != PlatformPlaybackState.STATE_NONE)
+            _speechTransportState.value = if (speechServiceRunning) state else PlatformPlaybackState.STATE_NONE
         }
     }
 
@@ -851,18 +855,57 @@ object PlaybackEngine {
 
     private fun applySpeechService(wanted: Boolean) {
         val context = coexistenceContext ?: return
+        if (!wanted) speechServiceRejectedKey = null
         if (wanted == speechServiceRunning) return
         val intent = Intent(context, SpeechForegroundService::class.java)
         if (wanted) {
-            runCatching { ContextCompat.startForegroundService(context, intent) }
-                .onSuccess { speechServiceRunning = true }
+            val item = speechState.value.item ?: return
+            // Player callbacks can repeat while the item buffers. Retry only on an explicit Play/new item.
+            if (speechServiceRejectedKey == item.key) return
+            val rejection = try {
+                if (ContextCompat.startForegroundService(context, intent) == null) "no_component" else null
+            } catch (error: SecurityException) {
+                error.javaClass.simpleName
+            } catch (error: IllegalStateException) {
+                // Older Android used IllegalStateException for restricted service starts.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    error !is ForegroundServiceStartNotAllowedException
+                ) throw error
+                error.javaClass.simpleName
+            }
+            if (rejection == null) {
+                speechServiceRunning = true
+            } else {
+                speechServiceRejectedKey = item.key
+                Log.w("SpeechForegroundService", "start_rejected reason=$rejection foreground=$foreground")
+                if (foreground) {
+                    Toast.makeText(context, R.string.speech_foreground_only, Toast.LENGTH_SHORT).show()
+                } else {
+                    pauseSpeechWithoutForegroundService()
+                }
+            }
         } else {
             runCatching { context.stopService(intent) }
             speechServiceRunning = false
         }
     }
+
+    private fun pauseSpeechWithoutForegroundService() {
+        val snapshot = speechState.value
+        val item = snapshot.item ?: return
+        if (speechServiceRejectedKey != item.key || speechServiceRunning) return
+        clearHeadsetSpeechPause()
+        if (!speechPlayRequested(snapshot, item.key) && !snapshot.playing) return
+        // This is a forced interruption, not the user's Pause / handoff back to music.
+        invalidateInterruptionResume()
+        resumeMusicOnFocus = false
+        resumeSpeechOnFocus = null
+        speech.pause()
+    }
+
     private var speechServiceRunning = false
     private var speechServicePending = false
+    private var speechServiceRejectedKey: String? = null
 
     private fun resolveSpeechFocusWait(key: String, tellUserAboutDelay: Boolean = false) {
         if (speechState.value.item?.key != key || !speechState.value.waitingForFocus) return
@@ -1457,7 +1500,7 @@ object PlaybackEngine {
     fun setForeground(active: Boolean) {
         foreground = active
         speech.setForeground(active)
-        if (active) fireStartedCallback()
+        if (active) fireStartedCallback() else pauseSpeechWithoutForegroundService()
     }
 
     /** True only while MainActivity is the top-resumed Activity (or resumed on pre-Q devices). */

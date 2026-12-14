@@ -1,6 +1,8 @@
 package com.beykus.beygram.playback
 
 import android.app.Application
+import android.app.ForegroundServiceStartNotAllowedException
+import android.content.ComponentName
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.media.AudioManager
@@ -50,6 +52,19 @@ class FocusOrderAudioManagerShadow : ShadowAudioManager() {
         val app = RuntimeEnvironment.getApplication() as Application
         FocusOrderProbe.serviceWasStartedAtFocusRequest = shadowOf(app).peekNextStartedService() != null
         return super.requestAudioFocus(request)
+    }
+}
+
+class SpeechServiceProbeApplication : Application() {
+    var rejectSpeechService = false
+    var speechServiceStarts = 0
+
+    override fun startForegroundService(service: Intent): ComponentName? {
+        if (service.component?.className == SpeechForegroundService::class.java.name) {
+            speechServiceStarts++
+            if (rejectSpeechService) throw ForegroundServiceStartNotAllowedException("fixture rejection")
+        }
+        return super.startForegroundService(service)
     }
 }
 
@@ -439,6 +454,63 @@ class PlaybackEngineFocusTest {
             file.delete()
         }
     }
+
+    @Test
+    @Config(application = SpeechServiceProbeApplication::class)
+    fun rejectedSpeechForegroundServicePausesOnLeavingWithoutRetryOrMusicHandoff() =
+        withMusicInterruptedBySpeech { context, music, voice ->
+            val probe = context as SpeechServiceProbeApplication
+            probe.rejectSpeechService = true
+            val looper = shadowOf(Looper.getMainLooper())
+            looper.idle()
+            assertEquals(1, probe.speechServiceStarts)
+            assertTrue(engine.speechState.value.intentPlaying)
+            assertEquals(context.getString(com.beykus.beygram.R.string.speech_foreground_only),
+                ShadowToast.getTextOfLatestToast())
+            assertEquals(android.media.session.PlaybackState.STATE_NONE, engine.speechTransportState.value)
+
+            engine.setForeground(false)
+            looper.idle()
+            assertEquals(voice.key, engine.speechState.value.item?.key)
+            assertFalse(engine.speechState.value.intentPlaying)
+            assertFalse(engine.speechState.value.playing)
+            assertFalse(engine.speechState.value.waitingForFocus)
+            assertFalse(music.playWhenReady)
+            assertEquals(1, probe.speechServiceStarts)
+
+            engine.setForeground(true)
+            looper.idle()
+            assertFalse(engine.speechState.value.intentPlaying)
+            assertEquals(1, probe.speechServiceStarts)
+            probe.rejectSpeechService = false
+            assertTrue(engine.toggleSpeech(voice.key))
+            looper.idle()
+            assertEquals(2, probe.speechServiceStarts)
+            assertTrue(engine.speechState.value.intentPlaying)
+            assertTrue(engine.speechTransportState.value != android.media.session.PlaybackState.STATE_NONE)
+            engine.setForeground(false)
+            looper.idle()
+            assertTrue("accepted service preserves background playback", engine.speechState.value.intentPlaying)
+            assertFalse(music.playWhenReady)
+        }
+
+    @Test
+    @Config(application = SpeechServiceProbeApplication::class)
+    fun speechForegroundServiceAlreadyRejectedInBackgroundPausesImmediately() =
+        withMusicInterruptedBySpeech { context, music, voice ->
+            val probe = context as SpeechServiceProbeApplication
+            probe.rejectSpeechService = true
+            // The start is deliberately deferred until the initial media/focus callbacks complete.
+            engine.setForeground(false)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(1, probe.speechServiceStarts)
+            assertEquals(voice.key, engine.speechState.value.item?.key)
+            assertFalse(engine.speechState.value.intentPlaying)
+            assertFalse(engine.speechState.value.waitingForFocus)
+            assertFalse(music.playWhenReady)
+            assertEquals(android.media.session.PlaybackState.STATE_NONE, engine.speechTransportState.value)
+        }
 
     @Test
     fun noisySpeechRouteDoesNotResumeInterruptedMusicInTheBackground() =
