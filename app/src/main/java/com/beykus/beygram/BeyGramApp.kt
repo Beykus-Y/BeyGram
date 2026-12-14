@@ -3646,6 +3646,7 @@ GlobalSearchScreen(
                                 loadAuctionHistory = repository::giftAuctionHistory,
                                 submitBid = repository::submitGiftAuctionBid,
                                 loadResale = repository::resaleGifts,
+                                loadUpgradeExamples = repository::giftUpgradeExamples,
                                 buyResale = repository::buyResoldGift,
                                 toggleGiftSaved = repository::toggleGiftSaved,
                                 setPinnedGifts = repository::setPinnedGifts,

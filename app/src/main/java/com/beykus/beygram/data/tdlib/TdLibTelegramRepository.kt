@@ -1956,6 +1956,7 @@ class TdLibTelegramRepository private constructor(
         payments.toggleGiftSaved(receivedGiftId, isSaved)
     override suspend fun setPinnedGifts(receivedGiftIds: List<String>): Result<Unit> =
         payments.setPinnedGifts(receivedGiftIds)
+    override suspend fun giftUpgradeExamples(regularGiftId: Long) = payments.giftUpgradeExamples(regularGiftId)
     override suspend fun resaleGifts(giftId: Long, offset: String) = payments.resaleGifts(giftId, offset)
     override suspend fun buyResoldGift(profileId: Long, name: String, confirmedStars: Long) =
         payments.buyResoldGift(profileId, name, confirmedStars)

@@ -153,6 +153,7 @@ fun GiftsScreen(
     toggleGiftSaved: suspend (String, Boolean) -> Result<Unit> = { _, _ -> Result.failure(UnsupportedOperationException()) },
     setPinnedGifts: suspend (List<String>) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
     initialTab: GiftsScreenTab = GiftsScreenTab.Received,
+    loadUpgradeExamples: (suspend (Long) -> Result<com.beykus.beygram.domain.model.GiftUpgradeExamples>)? = null,
     loadReceivedPage: suspend (collectionId: Int, filter: ReceivedGiftFilter, sort: ReceivedGiftSort, offset: String) -> Result<ReceivedGiftsPage> =
         { _, _, _, offset -> loadMoreReceived(offset) }
 ) {
@@ -925,6 +926,7 @@ fun GiftsScreen(
         val canManageOwn = isSelf && receivedTarget != null && receivedTarget.id.isNotBlank() && !receivedTarget.wasRefunded
         GiftDetailSheet(
             target = target,
+            loadUpgradeExamples = loadUpgradeExamples.takeIf { receivedTarget?.upgradeExampleId(isSelf) != null },
             actionBusy = detailBusy,
             actionError = detailError,
             onToggleSaved = if (canManageOwn) ({

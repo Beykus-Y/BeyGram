@@ -552,6 +552,12 @@ internal class TdPayments(
         receivedGiftsPage(userId, offset)
     }
 
+    suspend fun giftUpgradeExamples(regularGiftId: Long): Result<com.beykus.beygram.domain.model.GiftUpgradeExamples> =
+        monetizationResult {
+            require(regularGiftId > 0) { "Missing regular gift id" }
+            requests(TdApi.GetGiftUpgradePreview(regularGiftId), timeoutMillis = 8_000).toGiftUpgradeExamples()
+        }
+
     suspend fun toggleGiftSaved(receivedGiftId: String, isSaved: Boolean): Result<Unit> = monetizationResult {
         if (receivedGiftId.isBlank()) throw IllegalArgumentException("Missing gift id")
         requests(TdApi.ToggleGiftIsSaved(receivedGiftId, isSaved))
@@ -1193,7 +1199,8 @@ private fun TdApi.ReceivedGift.toReceivedGift(
         isPinned = isPinned,
         canBeUpgraded = canBeUpgraded,
         canBeTransferred = canBeTransferred,
-        uiKey = receivedGiftId.ifBlank { "$pageKey#$index" }
+        uiKey = receivedGiftId.ifBlank { "$pageKey#$index" },
+        regularGiftId = regular?.id?.takeIf { it > 0L },
     )
 }
 

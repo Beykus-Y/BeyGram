@@ -55,6 +55,7 @@ internal fun GiftDetailSheet(
     target: GiftDetailTarget,
     actionBusy: Boolean = false,
     actionError: String? = null,
+    loadUpgradeExamples: (suspend (Long) -> Result<com.beykus.beygram.domain.model.GiftUpgradeExamples>)? = null,
     onToggleSaved: (() -> Unit)? = null,
     onTogglePinned: (() -> Unit)? = null,
     onDismiss: () -> Unit
@@ -226,6 +227,12 @@ internal fun GiftDetailSheet(
                             value = badges.joinToString(" · ") { it.first },
                             valueColor = if (hasDanger) palette.danger else palette.textPrimary
                         )
+                    }
+                }
+
+                if (loadUpgradeExamples != null && target is GiftDetailTarget.Received) {
+                    target.gift.upgradeExampleId(isSelf = true)?.let { giftId ->
+                        GiftUpgradeExamplesSection(giftId, loadUpgradeExamples)
                     }
                 }
 

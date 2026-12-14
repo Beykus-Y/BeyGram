@@ -597,8 +597,17 @@ data class ReceivedGiftItem(
      * Stable list/composition key. [id] is the real receivedGiftId and stays empty for gifts that
      * another user received (TDLib exposes it only to the recipient), so it cannot identify a row.
      */
-    val uiKey: String = id
+    val uiKey: String = id,
+    val regularGiftId: Long? = null,
 )
+
+data class GiftUpgradeExamples(
+    val models: List<String>,
+    val symbols: List<String>,
+    val backdrops: List<String>,
+) {
+    val isEmpty: Boolean get() = models.isEmpty() && symbols.isEmpty() && backdrops.isEmpty()
+}
 
 data class GiftCollectionItem(
     val id: Int,
