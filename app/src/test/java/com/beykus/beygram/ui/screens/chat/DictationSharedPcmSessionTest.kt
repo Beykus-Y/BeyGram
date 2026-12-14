@@ -68,26 +68,38 @@ class DictationSharedPcmSessionTest {
     }
 
     @Test
-    fun releasingTheHoldDuringPreparationStartsCapturePausedUntilExplicitResume() = runBlocking {
+    fun releasingTheHoldDuringPreparationWaitsForPolicyBeforeUnpausingPcm() = runBlocking {
         val job = SupervisorJob()
         val scope = CoroutineScope(job + Dispatchers.Unconfined)
         val preparationStarted = CompletableDeferred<Unit>()
         val releasePreparation = CompletableDeferred<Unit>()
-        var captureCount = 0
-        var startedWhilePaused = false
-        var resumed = false
-        val session = session(scope, capture = { raw, paused, finished, _, _ ->
-            captureCount++
-            startedWhilePaused = paused()
+        val observeGate = CompletableDeferred<() -> Boolean>()
+        val captured = CompletableDeferred<Unit>()
+        val gateStateWhileApplyingPolicy = mutableListOf<Boolean>()
+        val captureCount = AtomicInteger()
+        var cancelInsidePolicy = false
+        lateinit var isPcmPaused: () -> Boolean
+        lateinit var session: DictationSession
+        session = session(scope, capture = { raw, paused, finished, _, _ ->
+            captureCount.incrementAndGet()
+            observeGate.complete(paused)
             while (paused() && !finished()) delay(5)
-            resumed = !paused()
-            raw.writeBytes(byteArrayOf(1, 2))
+            if (!finished()) {
+                raw.writeBytes(byteArrayOf(1, 2))
+                captured.complete(Unit)
+            }
             while (!finished()) delay(5)
             4_800
         }, prepareDirectory = { cacheDirectory ->
             preparationStarted.complete(Unit)
             releasePreparation.await()
             java.nio.file.Files.createTempDirectory(cacheDirectory.toPath(), "dictation-test-").toFile()
+        }, onRecording = { active ->
+            if (active) {
+                gateStateWhileApplyingPolicy += isPcmPaused()
+                if (cancelInsidePolicy) session.cancel()
+                else if (gateStateWhileApplyingPolicy.size == 1) session.resume() // Reentry must not apply twice.
+            }
         })
 
         session.startVoiceNote()
@@ -97,16 +109,24 @@ class DictationSharedPcmSessionTest {
             session.pause()
             releasePreparation.complete(Unit)
             awaitPhase(session, DictationPhase.Paused)
-            withTimeout(2_000) { while (captureCount == 0) delay(5) }
-            assertTrue("release during preparation is remembered before mic read", startedWhilePaused)
-            assertEquals(false, resumed)
+            isPcmPaused = withTimeout(2_000) { observeGate.await() }
+            assertTrue("release during preparation is remembered before mic read", isPcmPaused())
+            assertFalse(captured.isCompleted)
+
             session.resume()
-            withTimeout(2_000) { while (!resumed) delay(5) }
-            assertEquals(1, captureCount)
+            assertEquals(listOf(true), gateStateWhileApplyingPolicy)
+            withTimeout(2_000) { captured.await() }
+            assertEquals(1, captureCount.get())
+
+            session.pause()
+            cancelInsidePolicy = true
+            session.resume()
+            assertEquals(listOf(true, true), gateStateWhileApplyingPolicy)
+            assertEquals(DictationPhase.Idle, session.ui.value.phase)
         } finally {
             releasePreparation.complete(Unit)
             session.dispose()
-            job.cancel()
+            job.cancelAndJoin()
         }
     }
 
@@ -430,13 +450,14 @@ class DictationSharedPcmSessionTest {
                 java.nio.file.Files.createTempDirectory(cacheDirectory.toPath(), "dictation-test-").toFile()
             }
         },
+        onRecording: (Boolean) -> Unit = {},
     ) = DictationSession(
         context = context,
         scope = scope,
         service = SpeechService.get(context),
         language = language,
         canCapture = { true },
-        onRecording = {},
+        onRecording = onRecording,
         onText = { text -> onText(text); true },
         onVoice = onVoice,
         captureAudio = capture,

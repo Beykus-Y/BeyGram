@@ -125,6 +125,7 @@ internal class DictationSession(
     private var captureTiming: DictationCaptureTiming? = null
     private var reviewTiming: DictationCaptureTiming? = null
     private val paused = AtomicBoolean(false)
+    private var applyingResumePolicy = false
     private val pauseRequestedDuringPreparation = AtomicBoolean(false)
     private val finishRequested = AtomicBoolean(false)
     private val voiceRequested = AtomicBoolean(false)
@@ -255,10 +256,23 @@ internal class DictationSession(
     }
 
     fun resume() {
-        if (mutableUi.value.phase != DictationPhase.Paused || !canCapture()) return
-        paused.set(false)
+        if (applyingResumePolicy || mutableUi.value.phase != DictationPhase.Paused || !canCapture()) return
+        val token = runId
+        // The PCM worker observes the atomic gate independently. Apply playback policy before it
+        // may start recording (including the first frame after a hold released during preparation).
+        applyingResumePolicy = true
+        try {
+            onRecording(true)
+        } finally {
+            applyingResumePolicy = false
+        }
+        if (runId != token || mutableUi.value.phase != DictationPhase.Paused) return
+        if (!canCapture()) {
+            onRecording(false)
+            return
+        }
         mutableUi.value = mutableUi.value.copy(phase = DictationPhase.Listening)
-        onRecording(true)
+        paused.set(false)
     }
 
     fun finish() {
