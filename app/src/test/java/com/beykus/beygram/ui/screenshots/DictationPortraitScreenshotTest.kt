@@ -1,6 +1,9 @@
 package com.beykus.beygram.ui.screenshots
 
 import android.app.Application
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
@@ -200,6 +205,9 @@ class DictationPortraitScreenshotTest {
         val modelStatus = mutableStateOf(R.string.bg_speech_model_ready)
         val dictations = AtomicInteger()
         val holds = AtomicInteger()
+        var acceptTakeover = true
+        var attemptedTakeovers = 0
+        lateinit var composeView: View
         var taps = 0
         var voiceLocks = 0
         var sends = 0
@@ -207,6 +215,8 @@ class DictationPortraitScreenshotTest {
         val releases = mutableListOf<Boolean>()
         compose.setContent {
             val system = LocalViewConfiguration.current
+            val view = LocalView.current
+            SideEffect { composeView = view }
             CompositionLocalProvider(LocalViewConfiguration provides object : ViewConfiguration by system {
                 override val longPressTimeoutMillis: Long = 75
             }) {
@@ -216,7 +226,14 @@ class DictationPortraitScreenshotTest {
                         onStartHold = { holds.incrementAndGet(); phase.value = DictationPhase.Listening },
                         onMicTap = { taps++ }, onVoiceLock = { voiceLocks++ },
                         onVoiceRelease = { releases += it }, onSend = { sends++ },
-                        onDictation = { dictations.incrementAndGet(); locked.value = true; true },
+                        onDictation = {
+                            attemptedTakeovers++
+                            if (acceptTakeover) {
+                                dictations.incrementAndGet()
+                                locked.value = true
+                                true
+                            } else false
+                        },
                         onSetup = { setupClicks++ },
                     )
                 }
@@ -290,6 +307,49 @@ class DictationPortraitScreenshotTest {
         hint.assertDoesNotExist()
         mic.performTouchInput { moveBy(Offset(-65.dp.toPx(), -65.dp.toPx())); up() }
         compose.runOnIdle { assertEquals(1, setupClicks); assertEquals(1, dictations.get()); assertEquals(0, sends) }
+
+        reset()
+        compose.runOnIdle {
+            modelStatus.value = R.string.bg_speech_model_ready
+            acceptTakeover = false
+        }
+        hold(7)
+        mic.performTouchInput { moveBy(Offset(-110.dp.toPx(), -80.dp.toPx())); up() }
+        compose.runOnIdle {
+            assertEquals(2, attemptedTakeovers)
+            assertEquals(true, releases.last())
+            assertEquals(1, dictations.get())
+            assertEquals(0, sends)
+            acceptTakeover = true
+        }
+
+        reset()
+        val center = mic.fetchSemanticsNode().boundsInRoot.center
+        var downTime = 0L
+        fun dispatchPointer(action: Int, x: Float, y: Float) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+            try {
+                composeView.dispatchTouchEvent(event)
+            } finally {
+                event.recycle()
+            }
+        }
+        compose.runOnIdle {
+            downTime = SystemClock.uptimeMillis()
+            dispatchPointer(MotionEvent.ACTION_DOWN, center.x, center.y)
+        }
+        compose.waitUntil(5_000) { holds.get() == 8 }
+        compose.runOnIdle {
+            // Send a real Android UP with the final position and no preceding MOVE.
+            val density = composeView.resources.displayMetrics.density
+            dispatchPointer(MotionEvent.ACTION_UP, center.x - 110f * density, center.y - 80f * density)
+        }
+        compose.runOnIdle {
+            assertEquals(2, attemptedTakeovers)
+            assertEquals(listOf(false, true, false, false, false, true, true), releases)
+            assertEquals(1, dictations.get())
+            assertEquals(0, sends)
+        }
     }
 
     private fun assertRightVoiceAction() {

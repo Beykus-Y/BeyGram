@@ -215,7 +215,8 @@ internal fun RecordingControlButton(
                     if (change.pressed && aimingForDictation && (left + up) * 0.7071f >= dictationDistance) {
                         committedDictation = dictationSwipe?.invoke() == true
                     }
-                    cancel = dx < -cancelDistance && !aimingForDictation
+                    // An aimed but unclaimed swipe still follows the original voice cancel rule.
+                    cancel = dx < -cancelDistance && !committedDictation
                     dragOffset(dragX.floatValue, dragY.floatValue)
                     cancelState(cancel)
                 }
