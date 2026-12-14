@@ -8,14 +8,19 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.SystemClock
 import android.view.Surface
+import androidx.annotation.VisibleForTesting
 import androidx.camera.core.CameraSelector
 import androidx.lifecycle.LifecycleOwner
 import com.beykus.beygram.data.media.GpuVideoNoteFormat
+import com.beykus.beygram.data.media.VIDEO_NOTE_SEGMENT_MS
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CancellationException
 import kotlin.math.min
+
+/** Same payload target as legacy export; 500ms for mux sample tails before TDLib's 60s cap. */
+internal const val GPU_VIDEO_NOTE_MAX_CAPTURE_MS = VIDEO_NOTE_SEGMENT_MS
 
 /**
  * Single-take AVC/AAC writer. Camera frames are masked before they reach the encoder surface;
@@ -85,7 +90,7 @@ internal object GpuVideoNoteWriter {
         stopRequested: () -> Boolean = { false }
     ): GpuCaptureTiming {
         require(facing == CameraSelector.LENS_FACING_FRONT || facing == CameraSelector.LENS_FACING_BACK)
-        require(durationMs in 1000..59_500)
+        require(durationMs in 1_000L..GPU_VIDEO_NOTE_MAX_CAPTURE_MS)
         return withEncoders(output) { gl, mux, video, audio ->
             gl.cameraInput().use { input ->
                 GpuCameraPreviewSource(context, lifecycleOwner, input, facing, Surface.ROTATION_0).use { preview ->
@@ -107,10 +112,11 @@ internal object GpuVideoNoteWriter {
         camera: GpuCameraVideoPreflightSource,
         durationMs: Long,
         cancelled: () -> Boolean = { false },
-        stopRequested: () -> Boolean = { false }
+        stopRequested: () -> Boolean = { false },
+        onCaptureOrigin: (Long) -> Unit = {}
     ): GpuCaptureTiming {
         require(!output.exists())
-        require(durationMs in 1000..59_500)
+        require(durationMs in 1_000L..GPU_VIDEO_NOTE_MAX_CAPTURE_MS)
         checkCancellation(cancelled)
         check(!stopRequested()) { "GPU video note was cancelled before encoder startup" }
         val videoFormat = videoFormat()
@@ -146,6 +152,7 @@ internal object GpuVideoNoteWriter {
                     check(!stopRequested()) { "GPU video note was cancelled before microphone start" }
                     mic.start()
                     gl.drawCamera(input, checkNotNull(preview.geometry.get()), 1L)
+                    onCaptureOrigin(firstFrameNs)
                     timing = capture(gl, input, preview, mic, mux, video, audioCodec, firstFrameNs,
                         durationMs, cancelled, stopRequested)
                 }
@@ -191,6 +198,36 @@ internal object GpuVideoNoteWriter {
             if (preview.geometry.get() != null && input.nextTimestamp() != null) return
             check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for a real preview frame" }
             Thread.sleep(2)
+        }
+    }
+
+    /** Instrumentation supplies only pixels/PCM, while the production shader, codecs and muxer run unchanged. */
+    @VisibleForTesting
+    internal fun encodeTestPattern(
+        output: File,
+        durationMs: Long,
+        audioSample: (Int) -> Short,
+        cancelled: () -> Boolean = { false }
+    ) {
+        require(durationMs in 1_000L..GPU_VIDEO_NOTE_MAX_CAPTURE_MS)
+        val frameCount = (durationMs * FPS / 1_000L).toInt()
+        withEncoders(output) { gl, mux, video, audio ->
+            var nextSample = 0
+            repeat(frameCount) { frame ->
+                checkCancellation(cancelled)
+                mux.drain()
+                gl.draw(frame, frame.toLong() * 1_000_000_000L / FPS)
+                val frameEnd = ((frame + 1L) * SAMPLE_RATE / FPS).toInt()
+                while (nextSample < frameEnd) {
+                    val first = nextSample
+                    val count = minOf(AAC_FRAME_SAMPLES, frameEnd - first)
+                    queuePcm(audio, mux, first.toLong() * 1_000_000L / SAMPLE_RATE, count, cancelled) {
+                        audioSample(first + it)
+                    }
+                    nextSample += count
+                }
+            }
+            finish(mux, video, audio, nextSample.toLong() * 1_000_000L / SAMPLE_RATE, cancelled)
         }
     }
 

@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -58,10 +59,12 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.screens.chat.ChatTopBar
 import com.beykus.beygram.ui.screens.chat.DictationPhase
+import com.beykus.beygram.ui.screens.chat.DictationIdleEntry
 import com.beykus.beygram.ui.screens.chat.DictationInlineReview
 import com.beykus.beygram.ui.screens.chat.DictationTrailingVoiceAction
 import com.beykus.beygram.ui.screens.chat.DictationUiState
 import com.beykus.beygram.ui.screens.chat.DictationVoiceRecordingDock
+import com.beykus.beygram.ui.screens.chat.FormattingTextField
 import com.beykus.beygram.ui.screens.chat.MessageBubble
 import com.beykus.beygram.ui.screens.chat.RecordingControlButton
 import com.beykus.beygram.ui.screens.chat.chatBottomInsets
@@ -166,6 +169,50 @@ class DictationPortraitScreenshotTest {
         compose.runOnIdle {
             assertEquals(2, sends)
             assertEquals(1, accepted)
+        }
+    }
+
+    @Test
+    fun readyEmptyComposerHasOnePhysicalDictationActionAndRetainsMicrophoneTap() {
+        var dictations = 0
+        var micTaps = 0
+        val status = mutableStateOf(R.string.bg_speech_model_ready)
+        compose.setContent {
+            BeyGramTheme(darkTheme = false, tokens = LightTokens, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {
+                Column(Modifier.width(360.dp)) {
+                    DictationIdleEntry(status.value, compactSlot = false, onClick = { dictations++ })
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        DictationIdleEntry(status.value, compactSlot = true, onClick = { dictations++ })
+                        FormattingTextField(
+                            value = "", entities = emptyList(), onChange = {}, onEntitiesChange = {},
+                            placeholder = stringResource(R.string.chat_message), locked = false, isError = false,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        RecordingControlButton(
+                            mode = ComposerRecordingMode.Voice, active = false, canceling = false, enabled = true,
+                            onTap = { micTaps++ }, onStart = {}, onAccessibleStart = {},
+                            onCanceling = {}, onLock = {}, onRelease = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("dictation_composer_entry").assertDoesNotExist()
+        val entry = compose.onNodeWithTag("dictation_entry_action")
+        entry.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        entry.performTouchInput { click() }
+        compose.onNodeWithTag("recording_control_button", useUnmergedTree = true).performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(1, dictations)
+            assertEquals(1, micTaps)
+            status.value = R.string.bg_speech_model_missing
+        }
+        entry.assertDoesNotExist()
+        compose.onNodeWithTag("dictation_composer_entry").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(2, dictations)
+            assertEquals(1, micTaps)
         }
     }
 

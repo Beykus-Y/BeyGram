@@ -158,6 +158,18 @@ internal fun ComposerDictationTransition(
     }
 }
 
+/** Ready dictation has one physical input action; other states keep the full setup/status entry. */
+@Composable
+internal fun DictationIdleEntry(status: Int?, compactSlot: Boolean, onClick: (() -> Unit)?) {
+    if (onClick == null || compactSlot != (status == R.string.bg_speech_model_ready)) return
+    if (compactSlot) {
+        DictationEntryAction(enabled = true, onClick = onClick)
+        Spacer(Modifier.width(8.dp))
+    } else {
+        DictationComposerEntry(status = status, onClick = onClick)
+    }
+}
+
 /** Compact 48 dp dictation action in the existing recorder/input action geometry (no idle header row). */
 @Composable
 internal fun DictationEntryAction(enabled: Boolean, onClick: () -> Unit) {

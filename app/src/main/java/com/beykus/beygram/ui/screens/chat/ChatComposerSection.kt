@@ -448,11 +448,10 @@ internal fun ChatComposerSection(
             }
         }
     }
-    val dictationModelReady = dictation.entryStatus == R.string.bg_speech_model_ready
-    val dictationInRecorder = dictationModelReady && showRecord && recordingMode == ComposerRecordingMode.Voice
-    if (dictationAction != null && !recordingActive && !dictationModelReady) {
-        DictationComposerEntry(dictation.entryStatus, onClick = dictationAction)
-    }
+    DictationIdleEntry(
+        status = dictation.entryStatus, compactSlot = false,
+        onClick = dictationAction.takeUnless { recordingActive },
+    )
     val embeddedAttachments = !editing && attachments.active && !attachments.menuOpen && !stickerPanelOpen
     AttachmentComposerContainer(embeddedAttachments) {
     if (!editing && !stickerPanelOpen) {
@@ -472,12 +471,9 @@ internal fun ChatComposerSection(
                 }
                 AttachmentButton(attachments, enabled = !sending && !inlineSending, embedded = embeddedAttachments)
                 Spacer(Modifier.width(8.dp))
-                // A typed draft or the video button already occupies Send/Record. Keep a compact dictation
-                // entry in those states only; the ready voice recorder itself is the entry when it fits.
-                if (dictationAction != null && dictationModelReady && !dictationInRecorder) {
-                    DictationEntryAction(enabled = true, onClick = dictationAction)
-                    Spacer(Modifier.width(8.dp))
-                }
+                // The microphone keeps its ordinary tap/hold gestures. Dictation has its own
+                // compact action without duplicating the full model-setup row.
+                DictationIdleEntry(status = dictation.entryStatus, compactSlot = true, onClick = dictationAction)
             } else Spacer(Modifier.width(8.dp))
         }
         if (audioNote.active) AudioNoteRecordingDock(audioNote, Modifier.weight(1f), onCancel = audioNote::discardLocked)
@@ -568,9 +564,6 @@ internal fun ChatComposerSection(
             dictationVoice = if (dictationActive) DictationTrailingVoiceAction(
                 ui = dictationUi, locked = dictationLocked, onSend = dictation.sendVoice,
             ) else null,
-            idleActionLabel = if (dictationInRecorder && dictationAction != null) stringResource(R.string.bg_speech_entry_title) else null,
-            onIdleAction = dictationAction.takeIf { dictationInRecorder },
-            idleDictationAvailable = dictationInRecorder && dictationAction != null,
             onTap = {
                 if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice)
             },
