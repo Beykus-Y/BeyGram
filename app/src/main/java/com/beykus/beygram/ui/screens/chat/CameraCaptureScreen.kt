@@ -439,6 +439,7 @@ private fun CameraChrome(
                                 manualVideoProfile = controller.manualVideoProfile,
                                 manualVideoProfiles = controller.manualVideoProfiles,
                                 onSelectManualVideoProfile = controller::selectManualVideoProfile,
+                                videoProfilesEnabled = controller.videoProfileSelectionEnabled,
                             )
                             Spacer(Modifier.height(8.dp))
                         }
@@ -659,6 +660,7 @@ internal fun CameraQuickSettingsPanel(
     manualVideoProfile: CameraCaptureController.VideoProfile? = null,
     manualVideoProfiles: List<CameraCaptureController.VideoProfile> = emptyList(),
     onSelectManualVideoProfile: (CameraCaptureController.VideoProfile) -> Unit = {},
+    videoProfilesEnabled: Boolean = true,
 ) {
     val design = LocalDesignSystem.current
     val surface = MaterialTheme.colorScheme.surface
@@ -696,8 +698,13 @@ internal fun CameraQuickSettingsPanel(
                 }
             } else {
                 CameraVideoProfileChips(
-                    compactVideo, boundVideoProfile, onSelectCompactVideo,
-                    manualVideoProfile, manualVideoProfiles, onSelectManualVideoProfile,
+                    compact = compactVideo,
+                    boundProfile = boundVideoProfile,
+                    onSelectCompact = onSelectCompactVideo,
+                    manualProfile = manualVideoProfile,
+                    availableProfiles = manualVideoProfiles,
+                    onSelectProfile = onSelectManualVideoProfile,
+                    enabled = videoProfilesEnabled,
                 )
                 CameraDurationChips(videoLimitSeconds, onSetVideoLimit)
                 CameraVideoStorageEstimate(estimatedVideoSeconds, videoLimitSeconds)
@@ -879,6 +886,7 @@ internal fun CameraVideoProfileChips(
     manualProfile: CameraCaptureController.VideoProfile? = null,
     availableProfiles: List<CameraCaptureController.VideoProfile> = emptyList(),
     onSelectProfile: (CameraCaptureController.VideoProfile) -> Unit = {},
+    enabled: Boolean = true,
 ) {
     val autoLabel = cameraVideoProfileLabel(compact, boundProfile.takeIf { manualProfile == null })
     val compactLabel = stringResource(R.string.camera_video_compact)
@@ -887,11 +895,15 @@ internal fun CameraVideoProfileChips(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CameraValueChip(autoLabel, !compact && manualProfile == null, autoLabel) { onSelectCompact(false) }
-        CameraValueChip(compactLabel, compact, compactLabel) { onSelectCompact(true) }
+        CameraValueChip(autoLabel, !compact && manualProfile == null, autoLabel, enabled = enabled) {
+            onSelectCompact(false)
+        }
+        CameraValueChip(compactLabel, compact, compactLabel, enabled = enabled) { onSelectCompact(true) }
         availableProfiles.forEach { profile ->
             profile.resolutionLabel?.let { label ->
-                CameraValueChip(label, manualProfile == profile && boundProfile == profile, label) { onSelectProfile(profile) }
+                CameraValueChip(label, manualProfile == profile && boundProfile == profile, label, enabled = enabled) {
+                    onSelectProfile(profile)
+                }
             }
         }
     }
@@ -1224,7 +1236,13 @@ private fun CameraPill(
 }
 
 @Composable
-private fun CameraValueChip(text: String, selected: Boolean, description: String, onClick: () -> Unit) {
+private fun CameraValueChip(
+    text: String,
+    selected: Boolean,
+    description: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val background = if (selected) colors.primary else colors.surfaceVariant.copy(alpha = 0.96f)
     val foreground = if (selected) colors.onPrimary else colors.onSurfaceVariant
@@ -1232,12 +1250,15 @@ private fun CameraValueChip(text: String, selected: Boolean, description: String
     Box(
         Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp)
             .clip(shape).background(background)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .selectable(selected = selected, role = Role.RadioButton, enabled = enabled, onClick = onClick)
             .semantics { contentDescription = description }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, color = foreground, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+        Text(
+            text, color = if (enabled) foreground else foreground.copy(alpha = 0.56f),
+            fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+        )
     }
 }
 

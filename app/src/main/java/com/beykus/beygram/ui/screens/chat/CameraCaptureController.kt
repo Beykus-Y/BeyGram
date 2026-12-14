@@ -407,9 +407,11 @@ internal class CameraCaptureController(
         videoLimitSeconds = cameraVideoLimitSeconds(seconds)
     }
 
+    val videoProfileSelectionEnabled: Boolean
+        get() = mode == CameraCaptureMode.Video && videoShutterState == CameraVideoShutterState.Start && activeTake == null
+
     fun selectCompactVideo(compact: Boolean) {
-        if (mode != CameraCaptureMode.Video || activeTake != null || !ready ||
-            (compact == compactVideo && manualVideoProfile == null)
+        if (!videoProfileSelectionEnabled || (compact == compactVideo && manualVideoProfile == null)
         ) return
         val cameraKey = currentVideoCameraKey() ?: return
         compactVideo = compact
@@ -418,8 +420,7 @@ internal class CameraCaptureController(
     }
 
     fun selectManualVideoProfile(profile: VideoProfile) {
-        if (mode != CameraCaptureMode.Video || activeTake != null || !ready ||
-            profile !in manualVideoProfiles || profile == manualVideoProfile
+        if (!videoProfileSelectionEnabled || profile !in manualVideoProfiles || profile == manualVideoProfile
         ) return
         val cameraKey = currentVideoCameraKey() ?: return
         compactVideo = false
