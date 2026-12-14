@@ -27,7 +27,7 @@ import org.robolectric.shadows.ShadowToast
 /**
  * Audio focus of voice messages and video notes. Speech asks for focus even when the other audio is set to Continue,
  * so a call or an alarm pauses it, and only a transient loss may be resumed by a later gain.
- * No ExoPlayer is created here: the speech state is set directly, as in [PlaybackEngineFocusTest].
+ * Focus-only tests may set speech state directly, as in [PlaybackEngineFocusTest]. Local WAV tests use ExoPlayer.
  */
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -223,8 +223,14 @@ class SpeechFocusTest {
         val item = localSpeechFixture(voice)
         engine.toggle(context, item)
         assertTrue("fixture must hold a real delayed-focus speech request", engine.speechState.value.waitingForFocus)
-        assertFalse(engine.speechState.value.intentPlaying)
         val delayed = audio.lastAudioFocusRequest
+        // Cold start initially exposes optimistic play intent until the first player publication.
+        // Another tap on this still-queued message publishes the real paused player synchronously.
+        engine.toggle(context, item)
+        assertTrue(engine.speechState.value.waitingForFocus)
+        assertFalse(engine.speechState.value.intentPlaying)
+        assertEquals(delayed.audioFocusRequest, audio.lastAudioFocusRequest.audioFocusRequest)
+        assertTrue(field("focusQueued").getBoolean(engine))
         assertEquals(item.key, field("resumeSpeechOnFocus").get(engine))
 
         try {
