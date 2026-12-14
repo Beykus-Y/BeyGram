@@ -290,7 +290,10 @@ private fun CustomEmojiPoster(
         )
         fallback()
     } else {
-        LocalMediaImage(thumbnailPath, modifier, fit = true, maxDimension = maxDimensionPx, animate = false)
+        LocalMediaImage(
+            thumbnailPath, modifier, fit = true, maxDimension = maxDimensionPx, animate = false,
+            failurePlaceholder = fallback,
+        )
     }
 }
 
