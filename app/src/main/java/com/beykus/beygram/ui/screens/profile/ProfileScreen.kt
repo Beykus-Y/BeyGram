@@ -741,7 +741,9 @@ fun ProfileScreen(
                                 }
                             }
                         }
-                    } else if (info.kind == ProfileKind.Person || info.kind == ProfileKind.Secret) {
+                    } else if (info.ownIdentityKnown && !info.isSelf &&
+                        (info.kind == ProfileKind.Person || info.kind == ProfileKind.Secret)
+                    ) {
                         Spacer(Modifier.height(14.dp))
                         FilledTonalButton(
                             onClick = { onSendGift?.invoke(info.id, info.title) ?: onGifts(info.id, false, info.title) },
