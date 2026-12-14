@@ -2121,7 +2121,7 @@ private data class ProgressiveVideoSource(
  * the player never blocks a thread forever.
  */
 @OptIn(UnstableApi::class)
-private class ProgressiveFileDataSource(
+internal class ProgressiveFileDataSource(
     private val filePath: String,
     private val totalSize: Long,
     private val isComplete: () -> Boolean,

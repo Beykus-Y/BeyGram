@@ -64,14 +64,14 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
         with:
-          token: ${{ secrets.GH_TOCKEN || secrets.GH_TOKEN || secrets.BG_MEDIA_TOKEN || github.token }}
+          token: ${{ (github.head_ref != 'qa/video-buffer-1121-15b351fb' && (secrets.GH_TOCKEN || secrets.GH_TOKEN || secrets.BG_MEDIA_TOKEN)) || github.token }}
           # The build runs code from the PR: the token must not stay in .git/config, where that code could read it.
           persist-credentials: false
           submodules: false
 
       - name: Checkout BG Media submodule
         env:
-          BG_MEDIA_PAT: ${{ secrets.BG_MEDIA_TOKEN }}
+          BG_MEDIA_PAT: ${{ github.head_ref != 'qa/video-buffer-1121-15b351fb' && secrets.BG_MEDIA_TOKEN || '' }}
           # A main build without BG Media would ship the stub native library, with BG Mix and BG Beat disabled.
           REQUIRE_BG_MEDIA: ${{ github.event_name == 'push' }}
         run: |
@@ -273,10 +273,35 @@ jobs:
           path: ${{ runner.temp }}/beygram-openssl
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
+      - name: Validate source scope and generate offline video fixture for #1121
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/video-buffer-1121-15b351fb'
+        run: |
+          set -euo pipefail
+          base=15b351fbd6dbcfd417a85edd94fc947138d41233
+          git fetch --no-tags --depth=1 origin "$base"
+          test "$(git rev-parse FETCH_HEAD)" = "$base"
+          test "$(git rev-parse HEAD:third_party/bg-media)" = "$(git rev-parse "$base:third_party/bg-media")"
+          diff -u <(cat <<'PATHS'
+          .github/workflows/android-release.yml
+          app/src/androidTest/java/com/beykus/beygram/ui/screens/chat/VideoStartBufferQaTest.kt
+          app/src/debug/AndroidManifest.xml
+          app/src/debug/java/com/beykus/beygram/VideoBufferQaActivity.kt
+          app/src/main/java/com/beykus/beygram/ui/screens/chat/MediaViews.kt
+          scripts/qa/video-buffer-1121.sh
+          scripts/qa/verify-video-buffer-1121.cjs
+          PATHS
+          ) <(git diff --name-only "$base" HEAD)
+          bash scripts/qa/video-buffer-1121.sh fixture
+
       - name: Build debug, release and instrumented-test APKs (no device tests)
         env:
           BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
         run: ./gradlew --no-daemon :app:assembleDevDebug :app:assembleProdRelease :app:assembleDevDebugAndroidTest
+
+      - name: Run isolated growing-file video buffer probe for #1121
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/video-buffer-1121-15b351fb'
+        timeout-minutes: 18
+        run: bash scripts/qa/video-buffer-1121.sh device
 
       - name: Compile the macrobenchmark module
         # A PR used to never compile this module, so its scenarios could rot between manual device runs (A-18). The
