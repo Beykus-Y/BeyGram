@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -31,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -68,26 +70,38 @@ class DictationSharedPcmSessionTest {
     }
 
     @Test
-    fun releasingTheHoldDuringPreparationStartsCapturePausedUntilExplicitResume() = runBlocking {
+    fun releasingTheHoldDuringPreparationWaitsForPolicyBeforeUnpausingPcm() = runBlocking {
         val job = SupervisorJob()
         val scope = CoroutineScope(job + Dispatchers.Unconfined)
         val preparationStarted = CompletableDeferred<Unit>()
         val releasePreparation = CompletableDeferred<Unit>()
-        var captureCount = 0
-        var startedWhilePaused = false
-        var resumed = false
-        val session = session(scope, capture = { raw, paused, finished, _, _ ->
-            captureCount++
-            startedWhilePaused = paused()
+        val observeGate = CompletableDeferred<() -> Boolean>()
+        val captured = CompletableDeferred<Unit>()
+        val gateStateWhileApplyingPolicy = mutableListOf<Boolean>()
+        val captureCount = AtomicInteger()
+        var cancelInsidePolicy = false
+        lateinit var isPcmPaused: () -> Boolean
+        lateinit var session: DictationSession
+        session = session(scope, capture = { raw, paused, finished, _, _ ->
+            captureCount.incrementAndGet()
+            observeGate.complete(paused)
             while (paused() && !finished()) delay(5)
-            resumed = !paused()
-            raw.writeBytes(byteArrayOf(1, 2))
+            if (!finished()) {
+                raw.writeBytes(byteArrayOf(1, 2))
+                captured.complete(Unit)
+            }
             while (!finished()) delay(5)
             4_800
         }, prepareDirectory = { cacheDirectory ->
             preparationStarted.complete(Unit)
             releasePreparation.await()
             java.nio.file.Files.createTempDirectory(cacheDirectory.toPath(), "dictation-test-").toFile()
+        }, onRecording = { active ->
+            if (active) {
+                gateStateWhileApplyingPolicy += isPcmPaused()
+                if (cancelInsidePolicy) session.cancel()
+                else if (gateStateWhileApplyingPolicy.size == 1) session.resume() // Reentry must not apply twice.
+            }
         })
 
         session.startVoiceNote()
@@ -97,16 +111,169 @@ class DictationSharedPcmSessionTest {
             session.pause()
             releasePreparation.complete(Unit)
             awaitPhase(session, DictationPhase.Paused)
-            withTimeout(2_000) { while (captureCount == 0) delay(5) }
-            assertTrue("release during preparation is remembered before mic read", startedWhilePaused)
-            assertEquals(false, resumed)
+            isPcmPaused = withTimeout(2_000) { observeGate.await() }
+            assertTrue("release during preparation is remembered before mic read", isPcmPaused())
+            assertFalse(captured.isCompleted)
+
             session.resume()
-            withTimeout(2_000) { while (!resumed) delay(5) }
-            assertEquals(1, captureCount)
+            assertEquals(listOf(true), gateStateWhileApplyingPolicy)
+            withTimeout(2_000) { captured.await() }
+            assertEquals(1, captureCount.get())
+
+            session.pause()
+            cancelInsidePolicy = true
+            session.resume()
+            assertEquals(listOf(true, true), gateStateWhileApplyingPolicy)
+            assertEquals(DictationPhase.Idle, session.ui.value.phase)
         } finally {
             releasePreparation.complete(Unit)
             session.dispose()
-            job.cancel()
+            job.cancelAndJoin()
+        }
+    }
+
+
+
+    @Test
+    fun failedResumePolicyAndRollbackKeepPcmPausedAndTheNextTapReappliesPolicy() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val preparationStarted = CompletableDeferred<Unit>()
+        val releasePreparation = CompletableDeferred<Unit>()
+        val observeGate = CompletableDeferred<() -> Boolean>()
+        val firstPcm = CompletableDeferred<Unit>()
+        val gateStateWhileApplyingPolicy = mutableListOf<Boolean>()
+        val transitions = mutableListOf<Boolean>()
+        lateinit var isPcmPaused: () -> Boolean
+        var applyCount = 0
+        val dictation = session(scope, capture = { _, paused, finished, _, _ ->
+            observeGate.complete(paused)
+            while (paused() && !finished()) delay(5)
+            if (!finished()) firstPcm.complete(Unit)
+            awaitCancellation()
+        }, prepareDirectory = { cacheDirectory ->
+            preparationStarted.complete(Unit)
+            releasePreparation.await()
+            java.nio.file.Files.createTempDirectory(cacheDirectory.toPath(), "dictation-test-").toFile()
+        }, onRecording = { active ->
+            transitions += active
+            if (active) {
+                gateStateWhileApplyingPolicy += isPcmPaused()
+                if (++applyCount == 1) error("synthetic partial policy application failure")
+            } else if (applyCount == 1) {
+                error("synthetic rollback failure")
+            }
+        })
+
+        try {
+            dictation.startVoiceNote()
+            withTimeout(2_000) { preparationStarted.await() }
+            dictation.pause()
+            releasePreparation.complete(Unit)
+            isPcmPaused = withTimeout(2_000) { observeGate.await() }
+
+            dictation.resume()
+            assertEquals(DictationPhase.Paused, dictation.ui.value.phase)
+            assertTrue(isPcmPaused())
+            assertFalse(firstPcm.isCompleted)
+            assertEquals(listOf(true, false), transitions)
+
+            dictation.resume()
+            assertEquals(listOf(true, true), gateStateWhileApplyingPolicy)
+            assertEquals(listOf(true, false, true), transitions)
+            withTimeout(2_000) { firstPcm.await() }
+            assertEquals(DictationPhase.Listening, dictation.ui.value.phase)
+            dictation.cancel()
+            assertEquals(listOf(true, false, true, false), transitions)
+        } finally {
+            releasePreparation.complete(Unit)
+            dictation.dispose()
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun initialPolicyFailureDoesNotReachThePcmCapture() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val captures = AtomicInteger()
+        val dictation = session(scope, capture = { _, _, _, _, _ ->
+            captures.incrementAndGet()
+            0
+        }, onRecording = { active ->
+            if (active) error("synthetic start policy failure")
+        })
+        try {
+            dictation.startVoiceNote()
+            awaitPhase(dictation, DictationPhase.Failed)
+            assertEquals(R.string.voice_recorder_start_failed, dictation.ui.value.failure)
+            assertEquals(0, captures.get())
+        } finally {
+            dictation.dispose()
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun cancelledReadCannotClearTheNextTakesRecordingPolicyWhenItFinallyExits() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val firstReadStarted = CompletableDeferred<Unit>()
+        val unblockFirstRead = CompletableDeferred<Unit>()
+        val secondPreparing = CompletableDeferred<Unit>()
+        val releaseSecondPreparation = CompletableDeferred<Unit>()
+        val secondReadGate = CompletableDeferred<() -> Boolean>()
+        val attempts = AtomicInteger()
+        val preparations = AtomicInteger()
+        val policy = CopyOnWriteArrayList<Boolean>()
+        val session = session(scope, capture = { _, paused, _, _, _ ->
+            if (attempts.incrementAndGet() == 1) {
+                withContext(NonCancellable) {
+                    firstReadStarted.complete(Unit)
+                    unblockFirstRead.await()
+                }
+                0
+            } else {
+                secondReadGate.complete(paused)
+                awaitCancellation()
+            }
+        }, prepareDirectory = { cacheDirectory ->
+            if (preparations.incrementAndGet() == 2) {
+                secondPreparing.complete(Unit)
+                releaseSecondPreparation.await()
+            }
+            java.nio.file.Files.createTempDirectory(cacheDirectory.toPath(), "dictation-test-").toFile()
+        }, onRecording = { policy += it })
+
+        try {
+            session.startVoiceNote()
+            withTimeout(2_000) { firstReadStarted.await() }
+            val oldCapture = job.children.single()
+            assertEquals(listOf(true), policy.toList())
+            session.cancel()
+            assertEquals(listOf(true, false), policy.toList())
+
+            session.startVoiceNote()
+            withTimeout(2_000) { secondPreparing.await() }
+            session.pause()
+            releaseSecondPreparation.complete(Unit)
+            val gate = withTimeout(2_000) { secondReadGate.await() }
+            assertTrue(gate())
+            session.resume()
+            assertFalse(gate())
+            assertEquals(listOf(true, false, true), policy.toList())
+
+            unblockFirstRead.complete(Unit)
+            withTimeout(2_000) { oldCapture.join() }
+            assertEquals("stale finally must not clear the new owner", listOf(true, false, true), policy.toList())
+            assertEquals(DictationPhase.Listening, session.ui.value.phase)
+            session.cancel()
+            assertEquals(listOf(true, false, true, false), policy.toList())
+        } finally {
+            unblockFirstRead.complete(Unit)
+            releaseSecondPreparation.complete(Unit)
+            session.dispose()
+            job.cancelAndJoin()
         }
     }
 
@@ -430,13 +597,14 @@ class DictationSharedPcmSessionTest {
                 java.nio.file.Files.createTempDirectory(cacheDirectory.toPath(), "dictation-test-").toFile()
             }
         },
+        onRecording: (Boolean) -> Unit = {},
     ) = DictationSession(
         context = context,
         scope = scope,
         service = SpeechService.get(context),
         language = language,
         canCapture = { true },
-        onRecording = {},
+        onRecording = onRecording,
         onText = { text -> onText(text); true },
         onVoice = onVoice,
         captureAudio = capture,
