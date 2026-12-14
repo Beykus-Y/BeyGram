@@ -114,7 +114,8 @@ class VideoNoteGpuLegacyHandoffTest {
     @Test
     fun freeSpaceForTheShortGpuExperimentDoesNotAdmitALongLegacyTake() = runTest {
         val settings = request().settings.copy(preset = VideoQualityPreset.High, longRecordingEnabled = true)
-        val gpuBudget = videoPeakStorageBytes(videoCameraBitrate(settings), durationSeconds = 15)
+        val gpuLimitMs = videoNoteRecordingDurationLimitMs(settings)
+        val gpuBudget = videoPeakStorageBytes(videoCameraBitrate(settings), durationSeconds = (gpuLimitMs + 999L) / 1000L)
         assertTrue(gpuBudget < videoPeakStorageBytes(videoCameraBitrate(settings), durationSeconds = 3_600))
         val result = releaseGpuThenStartLegacy(
             take = ExistingTake(File("existing-take.mp4"), "existing-session"),

@@ -105,6 +105,7 @@ import com.beykus.beygram.data.media.camera.note.gpu.canStartGpuVideoNote
 import com.beykus.beygram.data.media.camera.note.gpu.isCurrentGpuVideoNoteLifecycleCallback
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNotePreviewOutput
 import com.beykus.beygram.data.media.camera.note.gpu.GpuResourceReleaseTimeoutException
+import com.beykus.beygram.data.media.camera.note.gpu.GPU_VIDEO_NOTE_MAX_CAPTURE_MS
 import com.beykus.beygram.data.media.camera.note.gpu.GpuCaptureTimingSource
 import com.beykus.beygram.data.media.camera.note.gpu.GpuCaptureDiagnosticLifecycle
 import com.beykus.beygram.data.media.camera.note.gpu.toDiagnosticEntry
@@ -153,17 +154,20 @@ private const val CANCEL_DRAG_DP = 96f
 private const val TAG = "BeyGramRecorder"
 // The FPS check settles a pending open (5 s) and then waits for the close callback (2 s).
 private const val FPS_CHECK_RELEASE_TIMEOUT_MS = 8_000L
-private const val GPU_MAX_DURATION_MS = 15_000L
 private const val GPU_PREVIEW_TIMEOUT_MS = 8_000L
 private const val GPU_PREVIEW_RELEASE_TIMEOUT_MS = 20_000L
 internal fun videoNoteRecordingDurationLimitMs(
     settings: VideoMessageSettings,
     usingGpu: Boolean = settings.gpuVideoNotesEnabled
 ): Long = when {
-    usingGpu -> GPU_MAX_DURATION_MS
+    usingGpu -> GPU_VIDEO_NOTE_MAX_CAPTURE_MS
     settings.longRecordingEnabled -> LONG_MAX_DURATION_MS
     else -> NORMAL_MAX_DURATION_MS
 }
+/** The GPU deadline and UI progress share the capture origin; encoder/preview warmup is not recorded time. */
+internal fun gpuVideoNoteElapsedMs(originNs: Long?, nowNs: Long, limitMs: Long): Long =
+    originNs?.let { ((nowNs - it) / 1_000_000L).coerceIn(0L, limitMs) } ?: 0L
+
 /** Кадр обрезается по кругу при обработке (маска в VideoNoteProcessor), поэтому запись кружков включена. */
 internal const val VIDEO_NOTE_RECORDING_ENABLED = true
 
@@ -220,7 +224,7 @@ internal sealed interface GpuLegacyStart {
 /**
  * A prepared GPU session owns the camera lease until [releaseGpu] acknowledges cleanup. The
  * existing take may enter the legacy CameraX path only after that acknowledgement and a disk
- * check for the actual legacy duration. Never carry the GPU experiment's 15-second budget
+ * check for the actual legacy duration. Never carry the single-clip GPU budget
  * into a legacy take. A failed release keeps the same identity and reports a retry.
  */
 internal suspend fun <T> releaseGpuThenStartLegacy(
@@ -537,7 +541,7 @@ internal class VideoNoteRecorder(
         Log.i(TAG, "video_start_requested preset=${settings.preset} long=${settings.longRecordingEnabled}")
         maxDurationMs = videoNoteRecordingDurationLimitMs(settings)
         // Проверяем пиковый объём: RAW с камеры и перекодированные сегменты живут на диске одновременно.
-        val requiredBytes = videoPeakStorageBytes(videoCameraBitrate(settings), maxDurationMs / 1000)
+        val requiredBytes = videoPeakStorageBytes(videoCameraBitrate(settings), (maxDurationMs + 999L) / 1000L)
         if (StatFs(context.filesDir.absolutePath).availableBytes < requiredBytes) {
             recordAppEvent(EventKind.UI, "video_note_storage_low", "Кружок: мало места на устройстве", Severity.WARNING)
             onError(context.getString(R.string.recorder_storage_low))
@@ -772,7 +776,7 @@ internal class VideoNoteRecorder(
                     }
                     started = true
                     gpuStartJob = null
-                    startClock()
+                    startClock(preparedSelection.session as? GpuCaptureTimingSource)
                     recordStarted()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -1273,13 +1277,17 @@ internal class VideoNoteRecorder(
         bound.cameraControl.setZoomRatio(zoomRatio)
     }
 
-    /** Отсчёт идёт с момента, когда CameraX сообщил о старте записи, а не с нажатия: открытие камеры в минуту не входит. */
-    private fun startClock() {
+    /** Start at CameraX's Start event, or at the GPU writer's first captured BOOTTIME frame. */
+    private fun startClock(gpuTiming: GpuCaptureTimingSource? = null) {
         startedAt = SystemClock.elapsedRealtime()
         timer?.cancel()
         timer = scope.launch {
             while (active) {
-                elapsedMs = SystemClock.elapsedRealtime() - startedAt
+                elapsedMs = if (gpuTiming == null) {
+                    SystemClock.elapsedRealtime() - startedAt
+                } else {
+                    gpuVideoNoteElapsedMs(gpuTiming.captureOriginNs, SystemClock.elapsedRealtimeNanos(), maxDurationMs)
+                }
                 if (elapsedMs >= maxDurationMs) {
                     stop(preview = locked)
                     break
