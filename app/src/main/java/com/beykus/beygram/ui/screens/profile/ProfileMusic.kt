@@ -105,7 +105,7 @@ internal fun ProfileMusicBar(
         PlaybackEngine.playQueue(context, queue, start, PlaybackQueueSource(accountId, observeFile, downloadFile, autoDownloadFile))
     }
     fun togglePlayback() {
-        if (playingIndex >= 0) PlaybackEngine.togglePlayPause() else play(index)
+        if (playingIndex >= 0) PlaybackEngine.togglePlayPauseFromUi() else play(index)
     }
 
     val design = LocalDesignSystem.current
@@ -185,7 +185,7 @@ internal fun ProfileMusicBar(
         onDismiss = { listOpen = false },
         onPlay = { position ->
             listOpen = false
-            if (position == playingIndex) PlaybackEngine.togglePlayPause() else play(position)
+            if (position == playingIndex) PlaybackEngine.togglePlayPauseFromUi() else play(position)
         },
         removeTrack = removeTrack,
         moveTrackToFront = moveTrackToFront
