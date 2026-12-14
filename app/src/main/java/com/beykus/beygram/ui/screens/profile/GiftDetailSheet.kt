@@ -33,6 +33,7 @@ import com.beykus.beygram.domain.model.GiftVisual
 import com.beykus.beygram.domain.model.ReceivedGiftItem
 import com.beykus.beygram.domain.model.ResaleGiftItem
 import com.beykus.beygram.domain.model.formatStarAmount
+import com.beykus.beygram.ui.accessibility.rememberSystemReducedMotion
 import com.beykus.beygram.ui.components.BeyGramDialog
 import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
@@ -106,7 +107,17 @@ internal fun GiftDetailSheet(
         }
     }
 
-    val toggleLabel = stringResource(R.string.gifts_detail_toggle_animation)
+    // The artwork is forced to its static poster by the system. Keep the user's pause choice,
+    // but do not expose a play/pause button that cannot affect what is on screen.
+    val reducedMotion = rememberSystemReducedMotion()
+    val artworkAction = if (reducedMotion) {
+        Modifier
+    } else {
+        val toggleLabel = stringResource(R.string.gifts_detail_toggle_animation)
+        Modifier
+            .clickable(role = Role.Button) { paused = !paused }
+            .semantics { contentDescription = toggleLabel }
+    }
 
     BeyGramDialog(
         onDismissRequest = onDismiss,
@@ -135,9 +146,7 @@ internal fun GiftDetailSheet(
                     symbolSize = 26.dp,
                     cornerRadius = 24.dp,
                     staticOnly = paused,
-                    modifier = Modifier
-                        .clickable(role = Role.Button) { paused = !paused }
-                        .semantics { contentDescription = toggleLabel }
+                    modifier = artworkAction
                 )
 
                 collectible?.let { details ->
