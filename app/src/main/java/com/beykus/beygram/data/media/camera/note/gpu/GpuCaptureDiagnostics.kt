@@ -6,6 +6,7 @@ import java.util.Locale
 /** BOOTTIME origin while recording, plus measured diagnostics after the muxer finalizes. */
 internal interface GpuCaptureTimingSource {
     val captureOriginNs: Long?
+    val captureFailedBeforeOrigin: Boolean
     val captureTiming: GpuCaptureTiming?
 }
 

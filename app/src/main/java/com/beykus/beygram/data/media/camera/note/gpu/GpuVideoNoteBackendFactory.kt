@@ -146,6 +146,8 @@ private class GpuVideoNoteCaptureSession(
     override val captureTiming: GpuCaptureTiming? get() = completedCaptureTiming
     @Volatile override var captureOriginNs: Long? = null
         private set
+    @Volatile override var captureFailedBeforeOrigin: Boolean = false
+        private set
 
     fun prepareCamera() {
         // Publish the Future while holding the same monitor the worker must acquire before
@@ -237,6 +239,7 @@ private class GpuVideoNoteCaptureSession(
                     resourceRelease.closeAndConfirm { camera.close() }
                     runBlocking { VideoNoteProcessor(context).inspectGpuOutput(output) }
                 } catch (failure: Exception) {
+                    if (captureOriginNs == null) captureFailedBeforeOrigin = true
                     output.delete()
                     throw failure
                 } finally {
