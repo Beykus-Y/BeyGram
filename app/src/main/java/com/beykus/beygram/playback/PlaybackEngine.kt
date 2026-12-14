@@ -546,9 +546,14 @@ object PlaybackEngine {
     private var focusSuspended = false
     private var resumeMusicOnFocus = false
     private var resumeSpeechOnFocus: String? = null
-    // An accepted delayed request keeps its policy for this play attempt. A later settings change
-    // applies on the next play, rather than abandoning its only valid GAIN callback while waiting.
-    private var delayedSpeechPolicy: Pair<String, ExternalAudioInterference>? = null
+    // Do not replace Android's only accepted request during the wait or its GAIN handoff.
+    // Once playing, a new policy edit supersedes any edit deferred during the wait.
+    private data class DelayedSpeechPolicy(
+        val key: String,
+        val requested: ExternalAudioInterference,
+        val configuredWhenGranted: ExternalAudioInterference? = null,
+    )
+    private var delayedSpeechPolicy: DelayedSpeechPolicy? = null
     private var headsetPausedSpeechKey: String? = null
     private var headsetPauseExpiry: Job? = null
     private val _speechTransportState = MutableStateFlow(PlatformPlaybackState.STATE_NONE)
@@ -581,7 +586,7 @@ object PlaybackEngine {
         val snapshot = speechState.value
         if (resumeSpeechOnFocus != snapshot.item?.key) resumeSpeechOnFocus = null
         if (headsetPausedSpeechKey != snapshot.item?.key) clearHeadsetSpeechPause()
-        if (delayedSpeechPolicy?.first != snapshot.item?.key ||
+        if (delayedSpeechPolicy?.key != snapshot.item?.key ||
             (item == null && !snapshot.waitingForFocus && resumeSpeechOnFocus == null)
         ) delayedSpeechPolicy = null
         speechAction = speechCoexistenceAction(item)
@@ -2401,10 +2406,13 @@ object PlaybackEngine {
             speechCoexistenceAction(speechSnapshot.item)
         } else null
         val preferences = AudioCoexistenceSettings.state.value
-        val speechPolicy = focusSpeechAction?.let { action ->
-            delayedSpeechPolicy?.takeIf { it.first == speechSnapshot.item?.key }?.second
-                ?: preferences.policy(action).external
-        } ?: ExternalAudioInterference.Continue
+        val configuredSpeech = focusSpeechAction?.let { preferences.policy(it).external }
+            ?: ExternalAudioInterference.Continue
+        val delayed = delayedSpeechPolicy?.takeIf { it.key == speechSnapshot.item?.key }
+        if (delayed?.configuredWhenGranted?.let { it != configuredSpeech } == true) delayedSpeechPolicy = null
+        val speechPolicy = delayedSpeechPolicy?.takeIf {
+            focusSpeechAction != null && it.key == speechSnapshot.item?.key
+        }?.requested ?: configuredSpeech
         val recordingPolicy = recordingOwners.values.maxOfOrNull { preferences.policy(it).external }
             ?: ExternalAudioInterference.Continue
         val mode = maxOf(speechPolicy, recordingPolicy)
@@ -2458,7 +2466,7 @@ object PlaybackEngine {
         // the focus (stop, pause) or the gain changes, see the early return above.
         if (focusGranted || focusQueued) actionFocus = request
         if (focusQueued && speechNeedsFocus && !musicWantsFocus && focusSpeechAction != null) {
-            speechSnapshot.item?.let { delayedSpeechPolicy = it.key to speechPolicy }
+            speechSnapshot.item?.let { delayedSpeechPolicy = DelayedSpeechPolicy(it.key, speechPolicy) }
         }
         return focusGranted
     }
@@ -2476,7 +2484,16 @@ object PlaybackEngine {
                 val restoreSpeech = resumeSpeechOnFocus
                 resumeMusicOnFocus = false
                 resumeSpeechOnFocus = null
-                if (restoreSpeech != null && recordingOwners.isEmpty()) speech.toggle(restoreSpeech)
+                if (restoreSpeech != null && recordingOwners.isEmpty()) {
+                    val delayed = delayedSpeechPolicy?.takeIf { it.key == restoreSpeech }
+                    val action = speechCoexistenceAction(speechState.value.item)
+                    if (delayed != null && action != null) {
+                        val configured = AudioCoexistenceSettings.state.value.policy(action).external
+                        delayedSpeechPolicy = if (configured == delayed.requested) null
+                        else delayed.copy(configuredWhenGranted = configured)
+                    }
+                    speech.toggle(restoreSpeech)
+                }
                 if (restoreMusic) {
                     if (bgMixActive()) bgMixPlay() else controls?.play()
                 }

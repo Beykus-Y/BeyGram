@@ -250,6 +250,32 @@ class SpeechFocusTest {
     }
 
     @Test
+    fun newPreferenceChangeAfterTheDelayedGainRetunesPlayingSpeech() {
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val item = localSpeechFixture(voice)
+        engine.toggle(context, item)
+        assertTrue(engine.speechState.value.waitingForFocus)
+        val queued = checkNotNull(audio.lastAudioFocusRequest)
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, queued.durationHint)
+
+        queued.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(engine.speechState.value.intentPlaying)
+        assertFalse(engine.speechState.value.waitingForFocus)
+
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        AudioCoexistenceSettings.update(context) {
+            it.copy(policies = it.policies + (
+                CoexistenceAction.PlayVoice to
+                    CoexistencePolicy(MusicInterference.Continue, external = ExternalAudioInterference.Pause)
+                ))
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(queued.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, audio.lastAudioFocusRequest.durationHint)
+        assertTrue(engine.speechState.value.intentPlaying)
+    }
+
+    @Test
     fun programmaticSpeechStartWithDelayedFocusWaitsWithoutTheManualToast() {
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
         val circle = localSpeechFixture(voice.copy(key = "speech-focus-circle", kind = MediaKind.VideoNote))
