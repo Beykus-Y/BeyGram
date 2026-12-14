@@ -465,7 +465,8 @@ internal fun DictationInlineReview(
             ui.hasVoice -> 48.dp
             else -> 0.dp
         }
-        val showDraftLabel = maxWidth >= draftButtonWidth + 48.dp + inlineVoiceWidth
+        // At elevated accessibility scales, reserve the short row for predictable 48 dp actions.
+        val showDraftLabel = fontScale <= 1.15f && maxWidth >= draftButtonWidth + 48.dp + inlineVoiceWidth
         // A multiline refusal/status can use the space that normally fits the two rows.
         // Keep the editor and retry reachable even just above the normal size threshold.
         val scrollWhenConstrained = maxHeight.value.isFinite() &&
