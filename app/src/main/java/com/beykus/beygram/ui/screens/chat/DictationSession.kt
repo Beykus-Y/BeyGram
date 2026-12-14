@@ -262,14 +262,14 @@ internal class DictationSession(
         // The PCM worker observes the atomic gate independently. Apply playback policy before it
         // may start recording (including the first frame after a hold released during preparation).
         applyingResumePolicy = true
-        try {
+        val applied = try {
             applyRecordingPolicy(token)
         } finally {
             applyingResumePolicy = false
         }
-        if (runId != token || mutableUi.value.phase != DictationPhase.Paused) return
+        if (!applied || runId != token || mutableUi.value.phase != DictationPhase.Paused) return
         if (!canCapture()) {
-            clearRecordingPolicy(token)
+            rollbackRecordingPolicy(token)
             return
         }
         mutableUi.value = mutableUi.value.copy(phase = DictationPhase.Listening)
@@ -353,10 +353,26 @@ internal class DictationSession(
         cleanup()
     }
 
-    private fun applyRecordingPolicy(token: Long) {
-        if (runId != token || recordingPolicyOwner == token) return
+    private fun applyRecordingPolicy(token: Long): Boolean {
+        if (runId != token) return false
+        if (recordingPolicyOwner == token) return true
         recordingPolicyOwner = token
-        onRecording(true)
+        return try {
+            onRecording(true)
+            runId == token && recordingPolicyOwner == token
+        } catch (_: Exception) {
+            rollbackRecordingPolicy(token)
+            false
+        }
+    }
+
+    private fun rollbackRecordingPolicy(token: Long) {
+        try {
+            clearRecordingPolicy(token)
+        } catch (_: Exception) {
+            // The token was already released locally. A retry must call the policy again,
+            // even if the best-effort callback to undo a partial application also failed.
+        }
     }
 
     private fun clearRecordingPolicy(token: Long) {
@@ -422,7 +438,13 @@ internal class DictationSession(
                 return
             }
             mutableUi.value = mutableUi.value.copy(phase = if (paused.get()) DictationPhase.Paused else DictationPhase.Listening)
-            if (!paused.get()) applyRecordingPolicy(token)
+            if (!paused.get() && !applyRecordingPolicy(token)) {
+                if (runId == token) {
+                    cleanup()
+                    fail(token, R.string.voice_recorder_start_failed, keepVoice = false)
+                }
+                return
+            }
             coroutineScope {
                 val live = async {
                     try {

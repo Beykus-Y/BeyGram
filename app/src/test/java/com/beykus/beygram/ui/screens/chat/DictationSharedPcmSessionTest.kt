@@ -133,6 +133,87 @@ class DictationSharedPcmSessionTest {
     }
 
 
+
+    @Test
+    fun failedResumePolicyAndRollbackKeepPcmPausedAndTheNextTapReappliesPolicy() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val preparationStarted = CompletableDeferred<Unit>()
+        val releasePreparation = CompletableDeferred<Unit>()
+        val observeGate = CompletableDeferred<() -> Boolean>()
+        val firstPcm = CompletableDeferred<Unit>()
+        val gateStateWhileApplyingPolicy = mutableListOf<Boolean>()
+        val transitions = mutableListOf<Boolean>()
+        lateinit var isPcmPaused: () -> Boolean
+        var applyCount = 0
+        val dictation = session(scope, capture = { _, paused, finished, _, _ ->
+            observeGate.complete(paused)
+            while (paused() && !finished()) delay(5)
+            if (!finished()) firstPcm.complete(Unit)
+            awaitCancellation()
+        }, prepareDirectory = { cacheDirectory ->
+            preparationStarted.complete(Unit)
+            releasePreparation.await()
+            java.nio.file.Files.createTempDirectory(cacheDirectory.toPath(), "dictation-test-").toFile()
+        }, onRecording = { active ->
+            transitions += active
+            if (active) {
+                gateStateWhileApplyingPolicy += isPcmPaused()
+                if (++applyCount == 1) error("synthetic partial policy application failure")
+            } else if (applyCount == 1) {
+                error("synthetic rollback failure")
+            }
+        })
+
+        try {
+            dictation.startVoiceNote()
+            withTimeout(2_000) { preparationStarted.await() }
+            dictation.pause()
+            releasePreparation.complete(Unit)
+            isPcmPaused = withTimeout(2_000) { observeGate.await() }
+
+            dictation.resume()
+            assertEquals(DictationPhase.Paused, dictation.ui.value.phase)
+            assertTrue(isPcmPaused())
+            assertFalse(firstPcm.isCompleted)
+            assertEquals(listOf(true, false), transitions)
+
+            dictation.resume()
+            assertEquals(listOf(true, true), gateStateWhileApplyingPolicy)
+            assertEquals(listOf(true, false, true), transitions)
+            withTimeout(2_000) { firstPcm.await() }
+            assertEquals(DictationPhase.Listening, dictation.ui.value.phase)
+            dictation.cancel()
+            assertEquals(listOf(true, false, true, false), transitions)
+        } finally {
+            releasePreparation.complete(Unit)
+            dictation.dispose()
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun initialPolicyFailureDoesNotReachThePcmCapture() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val captures = AtomicInteger()
+        val dictation = session(scope, capture = { _, _, _, _, _ ->
+            captures.incrementAndGet()
+            0
+        }, onRecording = { active ->
+            if (active) error("synthetic start policy failure")
+        })
+        try {
+            dictation.startVoiceNote()
+            awaitPhase(dictation, DictationPhase.Failed)
+            assertEquals(R.string.voice_recorder_start_failed, dictation.ui.value.failure)
+            assertEquals(0, captures.get())
+        } finally {
+            dictation.dispose()
+            job.cancelAndJoin()
+        }
+    }
+
     @Test
     fun cancelledReadCannotClearTheNextTakesRecordingPolicyWhenItFinallyExits() = runBlocking {
         val job = SupervisorJob()
