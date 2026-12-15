@@ -94,4 +94,9 @@
     <string name="bg_speech_copy_text">Copier le texte</string>
     <string name="bg_speech_insert_into_draft">Insérer dans le brouillon</string>
     <string name="bg_speech_review_draft_hint">Le texte est placé dans le champ de saisie. Envoyez-le séparément ensuite.</string>
+    <string name="bg_speech_leave_title">Quitter cette discussion ?</string>
+    <string name="bg_speech_leave_message">L’enregistrement n’a pas été envoyé. Si vous quittez la discussion, l’enregistrement et le texte transcrit seront supprimés.</string>
+    <string name="bg_speech_leave_discard">Supprimer et quitter</string>
+    <string name="bg_speech_leave_stay">Rester</string>
+    <string name="bg_speech_leave_mark_unread_title">Marquer comme non lu et quitter cette discussion ?</string>
 </resources>

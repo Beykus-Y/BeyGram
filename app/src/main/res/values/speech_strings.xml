@@ -95,4 +95,9 @@
     <string name="bg_speech_copy_text">Копировать текст</string>
     <string name="bg_speech_insert_into_draft">Вставить в черновик</string>
     <string name="bg_speech_review_draft_hint">Текст попадёт в поле сообщения. Отправка отдельной кнопкой.</string>
+    <string name="bg_speech_leave_title">Выйти из чата?</string>
+    <string name="bg_speech_leave_message">Запись не отправлена. Если выйти, запись и распознанный текст будут удалены.</string>
+    <string name="bg_speech_leave_discard">Удалить и выйти</string>
+    <string name="bg_speech_leave_stay">Остаться</string>
+    <string name="bg_speech_leave_mark_unread_title">Пометить чат непрочитанным и выйти?</string>
 </resources>

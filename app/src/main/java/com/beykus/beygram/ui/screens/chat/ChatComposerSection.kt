@@ -177,9 +177,8 @@ internal data class ChatComposerSectionState(
     val draft: String,
     val draftEntities: List<MessageTextEntity>,
     val quoteState: ChatQuoteState,
+    val editDraft: ChatMessageEditDraft?,
     val editMessage: ChatMessage?,
-    val editText: String,
-    val editEntities: List<MessageTextEntity>,
     val editLimit: Int,
     val editError: String?,
     val editBusy: Boolean,
@@ -263,9 +262,8 @@ internal fun ChatComposerSection(
     val draft = state.draft
     val draftEntities = state.draftEntities
     val quoteState = state.quoteState
+    val editDraft = state.editDraft
     val editMessage = state.editMessage
-    val editText = state.editText
-    val editEntities = state.editEntities
     val editLimit = state.editLimit
     val editError = state.editError
     val editBusy = state.editBusy
@@ -323,8 +321,8 @@ internal fun ChatComposerSection(
     val replyTarget = replyId?.let { id -> messages.firstOrNull { it.id == id } }
     if (deleting && actionMessage != null) {
         ChatMessageDeletePrompt(actionMessage, messageActions, conversation, scope, onDeleted = closeActions)
-    } else if (editMessage != null) {
-        EditBanner(editMessage.text.ifBlank { editMessage.summary() }, editMessage.media != null, editText.codePointCount(0, editText.length), editLimit, editError, onClose = closeEdit)
+    } else if (editDraft != null) {
+        ChatMessageEditBanner(editDraft, editMessage, editLimit, editError, onClose = closeEdit)
     }
     // The reply strip lives inside the field container, above the text, as one composer unit.
     val replyHeader: (@Composable () -> Unit)? = if (replyId == null) null else ({
@@ -332,7 +330,7 @@ internal fun ChatComposerSection(
         val previewText = quoteState.textFor(replyId)?.let { "«$it»" } ?: replyTarget?.summary() ?: stringResource(R.string.chat_message_unavailable)
         ChatReplyHeaderStrip(senderLabel, previewText, chatGlass, sending, clearReply)
     })
-    val editing = editMessage != null
+    val editing = editDraft != null
     val busy = sending || inlineSending || editBusy || attachments.sending || textQueueWriting
     val dictationAction: (() -> Unit)? = dictation.start?.takeIf {
         !dictationActive && !busy && !editing && !attachments.active && !hidingComposerForLaunch
@@ -344,8 +342,8 @@ internal fun ChatComposerSection(
         }
     }
     val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({ replyHeader?.invoke() })
-    val fieldText = if (editing) editText else draft
-    val fieldEntities = if (editing) editEntities else draftEntities
+    val fieldText = editDraft?.text ?: draft
+    val fieldEntities = editDraft?.entities ?: draftEntities
     // While the send request is in flight, Composer Launch owns the visual copy. The draft stays in state and is
     // restored if the send fails; hiding it here prevents two simultaneous copies of the same text.
     val displayedFieldText = if (hidingComposerForLaunch && !editing) "" else fieldText
@@ -353,12 +351,10 @@ internal fun ChatComposerSection(
     val fieldLimit = when { editing -> editLimit; attachments.active && attachments.extra == null -> limits.caption; else -> limits.text }
     val overLimit = fieldText.codePointCount(0, fieldText.length) > fieldLimit
     val canSend = !busy && when {
-        editing -> fieldText != editMessage?.text && (editMessage?.media != null || fieldText.isNotBlank())
+        editDraft != null -> editDraft.canSave(editMessage)
         attachments.active -> attachments.canSend
         else -> fieldText.isNotBlank()
     }
-    val sendLabel = if (editing) stringResource(R.string.common_save) else stringResource(R.string.common_send)
-    val sendState = if (busy) stringResource(R.string.chat_sending_description) else null
     val recordingActive = videoNote.active || audioNote.active || dictationActive
     val recordingLocked = when {
         dictationActive -> dictationLocked
@@ -433,7 +429,7 @@ internal fun ChatComposerSection(
     if (!busy && !hidingComposerForLaunch && !recordingActive && !attachments.active &&
         !stickerPanelOpen && !chat.isSecret && !chat.hasProtectedContent
     ) {
-        key(accountId, conversation, chat.id, forumTopicId, editMessage?.id) {
+        key(accountId, conversation, chat.id, forumTopicId, editDraft?.messageId) {
             val (stickerMode) = rememberStickerSuggestionPreference(accountId)
             ComposerEmojiSuggestions(
                 fieldText, fieldEntities, composerCursor, conversation, chat.id, chat.isSavedMessages,
@@ -628,29 +624,16 @@ internal fun ChatComposerSection(
                 } else if (recordingMode == ComposerRecordingMode.Voice) audioNote.release(cancel) else videoNote.release(cancel)
             }
         )
-        else Box(Modifier.size(ComposerButtonSize)
-            // A tap must not move focus off the text field, or the keyboard closes.
-            .focusProperties { canFocus = false }
-            .combinedClickable(
-                enabled = canSend,
-                onClickLabel = sendLabel,
-                role = Role.Button,
-                onLongClickLabel = if (!editing && !attachments.viewOnce) stringResource(R.string.chat_send_options) else null,
-                onLongClick = if (editing || attachments.viewOnce) null else { { setSendOptionsOpen(true) } }
-            ) {
-                if (editing) {
-                    onSubmitEdit()
-                } else {
-                    sendGuard.run { composerSend.sendCurrentDraft(MessageSendOptions()) }
-                }
-            }
-            .semantics {
-                contentDescription = sendLabel
-                sendState?.let { stateDescription = it }
+        else ChatComposerSubmitButton(
+            busy = busy,
+            canSend = canSend,
+            editing = editing,
+            onOpenOptions = if (editing || attachments.viewOnce) null else { { setSendOptionsOpen(true) } },
+            onClick = {
+                if (editing) onSubmitEdit()
+                else sendGuard.run { composerSend.sendCurrentDraft(MessageSendOptions()) }
             },
-            contentAlignment = Alignment.Center) {
-            SendControlFace(busy = busy, canSend = canSend, editing = editing)
-        }
+        )
     }
     // The counter is outside the control row: showing it must not shift the buttons below the field.
     if (!recordingActive && !editing && attachments.active && attachments.extra == null) {
@@ -706,6 +689,38 @@ internal fun ChatComposerSection(
         )
     }
     if (!showBottomComposer) Spacer(Modifier.fillMaxWidth().chatBottomInsets(WindowInsets.safeDrawing))
+}
+
+@Composable
+internal fun ChatComposerSubmitButton(
+    busy: Boolean,
+    canSend: Boolean,
+    editing: Boolean,
+    onOpenOptions: (() -> Unit)?,
+    onClick: () -> Unit,
+) {
+    val sendLabel = stringResource(if (editing) R.string.common_save else R.string.common_send)
+    val sendState = if (busy) stringResource(R.string.chat_sending_description) else null
+    Box(
+        Modifier.size(ComposerButtonSize)
+            // A tap must not move focus off the text field, or the keyboard closes.
+            .focusProperties { canFocus = false }
+            .combinedClickable(
+                enabled = canSend,
+                onClickLabel = sendLabel,
+                role = Role.Button,
+                onLongClickLabel = onOpenOptions?.let { stringResource(R.string.chat_send_options) },
+                onLongClick = onOpenOptions,
+                onClick = onClick,
+            )
+            .semantics {
+                contentDescription = sendLabel
+                sendState?.let { stateDescription = it }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        SendControlFace(busy = busy, canSend = canSend, editing = editing)
+    }
 }
 
 @Composable
