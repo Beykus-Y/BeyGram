@@ -2,6 +2,7 @@ package com.beykus.beygram.ui.screens.chat
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.beykus.beygram.domain.model.MessageDraft
 import com.beykus.beygram.domain.model.OutgoingMedia
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -25,6 +26,20 @@ internal class VoiceRecordingTake(val media: OutgoingMedia, val destination: Voi
 internal data class VoiceRecordingClaim(val accountId: String, val chatId: Long, val topicId: Long?) {
     fun matches(take: VoiceRecordingTake): Boolean = take.destination.let {
         it.accountId == accountId && it.chatId == chatId && (topicId == null || it.topicId == topicId)
+    }
+}
+
+/** Main-thread token for optional draft cleanup, deliberately shorter-lived than an accepted send. */
+internal class VoiceRecordingDraftOwner {
+    private var active = true
+
+    fun dispose() { active = false }
+
+    fun clearMatchingReply(replyId: Long?, updateDraft: ((MessageDraft) -> MessageDraft) -> Unit) {
+        if (!active || replyId == null) return
+        updateDraft { draft ->
+            if (active && draft.replyToMessageId == replyId) draft.copy(replyToMessageId = null) else draft
+        }
     }
 }
 

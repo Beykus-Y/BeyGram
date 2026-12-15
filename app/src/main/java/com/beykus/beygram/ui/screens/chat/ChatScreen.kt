@@ -542,6 +542,10 @@ fun ChatScreen(
     val translationPreferences by translationSettings.state.collectAsStateWithLifecycle()
     val recordingRecovery: ChatRecordingRecoveryViewModel = viewModel(key = "chat-recording-$accountId-${chat.id}")
     val voiceSends = recordingRecovery.voiceSends
+    val voiceDraftOwner = remember(accountId, chat.id, forumTopicId, conversation, composerDraftFlow) {
+        VoiceRecordingDraftOwner()
+    }
+    DisposableEffect(voiceDraftOwner) { onDispose { voiceDraftOwner.dispose() } }
     val recordingPreviews by voiceSends.previews.collectAsStateWithLifecycle()
     val recordingQueueSending by voiceSends.sending.collectAsStateWithLifecycle()
     val voiceClaim = VoiceRecordingClaim(accountId, chat.id, if (forumAllMessages) null else sendForumTopicId)
@@ -561,10 +565,10 @@ fun ChatScreen(
     }
     fun clearReplyAfterAutomaticVoiceSend(take: VoiceRecordingTake) {
         val destination = take.destination
-        // This callback belongs to the composer that captured the take, not the screen that retries it.
-        if (destination.accountId == accountId && destination.chatId == chat.id && destination.replyId != null &&
-            composerDraftFlow.value.replyToMessageId == destination.replyId
-        ) clearReply()
+        // The queue can outlive this composer, but the right to clear its draft cannot.
+        if (destination.accountId == accountId && destination.chatId == chat.id) {
+            voiceDraftOwner.clearMatchingReply(destination.replyId, ::updateDraft)
+        }
     }
     fun reportVoiceSendFailure(failure: Throwable) {
         error = failure.userMessage(context, R.string.chat_video_note_send_failed)

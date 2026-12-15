@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.chat
 
 import com.beykus.beygram.domain.model.MediaKind
+import com.beykus.beygram.domain.model.MessageDraft
 import com.beykus.beygram.domain.model.OutgoingMedia
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -98,6 +99,50 @@ class VoiceRecordingSendQueueTest {
         assertEquals(listOf(first), sent)
         assertEquals(listOf(first), automaticAccepted)
         assertEquals(listOf(second), queue.previews.value)
+    }
+
+    @Test
+    fun acceptedSendCompletesAfterDisposalWithoutClearingTheReopenedComposersIdenticalReply() = runTest {
+        val queue = VoiceRecordingSendQueue(this)
+        val take = take("before-rotation", topic = 10, reply = 100)
+        val owner = VoiceRecordingDraftOwner()
+        val finished = CompletableDeferred<Result<Unit>>()
+        var completed = false
+        var attemptedDraftUpdates = 0
+        var current = MessageDraft(text = "Before closing", replyToMessageId = 100)
+        queue.accept(
+            take, previewFirst = false,
+            send = { finished.await().also { completed = it.isSuccess } },
+            onAutomaticSent = {
+                owner.clearMatchingReply(it.destination.replyId) { transform ->
+                    attemptedDraftUpdates++
+                    current = transform(current)
+                }
+            },
+        ) { throw it }
+        runCurrent()
+        assertTrue(queue.sending.value)
+        owner.dispose()
+        val reopened = MessageDraft(text = "Replacement draft", replyToMessageId = 100)
+        current = reopened
+        finished.complete(Result.success(Unit))
+        runCurrent()
+
+        assertTrue(completed)
+        assertFalse(queue.sending.value)
+        assertTrue(queue.previews.value.isEmpty())
+        assertEquals(0, attemptedDraftUpdates)
+        assertEquals(reopened, current)
+    }
+
+    @Test
+    fun liveComposerComparesTheActualReplyInsideTheUpdateBeforeClearing() {
+        val owner = VoiceRecordingDraftOwner()
+        val changed = MessageDraft(text = "Keep edited draft", replyToMessageId = 101)
+        owner.clearMatchingReply(100) { update ->
+            assertEquals(changed, update(changed))
+            assertEquals(changed.copy(replyToMessageId = null), update(changed.copy(replyToMessageId = 100)))
+        }
     }
 
     private fun take(name: String, topic: Long, reply: Long): VoiceRecordingTake {
