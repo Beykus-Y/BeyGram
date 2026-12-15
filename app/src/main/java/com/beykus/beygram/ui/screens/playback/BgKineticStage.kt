@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -234,6 +235,31 @@ internal fun BgKineticStage(
         val cache = remember(layoutOwner) {
             object : LinkedHashMap<Int, KineticStageState>(5, .75f, true) {
                 override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, KineticStageState>?): Boolean = size > 4
+            }
+        }
+        // Track continuous playback only while cinema is selected. Scrubs, seeks and fresh
+        // documents must not resurrect an old outgoing card, even for an adjacent phrase.
+        var cinemaCrossing by remember(layoutOwner, cinemaAllowed) { mutableIntStateOf(-1) }
+        LaunchedEffect(layoutOwner, cinemaAllowed, position) {
+            if (!cinemaAllowed) return@LaunchedEffect
+            var before = position.value
+            var lastStarted = phrases.latestStartedPhraseAt(before)
+            snapshotFlow { position.value }.collect { at ->
+                val now = phrases.latestStartedPhraseAt(at)
+                if (at != before) {
+                    if (!kineticCinemaContinuous(before, at)) {
+                        cinemaCrossing = -1
+                    } else if (now != lastStarted) {
+                        val previousEnd = phrases.phrases.getOrNull(lastStarted)?.endMs
+                        val start = phrases.phrases.getOrNull(now)?.startMs
+                        cinemaCrossing = if (now == lastStarted + 1 &&
+                            previousEnd != null && start != null &&
+                            before < start && start - previousEnd in 0L..KINETIC_GAP_HOLD_MS
+                        ) now else -1
+                    }
+                }
+                before = at
+                lastStarted = now
             }
         }
         val cacheVersion = remember(document, trackKey) { mutableIntStateOf(0) }
@@ -605,7 +631,10 @@ internal fun BgKineticStage(
             ) {
                 KineticCinemaShot(
                     scene = displayedScene,
-                    outgoing = previous.takeIf { current != null && transitionEnabled },
+                    outgoing = previous.takeIf {
+                        current != null && transitionEnabled && cinemaCrossing == displayedScene.index
+                    },
+                    outgoingEndMs = phrases.phrases.getOrNull(displayedScene.index - 1)?.endMs,
                     phraseStartMs = cinemaPhrase.startMs,
                     phraseDuration = (cinemaPhrase.endMs - cinemaPhrase.startMs).coerceAtLeast(1L),
                     move = move,
