@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -75,6 +76,9 @@ class BgKineticDirectionScreenshotTest {
         compose.onNodeWithText(labels.first()).assertIsSelected()
         for (index in listOf(1, 2, 0)) {
             compose.onNodeWithText(labels[index]).performClick().assertIsSelected()
+            labels.forEachIndexed { other, label ->
+                if (other != index) compose.onNodeWithText(label).assertIsNotSelected()
+            }
             compose.runOnIdle { check(mode.value == KineticDirection.entries[index]) }
         }
     }
@@ -100,6 +104,7 @@ class BgKineticDirectionScreenshotTest {
         val mode = mutableStateOf(KineticDirection.Studio)
         val dark = mutableStateOf(true)
         val amoled = mutableStateOf(false)
+        val camera = mutableStateOf(false)
         val large = mutableStateOf(false)
         val state = mutableStateOf<LyricsLoadState>(LyricsLoadState.Ready(timed))
         val track = mutableStateOf("kinetic-river")
@@ -116,6 +121,7 @@ class BgKineticDirectionScreenshotTest {
                 ) {
                     val motion = KineticMotionOptions(
                         direction = mode.value, style = LyricsMotionStyle.Smooth, reducedMotion = large.value,
+                        followCamera = camera.value,
                     )
                     val player = MusicPlayerUi(
                         item = PlaybackItem(track.value, MediaKind.Audio, "", "Отражения", 60, performer = "BG Kinetic"),
@@ -200,6 +206,39 @@ class BgKineticDirectionScreenshotTest {
         awaitPhrase("Новый день")
         compose.onNode(hasTestTag("bg-kinetic-upcoming")).assertDoesNotExist()
         capture("large")
+        // Same Ink stack, same track and timestamps. Only a source word clock may move the
+        // focus across the phrase. Keep the second line out of frame to isolate the camera.
+        val first = timed.lines.first()
+        for (exact in listOf(true, false)) {
+            compose.runOnIdle {
+                track.value = "kinetic-lake" // odd seed, first Ink composition is Stack
+                large.value = false
+                dark.value = true
+                amoled.value = false
+                camera.value = true
+                position.longValue = 1310
+                state.value = LyricsLoadState.Ready(timed.copy(
+                    lines = listOf(if (exact) first else first.copy(words = emptyList())),
+                    syncMode = if (exact) LyricsSyncMode.WordSynced else LyricsSyncMode.LineSynced,
+                ))
+            }
+            val scope = if (exact) "words" else "line"
+            awaitPhrase(first.text)
+            capture("camera_" + scope + "_a")
+            compose.runOnIdle { position.longValue = 2060 }
+            awaitPhrase(first.text)
+            capture("camera_" + scope + "_b")
+        }
+        compose.runOnIdle {
+            camera.value = false
+            state.value = LyricsLoadState.Ready(timed.copy(
+                lines = listOf(RichLyricLine(1000, 3200, "שלום עולם")),
+                syncMode = LyricsSyncMode.LineSynced,
+            ))
+        }
+        awaitPhrase("שלום עולם")
+        compose.onNode(hasTestTag("bg-kinetic-upcoming")).assertDoesNotExist()
+        capture("rtl")
         compose.runOnIdle { state.value = LyricsLoadState.Loading }
         compose.waitForIdle()
         compose.onNode(hasTestTag("bg-kinetic-canvas")).assertDoesNotExist()

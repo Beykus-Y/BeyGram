@@ -35,6 +35,18 @@ class KineticDirectionTest {
         assertEquals(0f, kineticInkProgress(cue.copy(endMs = null), 1200L), 0f)
     }
 
+    @Test fun estimatedCuesNeverDriveDirectedCameraOrRotateStaticWords() {
+        assertTrue(KineticDirection.Studio.canFollowWords(false))
+        for (direction in listOf(KineticDirection.Ink, KineticDirection.Pulse)) {
+            assertFalse(direction.canFollowWords(false))
+            assertTrue(direction.canFollowWords(true))
+            for (seed in -4..4) {
+                val composition = kineticArtComposition(direction, seed, 4, KineticSection.Verse, false)
+                for (i in 0..3) assertEquals(0f, kineticBaseRotation(composition, i, seed), 0f)
+            }
+        }
+    }
+
     @Test fun previewCannotBridgeAnInstrumentalOrLongPause() {
         val first = KineticPhrase(0, 0, "Свет", emptyList(), 500, 1400, false, 0, 1)
         val next = first.copy(index = 1, lineIndex = 1, startMs = 1550, endMs = 1900)

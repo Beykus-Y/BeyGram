@@ -14,6 +14,10 @@ import androidx.compose.ui.unit.dp
 /** Art direction is separate from movement intensity, camera and the source of lyric timing. */
 internal enum class KineticDirection { Studio, Ink, Pulse }
 
+/** Studio retains its original estimated choreography. Ink/Pulse never aim at guessed words. */
+internal fun KineticDirection.canFollowWords(sourceWords: Boolean): Boolean =
+    this == KineticDirection.Studio || sourceWords
+
 internal fun kineticDirectionFromPreference(value: String?): KineticDirection =
     KineticDirection.entries.firstOrNull { it.name == value } ?: KineticDirection.Studio
 

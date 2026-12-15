@@ -489,27 +489,24 @@ internal fun BgKineticStage(
                 val lineProgress = ((at - currentPhrase.startMs) /
                     (currentPhrase.endMs - currentPhrase.startMs).coerceAtLeast(1L).toFloat())
                     .coerceIn(0f, 1f)
-                val activeIndex = scene.glyphs.indexOfLast { glyph ->
-                    glyph.cue.startMs?.let { at >= it } == true
-                }
-                val activeGlyph = scene.glyphs.getOrNull(activeIndex) ?: scene.glyphs.firstOrNull()
-                val focus = kineticFocus(scene.glyphs, at, center)
-                val focusZoom = activeGlyph?.let {
-                    kineticFocusZoom(
-                        it.layout.size.width.toFloat(),
-                        it.layout.size.height.toFloat(),
-                        viewport,
-                        ceiling = 1.30f,
-                    )
-                } ?: 1f
+                val followWords = motion.direction.canFollowWords(scene.sourceWords) &&
+                    kineticCinematicComposition(scene.composition)
+                val focus = if (followWords) kineticFocus(scene.glyphs, at, center) else center
+                val targetZoom = if (followWords) {
+                    val activeGlyph = scene.glyphs.lastOrNull { glyph ->
+                        glyph.cue.startMs?.let { at >= it } == true
+                    } ?: scene.glyphs.firstOrNull()
+                    val zoom = activeGlyph?.let {
+                        kineticFocusZoom(
+                            it.layout.size.width.toFloat(),
+                            it.layout.size.height.toFloat(),
+                            viewport,
+                            ceiling = 1.30f,
+                        )
+                    } ?: 1f
+                    zoom + 0.02f * (beatSignal?.pulseAt(at) ?: 0f)
+                } else 1f
                 val energetic = motion.style == LyricsMotionStyle.Dynamic || beatSignal?.fast == true
-                val targetZoom = 1f + (focusZoom - 1f) *
-                    (if (kineticCinematicComposition(scene.composition)) 1f else 0f) +
-                    (if (kineticCinematicComposition(scene.composition)) {
-                        0.02f * (beatSignal?.pulseAt(at) ?: 0f)
-                    } else {
-                        0f
-                    })
                 val reveal = kineticRevealEased(lineProgress)
                 val progress = if (transitionEnabled && transitionStart != null) {
                     kineticTransitionProgress(at, transitionStart, transitionDuration)
@@ -525,7 +522,7 @@ internal fun BgKineticStage(
                     transitionProgress = progress,
                     transitionActive = transitionEnabled && previousPlacement != null,
                     targetZoom = targetZoom,
-                    focusStrength = kineticFocusStrength(scene.composition, energetic),
+                    focusStrength = if (followWords) kineticFocusStrength(scene.composition, energetic) else 0f,
                     reveal = reveal,
                 )
             }

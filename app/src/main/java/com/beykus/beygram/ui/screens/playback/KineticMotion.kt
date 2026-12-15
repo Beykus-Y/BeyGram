@@ -320,11 +320,12 @@ internal fun DrawScope.drawKineticScene(
     val lineProgress = ((atMs - lineStartMs) / (lineEndMs - lineStartMs).coerceAtLeast(1L).toFloat())
         .coerceIn(0f, 1f)
     val viewportSize = IntSize(size.width.toInt(), size.height.toInt())
-    val drift = if (motion.followCamera && !motion.powerSaver) kineticDrift(atMs) else Offset.Zero
+    val followWords = motion.followCamera && !motion.powerSaver && motion.direction.canFollowWords(scene.sourceWords)
+    val drift = if (followWords) kineticDrift(atMs) else Offset.Zero
     val cameraPan: Offset
     val cameraZoom: Float
     val cameraRotation: Float
-    if (motion.followCamera && !motion.powerSaver) {
+    if (followWords) {
         val contentLeft = scene.glyphs.minOfOrNull { it.origin.x } ?: 0f
         val contentRight = scene.glyphs.maxOfOrNull { it.origin.x + it.layout.size.width } ?: size.width
         val contentTop = scene.glyphs.minOfOrNull { it.origin.y } ?: 0f
