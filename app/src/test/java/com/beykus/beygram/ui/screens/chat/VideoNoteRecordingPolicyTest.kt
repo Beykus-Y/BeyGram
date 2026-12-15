@@ -1,11 +1,17 @@
 package com.beykus.beygram.ui.screens.chat
 
 import android.app.Application
+import android.content.res.Configuration
+import androidx.test.core.app.ApplicationProvider
+import com.beykus.beygram.R
 import com.beykus.beygram.data.media.VideoMessageSettings
 import com.beykus.beygram.data.media.VideoNoteDestinationSnapshot
 import com.beykus.beygram.data.media.VIDEO_NOTE_MAX_MS
+import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -19,6 +25,25 @@ class VideoNoteRecordingPolicyTest {
         val duration = videoNoteRecordingDurationLimitMs(VideoMessageSettings(gpuVideoNotesEnabled = true))
         assertEquals(59_500L, duration)
         assertEquals(500L, VIDEO_NOTE_MAX_MS - duration)
+    }
+
+    @Test
+    fun gpuExperimentCopyAdvertisesOneMinuteInAllTranslatedLocales() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val localizedLimit = mapOf(
+            "ru" to "До одной минуты", "en" to "Up to one minute", "de" to "Bis zu einer Minute",
+            "es" to "Hasta un minuto", "fr" to "Jusqu’à une minute",
+        )
+        for ((language, expected) in localizedLimit) {
+            val configuration = Configuration(app.resources.configuration).apply {
+                setLocale(Locale.forLanguageTag(language))
+            }
+            val status = app.createConfigurationContext(configuration).getString(
+                R.string.settings_experiments_gpu_video_notes_status,
+            )
+            assertTrue("$language: $status", status.contains(expected))
+        }
+        assertFalse(VideoMessageSettings().gpuVideoNotesEnabled)
     }
 
     @Test

@@ -580,6 +580,9 @@ object PlaybackEngine {
         invalidateInterruptionResume()
         resumeMusicOnFocus = false
         resumeSpeechOnFocus = null
+        // Media3 can report route loss even while playWhenReady is already false. Dropping
+        // only the retry key would leave delayed focus and the speech service requested.
+        if (speechState.value.waitingForFocus) speech.abandonFocusWait()
     }
 
     private fun onSpeechActivityChanged(item: PlaybackItem?) {

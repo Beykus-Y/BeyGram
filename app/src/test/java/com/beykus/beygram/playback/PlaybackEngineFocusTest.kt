@@ -674,6 +674,63 @@ class PlaybackEngineFocusTest {
         }
 
     @Test
+    @Config(application = SpeechServiceProbeApplication::class)
+    fun noisyRouteCancelsDelayedSpeechFocusAndStopsItsForegroundService() = withRestoredMusic { context, music ->
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        val main = shadowOf(Looper.getMainLooper())
+        val track = requireNotNull(engine.state.value.item)
+        // Keep the live renderer buffering without letting the tiny PCM fixture end asynchronously.
+        val source = GrowingPlaybackSource(
+            totalSize = File(track.path).length(), readablePrefix = { 0L },
+            isComplete = { false }, completedPath = { null }, isDownloading = { true },
+            onNeedMore = {}, advertiseLength = false,
+        )
+        val voice = PlaybackItem("noisy-delayed-voice", MediaKind.Voice, track.path, "", 30,
+            mimeType = "audio/wav", accountId = track.accountId, growing = source)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        engine.toggle(context, voice)
+        val delayed = checkNotNull(audio.lastAudioFocusRequest)
+        assertTrue(engine.speechState.value.waitingForFocus)
+        assertEquals(voice.key, field("resumeSpeechOnFocus").get(engine))
+        main.idle()
+
+        val service = Robolectric.buildService(SpeechForegroundService::class.java).create()
+        try {
+            service.get().onStartCommand(takeSpeechServiceIntent(context), 0, 1)
+            assertEquals(android.media.session.PlaybackState.STATE_PAUSED, engine.speechTransportState.value)
+            val app = shadowOf(context)
+            while (app.nextStoppedService != null) Unit
+            val speech = field("speech").get(engine) as SpeechPlayback
+            val player = SpeechPlayback::class.java.getDeclaredField("player")
+                .apply { isAccessible = true }.get(speech) as ExoPlayer
+            assertFalse("Delayed speech is already paused when the route changes", player.playWhenReady)
+            speech.listenerFor(player).onPlayWhenReadyChanged(
+                false, Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY,
+            )
+            main.idle()
+
+            assertEquals(voice.key, engine.speechState.value.item?.key)
+            assertFalse(engine.speechState.value.waitingForFocus)
+            assertFalse(field("focusQueued").getBoolean(engine))
+            assertEquals(delayed.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+            assertEquals(android.media.session.PlaybackState.STATE_NONE, engine.speechTransportState.value)
+            assertEquals(SpeechForegroundService::class.java.name,
+                app.nextStoppedService?.component?.className)
+
+            delayed.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            main.idle()
+            assertFalse(engine.speechState.value.intentPlaying)
+            assertFalse(engine.speechState.value.playing)
+            assertFalse(engine.speechState.value.waitingForFocus)
+            assertFalse(music.playWhenReady)
+            assertFalse(field("focusGranted").getBoolean(engine))
+            assertSpeechServiceStarts(context as SpeechServiceProbeApplication, 1)
+        } finally {
+            service.destroy()
+        }
+    }
+
+    @Test
     fun manualSpeechPauseStillResumesInterruptedMusic() =
         withMusicInterruptedBySpeech { _, music, voice ->
             engine.setForeground(false)
