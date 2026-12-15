@@ -2,6 +2,7 @@ package com.beykus.beygram.ui.screens.chat
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -204,6 +205,52 @@ internal class ChatDictation(
     val acceptText: () -> Boolean = { false },
     val entryStatus: Int? = null,
 )
+
+/**
+ * The shared voice capture is owned by this composer. Ordinary route Back used to dispose it with no warning,
+ * unlike the MediaRecorder path. Pause and stay unless the user explicitly chooses to discard and leave.
+ * Neither navigating nor staying sends anything or writes the transcript to the draft.
+ */
+@Composable
+internal fun dictationBackNavigation(
+    dictation: ChatDictation,
+    handlesSystemBack: Boolean,
+    secure: Boolean,
+    onBack: () -> Unit,
+): () -> Unit {
+    var leaveRequested by remember(dictation.ui) { mutableStateOf(false) }
+    val requestBack: () -> Unit = {
+        if (dictation.ui.value.isActive) {
+            leaveRequested = true
+            dictation.pause()
+        } else {
+            onBack()
+        }
+    }
+    BackHandler(enabled = handlesSystemBack, onBack = requestBack)
+    if (leaveRequested) {
+        if (!dictation.ui.value.isActive) {
+            // An action explicitly requested before Back may have finished while the confirmation was visible.
+            LaunchedEffect(dictation.ui) { leaveRequested = false }
+        } else {
+            BeyGramDialog(
+                title = stringResource(R.string.bg_speech_leave_title),
+                message = stringResource(R.string.bg_speech_leave_message),
+                onDismissRequest = { leaveRequested = false },
+                confirmText = stringResource(R.string.bg_speech_leave_discard),
+                onConfirm = {
+                    leaveRequested = false
+                    dictation.cancel()
+                    onBack()
+                },
+                dismissText = stringResource(R.string.bg_speech_leave_stay),
+                destructive = true,
+                secure = secure,
+            )
+        }
+    }
+    return requestBack
+}
 
 @Composable
 internal fun rememberChatDictation(

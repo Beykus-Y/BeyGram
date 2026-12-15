@@ -55,6 +55,91 @@ class DictationComposerUiTest {
     val rule = createComposeRule()
 
     @Test
+    fun sharedVoiceBackKeepsPausedTakeUnlessDiscardIsConfirmed() {
+        val rawPcm = java.util.concurrent.atomic.AtomicReference<java.io.File?>()
+        lateinit var session: DictationSession
+        lateinit var dispatchBack: () -> Unit
+        lateinit var stayLabel: String
+        lateinit var discardLabel: String
+        var routePops = 0
+        var handoffs = 0
+        rule.setContent {
+            BeyGramTheme {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                val dispatcher = checkNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current)
+                    .onBackPressedDispatcher
+                stayLabel = androidx.compose.ui.res.stringResource(R.string.bg_speech_leave_stay)
+                discardLabel = androidx.compose.ui.res.stringResource(R.string.bg_speech_leave_discard)
+                dispatchBack = dispatcher::onBackPressed
+                session = androidx.compose.runtime.remember {
+                    DictationSession(
+                        context = context,
+                        scope = scope,
+                        service = com.beykus.beygram.data.speech.SpeechService.get(context),
+                        language = com.beykus.beygram.data.speech.SpeechLanguage(modelId = "missing-test-model", code = "en"),
+                        canCapture = { true },
+                        onRecording = {},
+                        onText = { handoffs++; true },
+                        onVoice = { handoffs++ },
+                        captureAudio = { file, _, _, _, _ ->
+                            file.writeBytes(byteArrayOf(1, 2))
+                            rawPcm.set(file)
+                            kotlinx.coroutines.awaitCancellation()
+                        },
+                    )
+                }
+                androidx.compose.runtime.DisposableEffect(session) { onDispose { session.dispose() } }
+                val headerBack = dictationBackNavigation(
+                    dictation = ChatDictation(
+                        ui = session.ui,
+                        start = null,
+                        startVoiceNote = session::startVoiceNote,
+                        pause = session::pause,
+                        resume = session::resume,
+                        finish = session::finish,
+                        cancel = session::cancel,
+                        sendVoice = session::sendVoice,
+                        insertPartial = session::reviewPartial,
+                    ),
+                    handlesSystemBack = true,
+                    secure = false,
+                    onBack = { routePops++ },
+                )
+                androidx.compose.material3.TextButton(
+                    onClick = headerBack,
+                    modifier = Modifier.testTag("fixture_chat_header_back"),
+                ) { androidx.compose.material3.Text("Header back") }
+            }
+        }
+
+        rule.runOnIdle { session.startVoiceNote() }
+        rule.waitUntil(timeoutMillis = 5_000) { rawPcm.get()?.isFile == true }
+        rule.runOnIdle {
+            assertEquals(DictationPhase.Listening, session.ui.value.phase)
+            // This is the same release operation used by the shared microphone in ChatComposerSection.
+            session.pause()
+            dispatchBack()
+        }
+        rule.onNodeWithText(stayLabel).assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertEquals(0, routePops)
+            assertEquals(0, handoffs)
+            assertEquals(DictationPhase.Paused, session.ui.value.phase)
+            assertTrue(rawPcm.get()?.isFile == true)
+        }
+
+        rule.onNodeWithTag("fixture_chat_header_back").performClick()
+        rule.onNodeWithText(discardLabel).assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertEquals(1, routePops)
+            assertEquals(0, handoffs)
+            assertEquals(DictationPhase.Idle, session.ui.value.phase)
+            assertTrue(rawPcm.get()?.isFile == false)
+        }
+    }
+
+    @Test
     fun listeningShowsTheLiveTextAndExplicitControls() {
         var paused = false
         var canceled = false

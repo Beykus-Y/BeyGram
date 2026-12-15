@@ -1196,7 +1196,14 @@ fun ChatScreen(
         }
     }
     BackHandler(enabled = openStickerSetId != null) { openStickerSetId = null }
-    BackHandler(enabled = !threadOpen && !selection.selectionMode && actionMessage == null && editMessage == null && !attachments.menuOpen && !attachments.active && !search.searching && !search.searchMatchSession.isActive && openStickerSetId == null && !stickerPanelOpen, onBack = onBack)
+    val requestChatBack = dictationBackNavigation(
+        dictation = dictation,
+        handlesSystemBack = !threadOpen && !selection.selectionMode && actionMessage == null && editMessage == null &&
+            !attachments.menuOpen && !attachments.active && !search.searching && !search.searchMatchSession.isActive &&
+            openStickerSetId == null && !stickerPanelOpen,
+        secure = chat.isSecret || chat.hasProtectedContent,
+        onBack = onBack,
+    )
     BackHandler(enabled = !threadOpen && (videoNote.active || audioNote.active)) {
         videoNote.stopForRecovery()
         audioNote.stopForRecovery()
@@ -1605,7 +1612,7 @@ fun ChatScreen(
             onSearchQueryChange = { search.searchQuery = it },
             onSearchFilterChange = { search.searchFilter = it },
             onSearchClose = { search.closeSearch() },
-            onBack = onBack,
+            onBack = requestChatBack,
             onChatInfo = { scrollPosition.visitContinues = true; onChatInfo() },
             onSearch = search::openSearch,
             onDownloadFile = onDownloadFile,
@@ -1613,7 +1620,7 @@ fun ChatScreen(
             onMarkUnread = {
                 scope.launch {
                     conversation.markChatUnread(chat.id)
-                        .onSuccess { Toast.makeText(context, context.getString(R.string.chat_mark_unread_done), Toast.LENGTH_SHORT).show(); onBack() }
+                        .onSuccess { Toast.makeText(context, context.getString(R.string.chat_mark_unread_done), Toast.LENGTH_SHORT).show(); requestChatBack() }
                         .onFailure { error = it.userMessage(context, R.string.err_chat_mark_unread_failed) }
                 }
             },
