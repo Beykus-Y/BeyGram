@@ -49,11 +49,14 @@ internal class AudioNoteRecorder(
 
     private var recorder: MediaRecorder? = null
     private var file: File? = null
+    private var takeDelivery: ((OutgoingMedia, Boolean) -> Unit)? = null
     private var startedAt = 0L
     private var timer: Job? = null
     private val amplitudes = mutableListOf<Int>()
 
-    fun press() {
+    fun press() = press(onFinished)
+
+    fun press(onFinished: (OutgoingMedia, previewFirst: Boolean) -> Unit) {
         if (active || file != null) return
         if (StatFs(context.filesDir.absolutePath).availableBytes < 32L * 1024L * 1024L) {
             onError(context.getString(R.string.recorder_storage_low))
@@ -78,6 +81,7 @@ internal class AudioNoteRecorder(
                 start()
             }
             file = target
+            takeDelivery = onFinished
             amplitudes.clear()
             startedAt = SystemClock.elapsedRealtime()
             elapsedMs = 0L
@@ -132,6 +136,8 @@ internal class AudioNoteRecorder(
 
     private fun finish(previewFirst: Boolean) {
         val target = file ?: return
+        val deliver = checkNotNull(takeDelivery)
+        takeDelivery = null
         active = false
         onCoexistence(null)
         locked = false
@@ -173,7 +179,7 @@ internal class AudioNoteRecorder(
                 finally { release() }
             }
         }.getOrNull()?.let { ((it + 999L) / 1000L).toInt() } ?: ((durationMs + 999L) / 1000L).toInt()
-        onFinished(OutgoingMedia(
+        deliver(OutgoingMedia(
             path = target.absolutePath,
             fileName = context.getString(R.string.voice_recorder_file_name),
             mimeType = "audio/ogg",
@@ -198,6 +204,7 @@ internal class AudioNoteRecorder(
         current?.release()
         file?.parentFile?.deleteRecursively()
         file = null
+        takeDelivery = null
     }
 
     private fun packWaveform(source: List<Int>): ByteArray {

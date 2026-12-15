@@ -543,57 +543,37 @@ fun ChatScreen(
     val recordingMode by recordingSettings.recordingMode.collectAsStateWithLifecycle()
     val translationPreferences by translationSettings.state.collectAsStateWithLifecycle()
     val recordingRecovery: ChatRecordingRecoveryViewModel = viewModel(key = "chat-recording-$accountId-${chat.id}")
-    val recordingPreview by recordingRecovery.preview.collectAsStateWithLifecycle()
-    val recordingPreviewIndex by recordingRecovery.selectedIndex.collectAsStateWithLifecycle()
-    var sentRecordingPaths by remember(chat.id) { mutableStateOf(emptySet<String>()) }
-    var recordingQueueSending by remember(chat.id) { mutableStateOf(false) }
-    var recordingQueueProgress by remember(chat.id) { mutableIntStateOf(0) }
-    // Voice messages use this local queue; video notes are owned by VideoNoteExportCenter.
-    val pendingRecordingSends = remember(chat.id) { ArrayDeque<Pair<VoiceRecordingDestination, List<OutgoingMedia>>>() }
+    val voiceSends = recordingRecovery.voiceSends
+    val voiceDraftOwner = remember(accountId, chat.id, forumTopicId, conversation, composerDraftFlow) {
+        VoiceRecordingDraftOwner()
+    }
+    DisposableEffect(voiceDraftOwner) { onDispose { voiceDraftOwner.dispose() } }
+    val recordingPreviews by voiceSends.previews.collectAsStateWithLifecycle()
+    val recordingQueueSending by voiceSends.sending.collectAsStateWithLifecycle()
+    val voiceClaim = VoiceRecordingClaim(accountId, chat.id, if (forumAllMessages) null else sendForumTopicId)
+    val recordingPreview = recordingPreviews.firstOrNull(voiceClaim::matches)
     val videoExports by VideoNoteExportCenter.results.collectAsStateWithLifecycle()
     // The feed claims the notes of every topic of its chat; a topic view claims only the notes recorded in its own topic.
     val videoClaimTopicId: Long? = if (forumAllMessages) null else sendForumTopicId
     val videoPreview = videoExports.firstOrNull { it.claimedBy(chat.id, accountId, videoClaimTopicId) && it.requiresPreview }
+    var videoPreviewIndex by rememberSaveable(accountId, chat.id, videoPreview?.sessionName) { mutableIntStateOf(0) }
     val videoPending by VideoNoteExportCenter.pendingNotes.collectAsStateWithLifecycle()
     // Автоматический кружок виден в ленте сразу: сначала обработка, потом отправка, пока TDLib не примет сообщение.
     val pendingVideoNotes = remember(videoPending, videoExports, chat.id, videoClaimTopicId, accountId) { pendingVideoNotesFor(chat.id, videoPending, videoExports, videoClaimTopicId, accountId) }
-    fun startRecordingSendWorker() {
-        if (recordingQueueSending) return
-        if (pendingRecordingSends.isEmpty()) return
-        recordingQueueSending = true
-        // Worker живёт в scope восстановления записи: переживает recomposition и не бросает очередь на полпути.
-        recordingRecovery.processingScope.launch {
-            try {
-                while (pendingRecordingSends.isNotEmpty()) {
-                    val (destination, mediaList) = pendingRecordingSends.removeFirst()
-                    mediaList.forEachIndexed { index, media ->
-                        if (media.path in sentRecordingPaths) return@forEachIndexed
-                        recordingQueueProgress = index + 1
-                        val result = conversation.sendMedia(chat.id, media, "", destination.replyId, forumTopicId = destination.topicId)
-                        if (result.isSuccess) {
-                            sentRecordingPaths = sentRecordingPaths + media.path
-                            // Clear only the reply this take was sent with; a reply set after the take was queued stays.
-                            if (replyId == destination.replyId) clearReply()
-                        } else {
-                            recordingRecovery.showPreview(mediaList, destination, index)
-                            error = result.exceptionOrNull().userMessage(context, R.string.chat_video_note_send_failed)
-                            pendingRecordingSends.clear()
-                            return@launch
-                        }
-                    }
-                }
-                sentRecordingPaths = emptySet()
-                recordingRecovery.dismissPreview()
-            } finally {
-                recordingQueueSending = false
-            }
+    suspend fun sendVoiceTake(take: VoiceRecordingTake): Result<Unit> {
+        val destination = take.destination
+        return conversation.sendMedia(destination.chatId, take.media, "", destination.replyId, forumTopicId = destination.topicId)
+            .map { Unit }
+    }
+    fun clearReplyAfterAutomaticVoiceSend(take: VoiceRecordingTake) {
+        val destination = take.destination
+        // The queue can outlive this composer, but the right to clear its draft cannot.
+        if (destination.accountId == accountId && destination.chatId == chat.id) {
+            voiceDraftOwner.clearMatchingReply(destination.replyId, ::updateDraft)
         }
     }
-    /** Ставит запись в отправку. Пропусков нет: занятый worker сам подхватит очередь. */
-    fun sendRecordedMedia(mediaList: List<OutgoingMedia>, destination: VoiceRecordingDestination) {
-        noteLocalSend()
-        pendingRecordingSends.addLast(destination to mediaList)
-        startRecordingSendWorker()
+    fun reportVoiceSendFailure(failure: Throwable) {
+        error = failure.userMessage(context, R.string.chat_video_note_send_failed)
     }
     /** Typing is shown from each keystroke; clearing the field ends it. */
     fun typedDraft(text: String) {
@@ -624,10 +604,14 @@ fun ChatScreen(
     }
     // Chip taps leave the user's recent reactions alone; only a reaction picked from the extended menu is added there.
     fun react(messageId: Long, reaction: ReactionOption) = setReaction(messageId, reaction, addToRecent = false)
-    fun capturedRecording(media: OutgoingMedia, previewFirst: Boolean) {
-        val destination = VoiceRecordingDestination(sendForumTopicId, replyId)
-        if (previewFirst) recordingRecovery.showPreview(listOf(media), destination)
-        else sendRecordedMedia(listOf(media), destination)
+    fun voiceDestination() = VoiceRecordingDestination(accountId, chat.id, sendForumTopicId, replyId)
+    fun capturedRecording(media: OutgoingMedia, previewFirst: Boolean, destination: VoiceRecordingDestination) {
+        if (!previewFirst) noteLocalSend()
+        voiceSends.accept(
+            VoiceRecordingTake(media, destination), previewFirst, ::sendVoiceTake,
+            onAutomaticSent = ::clearReplyAfterAutomaticVoiceSend,
+            onFailure = ::reportVoiceSendFailure,
+        )
     }
     val mediaLaunchController = remember(accountId, chat.id, forumTopicId) { ComposerMediaLaunchController() }
     val mediaLaunchMotion = rememberMotionSpec(MotionToken.MediaExpand)
@@ -757,7 +741,11 @@ fun ChatScreen(
             }
         }
     }
-    val audioNote = rememberAudioNoteRecorder(::capturedRecording, onError = { error = it }, onCoexistence = recordingPolicy)
+    val audioNote = rememberAudioNoteRecorder(
+        onFinished = { media, previewFirst -> capturedRecording(media, previewFirst, voiceDestination()) },
+        onError = { error = it },
+        onCoexistence = recordingPolicy,
+    )
     // The other members see a recording while it runs; the recorder's own state ends it.
     DisposableEffect(chat.id, videoNote.active) {
         val chatId = chat.id
@@ -817,7 +805,8 @@ fun ChatScreen(
         if (videoNote.active || audioNote.active) return
         if (recordingMode == ComposerRecordingMode.Voice) {
             if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                audioNote.press()
+                val destination = voiceDestination()
+                audioNote.press { media, previewFirst -> capturedRecording(media, previewFirst, destination) }
             } else {
                 AppLockManager.get(context).expectExternalActivity()
                 audioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
@@ -1124,7 +1113,7 @@ fun ChatScreen(
         conversation = conversation,
         onError = { error = context.getString(it) },
         onDraftAccepted = { replyFocusRequest++ },
-        onVoice = { capturedRecording(it, previewFirst = false) },
+        onVoice = { capturedRecording(it, previewFirst = false, destination = voiceDestination()) },
         onDictationActive = { stickerPanelOpen = false },
     )
     ChatMessageActionEffects(messageActions, conversation, chat.id, actionMessage?.id, reactionOwner?.id) {
@@ -2018,12 +2007,12 @@ fun ChatScreen(
     videoPreview?.let { video ->
         RecordingPreviewDialog(
             mediaList = video.media,
-            selectedIndex = recordingPreviewIndex,
+            selectedIndex = videoPreviewIndex,
             sentPaths = video.media.take(video.nextIndex).mapTo(mutableSetOf()) { it.path },
             sending = video.sending,
             failure = video.failure,
             progress = (video.nextIndex + 1).coerceAtMost(video.media.size),
-            onSelect = recordingRecovery::select,
+            onSelect = { videoPreviewIndex = it },
             onDelete = { VideoNoteExportCenter.discard(video.chatId, video.sessionName, accountId) },
             onSend = {
                 noteLocalSend()
@@ -2035,14 +2024,16 @@ fun ChatScreen(
         )
     }
     if (videoPreview == null) recordingPreview?.let { preview -> RecordingPreviewDialog(
-        mediaList = preview.media,
-        selectedIndex = recordingPreviewIndex,
-        sentPaths = sentRecordingPaths,
+        mediaList = listOf(preview.media),
+        selectedIndex = 0,
+        sentPaths = emptySet(),
         sending = recordingQueueSending,
-        progress = recordingQueueProgress,
-        onSelect = recordingRecovery::select,
-        onDelete = { preview.media.firstOrNull()?.let { java.io.File(it.path).parentFile?.deleteRecursively() }; sentRecordingPaths = emptySet(); recordingRecovery.dismissPreview() },
-        onSend = { sendRecordedMedia(preview.media, preview.destination) }
+        progress = 1,
+        onSelect = {},
+        onDelete = { voiceSends.discard(preview, voiceClaim) },
+        onSend = {
+            if (voiceSends.retry(preview, voiceClaim, ::sendVoiceTake, ::reportVoiceSendFailure)) noteLocalSend()
+        }
     ) }
     val viewedRights = selectedMediaId?.let { MediaViewerPolicy.rightsFor(it, viewerRights) }
     // A view-once message is deleted by TDLib right after OpenMessageContent. Keep the already opened item for this
