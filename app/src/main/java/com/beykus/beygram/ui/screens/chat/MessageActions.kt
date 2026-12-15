@@ -969,16 +969,45 @@ private fun DeleteChoice(text: String, selected: Boolean, enabled: Boolean, onSe
     }
 }
 
+/** No missing/temporarily unloaded target can turn this into an ordinary composer. */
+@Composable
+internal fun ChatMessageEditBanner(
+    draft: ChatMessageEditDraft,
+    target: ChatMessage?,
+    limit: Int,
+    error: String?,
+    onClose: () -> Unit,
+) {
+    val targetUnavailable = target == null || !draft.matches(target)
+    EditBanner(
+        original = target?.let { it.text.ifBlank { it.summary() } }.orEmpty(),
+        isCaption = draft.isCaption,
+        count = draft.text.codePointCount(0, draft.text.length),
+        limit = limit,
+        error = if (targetUnavailable) stringResource(R.string.message_edit_target_unavailable) else error,
+        onClose = onClose,
+        targetUnavailable = targetUnavailable,
+    )
+}
+
 /** Banner above the field while editing: the original text is shown and can be dismissed. */
 @Composable
-internal fun EditBanner(original: String, isCaption: Boolean, count: Int, limit: Int, error: String?, onClose: () -> Unit) {
+internal fun EditBanner(
+    original: String,
+    isCaption: Boolean,
+    count: Int,
+    limit: Int,
+    error: String?,
+    onClose: () -> Unit,
+    targetUnavailable: Boolean = false,
+) {
     val palette = beyGramPalette()
     ChatFloatingBarHost(Modifier.motionEntrance(MotionToken.BannerChange, 8.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.Edit, null, tint = palette.accent, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(if (isCaption) stringResource(R.string.message_edit_caption_banner) else stringResource(R.string.message_edit_banner), color = palette.accentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(error ?: original, color = if (error != null) palette.danger else palette.textSecondary, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            Text(error ?: original, color = if (error != null) palette.danger else palette.textSecondary, fontSize = 14.sp, maxLines = if (targetUnavailable) 2 else 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = if (error != null) Modifier.errorAnnouncement() else Modifier)
         }
         Text("$count / $limit", color = if (count > limit) palette.danger else palette.textSecondary, fontSize = 12.sp)

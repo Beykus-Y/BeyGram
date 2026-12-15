@@ -260,7 +260,6 @@ fun ChatScreen(
         is ForumFeedSendTarget.General -> feedSendTarget.topicId
         else -> forumTopicId
     }
-    var editEntities by remember(chat.id) { mutableStateOf<List<MessageTextEntity>>(emptyList()) }
     val botKeyboard by remember(conversation, chat.id) { conversation.observeBotKeyboard(chat.id) }.collectAsStateWithLifecycle()
     val speechRecognitionTrial by remember(conversation) { conversation.speechRecognitionTrial }.collectAsStateWithLifecycle()
     val speechRecognitionUi = remember(speechRecognitionTrial, isPremiumAccount, onPremium) {
@@ -295,8 +294,10 @@ fun ChatScreen(
     // A local refusal is valid only while TDLib still has the same server result that preceded the attempt.
     var transcriptionErrors by remember(chat.id) { mutableStateOf<Map<Long, LocalTranscriptionFailure>>(emptyMap()) }
     var ratedTranscriptions by remember(chat.id) { mutableStateOf<Set<Long>>(emptySet()) }
-    var editId by rememberSaveable(chat.id) { mutableStateOf<Long?>(null) }
-    var editText by rememberSaveable(chat.id) { mutableStateOf("") }
+    var editDraft by rememberSaveable(accountId, chat.id, forumTopicId, stateSaver = ChatMessageEditDraft.Saver) {
+        mutableStateOf<ChatMessageEditDraft?>(null)
+    }
+    val editId = editDraft?.messageId
     var editBusy by remember { mutableStateOf(false) }
     var editError by remember { mutableStateOf<String?>(null) }
     var deleting by messageActions::deleting
@@ -963,12 +964,11 @@ fun ChatScreen(
     val actionMessage = actionsId?.let { id -> messages.firstOrNull { it.id == id } }
     // An album's reactions sit on one of its messages, so the picker and the chips act on that message.
     val reactionOwner = actionMessage?.let { target -> messageListItems.firstOrNull { item -> item.messages.any { it.id == target.id } }?.messages?.let(::reactionMessage) }
-    val editMessage = editId?.let { id -> messages.firstOrNull { it.id == id } }
+    val editMessage = editDraft?.let { draft -> messages.firstOrNull(draft::matches) }
     // A swipe reply needs an idle composer on screen: no search, deletion, edit, recording or open action menu, and no
     // send in flight, because a finished send clears the reply target it used.
-    val swipeReplyAllowed = (canPostHere || feedSendTarget == ForumFeedSendTarget.Unavailable && chat.canPost) && !search.searching && !deleting && !selection.selectionMode && editMessage == null && actionMessage == null && !videoNote.active && !audioNote.active &&
+    val swipeReplyAllowed = (canPostHere || feedSendTarget == ForumFeedSendTarget.Unavailable && chat.canPost) && !search.searching && !deleting && !selection.selectionMode && editId == null && actionMessage == null && !videoNote.active && !audioNote.active &&
         !sending && !attachments.sending && !recordingQueueSending && pendingVideoNotes.isEmpty()
-    LaunchedEffect(editId) { editEntities = editMessage?.entities.orEmpty() }
     var forcedReplyMessageId by remember(chat.id) { mutableStateOf<Long?>(null) }
     LaunchedEffect(botKeyboard?.messageId, botKeyboard?.forceReply) {
         val current = botKeyboard
@@ -980,7 +980,7 @@ fun ChatScreen(
             forcedReplyMessageId = null
         }
     }
-    val editLimit = if (editMessage?.media == null) limits.text else limits.caption
+    val editLimit = if (editDraft?.isCaption == true) limits.caption else limits.text
     fun closeActions() {
         messageActions.close()
         actionAnchorBounds = null
@@ -1076,14 +1076,23 @@ fun ChatScreen(
             translationSources = translationSources - changed
         }
     }
-    fun closeEdit() { editId = null; editText = ""; editError = null }
+    fun closeEdit() { editDraft = null; editError = null }
+    fun openEdit(message: ChatMessage) {
+        if (message.chatId != chat.id) return
+        editDraft = ChatMessageEditDraft.from(message)
+        editError = null
+    }
     fun submitEdit() {
+        val submitted = editDraft ?: return
+        if (editBusy || !submitted.canSave(editMessage)) return
+        editBusy = true; editError = null
         scope.launch {
-            val target = editMessage ?: return@launch
-            editBusy = true; editError = null
             try {
-                val result = conversation.editMessage(target.chatId, target.id, editText, editEntities)
-                if (result.isSuccess) closeEdit() else editError = result.exceptionOrNull()?.userMessage(context, R.string.err_chat_edit_failed)
+                val result = conversation.editMessage(submitted.chatId, submitted.messageId, submitted.text, submitted.entities)
+                if (editDraft === submitted) {
+                    if (result.isSuccess) closeEdit()
+                    else editError = result.exceptionOrNull()?.userMessage(context, R.string.err_chat_edit_failed)
+                }
             } finally { editBusy = false }
         }
     }
@@ -1093,12 +1102,12 @@ fun ChatScreen(
      */
     fun editComposerText(edit: (String, TextRange) -> ComposerTextEdit): Boolean {
         if (hidingComposerForLaunch) return false
-        val before = if (editMessage != null) editText else draft
+        val currentEdit = editDraft
+        val before = currentEdit?.text ?: draft
         val result = edit(before, composerCursor.selectionFor(before))
         if (!composerCursor.applyEdit(before, result)) return false
-        if (editMessage != null) {
-            editEntities = result.entitiesAfter(before, editEntities)
-            editText = result.text
+        if (currentEdit != null) {
+            editDraft = currentEdit.copy(text = result.text, entities = result.entitiesAfter(before, currentEdit.entities))
         } else {
             updateDraft { it.copy(text = result.text, entities = result.entitiesAfter(before, it.entities)) }
             if (result.text.isBlank()) conversation.endChatActivity(chat.id, ChatActivity.Typing)
@@ -1109,9 +1118,9 @@ fun ChatScreen(
     val dictation = rememberComposerDictation(
         service = speech.service,
         language = speech.settings.language,
-        owner = DictationDraftOwner(accountId, chat.id, forumTopicId, sendForumTopicId, replyId, editMessage?.id),
+        owner = DictationDraftOwner(accountId, chat.id, forumTopicId, sendForumTopicId, replyId, editId),
         featureEnabled = speech.settings.enabled && speech.settings.dictation && !secretChatClosed,
-        composerAvailable = canPostHere && editMessage == null && !attachments.active && !hidingComposerForLaunch &&
+        composerAvailable = canPostHere && editId == null && !attachments.active && !hidingComposerForLaunch &&
             !search.searching && !selection.selectionMode && !deleting,
         microphoneBusy = audioNote.active || videoNote.active || attachments.cameraOpen,
         ordinaryVoiceActive = audioNote.active,
@@ -1181,7 +1190,7 @@ fun ChatScreen(
         val kind = (currentMessages.firstOrNull { it.id == id } ?: mediaWindow.messages.firstOrNull { it.id == id })?.media?.kind
         viewerPosition = kind?.let { conversation.mediaPosition(chat.id, id, it).getOrNull() }
     }
-    BackHandler(enabled = !threadOpen && (stickerPanelOpen || search.searching || search.searchMatchSession.isActive || actionMessage != null || editMessage != null || attachments.menuOpen || attachments.active || selection.selectionMode)) {
+    BackHandler(enabled = !threadOpen && (stickerPanelOpen || search.searching || search.searchMatchSession.isActive || actionMessage != null || editId != null || attachments.menuOpen || attachments.active || selection.selectionMode)) {
         when {
             selection.selectionDeleteOpen -> { selection.selectionDeleteOpen = false; selection.selectionDeleteError = null }
             selection.selectionForwardOpen -> { if (!forwardBusy) { selection.selectionForwardOpen = false; selection.frozenForwardSelection = longArrayOf(); forwardError = null; forwardAsCopy = false } }
@@ -1190,13 +1199,13 @@ fun ChatScreen(
             deleting -> { deleting = false; deleteError = null }
             reactionPickerOpen -> { reactionPickerOpen = false }
             actionMessage != null -> closeActions()
-            editMessage != null -> closeEdit()
+            editId != null -> closeEdit()
             stickerPanelOpen -> stickerPanelOpen = false
             else -> attachments.backFromComposer()
         }
     }
     BackHandler(enabled = openStickerSetId != null) { openStickerSetId = null }
-    BackHandler(enabled = !threadOpen && !selection.selectionMode && actionMessage == null && editMessage == null && !attachments.menuOpen && !attachments.active && !search.searching && !search.searchMatchSession.isActive && openStickerSetId == null && !stickerPanelOpen, onBack = onBack)
+    BackHandler(enabled = !threadOpen && !selection.selectionMode && actionMessage == null && editId == null && !attachments.menuOpen && !attachments.active && !search.searching && !search.searchMatchSession.isActive && openStickerSetId == null && !stickerPanelOpen, onBack = onBack)
     BackHandler(enabled = !threadOpen && (videoNote.active || audioNote.active)) {
         videoNote.stopForRecovery()
         audioNote.stopForRecovery()
@@ -1496,7 +1505,7 @@ fun ChatScreen(
         paidTextConfirmationState = paidTextConfirmationState, sendWaitingForDelayState = sendWaitingForDelayState,
         paidTextContextProvider = { paidTextContext }, paidTextDestinationProvider = { paidTextDestination },
         isCurrentSendOptions = { currentSendOptionsState === sendOptionsState },
-        editIdProvider = { editId }, inlineSendingProvider = { inlineSending }, botKeyboardProvider = { botKeyboard },
+        editIdProvider = { editDraft?.messageId }, inlineSendingProvider = { inlineSending }, botKeyboardProvider = { botKeyboard },
         textLimit = { limits.text }, noteLocalSend = { noteLocalSend() }, updateDraft = { transform -> updateDraft(transform) },
         retryLocalTextAttempt = { attemptId, sendNowConsent -> retryLocalTextAttempt(attemptId, sendNowConsent) },
         quoteState = quoteState, attachments = attachments, composerLaunch = composerLaunch,
@@ -1695,7 +1704,7 @@ fun ChatScreen(
                     onRetry = { capabilitiesAttempt++ },
                     onReply = { quoteState.clear(); setReplyTarget(actionMessage.id); replyFocusRequest++; closeActions() },
                     onCopy = { clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.chat_message), actionMessage.text)); closeActions() },
-                    onEdit = { editId = actionMessage.id; editText = actionMessage.text; closeActions() },
+                    onEdit = { openEdit(actionMessage); closeActions() },
                     onDelete = { deleteEveryone = capabilities?.canDeleteForSelf == false; deleting = true },
                     onTogglePin = {
                         if (chat.isChannel && !actionMessage.isPinned) pinConfirm = true
@@ -1962,7 +1971,7 @@ fun ChatScreen(
                 sendForumTopicId = sendForumTopicId, feedSendTarget = feedSendTarget,
                 observeFile = observeFile, onDownloadFile = onDownloadFile, allowViewOnce = allowViewOnce,
                 replyId = replyId, replyFocusRequest = replyFocusRequest, draft = draft, draftEntities = draftEntities,
-                quoteState = quoteState, editMessage = editMessage, editText = editText, editEntities = editEntities,
+                quoteState = quoteState, editDraft = editDraft, editMessage = editMessage,
                 editLimit = editLimit, editError = editError, editBusy = editBusy,
                 hidingComposerForLaunch = hidingComposerForLaunch, sending = sending, inlineSending = inlineSending,
                 textQueueWriting = textQueueWriting, attachments = attachments, limits = limits,
@@ -1983,8 +1992,8 @@ fun ChatScreen(
             onReplyFocusRequest = { replyFocusRequest++ },
             setSendOptionsOpen = { sendOptionsOpen = it },
             setPendingSticker = { pendingSticker = it },
-            setEditText = { editText = it },
-            setEditEntities = { editEntities = it },
+            setEditText = { text -> editDraft = editDraft?.copy(text = text) },
+            setEditEntities = { entities -> editDraft = editDraft?.copy(entities = entities) },
             typedDraft = { typedDraft(it) },
             updateDraft = { transform -> updateDraft(transform) },
             clearReply = { clearReply() },
@@ -2096,7 +2105,7 @@ fun ChatScreen(
             canEdit = viewedRights?.canEdit == true && !viewed.isViewOnce,
             canDelete = viewedRights?.let { it.canDeleteForSelf || it.canDeleteForAll } == true,
             onForward = { forwardAsCopy = false; forwardId = viewed.id; selectedMediaId = null },
-            onEdit = { editId = viewed.id; editText = viewed.text; selectedMediaId = null },
+            onEdit = { openEdit(viewed); selectedMediaId = null },
             onDelete = {
                 messageActions.open(viewed.id)
                 deleteEveryone = viewedRights?.canDeleteForSelf == false
