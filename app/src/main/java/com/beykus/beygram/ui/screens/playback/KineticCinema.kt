@@ -150,6 +150,7 @@ internal class KineticCinemaExit(
 
     fun sample(elapsed: Long): KineticCinemaPose {
         val t = (elapsed / duration.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+        if (t <= 0f) return KineticCinemaPose(Offset.Zero, 0f, 0f, 0f, initialScale, 0f)
         // The first slope is deliberately non-zero: the old card starts leaving immediately.
         val rise = t * (1.35f - .35f * t)
         val arc = t * (2f - t) * (1f - .22f * t)
