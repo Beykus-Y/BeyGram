@@ -24,6 +24,7 @@ internal data class KineticMotionOptions(
     val powerSaver: Boolean = false,
     val diagnostics: Boolean = false,
     val direction: KineticDirection = KineticDirection.Studio,
+    val cinemaCamera: Boolean = false,
 ) {
     val frameRate: Int get() = if (powerSaver || reducedMotion) 30 else targetFps
 }

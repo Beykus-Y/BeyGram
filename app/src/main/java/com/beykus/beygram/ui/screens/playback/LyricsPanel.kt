@@ -1696,6 +1696,11 @@ private fun LyricsStyleSheet(
                     LyricsStyleChip(stringResource(R.string.bg_kinetic_camera), options.followCamera) {
                         onUpdate { it.copy(kinetic = options.copy(followCamera = !options.followCamera)) }
                     }
+                    if (options.followCamera) {
+                        LyricsStyleChip(stringResource(R.string.kinetic_cinema_camera), options.cinemaCamera) {
+                            onUpdate { it.copy(kinetic = it.kinetic.copy(cinemaCamera = !it.kinetic.cinemaCamera)) }
+                        }
+                    }
                     LyricsStyleChip(stringResource(R.string.bg_kinetic_music), options.reactToMusic) {
                         onUpdate { it.copy(kinetic = options.copy(reactToMusic = !options.reactToMusic)) }
                     }
