@@ -3,8 +3,10 @@ package com.beykus.beygram.data.media.camera.note.gpu
 import com.beykus.beygram.data.media.VideoNoteStatus
 import java.util.Locale
 
-/** Capture-only timing exposed by the GPU writer after the muxer has finalized successfully. */
+/** BOOTTIME origin while recording, plus measured diagnostics after the muxer finalizes. */
 internal interface GpuCaptureTimingSource {
+    val captureOriginNs: Long?
+    val captureFailedBeforeOrigin: Boolean
     val captureTiming: GpuCaptureTiming?
 }
 

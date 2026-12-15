@@ -59,14 +59,22 @@ class FocusOrderAudioManagerShadow : ShadowAudioManager() {
 class SpeechServiceProbeApplication : Application() {
     var rejectSpeechService = false
     var speechServiceStarts = 0
+    private val acceptedSpeechStarts = ArrayDeque<Intent>()
 
     override fun startForegroundService(service: Intent): ComponentName? {
-        if (service.component?.className == SpeechForegroundService::class.java.name) {
-            speechServiceStarts++
-            if (rejectSpeechService) throw ForegroundServiceStartNotAllowedException("fixture rejection")
+        val component = service.component
+        if (component?.className != SpeechForegroundService::class.java.name) {
+            return super.startForegroundService(service)
         }
-        return super.startForegroundService(service)
+        speechServiceStarts++
+        if (rejectSpeechService) throw ForegroundServiceStartNotAllowedException("fixture rejection")
+        // The probe controls Android's enqueue boundary. The tests deliver the copied intent to
+        // the real Service.onStartCommand, optionally making the actual foreground promotion fail.
+        acceptedSpeechStarts.addLast(Intent(service))
+        return component
     }
+
+    fun nextSpeechStart(): Intent? = acceptedSpeechStarts.removeFirstOrNull()
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -463,7 +471,7 @@ class PlaybackEngineFocusTest {
     @Test
     @Config(application = SpeechServiceProbeApplication::class)
     fun rejectedSpeechForegroundServicePausesOnLeavingWithoutRetryOrMusicHandoff() =
-        withMusicInterruptedBySpeech { context, music, voice ->
+        withMusicInterruptedBySpeech(keepSpeechBuffering = true) { context, music, voice ->
             val probe = context as SpeechServiceProbeApplication
             probe.rejectSpeechService = true
             val looper = shadowOf(Looper.getMainLooper())
@@ -511,7 +519,7 @@ class PlaybackEngineFocusTest {
     @Test
     @Config(application = SpeechServiceProbeApplication::class)
     fun speechForegroundServiceAlreadyRejectedInBackgroundPausesImmediately() =
-        withMusicInterruptedBySpeech { context, music, voice ->
+        withMusicInterruptedBySpeech(keepSpeechBuffering = true) { context, music, voice ->
             val probe = context as SpeechServiceProbeApplication
             probe.rejectSpeechService = true
             // The start is deliberately deferred until the initial media/focus callbacks complete.
@@ -529,7 +537,7 @@ class PlaybackEngineFocusTest {
     @Test
     @Config(application = SpeechServiceProbeApplication::class)
     fun enqueuedSpeechServiceRejectionDuringPromotionKeepsForegroundOnly() =
-        withMusicInterruptedBySpeech { context, music, voice ->
+        withMusicInterruptedBySpeech(keepSpeechBuffering = true) { context, music, voice ->
             val looper = shadowOf(Looper.getMainLooper())
             looper.idle()
             val intent = takeSpeechServiceIntent(context)
@@ -559,7 +567,7 @@ class PlaybackEngineFocusTest {
     @Test
     @Config(application = SpeechServiceProbeApplication::class)
     fun homeBetweenEnqueueAndPromotionDoesNotLetAnOldStartProtectOrPauseNewSpeech() =
-        withMusicInterruptedBySpeech { context, music, voice ->
+        withMusicInterruptedBySpeech(keepSpeechBuffering = true) { context, music, voice ->
             val main = shadowOf(Looper.getMainLooper())
             val noTransport = android.media.session.PlaybackState.STATE_NONE
             main.idle()
@@ -604,9 +612,12 @@ class PlaybackEngineFocusTest {
         }
 
     private fun takeSpeechServiceIntent(context: Application): Intent {
-        val app = shadowOf(context)
-        return generateSequence { app.nextStartedService }
-            .first { it.component?.className == SpeechForegroundService::class.java.name }
+        val probe = context as SpeechServiceProbeApplication
+        return checkNotNull(probe.nextSpeechStart()) {
+            val state = engine.speechState.value
+            "Expected speech enqueue: starts=${probe.speechServiceStarts}, intent=${state.intentPlaying}, " +
+                "buffering=${state.isBuffering}, waiting=${state.waitingForFocus}, failed=${state.failed}, ended=${state.ended}"
+        }
     }
 
     @Test
@@ -694,8 +705,10 @@ class PlaybackEngineFocusTest {
             Intent.EXTRA_KEY_EVENT, KeyEvent(1L, 1L, action, keyCode, repeatCount),
         )
 
-    private fun withMusicInterruptedBySpeech(block: (Application, ExoPlayer, PlaybackItem) -> Unit) =
-        withRestoredMusic { context, music ->
+    private fun withMusicInterruptedBySpeech(
+        keepSpeechBuffering: Boolean = false,
+        block: (Application, ExoPlayer, PlaybackItem) -> Unit,
+    ) = withRestoredMusic { context, music ->
             val audio = shadowOf(context.getSystemService(AudioManager::class.java))
             audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
             val previous = AudioCoexistenceSettings.state.value
@@ -709,10 +722,20 @@ class PlaybackEngineFocusTest {
                 engine.togglePlayPauseFromUi()
                 assertTrue("fixture music must be playing before speech starts", music.playWhenReady)
                 val track = requireNotNull(engine.state.value.item)
+                // The service tests drive Main through Home, re-play and explicit promotion
+                // without letting the tiny local PCM fixture finish on Media3's worker.
+                // This is the real growing-file DataSource with no network or download.
+                val source = if (keepSpeechBuffering) GrowingPlaybackSource(
+                    totalSize = File(track.path).length(), readablePrefix = { 0L },
+                    isComplete = { false }, completedPath = { null }, isDownloading = { true },
+                    onNeedMore = {}, advertiseLength = false,
+                ) else null
                 val voice = PlaybackItem("noisy-route-voice", MediaKind.Voice, track.path, "", 30,
-                    accountId = track.accountId)
+                    mimeType = if (source != null) "audio/wav" else "",
+                    accountId = track.accountId, growing = source)
                 engine.play(context, voice)
-                assertTrue("fixture speech must be playing after acquiring focus", engine.speechState.value.intentPlaying)
+                assertEquals(voice.key, engine.speechState.value.item?.key)
+                assertTrue("fixture speech must request playback after acquiring focus", engine.speechState.value.intentPlaying)
                 assertFalse("speech policy must have interrupted the music", music.playWhenReady)
                 block(context, music, voice)
             } finally {
