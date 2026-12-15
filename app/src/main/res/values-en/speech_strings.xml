@@ -1,4 +1,5 @@
 <resources>
+    <string name="speech_foreground_only">Background playback is unavailable. Audio will keep playing while the app is open.</string>
     <string name="bg_speech_title">BG Speech</string>
     <string name="bg_speech_intro">Transcription and dictation process audio on this device. After downloading a language pack, you can use it offline.</string>
     <string name="bg_speech_unsupported">BG Speech is unavailable on this device.</string>
