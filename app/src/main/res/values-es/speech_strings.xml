@@ -94,4 +94,9 @@
     <string name="bg_speech_copy_text">Copiar texto</string>
     <string name="bg_speech_insert_into_draft">Insertar en el borrador</string>
     <string name="bg_speech_review_draft_hint">El texto pasa al editor. Envíalo por separado cuando esté listo.</string>
+    <string name="bg_speech_leave_title">¿Salir de este chat?</string>
+    <string name="bg_speech_leave_message">La grabación no se ha enviado. Si sales, se descartarán la grabación y el texto transcrito.</string>
+    <string name="bg_speech_leave_discard">Descartar y salir</string>
+    <string name="bg_speech_leave_stay">Quedarse</string>
+    <string name="bg_speech_leave_mark_unread_title">¿Marcar como no leído y salir del chat?</string>
 </resources>
