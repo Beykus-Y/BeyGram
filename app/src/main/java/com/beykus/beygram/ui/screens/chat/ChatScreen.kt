@@ -912,7 +912,7 @@ fun ChatScreen(
     }
     val composerCursor = remember(accountId, chat.id, forumTopicId) { ComposerCursor() }
     val hidingComposerForLaunch by remember(composerLaunch, composerDraftState) {
-        derivedStateOf { composerLaunch.hidesDraft(editing = editId != null, draft = draft) }
+        derivedStateOf { composerLaunch.hidesDraft(editing = editDraft != null, draft = draft) }
     }
     // Assign targets before the lazy rows compose. The overlay follows the same history snapshot.
     val launchTargets = composerLaunch.targets(history, localTextAttemptIds.keys)
