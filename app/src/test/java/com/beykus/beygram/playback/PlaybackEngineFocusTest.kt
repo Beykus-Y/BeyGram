@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -84,7 +85,14 @@ class PlaybackEngineFocusTest {
     private val engine = PlaybackEngine
 
     @Before
-    fun resetFocusState() = resetSingletonFocus()
+    fun resetFocusState() {
+        // The PAUSED Robolectric queue can be discarded between methods while the
+        // engine singleton survives. Recover only a stranded test-sandbox marker.
+        shadowOf(Looper.getMainLooper()).idle()
+        val pending = field("speechServicePending")
+        if (pending.getBoolean(engine)) pending.setBoolean(engine, false)
+        resetSingletonFocus()
+    }
 
     @After
     fun tearDownFocusState() = resetSingletonFocus()
@@ -92,6 +100,10 @@ class PlaybackEngineFocusTest {
     /** Engine is a singleton: every test starts from the same focus and speech state, in any order. */
     private fun resetSingletonFocus() {
         engine.stopAll()
+        // SpeechPlayback.stop notifies even without a player. Its FGS cleanup
+        // is posted to Main and must finish in this test, not across teardown.
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("Speech service Main callback stranded during test cleanup", field("speechServicePending").getBoolean(engine))
         field("focusSuspended").setBoolean(engine, false)
         field("focusGranted").setBoolean(engine, false)
         field("focusGain").setInt(engine, 0)
@@ -476,7 +488,7 @@ class PlaybackEngineFocusTest {
             probe.rejectSpeechService = true
             val looper = shadowOf(Looper.getMainLooper())
             looper.idle()
-            assertEquals(1, probe.speechServiceStarts)
+            assertSpeechServiceStarts(probe, 1)
             assertTrue(engine.speechState.value.intentPlaying)
             assertEquals(context.getString(com.beykus.beygram.R.string.speech_foreground_only),
                 ShadowToast.getTextOfLatestToast())
@@ -489,16 +501,16 @@ class PlaybackEngineFocusTest {
             assertFalse(engine.speechState.value.playing)
             assertFalse(engine.speechState.value.waitingForFocus)
             assertFalse(music.playWhenReady)
-            assertEquals(1, probe.speechServiceStarts)
+            assertSpeechServiceStarts(probe, 1)
 
             engine.setForeground(true)
             looper.idle()
             assertFalse(engine.speechState.value.intentPlaying)
-            assertEquals(1, probe.speechServiceStarts)
+            assertSpeechServiceStarts(probe, 1)
             probe.rejectSpeechService = false
             assertTrue(engine.toggleSpeech(voice.key))
             looper.idle()
-            assertEquals(2, probe.speechServiceStarts)
+            assertSpeechServiceStarts(probe, 2)
             assertTrue(engine.speechState.value.intentPlaying)
             val intent = takeSpeechServiceIntent(context)
             val controller = Robolectric.buildService(SpeechForegroundService::class.java).create()
@@ -526,7 +538,7 @@ class PlaybackEngineFocusTest {
             engine.setForeground(false)
             shadowOf(Looper.getMainLooper()).idle()
 
-            assertEquals(1, probe.speechServiceStarts)
+            assertSpeechServiceStarts(probe, 1)
             assertEquals(voice.key, engine.speechState.value.item?.key)
             assertFalse(engine.speechState.value.intentPlaying)
             assertFalse(engine.speechState.value.waitingForFocus)
@@ -558,7 +570,7 @@ class PlaybackEngineFocusTest {
                 assertEquals(voice.key, engine.speechState.value.item?.key)
                 assertFalse(engine.speechState.value.intentPlaying)
                 assertFalse(music.playWhenReady)
-                assertEquals(1, (context as SpeechServiceProbeApplication).speechServiceStarts)
+                assertSpeechServiceStarts(context as SpeechServiceProbeApplication, 1)
             } finally {
                 controller.destroy()
             }
@@ -577,13 +589,13 @@ class PlaybackEngineFocusTest {
             assertFalse("enqueued is not background protection", engine.speechState.value.intentPlaying)
             assertFalse(music.playWhenReady)
             val probe = context as SpeechServiceProbeApplication
-            assertEquals(1, probe.speechServiceStarts)
+            assertSpeechServiceStarts(probe, 1)
 
             engine.setForeground(true)
             val next = voice.copy(key = "speech-after-stale-start")
             engine.play(context, next)
             main.idle()
-            assertEquals(1, probe.speechServiceStarts)
+            assertSpeechServiceStarts(probe, 1)
             val oldService = Robolectric.buildService(SpeechForegroundService::class.java).create()
             try {
                 oldService.get().onStartCommand(stale, 0, 4)
@@ -595,7 +607,7 @@ class PlaybackEngineFocusTest {
                 oldService.destroy()
             }
             main.idle()
-            assertEquals(2, probe.speechServiceStarts)
+            assertSpeechServiceStarts(probe, 2)
             val intent = takeSpeechServiceIntent(context)
             val newService = Robolectric.buildService(SpeechForegroundService::class.java).create()
             try {
@@ -611,13 +623,32 @@ class PlaybackEngineFocusTest {
             }
         }
 
+    private fun speechServiceFixtureState(probe: SpeechServiceProbeApplication): String {
+        val state = engine.speechState.value
+        return "probeContext=${field("coexistenceContext").get(engine) === probe}, " +
+            "pending=${field("speechServicePending").getBoolean(engine)}, " +
+            "starting=${field("speechServiceStarting").get(engine) != null}, " +
+            "promoted=${field("speechServiceRunning").getBoolean(engine)}, " +
+            "rejected=${field("speechServiceRejectedKey").get(engine) != null}, " +
+            "intent=${state.intentPlaying}, buffering=${state.isBuffering}, " +
+            "waiting=${state.waitingForFocus}, failed=${state.failed}, ended=${state.ended}"
+    }
+
+    private fun assertSpeechServiceStarts(probe: SpeechServiceProbeApplication, count: Int) {
+        assertEquals("Speech enqueue attempts: ${speechServiceFixtureState(probe)}", count, probe.speechServiceStarts)
+    }
+
     private fun takeSpeechServiceIntent(context: Application): Intent {
         val probe = context as SpeechServiceProbeApplication
-        return checkNotNull(probe.nextSpeechStart()) {
-            val state = engine.speechState.value
-            "Expected speech enqueue: starts=${probe.speechServiceStarts}, intent=${state.intentPlaying}, " +
-                "buffering=${state.isBuffering}, waiting=${state.waitingForFocus}, failed=${state.failed}, ended=${state.ended}"
+        assertSame(probe, field("coexistenceContext").get(engine))
+        assertFalse("Main callback did not drain: ${speechServiceFixtureState(probe)}",
+            field("speechServicePending").getBoolean(engine))
+        val intent = checkNotNull(probe.nextSpeechStart()) {
+            "Expected speech enqueue: starts=${probe.speechServiceStarts}, ${speechServiceFixtureState(probe)}"
         }
+        assertEquals(SpeechForegroundService::class.java.name, intent.component?.className)
+        assertTrue("Service start must carry its production generation", intent.getLongExtra(SPEECH_SERVICE_GENERATION, 0L) > 0L)
+        return intent
     }
 
     @Test
@@ -737,6 +768,14 @@ class PlaybackEngineFocusTest {
                 assertEquals(voice.key, engine.speechState.value.item?.key)
                 assertTrue("fixture speech must request playback after acquiring focus", engine.speechState.value.intentPlaying)
                 assertFalse("speech policy must have interrupted the music", music.playWhenReady)
+                if (keepSpeechBuffering) {
+                    val probe = context as SpeechServiceProbeApplication
+                    assertSame("Engine must launch via the actual probe application", probe, field("coexistenceContext").get(engine))
+                    assertFalse("The service fixture must use a public speech item", voice.systemPrivate)
+                    assertTrue("Speech request must post a coalesced Main callback: ${speechServiceFixtureState(probe)}",
+                        field("speechServicePending").getBoolean(engine))
+                    assertEquals(0, probe.speechServiceStarts)
+                }
                 block(context, music, voice)
             } finally {
                 engine.stopAll()
