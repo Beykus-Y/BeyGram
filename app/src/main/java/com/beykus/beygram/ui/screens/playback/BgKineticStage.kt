@@ -192,7 +192,8 @@ internal fun BgKineticStage(
     ) {
         val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - with(density) { 28.dp.roundToPx() }).coerceAtLeast(0))
         val viewportHeightDp = with(density) { viewport.height.toDp() }
-        val cache = remember(document, trackKey, viewport, style, measurer, gap, strokeWidthPx) {
+        val layoutOwner = remember(document, trackKey, viewport, style, measurer, gap, strokeWidthPx) { Any() }
+        val cache = remember(layoutOwner) {
             object : LinkedHashMap<Int, KineticStageState>(5, .75f, true) {
                 override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, KineticStageState>?): Boolean = size > 4
             }
@@ -219,35 +220,39 @@ internal fun BgKineticStage(
             )
             return if (scene == null) KineticStageState.Unfit else KineticStageState.Ready(scene)
         }
-        val stageState by produceState<KineticStageState>(
-            initialValue = cache[index] ?: KineticStageState.Loading,
-            trackKey,
-            document,
-            index,
-            cache,
-        ) {
-            if (cueAt(index) == null || viewport.width <= 0 || viewport.height <= 0) {
-                value = KineticStageState.Unfit
-                return@produceState
-            }
-            value = cache[index] ?: withContext(worker) { measure(index) }.also { cache[index] = it }
-            val next = index + 1
-            if (!cache.containsKey(next) && cueAt(next) != null) {
-                cache[next] = withContext(worker) { measure(next) }
-                cacheVersion.intValue++
+        // produceState restarts its producer on key changes but retains the old value.
+        // Phrase indices are local to a document: never paint track A's phrase 0 for track B.
+        val stageState by key(layoutOwner) {
+            produceState<KineticStageState>(
+                initialValue = cache[index] ?: KineticStageState.Loading,
+                trackKey,
+                document,
+                index,
+                layoutOwner,
+            ) {
+                if (cueAt(index) == null || viewport.width <= 0 || viewport.height <= 0) {
+                    value = KineticStageState.Unfit
+                    return@produceState
+                }
+                value = cache[index] ?: withContext(worker) { measure(index) }.also { cache[index] = it }
+                val next = index + 1
+                if (!cache.containsKey(next) && cueAt(next) != null) {
+                    cache[next] = withContext(worker) { measure(next) }
+                    cacheVersion.intValue++
+                }
             }
         }
         val current = (stageState as? KineticStageState.Ready)?.scene?.takeIf { it.index == index }
         // Remembers which phrase was really on screen. This rejects a stale cached scene after a seek
         // and tells a real line change apart from a jump over an instrumental line.
-        val lastShownIndex = remember(document, trackKey, viewport, style) { mutableIntStateOf(-1) }
-        var lastShownScene by remember(document, trackKey, viewport, style) { mutableStateOf<KineticScene?>(null) }
+        val lastShownIndex = remember(layoutOwner) { mutableIntStateOf(-1) }
+        var lastShownScene by remember(layoutOwner) { mutableStateOf<KineticScene?>(null) }
         val lineStart = phrase?.startMs ?: current?.glyphs?.firstOrNull()?.cue?.startMs
         val lineDuration = phrase?.let { (it.endMs - it.startMs).coerceAtLeast(1L) } ?: 3_000L
         // The outgoing scene is captured once per line, at the moment the line changes. If the new
         // scene was not prepared yet, there is no outgoing scene at all: the new line appears as
         // plain text and later fades in, so the old phrase can never reappear after a loading gap.
-        val previous = remember(index, document, trackKey, cache) {
+        val previous = remember(index, layoutOwner) {
             if (index <= 0) {
                 null
             } else {
