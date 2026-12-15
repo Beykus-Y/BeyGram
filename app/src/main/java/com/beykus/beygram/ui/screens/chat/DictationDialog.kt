@@ -33,7 +33,10 @@ import com.beykus.beygram.domain.model.ChatActivity
 import com.beykus.beygram.domain.model.MessageDraft
 import com.beykus.beygram.domain.model.OutgoingMedia
 import com.beykus.beygram.domain.repository.ConversationRepository
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import com.beykus.beygram.playback.CoexistenceAction
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.security.AppLockManager
@@ -206,10 +209,16 @@ internal class ChatDictation(
     val entryStatus: Int? = null,
 )
 
+internal class DictationChatBack(
+    val back: () -> Unit,
+    val afterSuccessfulAction: (suspend () -> Boolean) -> Unit,
+)
+
+private class DictationExitRequest(val beforeLeave: (suspend () -> Boolean)?)
+
 /**
- * The shared voice capture is owned by this composer. Ordinary route Back used to dispose it with no warning,
- * unlike the MediaRecorder path. Pause and stay unless the user explicitly chooses to discard and leave.
- * Neither navigating nor staying sends anything or writes the transcript to the draft.
+ * The shared capture is owned by this composer. Pause and stay unless explicitly told to discard and leave.
+ * An action such as mark unread runs once, after confirmation, and a failed action preserves the take and route.
  */
 @Composable
 internal fun dictationBackNavigation(
@@ -217,39 +226,81 @@ internal fun dictationBackNavigation(
     handlesSystemBack: Boolean,
     secure: Boolean,
     onBack: () -> Unit,
-): () -> Unit {
-    var leaveRequested by remember(dictation.ui) { mutableStateOf(false) }
-    val requestBack: () -> Unit = {
-        if (dictation.ui.value.isActive) {
-            leaveRequested = true
-            dictation.pause()
-        } else {
-            onBack()
+): DictationChatBack {
+    var pending by remember(dictation.ui) { mutableStateOf<DictationExitRequest?>(null) }
+    var actionInProgress by remember(dictation.ui) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val currentSession by rememberUpdatedState(dictation.ui)
+    val currentOnBack by rememberUpdatedState(onBack)
+    val currentCancel by rememberUpdatedState(dictation.cancel)
+
+    fun leave(request: DictationExitRequest, discard: Boolean) {
+        if (actionInProgress || currentSession !== dictation.ui) return
+        val beforeLeave = request.beforeLeave
+        if (beforeLeave == null) {
+            pending = null
+            if (discard) currentCancel()
+            currentOnBack()
+            return
+        }
+        actionInProgress = true
+        scope.launch {
+            try {
+                val succeeded = beforeLeave()
+                currentCoroutineContext().ensureActive()
+                if (succeeded && currentSession === dictation.ui) {
+                    // With no take at request time, a newly started capture is not covered by this authorization.
+                    if (discard || !dictation.ui.value.isActive) {
+                        if (discard && dictation.ui.value.isActive) currentCancel()
+                        currentOnBack()
+                    }
+                }
+            } finally {
+                actionInProgress = false
+                pending = null
+            }
         }
     }
-    BackHandler(enabled = handlesSystemBack, onBack = requestBack)
-    if (leaveRequested) {
-        if (!dictation.ui.value.isActive) {
-            // An action explicitly requested before Back may have finished while the confirmation was visible.
-            LaunchedEffect(dictation.ui) { leaveRequested = false }
+
+    fun requestBack(beforeLeave: (suspend () -> Boolean)? = null) {
+        if (pending != null || actionInProgress || currentSession !== dictation.ui) return
+        val request = DictationExitRequest(beforeLeave)
+        if (dictation.ui.value.isActive) {
+            pending = request
+            dictation.pause()
+        } else {
+            leave(request, discard = false)
+        }
+    }
+
+    BackHandler(enabled = handlesSystemBack) { requestBack() }
+    pending?.let { request ->
+        if (!actionInProgress && !dictation.ui.value.isActive) {
+            // A previously explicit Send / Insert may finish before the user answers the confirmation.
+            LaunchedEffect(request) { if (pending === request) pending = null }
         } else {
             BeyGramDialog(
-                title = stringResource(R.string.bg_speech_leave_title),
+                title = stringResource(
+                    if (request.beforeLeave == null) R.string.bg_speech_leave_title else R.string.bg_speech_leave_mark_unread_title
+                ),
                 message = stringResource(R.string.bg_speech_leave_message),
-                onDismissRequest = { leaveRequested = false },
+                onDismissRequest = { if (!actionInProgress) pending = null },
                 confirmText = stringResource(R.string.bg_speech_leave_discard),
-                onConfirm = {
-                    leaveRequested = false
-                    dictation.cancel()
-                    onBack()
-                },
+                onConfirm = { if (pending === request) leave(request, discard = true) },
+                confirmEnabled = !actionInProgress,
                 dismissText = stringResource(R.string.bg_speech_leave_stay),
+                dismissEnabled = !actionInProgress,
+                dismissOnBackPress = !actionInProgress,
+                dismissOnClickOutside = !actionInProgress,
                 destructive = true,
                 secure = secure,
             )
         }
     }
-    return requestBack
+    return DictationChatBack(
+        back = { requestBack() },
+        afterSuccessfulAction = { requestBack(it) },
+    )
 }
 
 @Composable

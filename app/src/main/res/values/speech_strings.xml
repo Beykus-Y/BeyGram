@@ -99,4 +99,5 @@
     <string name="bg_speech_leave_message">Запись не отправлена. Если выйти, запись и распознанный текст будут удалены.</string>
     <string name="bg_speech_leave_discard">Удалить и выйти</string>
     <string name="bg_speech_leave_stay">Остаться</string>
+    <string name="bg_speech_leave_mark_unread_title">Пометить чат непрочитанным и выйти?</string>
 </resources>

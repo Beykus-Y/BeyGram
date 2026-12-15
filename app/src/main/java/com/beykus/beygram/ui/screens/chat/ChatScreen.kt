@@ -144,7 +144,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -1196,7 +1198,7 @@ fun ChatScreen(
         }
     }
     BackHandler(enabled = openStickerSetId != null) { openStickerSetId = null }
-    val requestChatBack = dictationBackNavigation(
+    val chatBack = dictationBackNavigation(
         dictation = dictation,
         handlesSystemBack = !threadOpen && !selection.selectionMode && actionMessage == null && editMessage == null &&
             !attachments.menuOpen && !attachments.active && !search.searching && !search.searchMatchSession.isActive &&
@@ -1612,16 +1614,18 @@ fun ChatScreen(
             onSearchQueryChange = { search.searchQuery = it },
             onSearchFilterChange = { search.searchFilter = it },
             onSearchClose = { search.closeSearch() },
-            onBack = requestChatBack,
+            onBack = chatBack.back,
             onChatInfo = { scrollPosition.visitContinues = true; onChatInfo() },
             onSearch = search::openSearch,
             onDownloadFile = onDownloadFile,
             onSelectMessages = { selection.enterSelection() },
             onMarkUnread = {
-                scope.launch {
-                    conversation.markChatUnread(chat.id)
-                        .onSuccess { Toast.makeText(context, context.getString(R.string.chat_mark_unread_done), Toast.LENGTH_SHORT).show(); requestChatBack() }
+                chatBack.afterSuccessfulAction {
+                    val outcome = conversation.markChatUnread(chat.id)
+                    currentCoroutineContext().ensureActive()
+                    outcome.onSuccess { Toast.makeText(context, context.getString(R.string.chat_mark_unread_done), Toast.LENGTH_SHORT).show() }
                         .onFailure { error = it.userMessage(context, R.string.err_chat_mark_unread_failed) }
+                        .isSuccess
                 }
             },
             onJumpUnread = ::jumpToFirstUnread,

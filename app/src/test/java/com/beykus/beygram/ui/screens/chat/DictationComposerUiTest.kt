@@ -107,7 +107,7 @@ class DictationComposerUiTest {
                     onBack = { routePops++ },
                 )
                 androidx.compose.material3.TextButton(
-                    onClick = headerBack,
+                    onClick = headerBack.back,
                     modifier = Modifier.testTag("fixture_chat_header_back"),
                 ) { androidx.compose.material3.Text("Header back") }
             }
@@ -136,6 +136,90 @@ class DictationComposerUiTest {
             assertEquals(0, handoffs)
             assertEquals(DictationPhase.Idle, session.ui.value.phase)
             assertTrue(rawPcm.get()?.isFile == false)
+        }
+    }
+
+    @Test
+    fun markUnreadBackRunsOnlyAfterConfirmationAndRetainsTakeIfActionFails() {
+        val ui = mutableStateOf(DictationUiState(phase = DictationPhase.Reviewing, reviewedText = "Keep this"))
+        var outcome = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        var discards = 0
+        var routePops = 0
+        var marks = 0
+        lateinit var stayLabel: String
+        lateinit var discardLabel: String
+        rule.setContent {
+            BeyGramTheme {
+                stayLabel = androidx.compose.ui.res.stringResource(R.string.bg_speech_leave_stay)
+                discardLabel = androidx.compose.ui.res.stringResource(R.string.bg_speech_leave_discard)
+                val chatBack = dictationBackNavigation(
+                    dictation = ChatDictation(
+                        ui = ui,
+                        start = null,
+                        startVoiceNote = null,
+                        pause = {},
+                        resume = {},
+                        finish = {},
+                        cancel = { discards++; ui.value = DictationUiState() },
+                        sendVoice = {},
+                        insertPartial = {},
+                    ),
+                    handlesSystemBack = true,
+                    secure = false,
+                    onBack = { routePops++ },
+                )
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        chatBack.afterSuccessfulAction {
+                            marks++
+                            outcome.await()
+                        }
+                    },
+                    modifier = Modifier.testTag("fixture_mark_unread"),
+                ) { androidx.compose.material3.Text("Mark unread") }
+            }
+        }
+
+        rule.onNodeWithTag("fixture_mark_unread").performClick()
+        rule.onNodeWithText(stayLabel).assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertEquals(0, marks)
+            assertEquals(0, discards)
+            assertEquals(0, routePops)
+            assertEquals("Keep this", ui.value.reviewedText)
+        }
+
+        rule.onNodeWithTag("fixture_mark_unread").performClick()
+        rule.onNodeWithText(discardLabel).performClick()
+        rule.onNodeWithText(discardLabel).assertIsNotEnabled()
+        rule.runOnIdle {
+            assertEquals(1, marks)
+            assertEquals(0, discards)
+            assertEquals(0, routePops)
+            outcome.complete(false)
+        }
+        rule.onNodeWithText(discardLabel).assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals("Keep this", ui.value.reviewedText)
+            assertEquals(0, discards)
+            assertEquals(0, routePops)
+            outcome = kotlinx.coroutines.CompletableDeferred()
+        }
+
+        rule.onNodeWithTag("fixture_mark_unread").performClick()
+        rule.onNodeWithText(discardLabel).performClick()
+        rule.runOnIdle {
+            assertEquals(2, marks)
+            assertEquals(0, discards)
+            assertEquals(0, routePops)
+            outcome.complete(true)
+        }
+        rule.onNodeWithText(discardLabel).assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(2, marks)
+            assertEquals(1, discards)
+            assertEquals(1, routePops)
+            assertEquals(DictationPhase.Idle, ui.value.phase)
         }
     }
 

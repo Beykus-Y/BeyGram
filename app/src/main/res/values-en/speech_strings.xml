@@ -99,4 +99,5 @@
     <string name="bg_speech_leave_message">Your recording hasn’t been sent. Leaving discards the recording and any transcribed text.</string>
     <string name="bg_speech_leave_discard">Discard and leave</string>
     <string name="bg_speech_leave_stay">Stay</string>
+    <string name="bg_speech_leave_mark_unread_title">Mark unread and leave this chat?</string>
 </resources>
