@@ -177,10 +177,16 @@ internal class KineticCinemaExit(
         val nextRadius = kineticCinemaProjectedY(
             next, desired.scale, desired.roll, desired.yaw, desired.pitch, cameraDistance,
         )
+        val top = maxOf(stage.height * .036f, oldBottom + stage.height * .027f)
+        val bottom = stage.height * .964f
+        val radius = minOf(nextRadius, (bottom - top).coerceAtLeast(0f) / 2f)
+        val minCenter = top + radius
+        val maxCenter = maxOf(minCenter, bottom - radius)
         return desired.copy(
             offset = desired.offset.copy(
-                y = maxOf(desired.offset.y, oldBottom - halfHeight + nextRadius + stage.height * .027f),
+                y = (halfHeight + desired.offset.y).coerceIn(minCenter, maxCenter) - halfHeight,
             ),
+            scale = desired.scale * (radius / nextRadius.coerceAtLeast(1f)),
         )
     }
 }
@@ -198,11 +204,11 @@ internal fun kineticCinemaExitPlan(
     if (stage.width <= 0 || stage.height <= 0 || lineDuration < 720L) return null
     val plan = KineticCinemaExit(stage, previous, previousScale, move, side, lineDuration)
     val limit = stage.height * .437f
-    // Allow room for the incoming card's largest expected tilt and movement before
-    // committing to both poses. Skip a cramped dual shot rather than crop or fade its words.
-    val nextRadius = kineticCinemaProjectedY(next, 1.08f, 6f, 33f, 23f, plan.cameraDistance)
-    val prevRadius = kineticCinemaProjectedY(previous, previousScale, 13f, 28f, 30f, plan.cameraDistance)
-    return plan.takeIf { prevRadius + nextRadius * 2f + stage.height * .027f <= limit }
+    // At the first frame the previous card is flat and the new card enters at 84%.
+    // Require room for at least 87% of that entrance size; later frames gain space
+    // as the outgoing card rises. A larger line uses the readable single-card cut.
+    val nextRadius = kineticCinemaProjectedY(next, .84f, 6f, 33f, 23f, plan.cameraDistance)
+    return plan.takeIf { previous.y * previousScale + nextRadius * 1.74f + stage.height * .027f <= limit }
 }
 
 private fun DrawScope.drawCinemaPlane(path: Path, brush: Brush, a: Offset, b: Offset, c: Offset, d: Offset) {
