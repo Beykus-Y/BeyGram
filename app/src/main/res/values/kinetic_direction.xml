@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="kinetic_direction">Стиль BG Kinetic</string>
+    <string name="kinetic_direction_studio">Студия</string>
+    <string name="kinetic_direction_ink">Чернила</string>
+    <string name="kinetic_direction_pulse">Пульс</string>
+</resources>

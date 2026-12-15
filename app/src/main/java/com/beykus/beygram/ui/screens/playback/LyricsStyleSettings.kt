@@ -69,6 +69,7 @@ internal object LyricsStyleStore {
             .putBoolean(KEY_KINETIC_AVAILABLE, next.kineticAvailable)
             .putBoolean(KEY_KINETIC_SELECTED, next.kineticSelected)
             .putBoolean(KEY_VISUAL_SCENE_COVER, next.visualSceneCoverEnabled)
+            .putString("kinetic_direction", next.kinetic.direction.name)
             .putBoolean("kinetic_camera", next.kinetic.followCamera)
             .putBoolean("kinetic_music", next.kinetic.reactToMusic)
             .putBoolean("kinetic_reduce_motion", next.kinetic.reducedMotion)
@@ -101,6 +102,7 @@ internal object LyricsStyleStore {
                 kineticSelected = prefs.getBoolean(KEY_KINETIC_SELECTED, false),
                 visualSceneCoverEnabled = prefs.getBoolean(KEY_VISUAL_SCENE_COVER, false),
                 kinetic = KineticMotionOptions(
+                    direction = kineticDirectionFromPreference(prefs.getString("kinetic_direction", null)),
                     followCamera = prefs.getBoolean("kinetic_camera", false),
                     reactToMusic = prefs.getBoolean("kinetic_music", false),
                     reducedMotion = prefs.getBoolean("kinetic_reduce_motion", false),
