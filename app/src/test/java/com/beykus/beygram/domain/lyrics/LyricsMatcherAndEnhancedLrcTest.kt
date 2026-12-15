@@ -2,6 +2,7 @@ package com.beykus.beygram.domain.lyrics
 
 import com.beykus.beygram.domain.music.ExternalQueryMetadata
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -64,6 +65,62 @@ class LyricsMatcherAndEnhancedLrcTest {
         assertNotNull(lineScore)
         assertNotNull(wordScore)
         assertTrue(wordScore!! > lineScore!!)
+    }
+
+    @Test
+    fun multiArtistAndFeaturedNamesStayCompatibleWithoutLosingPrecision() {
+        val query = ExternalQueryMetadata(
+            title = "Терминал",
+            artist = "LILDRUGHILL",
+            album = "All Babies Fly",
+            durationSeconds = 161,
+        )
+        val score = LyricsMatcher.scoreCandidate(
+            query = query,
+            candidateTitle = "Терминал",
+            candidateArtist = "LILDRUGHILL, ROCKET",
+            candidateDurationMs = 161_000L,
+            syncMode = LyricsSyncMode.WordSynced,
+            candidateAlbum = "All Babies Fly",
+        )
+        assertNotNull(score)
+        assertTrue(
+            LyricsMatcher.scoreCandidate(
+                query = query.copy(artist = "LILDRUGHILL, ROCKET"),
+                candidateTitle = "Терминал",
+                candidateArtist = "LILDRUGHILL",
+                candidateDurationMs = 161_000L,
+                syncMode = LyricsSyncMode.LineSynced,
+            ) != null,
+        )
+        assertNull(
+            LyricsMatcher.scoreCandidate(
+                query = query,
+                candidateTitle = "Терминал",
+                candidateArtist = "ROCKET",
+                candidateDurationMs = 161_000L,
+                syncMode = LyricsSyncMode.WordSynced,
+            ),
+        )
+        assertTrue(LyricsMatcher.isArtistCompatible("LILDRUGHILL", "LILDRUGHILL feat. ROCKET"))
+        assertTrue(LyricsMatcher.isArtistCompatible("The Weeknd", "The Weeknd, Daft Punk"))
+        assertFalse(LyricsMatcher.isArtistCompatible("LILDRUGHILL", "LILDRUGHILL Tribute"))
+        assertTrue(
+            LyricsMatcher.isSameTimedRecording(
+                query,
+                "Терминал",
+                "LILDRUGHILL feat. ROCKET",
+                "All Babies Fly",
+            ),
+        )
+        assertFalse(
+            LyricsMatcher.isSameTimedRecording(
+                query,
+                "Терминал (Live)",
+                "LILDRUGHILL",
+                "All Babies Fly",
+            ),
+        )
     }
 
     @Test

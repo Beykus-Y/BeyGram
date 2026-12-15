@@ -231,6 +231,14 @@ internal class SharedTgsEmojiRenderer(
         tier = next
     }
 
+    /** Bind callbacks to this renderer before publication, then apply their serialized snapshot. */
+    internal fun followPerformanceTier(
+        connect: ((MediaPerformanceTier) -> Unit) -> MediaPerformanceTierSource,
+    ) {
+        val apply = ::updatePerformanceTier
+        connect(apply).applyCurrentTier(apply)
+    }
+
     private data class TargetEntry(
         val contextKey: EmojiContextKey,
         var playing: Boolean,
@@ -459,9 +467,18 @@ internal class SharedTgsEmojiRenderer(
                 if (shouldRender) {
                     scope.launch(workerDispatcher) {
                         try {
-                            val rendered = prepared.renderFrame(frameIndex.toFloat() / prepared.frameCount.toFloat())
+                            // Worker dispatch can lag behind a detach, pause, or cache fill.
+                            // Do not allocate a bitmap for work that was only valid at the scheduler tick.
+                            val stillRequested = synchronized(lock) {
+                                contexts[ctx.contextKey] === ctx && ctx.renderKey == renderKey &&
+                                    ctx.prepared === prepared && ctx.isPlaying()
+                            }
+                            if (!stillRequested) return@launch
+
+                            val rendered = frameCache.getFrame(renderKey, frameIndex)
+                                ?: prepared.renderFrame(frameIndex.toFloat() / prepared.frameCount.toFloat())
+                                    ?.also { frameCache.putFrame(renderKey, frameIndex, it) }
                             if (rendered != null) {
-                                frameCache.putFrame(renderKey, frameIndex, rendered)
                                 withContext(mainDispatcher) {
                                     synchronized(lock) {
                                         if (contexts[ctx.contextKey] === ctx && ctx.isPlaying()) {
@@ -506,15 +523,12 @@ internal class SharedTgsEmojiRenderer(
                     val appContext = context.applicationContext ?: context
                     val lowRam = (appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
                         ?.isLowRamDevice == true
-                    // Battery saver can be turned on or off while the app runs; the tier follows it instead of being
-                    // frozen at process start (the previous behaviour kept a high budget on saver and a low one after).
-                    val tiers = MediaPerformanceTierSource.of(appContext) { tier ->
-                        instance?.updatePerformanceTier(tier)
-                    }
-                    SharedTgsEmojiRenderer(
+                    val renderer = SharedTgsEmojiRenderer(
                         lowRam = lowRam,
-                        performanceTier = tiers.tier
-                    ).also { instance = it }
+                        performanceTier = MediaPerformanceTier.Low,
+                    )
+                    renderer.followPerformanceTier { changed -> MediaPerformanceTierSource.of(appContext, changed) }
+                    renderer.also { instance = it }
                 }
             }
         }

@@ -181,6 +181,18 @@ interface ConversationRepository {
     /** Custom emoji ids of Telegram's default topic icons. They are the same for every account and need no Premium. */
     suspend fun forumTopicDefaultIcons(): Result<List<Long>>
     /** The custom emoji sets the account has installed. A Premium account may take topic icons from their emoji. */
+    suspend fun pickerEmojiCategories(stickers: Boolean): Result<List<PickerEmojiCategory>> =
+        Result.success(emptyList())
+
+    suspend fun stickersForEmojiCategory(emojis: List<String>): Result<List<StickerItem>> =
+        Result.success(emptyList())
+
+    suspend fun suggestUnicodeEmoji(word: String, languages: List<String>): Result<List<String>> =
+        Result.success(emptyList())
+
+    suspend fun suggestCustomEmoji(chatId: Long, unicode: List<String>): Result<List<Long>> =
+        Result.success(emptyList())
+
     suspend fun searchPickerEmoji(query: String, languages: List<String>): Result<EmojiPickerSearchResults> =
         Result.success(EmojiPickerSearchResults())
     suspend fun recommendedCustomEmojiSets(): Result<List<CustomEmojiSetBrief>> = Result.success(emptyList())
@@ -245,6 +257,11 @@ interface ConversationRepository {
     suspend fun reorderStickerSets(customEmoji: Boolean, orderedIds: List<Long>): Result<Unit> =
         Result.failure(UnsupportedOperationException())
     /** Sticker text search across sets. Pass 0 first, then [StickerSearchPage.nextOffset]. */
+    fun canSuggestStickers(chatId: Long): Boolean = false
+
+    suspend fun suggestStickers(chatId: Long, emoji: String, searchPublic: Boolean): Result<List<StickerItem>> =
+        Result.success(emptyList())
+
     suspend fun searchStickers(query: String, offset: Int = 0): Result<StickerSearchPage>
     /** GIFs explicitly saved by the user in this Telegram account. */
     suspend fun savedAnimations(): Result<List<AnimationItem>>
@@ -360,6 +377,27 @@ interface ConversationRepository {
      * emoji are listed only for users with Telegram Premium. A Stars reaction is listed only where Telegram allows one here.
      */
     suspend fun availableReactions(chatId: Long, messageId: Long): Result<List<ReactionOption>>
+
+    suspend fun messageReactionOptions(chatId: Long, messageId: Long): Result<MessageReactionOptions> =
+        availableReactions(chatId, messageId).map { MessageReactionOptions(it) }
+
+    suspend fun searchReactionEmoji(query: String, languages: List<String>, includeCustom: Boolean): Result<EmojiPickerSearchResults> =
+        Result.success(EmojiPickerSearchResults())
+
+    suspend fun reactionParticipants(
+        chatId: Long,
+        messageId: Long,
+        reaction: ReactionOption?,
+        offset: String
+    ): Result<ReactionParticipantsPage?> = Result.success(null)
+
+    fun observeQuickReactionSettings(): Flow<QuickReactionSettings> = flowOf(QuickReactionSettings())
+
+    suspend fun setDefaultReaction(option: ReactionOption): Result<Unit> =
+        Result.failure(UnsupportedOperationException())
+
+    suspend fun quickReaction(chatId: Long, messageId: Long): Result<ReactionOption?> =
+        availableReactions(chatId, messageId).map { preferredQuickReaction(it) }
     /**
      * Adds [reaction], or removes it when the user has already chosen it. [addToRecent] is set only for a reaction picked from the
      * extended menu, as Telegram requires. Returns the message's reactions after the change.

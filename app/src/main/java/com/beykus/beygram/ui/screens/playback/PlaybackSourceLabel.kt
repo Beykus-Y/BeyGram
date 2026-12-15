@@ -20,12 +20,19 @@ import kotlinx.coroutines.flow.collect
  * mini-player owns the sheet, so cards do not open a second, independent copy of the player.
  */
 internal object MusicPlayerLauncher {
-    private val _openRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val openRequests: kotlinx.coroutines.flow.SharedFlow<Unit> = _openRequests
-    fun open() {
-        _openRequests.tryEmit(Unit)
+    private val _openRequests = kotlinx.coroutines.flow.MutableSharedFlow<PlayerPanel>(extraBufferCapacity = 1)
+    val openRequests: kotlinx.coroutines.flow.SharedFlow<PlayerPanel> = _openRequests
+    fun open(panel: PlayerPanel = PlayerPanel.Player) {
+        _openRequests.tryEmit(panel)
     }
 }
+
+/** A launcher request selects a panel only when it will create a fresh overlay mount. */
+internal fun initialPanelForOpenRequest(
+    currentInitialPanel: PlayerPanel,
+    requestedPanel: PlayerPanel,
+    phase: PlayerExpansionPhase
+): PlayerPanel = if (phase == PlayerExpansionPhase.Collapsed) requestedPanel else currentInitialPanel
 
 /** Only the selected Telegram account's repository may resolve the music origin. */
 internal data class PlaybackRepositorySource(val accountId: String, val repository: TelegramRepository)

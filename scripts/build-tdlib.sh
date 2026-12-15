@@ -2,8 +2,8 @@
 set -euo pipefail
 
 SDK_ROOT=${1:?Pass the Android SDK path as the first argument.}
-NDK_VERSION=${2:-30.0.15729638}
-OPENSSL_VERSION=${TDLIB_OPENSSL_VERSION:-openssl-3.3.0}
+NDK_VERSION=${2:-27.3.13750724}
+OPENSSL_VERSION=${TDLIB_OPENSSL_VERSION:-openssl-3.5.10}
 PROJECT_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 TD_ANDROID_DIR="$PROJECT_ROOT/td-master/example/android"
 TOOLS_DIR="$PROJECT_ROOT/.tools"

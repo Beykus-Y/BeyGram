@@ -1,5 +1,6 @@
 package com.beykus.beygram.data.lyrics
 
+import com.beykus.beygram.data.music.id3.Id3v2FrameIndexCache
 import com.beykus.beygram.domain.lyrics.EnhancedLrcParser
 import com.beykus.beygram.domain.lyrics.LyricsAttribution
 import com.beykus.beygram.domain.lyrics.LyricsDocument
@@ -11,9 +12,11 @@ import com.beykus.beygram.domain.lyrics.RichLyricLine
 import com.beykus.beygram.domain.music.ExternalMetadataPolicy
 import com.beykus.beygram.domain.music.MetadataLookupDecision
 import com.beykus.beygram.domain.music.TrackIdentity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
@@ -22,7 +25,10 @@ import java.nio.charset.StandardCharsets
  * Reads embedded lyrics from local/downloaded audio files off the UI thread with strict byte bounds
  * (never scans the full audio file). Supports ID3v2 USLT frames (MP3) and FLAC Vorbis comments.
  */
-class EmbeddedTagsLyricsSource : LyricsSource {
+class EmbeddedTagsLyricsSource internal constructor(
+    private val readTag: ((File) -> String?)?,
+) : LyricsSource {
+    constructor() : this(null)
 
     override val id: LyricsSourceId = LyricsSourceId.EmbeddedTags
     override val isExternalNetwork: Boolean = false
@@ -36,10 +42,20 @@ class EmbeddedTagsLyricsSource : LyricsSource {
         val file = File(path)
         if (!file.isFile || file.length() < 16L) return@withContext LyricsFetchResult.NotFound
 
-        val rawLyrics = runCatching { extractFromFile(file) }.getOrNull()?.trim()
+        val rawLyrics = try {
+            (if (readTag != null) readTag(file) else extractFromFile(file))?.trim()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IOException) {
+            // The file may disappear or become unavailable between the probe and opening it.
+            // This is a failed read, not a confirmed absence of lyrics or a negative-cache hit.
+            return@withContext LyricsFetchResult.Unavailable(retryable = true)
+        } catch (_: Exception) {
+            return@withContext LyricsFetchResult.Unavailable(retryable = false)
+        }
         if (rawLyrics.isNullOrEmpty()) return@withContext LyricsFetchResult.NotFound
 
-        val (syncMode, parsedLines) = EnhancedLrcParser.parse(rawLyrics)
+        val (syncMode, parsedLines) = KaraokeTagParser.parse(rawLyrics) ?: EnhancedLrcParser.parse(rawLyrics)
         val attribution = LyricsAttribution(
             sourceId = LyricsSourceId.EmbeddedTags,
             sourceDisplayName = "Embedded tags",
@@ -74,7 +90,7 @@ class EmbeddedTagsLyricsSource : LyricsSource {
             val header = ByteArray(10)
             if (raf.read(header) < 10) return null
             if (header[0] == 'I'.code.toByte() && header[1] == 'D'.code.toByte() && header[2] == '3'.code.toByte()) {
-                return readId3v2Uslt(raf, header)
+                return readId3v2Uslt(raf, header, file)
             }
             if (header[0] == 'f'.code.toByte() && header[1] == 'L'.code.toByte() &&
                 header[2] == 'a'.code.toByte() && header[3] == 'C'.code.toByte()
@@ -85,12 +101,39 @@ class EmbeddedTagsLyricsSource : LyricsSource {
         }
     }
 
-    private fun readId3v2Uslt(raf: RandomAccessFile, header: ByteArray): String? {
+    private fun readId3v2Uslt(raf: RandomAccessFile, header: ByteArray, file: File): String? {
         val majorVersion = header[3].toInt() and 0xFF
         if (majorVersion !in 3..4) return null
         val flags = header[5].toInt() and 0xFF
         val tagSize = syncSafeInt(header, 6)
         if (tagSize <= 0) return null
+
+        // The shared index only covers tags inside the same 512 KiB window the legacy reader scans. It stores offsets,
+        // not payload, so the USLT body is still read (and decoded) only here. A hit is valid only for this open
+        // handle; any read uncertainty resets the position and falls through to the legacy reader below.
+        if (tagSize <= MAX_ID3_READ_BYTES) {
+            val index = Id3v2FrameIndexCache.indexFor(raf, file)
+            if (index != null && index.version == majorVersion && index.tagSize == tagSize) {
+                var readFailed = false
+                for (frame in index.all("USLT")) {
+                    if (frame.size <= 4) continue
+                    val body = try {
+                        ByteArray(frame.size).also {
+                            raf.seek(frame.offset)
+                            raf.readFully(it)
+                        }
+                    } catch (_: IOException) {
+                        readFailed = true
+                        break
+                    }
+                    decodeUsltFrame(body, 0, body.size)?.let { return it }
+                }
+                // A complete, verified index with no readable USLT is the same answer as the legacy scan.
+                if (!readFailed) return null
+            }
+            raf.seek(10L)
+        }
+
         val bytesToRead = minOf(tagSize, MAX_ID3_READ_BYTES)
         val payload = ByteArray(bytesToRead)
         val read = raf.read(payload)

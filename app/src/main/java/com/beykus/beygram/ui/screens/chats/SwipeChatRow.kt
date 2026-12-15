@@ -38,6 +38,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlin.math.abs
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -185,6 +186,24 @@ internal fun SwipeChatRow(
         if (latestOpenChatId == chat.id) onOpenChange(null)
     }
 
+    /** Runs one revealed action; both the tap on a revealed button and its TalkBack action end up here. */
+    fun perform(action: ChatSwipeAction) {
+        if (!action.enabled) return
+        actionScope.launch {
+            if (runCatching { action.perform(chat) }.getOrDefault(false)) onPerformed(chat, action.kind)
+        }
+    }
+
+    // A TalkBack user cannot drag the row open, so the same actions are offered as row custom actions. Swiping still
+    // commits the gesture; this only exposes the single tap the revealed button would have offered.
+    val rowActions: List<CustomAccessibilityAction> = buildList {
+        listOf(right, left).forEach { action ->
+            if (action.enabled && none { it.label == action.label }) {
+                add(CustomAccessibilityAction(action.label) { perform(action); true })
+            }
+        }
+    }
+
     suspend fun settleTo(target: SwipeTarget) {
         when (target) {
             SwipeTarget.Closed -> {
@@ -231,15 +250,11 @@ internal fun SwipeChatRow(
         Row(modifier = Modifier.matchParentSize(), horizontalArrangement = Arrangement.SpaceBetween) {
             RevealButton(action = right) {
                 close()
-                actionScope.launch {
-                    if (runCatching { right.perform(chat) }.getOrDefault(false)) onPerformed(chat, right.kind)
-                }
+                perform(right)
             }
             RevealButton(action = left) {
                 close()
-                actionScope.launch {
-                    if (runCatching { left.perform(chat) }.getOrDefault(false)) onPerformed(chat, left.kind)
-                }
+                perform(left)
             }
         }
         Box(
@@ -270,7 +285,8 @@ internal fun SwipeChatRow(
                 highlighted = highlighted,
                 observeForumTopic = observeForumTopic,
                 observeCustomEmoji = observeCustomEmoji,
-                onTopicClick = { if (shouldCloseSwipeOnRowTap(swipeOffset)) close() else onForumTopicClick() })
+                onTopicClick = { if (shouldCloseSwipeOnRowTap(swipeOffset)) close() else onForumTopicClick() },
+                rowActions = rowActions)
         }
     }
 }

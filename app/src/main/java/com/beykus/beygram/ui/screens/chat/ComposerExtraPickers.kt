@@ -1,9 +1,15 @@
 package com.beykus.beygram.ui.screens.chat
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -13,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.beykus.beygram.R
@@ -22,6 +29,7 @@ import com.beykus.beygram.domain.model.MessageExtraDraft
 import com.beykus.beygram.domain.model.MessageSendOptions
 import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.security.AppLockManager
+import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.playback.MusicSearchScreen
 import com.beykus.beygram.ui.text.userMessage
@@ -73,19 +81,45 @@ internal fun ComposerExtraPickers(
             if (accepted && point == null) attachments.reportError(context.getString(R.string.chat_location_unavailable))
         }
     }
+    var locationDenied by remember(chatId, attachments) { mutableStateOf(false) }
+    val appLock = AppLockManager.get(context)
     val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        AppLockManager.get(context).clearExpectedExternalActivity()
-        if (granted.values.any { it }) {
-            locateNow()
-        } else {
-            attachments.reportError(context.getString(R.string.chat_location_permission_denied))
+        appLock.clearExpectedExternalActivity()
+        when (locationPermissionOutcome(granted)) {
+            LocationPermissionOutcome.Granted -> locateNow()
+            LocationPermissionOutcome.Denied -> locationDenied = true
+            LocationPermissionOutcome.Cancelled -> Unit
         }
     }
+    val locationSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        appLock.clearExpectedExternalActivity()
+        // The user explicitly chooses Location again; permission approval is not consent to attach anything.
+    }
+    if (locationDenied) LocationPermissionRecoveryDialog(
+        onDismiss = { locationDenied = false },
+        onOpenSettings = {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(Uri.fromParts("package", context.packageName, null))
+            appLock.expectExternalActivity()
+            try {
+                locationSettings.launch(intent)
+                locationDenied = false
+            } catch (_: ActivityNotFoundException) {
+                appLock.clearExpectedExternalActivity()
+                locationDenied = false
+                attachments.reportError(context.getString(R.string.chat_location_permission_denied))
+            } catch (_: SecurityException) {
+                appLock.clearExpectedExternalActivity()
+                locationDenied = false
+                attachments.reportError(context.getString(R.string.chat_location_permission_denied))
+            }
+        },
+    )
     fun requestLocation() {
         if (attachments.sending || attachments.importing || attachments.locating) return
         if (hasLocationPermission(context)) locateNow()
         else {
-            AppLockManager.get(context).expectExternalActivity()
+            appLock.expectExternalActivity()
             locationPermission.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
         }
     }
@@ -126,6 +160,29 @@ internal fun ComposerExtraPickers(
             dicePickerOpen = false
             attachments.prepareExtra(MessageExtraDraft.Dice(emoji))
         }
+    )
+}
+
+internal enum class LocationPermissionOutcome { Granted, Denied, Cancelled }
+
+internal fun locationPermissionOutcome(granted: Map<String, Boolean>): LocationPermissionOutcome = when {
+    granted.isEmpty() -> LocationPermissionOutcome.Cancelled
+    granted.values.any { it } -> LocationPermissionOutcome.Granted
+    else -> LocationPermissionOutcome.Denied
+}
+
+@Composable
+internal fun LocationPermissionRecoveryDialog(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.chat_location_title)) },
+        text = { Text(stringResource(R.string.chat_location_permission_denied)) },
+        confirmButton = {
+            TextButton(onClick = onOpenSettings) { Text(stringResource(R.string.camera_permission_settings_action)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+        },
     )
 }
 

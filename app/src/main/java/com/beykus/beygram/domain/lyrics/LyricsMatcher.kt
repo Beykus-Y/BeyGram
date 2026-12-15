@@ -19,12 +19,22 @@ object LyricsMatcher {
         "acoustic",
         "sped up",
         "slowed",
+        "remaster",
+        "remastered",
+        "radio edit",
+        "extended",
+        "explicit",
+        "clean version",
+        "demo",
     )
 
     private val COMBINING_MARKS = Regex("\\p{InCombiningDiacriticalMarks}+")
     private val BRACKETED_SEGMENT = Regex("[\\(\\[\\{]([^\\)\\]\\}]+)[\\)\\]\\}]")
     private val NON_ALNUM = Regex("[^\\p{L}\\p{N}\\s]")
     private val MULTI_SPACE = Regex("\\s+")
+    private val ARTIST_SEPARATOR = Regex(
+        "(?i)\\s*(?:,|&|;|\\+|\\bfeat\\b\\.?|\\bft\\b\\.?|\\bwith\\b|\\bx\\b)\\s*",
+    )
 
     fun normalize(text: String): String {
         val decomposed = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFKD)
@@ -40,6 +50,37 @@ object LyricsMatcher {
             Regex("(?<![\\p{L}\\p{N}])${Regex.escape(tag)}(?![\\p{L}\\p{N}])").containsMatchIn(lowered)
         }
     }
+
+    /** Additional evidence required before precise timing can supersede this recording's LRC. */
+    fun isSameTimedRecording(
+        query: ExternalQueryMetadata,
+        title: String,
+        artist: String,
+        album: String?,
+    ): Boolean {
+        if (hasConflictingVersion(query.title, title)) return false
+        if (normalize(query.title) != normalize(title) || !isArtistCompatible(query.artist, artist)) return false
+        val queryAlbum = query.album?.let(::normalize).orEmpty()
+        val candidateAlbum = album?.let(::normalize).orEmpty()
+        return queryAlbum.isEmpty() || candidateAlbum.isEmpty() || queryAlbum == candidateAlbum
+    }
+
+    /**
+     * Accepts an exact artist or the same primary artist with a different featured-artist list.
+     * A different primary artist, a tribute name or a short substring is still rejected.
+     */
+    fun isArtistCompatible(queryArtist: String, candidateArtist: String): Boolean {
+        val query = normalize(queryArtist)
+        val candidate = normalize(candidateArtist)
+        if (query.isEmpty() || candidate.isEmpty()) return false
+        if (isTokenCompatible(query, candidate)) return true
+        val queryPrimary = normalize(primaryArtistName(queryArtist))
+        val candidatePrimary = normalize(primaryArtistName(candidateArtist))
+        return queryPrimary.isNotEmpty() && queryPrimary == candidatePrimary
+    }
+
+    private fun primaryArtistName(raw: String): String =
+        raw.split(ARTIST_SEPARATOR).firstOrNull { it.isNotBlank() }.orEmpty().trim()
 
     fun hasConflictingVersion(queryTitle: String, candidateTitle: String): Boolean {
         val queryTags = detectVersionTags(queryTitle)
@@ -83,7 +124,7 @@ object LyricsMatcher {
         val qArtist = normalize(query.artist)
         val cArtist = normalize(candidateArtist)
         if (qArtist.isNotEmpty()) {
-            if (cArtist.isEmpty() || !isTokenCompatible(qArtist, cArtist)) return null
+            if (cArtist.isEmpty() || !isArtistCompatible(query.artist, candidateArtist)) return null
             if (!isTokenCompatible(qTitle, cTitle)) return null
         } else {
             // Without an artist name, require an exact normalized title match to avoid false positives.

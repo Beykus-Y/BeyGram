@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -106,6 +107,9 @@ private val TabPillHeight = 32.dp
 internal const val MainTabSelectionIndicatorTag = "MainTabSelectionIndicator"
 internal const val MainTabDockTag = "MainTabDock"
 
+/** One tag per root page while the shared host animates two of them, used by navigation motion tests. */
+internal const val MainTabPageTagPrefix = "MainTabPage"
+
 /**
  * Where a bottom bar's selection indicator is, in dp. The shared main-tab host retains the same bar and
  * indicator across root navigation, so a fast switch retargets the current animation instead of resetting it.
@@ -131,6 +135,7 @@ internal val MainTab.title: String
         MainTab.Calls -> stringResource(R.string.tabs_calls)
         MainTab.Contacts -> stringResource(R.string.tabs_contacts)
         MainTab.Settings -> stringResource(R.string.settings_title)
+        MainTab.Music -> stringResource(R.string.settings_music_title)
     }
 
 /** Иконка раздела в навигации: нижнем меню телефона или рейке широкого экрана. */
@@ -140,6 +145,7 @@ internal val MainTab.icon: ImageVector
         MainTab.Calls -> Icons.Rounded.Call
         MainTab.Contacts -> Icons.Rounded.Contacts
         MainTab.Settings -> Icons.Rounded.Settings
+        MainTab.Music -> Icons.Rounded.MusicNote
     }
 
 /**
@@ -680,13 +686,41 @@ internal fun MainTabsScaffold(
      * content above the dock.
      */
     contentUnderDock: Boolean = false,
+    player: @Composable (Boolean, Boolean) -> Unit = { floatingDock, railCover ->
+        NowPlayingBar(hideWhenImeVisible = true, floatingDock = floatingDock, railCover = railCover)
+    },
     content: @Composable () -> Unit
 ) {
-    MainTabsChrome(selected, visibility, onSelect, contentUnderDock) {
+    MainTabsChrome(selected, visibility, onSelect, contentUnderDock, player) {
         ContentWidthCap(selected != MainTab.Chats) {
             stateHolder.SaveableStateProvider(key) { content() }
         }
     }
+}
+
+/**
+ * Root Music outside the shared phone host: the wide rail and a hidden tab keep their standalone route. The page keeps
+ * its mini-player inside [content] and draws the content beneath the floating dock.
+ */
+@Composable
+internal fun MusicRootTabsScaffold(
+    key: String,
+    visibility: TabVisibility,
+    onSelect: (MainTab) -> Unit,
+    stateHolder: SaveableStateHolder,
+    content: @Composable () -> Unit,
+) {
+    MainTabsScaffold(
+        key = key,
+        selected = MainTab.Music,
+        visibility = visibility,
+        onSelect = onSelect,
+        stateHolder = stateHolder,
+        contentUnderDock = true,
+        // Music renders its player in MusicGlassScaffold so it shares the same viewport clearance.
+        player = { _, _ -> },
+        content = content,
+    )
 }
 
 /** Persistent chrome with one animated viewport. Per-page state is scoped inside the viewport, not the dock. */
@@ -700,7 +734,11 @@ internal fun MainTabsHost(
     tabMotion: MotionSpec,
     tabDirection: Int,
     player: @Composable (Boolean, Boolean) -> Unit = { floatingDock, railCover ->
-        NowPlayingBar(hideWhenImeVisible = true, floatingDock = floatingDock, railCover = railCover)
+        // Root Music draws its mini-player inside MusicGlassScaffold, where it shares the measured dock
+        // clearance. The chrome must not add a second bar above the same dock.
+        if (selected != MainTab.Music) {
+            NowPlayingBar(hideWhenImeVisible = true, floatingDock = floatingDock, railCover = railCover)
+        }
     },
     content: @Composable (MainTab) -> Unit
 ) {
@@ -723,7 +761,11 @@ internal fun MainTabsHost(
                 transitionSpec = transitionSpec,
                 label = "mainTabPageTransition"
             ) { page ->
-                Box(Modifier.fillMaxSize().background(beyGramPalette().screen)) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(beyGramPalette().screen)
+                        .testTag("$MainTabPageTagPrefix-${page.name}")
+                ) {
                     ContentWidthCap(page != MainTab.Chats) {
                         stateHolder.SaveableStateProvider("$accountId:${page.route.name}") { content(page) }
                     }

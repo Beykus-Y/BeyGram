@@ -56,6 +56,41 @@ class CoverColorTest {
         assertTrue(tinted != surface)
     }
 
+    @Test fun kineticBackdropFallsBackToThemeWithoutACoverPalette() {
+        val surface = Color(0xFF1A1E24)
+        val text = Color(0xFFF2F4F8)
+        assertNull(kineticBackdropColor(surface, null, text, accent))
+        assertNull(kineticBackdropColor(surface, surface, text, accent))
+    }
+
+    @Test fun kineticBackdropIsASoftMixAndKeepsSceneContrast() {
+        val themes = listOf(
+            Triple(Color.White, Color(0xFF1A1A1A), Color(0xFF3B5BDB)),
+            Triple(Color(0xFF111418), Color(0xFFE8ECF0), Color(0xFF6EA8FF))
+        )
+        val covers = listOf(
+            Color(0xFF3B5BDB),
+            Color(0xFFF2C94C),
+            Color(0xFF9B1B30),
+            Color(0xFF1F7A5C),
+        )
+        for ((surface, text, themeAccent) in themes) {
+            for (cover in covers) {
+                val ambient = coverAmbientColor(surface, cover)
+                val wash = kineticBackdropColor(surface, ambient, text, themeAccent)!!
+                assertTrue("wash should stay between surface and cover", wash != surface)
+                assertTrue(
+                    "text on the wash",
+                    contrastRatio(text, wash) >= minOf(MinTextContrast, contrastRatio(text, surface)) - 0.01f
+                )
+                assertTrue(
+                    "accent on the wash",
+                    contrastRatio(themeAccent, wash) >= minOf(MinAccentContrast, contrastRatio(themeAccent, surface)) - 0.01f
+                )
+            }
+        }
+    }
+
     @Test fun themeTextStaysWhenItStillReads() {
         val text = Color(0xFF1A1A1A)
         val result = coverSurface(Color.White, Color(0xFFFFF3C4), text, Color(0xFF555555), accent, MINI_COVER_TINT)

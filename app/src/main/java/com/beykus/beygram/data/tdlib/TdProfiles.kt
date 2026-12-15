@@ -94,6 +94,24 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
         }
     }
 
+    fun reactionParticipant(sender: TdApi.MessageSender): ReactionParticipant? = synchronized(lock) {
+        when (sender) {
+            is TdApi.MessageSenderUser -> {
+                val user = users[sender.userId]
+                ReactionParticipant(
+                    key = "user:${sender.userId}",
+                    name = senderName(sender),
+                    photo = user?.profilePhoto?.let { photo(it.small, it.big) },
+                    accessibleUserId = sender.userId.takeIf { user?.haveAccess == true && user.type !is TdApi.UserTypeDeleted }
+                )
+            }
+            is TdApi.MessageSenderChat -> ReactionParticipant(
+                key = "chat:${sender.chatId}", name = senderName(sender), photo = photo(chats[sender.chatId]?.photo)
+            )
+            else -> null
+        }
+    }
+
     fun photo(photo: TdApi.ChatPhotoInfo?): AvatarPhoto? = photo?.let { photo(it.small, it.big) }
     fun photo(small: TdApi.File, big: TdApi.File): AvatarPhoto {
         files.register(small.toMediaFileState()); files.register(big.toMediaFileState())
@@ -160,6 +178,22 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
             else -> false
         }
     }
+    fun canSuggestStickers(chat: TdApi.Chat): Boolean = synchronized(lock) {
+        if (chat.hasProtectedContent) return@synchronized false
+        val status = when (val type = chat.type) {
+            is TdApi.ChatTypePrivate -> return@synchronized true
+            is TdApi.ChatTypeBasicGroup -> groups[type.basicGroupId]?.status
+            is TdApi.ChatTypeSupergroup -> supers[type.supergroupId]?.status
+            else -> null
+        }
+        when (status) {
+            is TdApi.ChatMemberStatusCreator, is TdApi.ChatMemberStatusAdministrator -> chat.canPostMessages(status)
+            is TdApi.ChatMemberStatusMember -> chat.canPostMessages(status) && chat.permissions?.canSendOtherMessages == true
+            is TdApi.ChatMemberStatusRestricted -> chat.canPostMessages(status) && status.permissions?.canSendOtherMessages == true
+            else -> false
+        }
+    }
+
     /** Owner/administrator membership is separate from the posting right: some admins only moderate or manage settings. */
     fun isChannelAdministrator(chat: TdApi.Chat): Boolean = synchronized(lock) {
         val supergroupId = (chat.type as? TdApi.ChatTypeSupergroup)?.supergroupId ?: return@synchronized false
@@ -532,8 +566,8 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
     /** Adds a track from a chat to the start of the own profile list. The file must be known to TDLib for this account. */
     suspend fun addProfileAudio(fileId: Int, title: String, performer: String, durationSeconds: Int): Result<Unit> =
         changeProfileAudios(R.string.player_add_to_profile_failed) {
-            // The file is already known to TDLib from a chat, so its id is enough; the binding in app/libs takes the fields flat.
-            request(TdApi.AddProfileAudio(TdApi.InputFileId(fileId), durationSeconds, title, performer))
+            // The file is already known to TDLib from a chat, so its id is enough.
+            request(TdApi.AddProfileAudio(TdApi.InputAudio(TdApi.InputFileId(fileId), null, durationSeconds, title, performer)))
         }
 
     suspend fun removeProfileAudio(fileId: Int): Result<Unit> = changeProfileAudios(R.string.profile_music_failed) {
@@ -606,10 +640,17 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
             phone = user.phoneNumber.orEmpty(), bio = full?.bio?.text.orEmpty(), status = status(user),
             birthday = full?.birthdate?.let { ProfileBirthday(it.day, it.month, it.year.takeIf { year -> year > 0 }) },
             address = full?.businessInfo?.location?.address.orEmpty(),
+            collectibleUsernames = user.usernames?.collectibleUsernames.orEmpty().toList(),
+            businessHours = full?.businessInfo?.openingHours?.let { hours ->
+                ProfileBusinessHours(hours.timeZoneId.orEmpty(), hours.openingHours.orEmpty().map {
+                    ProfileBusinessInterval(it.startMinute, it.endMinute)
+                })
+            },
             commonGroupCount = full?.groupInCommonCount?.takeIf { it > 0 && user.id != myId },
             personalChatId = full?.personalChatId?.toLong() ?: 0L,
             personalChatTitle = full?.personalChatId?.let { chats[it]?.title }.orEmpty(),
             isSelf = user.id == myId, isPremium = user.isPremium, isVerified = user.verificationStatus?.isVerified == true,
+            ownIdentityKnown = myId > 0L && user.id > 0L,
             isBlocked = user.id != myId && full?.blockList is TdApi.BlockListMain,
             profileAudios = profileAudios[user.id].orEmpty(),
             profileAccentTheme = accentTheme,
@@ -654,7 +695,8 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
                     bio = full?.description.orEmpty(), memberCount = full?.memberCount?.takeIf { it > 0 } ?: group?.memberCount,
                     administratorCount = full?.administratorCount?.takeIf { it > 0 }, inviteLink = full?.inviteLink?.inviteLink.orEmpty(),
                     canListMembers = full?.canGetMembers == true, canViewStatistics = full?.canGetStatistics == true,
-                    usernames = group?.usernames?.activeUsernames.orEmpty().toList(), isVerified = group?.verificationStatus?.isVerified == true,
+                    usernames = group?.usernames?.activeUsernames.orEmpty().toList(),
+                    collectibleUsernames = group?.usernames?.collectibleUsernames.orEmpty().toList(), isVerified = group?.verificationStatus?.isVerified == true,
                     groupAdmin = group?.status?.toGroupAdminRights(kind))
             }
             else -> base

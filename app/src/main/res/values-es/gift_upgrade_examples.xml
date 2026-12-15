@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gifts_upgrade_samples">Ejemplos de mejora</string>
+    <string name="gifts_upgrade_samples_note">Estos son atributos posibles, no el resultado de una mejora.</string>
+    <string name="gifts_upgrade_samples_unavailable">Los ejemplos de mejora no están disponibles.</string>
+</resources>

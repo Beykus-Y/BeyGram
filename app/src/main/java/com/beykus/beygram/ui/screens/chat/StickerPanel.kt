@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,22 +31,25 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import com.beykus.beygram.ui.motion.rememberMotionInstant
 import com.beykus.beygram.ui.motion.scrollToItemRespectingMotion
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -57,7 +61,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,15 +77,19 @@ import com.beykus.beygram.domain.model.AnimationItem
 import com.beykus.beygram.domain.model.AnimationPage
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.StickerItem
+import com.beykus.beygram.domain.model.PickerEmojiCategory
 import com.beykus.beygram.domain.model.StickerSearchPage
 import com.beykus.beygram.domain.model.StickerSetContent
 import com.beykus.beygram.domain.model.StickerSetSummary
 import com.beykus.beygram.domain.repository.ConversationRepository
+import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import com.beykus.beygram.ui.text.userMessage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
@@ -165,11 +175,12 @@ internal fun StickerPanelHost(
     val context = LocalContext.current
     val accountId = LocalPlaybackAccountId.current
     val packUsage = remember(context, accountId) { PackUsageStore(context, accountId, PackKind.Sticker) }
-    key(conversation, chatId) {
+    key(conversation, accountId, chatId) {
         var sending by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         StickerPanel(
             conversation = conversation,
+            chatId = chatId,
             observeFile = observeFile,
             downloadFile = downloadFile,
             sending = sending,
@@ -246,6 +257,7 @@ internal fun StickerPanelHost(
 @Composable
 private fun StickerPanel(
     conversation: ConversationRepository,
+    chatId: Long,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit,
     sending: Boolean,
@@ -269,9 +281,10 @@ private fun StickerPanel(
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val focusRequester = remember { FocusRequester() }
     val tabState = rememberSaveableStateHolder()
     var view by rememberSaveable(stateSaver = StickerPanelViewSaver) { mutableStateOf(StickerPanelView()) }
+    val categoryCache = remember(conversation) { mutableStateMapOf<StickerPanelTab, List<PickerEmojiCategory>>() }
+    var selectedCategory by remember(conversation, view.tab, view.searchActive) { mutableStateOf<PickerEmojiCategory?>(null) }
 
     val accountId = LocalPlaybackAccountId.current
     val st = rememberStickerPanelState(conversation, accountId)
@@ -315,7 +328,11 @@ private fun StickerPanel(
         .collectAsStateWithLifecycle(StickerShelfVersions())
     var recentEmoji by remember(emojiStore) { mutableStateOf(emojiStore.peekUnicode().orEmpty()) }
     var recentCustomEmoji by remember(emojiStore) { mutableStateOf(emojiStore.peekCustom().orEmpty()) }
-    var emojiClearGeneration by remember(emojiStore) { mutableIntStateOf(0) }
+    val restoreScope = rememberCoroutineScope()
+    var emojiRestoreJob by remember(emojiStore) { mutableStateOf<Job?>(null) }
+    var restoringEmoji by remember(emojiStore) { mutableStateOf(false) }
+    var restoreNotice by remember(emojiStore) { mutableStateOf<Int?>(null) }
+    var activeRestore by remember(emojiStore) { mutableStateOf<RecentEmojiRestoreToken?>(null) }
     var confirmClearEmoji by remember { mutableStateOf(false) }
 
     LaunchedEffect(stickerUsage, emojiUsage, emojiStore) {
@@ -323,8 +340,8 @@ private fun StickerPanel(
         emojiUsage.warmUp()
         dynamicPacks = stickerUsage.isDynamic()
         val (unicode, custom) = emojiStore.warmUp()
-        recentEmoji = unicode
-        recentCustomEmoji = custom
+        recentEmoji = emojiStore.peekUnicode() ?: unicode
+        recentCustomEmoji = emojiStore.peekCustom() ?: custom
     }
 
     val premiumNotice = stringResource(R.string.sticker_panel_premium_locked)
@@ -352,25 +369,41 @@ private fun StickerPanel(
     val displayError = notice ?: error
 
     StickerPanelLoadsA(st, conversation, accountId, view, shelfVersions)
-    // Telegram keeps recent emoji locally, so a fresh install can only rebuild them from own sent messages. The scan
-    // starts only when the Emoji tab is actually opened, is bounded in the repository, and is suppressed for good by
-    // an explicit clear. A cancelled/failed attempt is retried after the store's pause, not on every dock opening.
-    LaunchedEffect(conversation, accountId, view.tab) {
-        if (view.tab != StickerPanelTab.Emoji) return@LaunchedEffect
-        val now = System.currentTimeMillis()
-        if (!emojiStore.mayAttemptRestore(now)) return@LaunchedEffect
-        val generation = emojiClearGeneration
-        emojiStore.markRestoreAttempt(now)
-        conversation.recoverRecentEmoji().onSuccess { history ->
-            if (generation != emojiClearGeneration || emojiStore.restoreSuppressed()) return@LaunchedEffect
-            recentEmoji = emojiStore.mergeRecovered(history)
-            recentCustomEmoji = emojiStore.mergeRecoveredCustom(history.customEmojiIds)
-            emojiStore.markRestoreDone()
-        }
-    }
     StickerPanelLoadsB(st, conversation, accountId, view, shelfVersions)
-    LaunchedEffect(view.searchOpen) {
-        if (view.searchOpen) runCatching { focusRequester.requestFocus() } else keyboard?.hide()
+
+    fun restoreRecentEmoji() {
+        if (restoringEmoji) return
+        val restoreToken = emojiStore.beginRestore()
+        activeRestore = restoreToken
+        restoringEmoji = true
+        restoreNotice = null
+        emojiRestoreJob = restoreScope.launch {
+            try {
+                val result = conversation.recoverRecentEmoji()
+                ensureActive()
+                if (activeRestore != restoreToken) return@launch
+                result.onSuccess { history ->
+                    val merged = emojiStore.mergeRecovered(history, restoreToken) ?: return@onSuccess
+                    val (unicode, custom) = merged
+                    restoreNotice = if (unicode == recentEmoji && custom == recentCustomEmoji) {
+                        R.string.emoji_restore_recent_empty
+                    } else {
+                        R.string.emoji_restore_recent_done
+                    }
+                    recentEmoji = unicode
+                    recentCustomEmoji = custom
+                }.onFailure {
+                    restoreNotice = R.string.emoji_restore_recent_failed
+                }
+            } finally {
+                // A clear or a newer request retires this token; the old job must not reset the new request's state.
+                if (activeRestore == restoreToken) {
+                    activeRestore = null
+                    emojiRestoreJob = null
+                    restoringEmoji = false
+                }
+            }
+        }
     }
 
     fun closePanel() {
@@ -588,42 +621,60 @@ private fun StickerPanel(
         }
         .heightIn(max = panelHeight)
     val panelBody: @Composable ColumnScope.() -> Unit = {
+        StickerPanelNavigationHeader(
+            view = view,
+            placeholder = searchPlaceholder,
+            onQueryChange = {
+                notice = null
+                selectedCategory = null
+                view = view.updateQuery(it)
+            },
+            onBack = ::navigateBack,
+            onSearch = { notice = null; view = view.openSearch() },
+            onClose = ::closePanel,
+            onSelectTab = { next -> if (next != view.tab) { notice = null; view = view.switchTab(next) } },
+        )
         if (view.searchActive) {
-            StickerPanelSearchHeader(
-                query = view.query,
-                placeholder = searchPlaceholder,
-                focusRequester = focusRequester,
-                onQueryChange = { notice = null; view = view.updateQuery(it) },
-                onBack = {
-                    notice = null
-                    view = view.closeSearch()
+            if (view.tab != StickerPanelTab.Gifs) {
+                val tab = view.tab
+                LaunchedEffect(conversation, tab) {
+                    conversation.pickerEmojiCategories(tab == StickerPanelTab.Stickers).onSuccess {
+                        categoryCache[tab] = it
+                    }
+                }
+                EmojiCategoryStrip(categoryCache[tab].orEmpty(), conversation, selectedCategory, observeFile, downloadFile) { category ->
+                    selectedCategory = category.takeUnless { it == selectedCategory }
+                    view = view.updateQuery("")
                     keyboard?.hide()
-                },
-                onClose = ::closePanel
-            )
-        } else {
-            StickerPanelHeader(
-                selectedTab = view.tab,
-                canGoBack = view.canGoBack,
-                showSearch = true,
-                onBack = ::navigateBack,
-                onSearch = { notice = null; view = view.openSearch() },
-                onClose = ::closePanel,
-                onSelectTab = { next -> if (next != view.tab) { notice = null; view = view.switchTab(next) } }
-            )
-            if (view.section == StickerPanelSection.Pack && packTitle.isNotBlank()) {
-                Text(
-                    packTitle, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                )
+                }
             }
+        } else if (view.section == StickerPanelSection.Pack && packTitle.isNotBlank()) {
+            Text(
+                packTitle, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+            )
         }
-        if (sending) LinearProgressIndicator(
+        if (sending || (restoringEmoji && view.tab == StickerPanelTab.Emoji)) LinearProgressIndicator(
             Modifier.fillMaxWidth().height(2.dp),
             color = palette.accent,
             trackColor = palette.surface2
         )
         if (displayError != null) PanelNotice(displayError)
+        if (view.tab == StickerPanelTab.Emoji && !view.searchActive) {
+            restoreNotice?.let { message ->
+                if (message == R.string.emoji_restore_recent_failed) {
+                    EmojiRecoveryFailureNotice(onRetry = ::restoreRecentEmoji)
+                } else {
+                    Text(
+                        stringResource(message),
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                }
+            }
+        }
         val panelCovered = overlay != null || confirmClearEmoji || confirmClearRecent || packOrderDialog
         val parentEmojiPolicy = LocalEmojiAnimationPolicy.current
         Column(
@@ -660,8 +711,11 @@ locked = customEmojiLocked(premium, savedMessages),
                             },
                             onPicked = { id -> recentCustomEmoji = emojiStore.recordCustom(id) }
                         )
-                        if (view.searchActive && view.query.isNotBlank()) {
-                            DockEmojiSearch(conversation, view.query, dock, ::insertEmoji, Modifier.fillMaxWidth().weight(1f))
+                        if (view.searchActive && (view.query.isNotBlank() || selectedCategory != null)) {
+                            DockEmojiSearch(
+                                conversation, view.query, dock, ::insertEmoji, Modifier.fillMaxWidth().weight(1f),
+                                category = selectedCategory, chatId = chatId
+                            )
                         } else {
                             EmojiPanel(
                                 recents = recentEmoji,
@@ -669,6 +723,8 @@ locked = customEmojiLocked(premium, savedMessages),
                                 customEmoji = dock,
                                 onBackspace = onDeleteBackward,
                                 onClearRecent = { confirmClearEmoji = true },
+                                onRestoreRecent = ::restoreRecentEmoji,
+                                restoringRecent = restoringEmoji,
                                 modifier = Modifier.fillMaxWidth().weight(1f)
                             )
                         }
@@ -747,7 +803,13 @@ locked = customEmojiLocked(premium, savedMessages),
                             )
                         }
                         Box(Modifier.fillMaxWidth().weight(1f)) {
-                            if (view.query.isNotBlank()) {
+                            val category = selectedCategory
+                            if (view.searchActive && category != null) {
+                                StickerEmojiCategoryResults(
+                                    conversation, category, observeFile, downloadFile, ::requestSend,
+                                    onOptions = { item -> openOverlay(StickerPanelOverlay.Sticker(item)) }
+                                )
+                            } else if (view.query.isNotBlank()) {
                                 StickerContent(
                                     view = view,
                                     recentState = recentState,
@@ -879,7 +941,7 @@ locked = customEmojiLocked(premium, savedMessages),
             }
         )
     }
-if (confirmClearEmoji) {
+    if (confirmClearEmoji) {
         BeyGramDialog(
             onDismissRequest = { confirmClearEmoji = false },
             title = stringResource(R.string.emoji_clear_recent),
@@ -889,7 +951,11 @@ if (confirmClearEmoji) {
             onDismiss = { confirmClearEmoji = false },
             onConfirm = {
                 confirmClearEmoji = false
-                emojiClearGeneration++
+                emojiRestoreJob?.cancel()
+                emojiRestoreJob = null
+                activeRestore = null
+                restoringEmoji = false
+                restoreNotice = null
                 val (unicode, custom) = emojiStore.clearAll()
                 recentEmoji = unicode
                 recentCustomEmoji = custom
@@ -898,6 +964,7 @@ if (confirmClearEmoji) {
     }
     if (packOrderDialog) {
         PackOrderDialog(
+            accountId = accountId,
             dynamic = dynamicPacks,
             onToggle = { enabled ->
                 dynamicPacks = enabled
@@ -967,5 +1034,23 @@ if (confirmClearEmoji) {
             }
         )
         }
+    }
+}
+
+/** Keep recovery available alongside the error, even outside the Recent shelf. */
+@Composable
+internal fun EmojiRecoveryFailureNotice(onRetry: () -> Unit) {
+    val palette = beyGramPalette()
+    Row(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.emoji_restore_recent_failed),
+            color = palette.danger,
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f).errorAnnouncement(),
+        )
+        TextButton(onClick = onRetry) { Text(stringResource(R.string.common_retry)) }
     }
 }

@@ -85,7 +85,7 @@ class StyleMatrixScreenshotTest(
             val rowBottom = compose.onNodeWithTag(LastRowTag).fetchSemanticsNode().boundsInRoot.bottom
             val tabs = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
                 .fetchSemanticsNodes()
-            assertTrue("$name: no tabs found", tabs.size == MainTab.entries.size)
+            assertTrue("$name: no tabs found", tabs.size == MainTab.entries.count { TabVisibility().isVisible(it) })
             val tabsTop = tabs.minOf { it.boundsInRoot.top }
             assertTrue(
                 "$name at fontScale $fontScale: last row ends at $rowBottom, tabs start at $tabsTop",

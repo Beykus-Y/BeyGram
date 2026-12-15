@@ -26,6 +26,11 @@ internal class ChatListSnapshot(
  *
  * Each list equals a full sort of the same chats, because [telegramListOrder] and [archiveChatOrder] are total orders
  * over unique chat IDs. Not thread-safe: the chat-list publisher calls [update] one run at a time.
+ *
+ * A caller that knows exactly which cached chats changed may pass that delta to [update]. That avoids scanning every
+ * chat, checking its mute state and comparing the known rows. If the cache grew, shrank, or the folder set changed,
+ * the projection ignores the hint and rescans everything, so a missed update cannot hide a chat. A same-size
+ * replacement cannot be noticed by that check: its writer must name the chat or request a full rebuild.
  */
 internal class ChatListProjection {
     /** [preview] is the cache entry seen last; [row] is that chat as the lists hold it, with its mute state applied. */
@@ -40,9 +45,18 @@ internal class ChatListProjection {
     private var archive: List<ChatPreview> = emptyList()
     private var folders: Map<Int, List<ChatPreview>> = emptyMap()
 
-    fun update(chats: Map<Long, ChatPreview>, folderIds: List<Int>, isMuted: (Long) -> Boolean): ChatListSnapshot {
+    fun update(
+        chats: Map<Long, ChatPreview>,
+        folderIds: List<Int>,
+        isMuted: (Long) -> Boolean,
+        changedChatIds: Set<Long>? = null
+    ): ChatListSnapshot {
         val activeFolderIds = folderIds.distinct()
-        val changes = recordChanges(chats, isMuted)
+        val changes = if (changedChatIds != null && canApplyDelta(chats, activeFolderIds, changedChatIds)) {
+            recordDelta(chats, isMuted, changedChatIds)
+        } else {
+            recordChanges(chats, isMuted)
+        }
         if (changes.isEmpty() && activeFolderIds == knownFolderIds) return snapshot()
 
         val changedIds = LongArray(changes.size) { changes[it].id }
@@ -82,21 +96,26 @@ internal class ChatListProjection {
 
     private fun rowOf(id: Long): ChatPreview? = known[id]?.row
 
+    /**
+     * A delta is safe only while the cache has the same chats as the last update and the folder set is unchanged.
+     * A new or removed chat that is not named in [changedChatIds] needs the full scan, because a delta alone cannot
+     * discover it.
+     */
+    private fun canApplyDelta(
+        chats: Map<Long, ChatPreview>,
+        activeFolderIds: List<Int>,
+        changedChatIds: Set<Long>
+    ): Boolean {
+        if (changedChatIds.isEmpty() || activeFolderIds != knownFolderIds) return false
+        if (chats.size != known.size) return false
+        return changedChatIds.all { chats.containsKey(it) && known.containsKey(it) }
+    }
+
     /** Compares the cache with the last update. A chat whose row is equal to the shown one is not a change. */
     private fun recordChanges(chats: Map<Long, ChatPreview>, isMuted: (Long) -> Boolean): List<Change> {
         val changes = ArrayList<Change>()
         for ((id, preview) in chats) {
-            val muted = isMuted(id)
-            val entry = known[id]
-            if (entry != null && entry.preview === preview && entry.row.isMuted == muted) continue
-            val row = if (preview.isMuted == muted) preview else preview.copy(isMuted = muted)
-            if (entry != null && entry.row == row) {
-                // A new cache entry that shows the same row: the lists keep the row they already hold.
-                known[id] = Known(preview, entry.row)
-            } else {
-                known[id] = Known(preview, row)
-                changes += Change(id, entry?.row)
-            }
+            recordChange(id, preview, known[id], isMuted)?.let { changes += it }
         }
         val removed = known.keys.filter { !chats.containsKey(it) }
         for (id in removed) {
@@ -104,6 +123,40 @@ internal class ChatListProjection {
             changes += Change(id, entry.row)
         }
         return changes
+    }
+
+    /** Applies only the source-named rows; [canApplyDelta] has already checked the cache structure. */
+    private fun recordDelta(
+        chats: Map<Long, ChatPreview>,
+        isMuted: (Long) -> Boolean,
+        changedChatIds: Set<Long>
+    ): List<Change> {
+        val changes = ArrayList<Change>(changedChatIds.size)
+        for (id in changedChatIds) {
+            val preview = chats[id] ?: continue
+            val entry = known[id] ?: continue
+            recordChange(id, preview, entry, isMuted)?.let { changes += it }
+        }
+        return changes
+    }
+
+    /** Updates [known] for [id] and returns a [Change] only when the row the lists hold differs. */
+    private fun recordChange(
+        id: Long,
+        preview: ChatPreview,
+        entry: Known?,
+        isMuted: (Long) -> Boolean
+    ): Change? {
+        val muted = isMuted(id)
+        if (entry != null && entry.preview === preview && entry.row.isMuted == muted) return null
+        val row = if (preview.isMuted == muted) preview else preview.copy(isMuted = muted)
+        if (entry != null && entry.row == row) {
+            // A new cache entry that shows the same row: the lists keep the row they already hold.
+            known[id] = Known(preview, entry.row)
+            return null
+        }
+        known[id] = Known(preview, row)
+        return Change(id, entry?.row)
     }
 
     /**

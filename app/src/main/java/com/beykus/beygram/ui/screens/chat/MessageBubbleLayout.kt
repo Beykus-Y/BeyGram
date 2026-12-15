@@ -177,8 +177,10 @@ internal fun BubbleLayout(
             placeInline -> maxOf(bodyPlaceable.height, metaTop + metaPlaceable.height)
             else -> bodyPlaceable.height + metaPlaceable.height
         }
-        val footerTop = barTop + barPlaceable.height
-        val height = footerTop + footerPlaceable.height
+        val naturalFooterTop = barTop + barPlaceable.height
+        val contentHeight = naturalFooterTop + footerPlaceable.height
+        val height = maxOf(contentHeight, constraints.minHeight)
+        val footerTop = height - footerPlaceable.height
         val metaLeft = width - metaPlaceable.width - (if (overlayMeta) inset else 0)
         layout(width, height) {
             bodyPlaceable.placeRelative(0, 0)
@@ -276,8 +278,15 @@ internal fun BubbleMeta(
                     )
                     Spacer(Modifier.width(3.dp))
                 }
-                Text(memoryPrefix + (if (message.isEdited) stringResource(R.string.chat_edited) + " · " else "") + message.time + status,
-                    color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                // Let the fixed-size trailing status measure first. An edited or offline label at
+                // large font sizes can otherwise consume the entire row and squeeze the icon away.
+                val reserveTrailingStatus = message.isOutgoing &&
+                    (message.sendState == MessageSendState.Sent || message.sendState == MessageSendState.Sending)
+                Text(
+                    memoryPrefix + (if (message.isEdited) stringResource(R.string.chat_edited) + " · " else "") + message.time + status,
+                    color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                    modifier = if (reserveTrailingStatus) Modifier.weight(1f, fill = false) else Modifier,
+                )
                 statusIcon()
             }
         }

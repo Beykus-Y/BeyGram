@@ -5,19 +5,18 @@ import com.beykus.beygram.data.music.provider.ProviderAlbum
 import com.beykus.beygram.data.music.provider.ProviderAlbumTracks
 import com.beykus.beygram.data.music.provider.ProviderArtistRef
 import com.beykus.beygram.data.music.provider.ProviderAudio
+import com.beykus.beygram.data.music.provider.ProviderAudioOrigin
 import com.beykus.beygram.data.music.provider.ProviderLyrics
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
+import com.beykus.beygram.data.music.provider.ProviderSpecialAudio
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
-import java.security.GeneralSecurityException
-
-private const val LYRICS_FORMAT_LRC = "LRC"
-private const val LYRICS_FORMAT_TEXT = "TEXT"
+import java.util.UUID
 
 /** One batch of radio tracks and the session it belongs to. */
 internal data class YandexWaveBatch(
@@ -28,7 +27,23 @@ internal data class YandexWaveBatch(
     val unknownSession: Boolean,
     /** The session ended on the service side; a new one has to be started. */
     val terminated: Boolean,
+    /** Seeds the service took for this session. Empty when the answer does not describe them (personal wave). */
+    val acceptedSeeds: List<YandexWaveSeedRef> = emptyList(),
+    /** The seed the service chose as the wave's description. */
+    val descriptionSeed: YandexWaveSeedRef? = null,
+    /** The wave itself: name, description and type, when the answer carries it (Q2V with `includeWaveModel`). */
+    val wave: YandexWaveInfo? = null,
 )
+
+/** Detailed album payload with per-disc [volumes] and optional [genre]/[labels] metadata. */
+internal data class YandexAlbumDetails(
+    val album: ProviderAlbum,
+    val volumes: List<List<ProviderTrack>>,
+    val genre: String?,
+    val labels: List<String>,
+) {
+    val tracks: List<ProviderTrack> get() = volumes.flatten()
+}
 
 /** Account data needed by the provider. */
 internal data class YandexAccount(
@@ -52,9 +67,32 @@ internal open class YandexApi(
     private val onCanvasDiagnostics: (String) -> Unit = {},
 ) {
 
+    private val lyricsClient = YandexLyricsClient(http, clock)
+
     open fun account(token: String): ProviderResult<YandexAccount> = call(token, "/account/status") { root ->
         parseAccountStatus(root)
     }
+
+    /** Fetches extended track credits and supplement description (`GET /tracks/{id}/credits`, `/supplement`). */
+    fun trackDetails(token: String, trackId: String): ProviderResult<YandexTrackDetails> {
+        val id = encode(trackId)
+        val creditsRes = call(token, "/tracks/$id/credits") { root -> parseTrackCredits(root) }
+        val supplementRes = call(token, "/tracks/$id/supplement") { root -> parseTrackSupplement(root) }
+        if (creditsRes is ProviderResult.Failure && supplementRes is ProviderResult.Failure) {
+            return creditsRes
+        }
+        val credits = (creditsRes as? ProviderResult.Success)?.value.orEmpty()
+        val description = (supplementRes as? ProviderResult.Success)?.value
+        return ProviderResult.Success(YandexTrackDetails(trackId = trackId, credits = credits, description = description))
+    }
+
+    /** Reads confirmed Yandex account settings (`GET /account/settings`). */
+    fun accountSettings(token: String): ProviderResult<YandexAccountSettings> =
+        call(token, "/account/settings") { root -> parseAccountSettings(root) }
+
+    /** Updates one Yandex account setting (`POST /account/settings`, form-encoded). */
+    fun setAccountSetting(token: String, key: String, value: String): ProviderResult<Unit> =
+        callStatus(token, "/account/settings", mapOf(key to value))
 
     fun search(token: String, text: String, limit: Int): ProviderResult<List<ProviderTrack>> {
         val query = "text=${encode(text)}&type=track&page=0&nocorrect=false"
@@ -65,9 +103,124 @@ internal open class YandexApi(
 
     /** Liked track ids, newest first as the service returns them. */
     fun likedTrackIds(token: String, uid: String): ProviderResult<List<String>> =
-        call(token, "/users/$uid/likes/tracks") { root ->
-            val tracks = root.result().optJSONObject("library")?.optJSONArray("tracks") ?: JSONArray()
-            (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it)?.idOf("id") }
+        call(token, "/users/$uid/likes/tracks") { root -> parseLibraryTrackIds(root) }
+
+    /**
+     * Ids of the tracks the user has disliked, from `GET /users/{uid}/dislikes/tracks` (`result.library.tracks[].id`).
+     * Read-only and not yet shown anywhere. Shape cross-checked against other clients (#1287 comment 7309295938, §6.3);
+     * not yet a live answer.
+     */
+    fun dislikedTrackIds(token: String, uid: String): ProviderResult<List<String>> =
+        call(token, "/users/$uid/dislikes/tracks") { root -> parseLibraryTrackIds(root) }
+
+    /**
+     * Tracks and sections (artists, albums, playlists) in one `type=all` search, so one request is spent per query. The
+     * tracks come from `tracks.results`, the sections from [parseSearchSections]. Read-only. Shape cross-checked against
+     * other clients (#1287 comment 7309295938, §3); not yet a live answer.
+     */
+    fun searchAll(token: String, uid: String, text: String, trackLimit: Int, sectionLimit: Int): ProviderResult<YandexSearchAll> {
+        val query = "text=${encode(text)}&type=all&page=0&nocorrect=false"
+        return call(token, "/search", query) { root ->
+            val tracks = root.result().optJSONObject("tracks")?.optJSONArray("results")?.tracks()
+                ?.take(trackLimit.coerceAtLeast(0)).orEmpty()
+            YandexSearchAll(tracks = tracks, sections = parseSearchSections(root, uid, sectionLimit))
+        }
+    }
+
+    /**
+     * The studio albums of an artist, newest first (`direct-albums`, one page of up to 200). Read-only. The path and the
+     * sort follow the cross-checked contract (#1287 comment 7309295938, §4.5); not yet a live answer.
+     */
+    fun artistAlbums(token: String, artistId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
+        call(token, "/artists/${encode(artistId)}/direct-albums", "page=0&page-size=200&sort-by=year") { root ->
+            val array = root.result().optJSONArray("albums") ?: JSONArray()
+            // The server mixes the order even with sort-by=year (§4.5); the official client sorts newest first itself.
+            (0 until array.length()).mapNotNull { index -> array.optJSONObject(index)?.let { parseAlbum(it) } }
+                .distinctBy { it.id }
+                .sortedByDescending { it.year ?: 0 }
+                .take(limit.coerceAtLeast(0))
+        }
+
+    /** One artist's page: popular tracks, albums and similar artists. Read-only; the path and fields are not verified. */
+    fun artistPage(token: String, artistId: String, limit: Int): ProviderResult<YandexArtistPage> =
+        call(token, "/artists/${encode(artistId)}/brief-info") { root -> parseArtistPage(root, limit) }
+
+    /** A landing page skeleton by id. Read-only; the path and block shape follow the cross-checked contract, not a live answer. */
+    fun landingSkeleton(token: String, landingId: String, limit: Int): ProviderResult<YandexLandingSkeleton> =
+        call(token, "/landing/skeleton/${encode(landingId)}") { root -> parseLandingSkeleton(root, limit) }
+
+    /**
+     * One page of a collection block, read from the block's `source.uri` exactly as the skeleton gives it (the contract
+     * forbids building the path from the block id). `page` counts from 0; the page-size parameter is kebab-case. An empty
+     * page is the end. The query is added after any query the uri already has.
+     */
+    fun collectionEntities(
+        token: String,
+        uid: String,
+        sourceUri: String,
+        page: Int,
+        pageSize: Int,
+    ): ProviderResult<YandexCollectionBlock> {
+        val path = sourceUri.substringBefore('?')
+        val existing = sourceUri.substringAfter('?', "")
+        val query = listOf(existing, "page=$page", "page-size=$pageSize").filter { it.isNotBlank() }.joinToString("&")
+        return call(token, path, query = query) { root -> parseCollectionEntities(root, uid, pageSize) }
+    }
+
+    /** The new-releases block (`newReleases` array), read the same way as the other landing blocks. */
+    fun newReleases(token: String, blockId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
+        call(token, "/landing/block/${encode(blockId)}") { root -> parseNewReleases(root, limit) }
+
+    /** The wheel for the given wave seeds (`POST /wheel/new`). An empty card list is a normal answer, not an error. */
+    /** The wave wheel for the given seeds, falling back to `{}` when a seeded answer has no items. */
+    fun wheel(token: String, seeds: List<String>): ProviderResult<YandexWheel> {
+        val primary = call(token, "/wheel/new", json = wheelRequestBody(seeds)) { root -> parseWheel(root) }
+        if (primary is ProviderResult.Success && primary.value.items.isEmpty() && seeds.isNotEmpty()) {
+            val fallback = call(token, "/wheel/new", json = JSONObject()) { root -> parseWheel(root) }
+            if (fallback is ProviderResult.Success && fallback.value.items.isNotEmpty()) return fallback
+        }
+        return primary
+    }
+
+    /** Reports a `VIEW` or `CLICK` feedback event for a wheel card. */
+    fun wheelFeedback(
+        token: String,
+        wheelId: String,
+        eventType: String,
+        itemType: String,
+        itemId: String,
+        position: Int,
+        timestampMs: Long = clock(),
+    ): ProviderResult<Unit> = call(
+        token,
+        "/wheel/feedbacks",
+        json = wheelFeedbackBody(wheelId, eventType, itemType, itemId, position, timestampMs),
+    ) { Unit }
+
+    /**
+     * Reads the user's listening history (`GET /music-history?fullModelsCount=50`), resolving missing `fullModel`
+     * entries via `POST /music-history/items` in bounded chunks of 200 (capped at [YANDEX_HISTORY_MAX_TRACKS]).
+     */
+    fun listeningHistory(token: String): ProviderResult<List<YandexHistoryDay>> =
+        call(token, "/music-history", "fullModelsCount=50") { root ->
+            val missing = collectMissingHistoryItems(root, YANDEX_HISTORY_MAX_TRACKS)
+            if (missing.isNotEmpty()) {
+                for (chunk in missing.chunked(200)) {
+                    val body = JSONObject().put("items", JSONArray(chunk))
+                    val response = try {
+                        http.postJson(YandexConfig.API_BASE + "/music-history/items", body.toString(), token)
+                    } catch (_: IOException) {
+                        break
+                    }
+                    if (response.code !in 200..299) break
+                    try {
+                        mergeHistoryFullModels(root, JSONObject(response.body))
+                    } catch (_: JSONException) {
+                        break
+                    }
+                }
+            }
+            parseMusicHistory(root, YANDEX_HISTORY_MAX_TRACKS) { parseTrack(it) }
         }
 
     fun tracksByIds(token: String, ids: List<String>): ProviderResult<List<ProviderTrack>> {
@@ -90,12 +243,94 @@ internal open class YandexApi(
     }
 
     /**
-     * Dislikes a track (or undoes it). Endpoint and form are not yet checked on the live API: a failure only means the
-     * service did not learn about it, and the radio keeps playing.
+     * Creates a playlist. [visibility] is `private` or `public`. The answer is the playlist header: its `kind` and
+     * `revision` are what the next writes need (#1287 comment 7319143840).
      */
-    fun setDisliked(token: String, uid: String, trackId: String, disliked: Boolean): ProviderResult<Unit> {
+    fun createPlaylist(token: String, uid: String, title: String, visibility: String, description: String?): ProviderResult<YandexPlaylistHeader> {
+        val form = mutableMapOf("title" to title, "visibility" to visibility)
+        description?.takeIf { it.isNotBlank() }?.let { form["description"] = it }
+        return call(token, "/users/$uid/playlists/create", form = form) { root -> parsePlaylistHeader(root) }
+    }
+
+    /** Renames a playlist. The answer is its new header. [kind] is the playlist's kind, not its `uid:kind`. */
+    fun renamePlaylist(token: String, uid: String, kind: String, name: String): ProviderResult<YandexPlaylistHeader> =
+        playlistValueWrite(token, uid, kind, "name", name)
+
+    /** Sets the description of a playlist. The answer is its new header. */
+    fun setPlaylistDescription(token: String, uid: String, kind: String, description: String): ProviderResult<YandexPlaylistHeader> =
+        playlistValueWrite(token, uid, kind, "description", description)
+
+    /** Sets a playlist to `private` or `public`. The answer is its new header. */
+    fun setPlaylistVisibility(token: String, uid: String, kind: String, visibility: String): ProviderResult<YandexPlaylistHeader> =
+        playlistValueWrite(token, uid, kind, "visibility", visibility)
+
+    /** Deletes a playlist. Success is any 2xx answer. */
+    fun deletePlaylist(token: String, uid: String, kind: String): ProviderResult<Unit> = try {
+        val response = http.post(YandexConfig.API_BASE + "/users/$uid/playlists/$kind/delete", emptyMap(), token)
+        if (response.code in 200..299) ProviderResult.Success(Unit)
+        else ProviderResult.Failure(YandexAuth.failureForCode(response.code))
+    } catch (e: IOException) {
+        ProviderResult.Failure(MusicProviderFailure.Network)
+    }
+
+    private fun playlistValueWrite(token: String, uid: String, kind: String, field: String, value: String): ProviderResult<YandexPlaylistHeader> =
+        call(token, "/users/$uid/playlists/$kind/$field", form = mapOf("value" to value)) { root -> parsePlaylistHeader(root) }
+
+    /**
+     * Likes or unlikes an album, an artist or a playlist. Success is any 2xx answer: these calls have no revision. The
+     * form key is camelCase, as the official Android client sends it (#1287 comment 7319143840). A playlist id is
+     * `uid:kind`.
+     */
+    fun setLikedCollection(token: String, uid: String, kind: YandexLikeKind, id: String, liked: Boolean): ProviderResult<Unit> {
+        val action = if (liked) "add-multiple" else "remove"
+        return callStatus(token, "/users/$uid/likes/${kind.path}/$action", mapOf(kind.formKey to id))
+    }
+
+    /** A call whose only answer that matters is its status: any 2xx is success, and the body is not read. */
+    private fun callStatus(token: String, path: String, form: Map<String, String>): ProviderResult<Unit> = try {
+        val response = http.post(YandexConfig.API_BASE + path, form, token)
+        if (response.code in 200..299) ProviderResult.Success(Unit)
+        else ProviderResult.Failure(YandexAuth.failureForCode(response.code))
+    } catch (e: IOException) {
+        ProviderResult.Failure(MusicProviderFailure.Network)
+    }
+
+    /**
+     * Applies [ops] to a playlist's tracks, counted from the snapshot that [revision] names (#1287 comment 7319143840).
+     * A stale revision answers 412: that is [YandexChangeOutcome.RevisionConflict], and the caller must reread the
+     * playlist and count again. It must not retry the same indexes blindly.
+     */
+    fun changePlaylist(token: String, uid: String, kind: String, revision: Long, ops: List<JSONObject>): YandexChangeOutcome {
+        val url = YandexConfig.API_BASE + "/users/$uid/playlists/$kind/change-relative?revision=$revision"
+        return try {
+            val response = http.post(url, mapOf("diff" to playlistDiff(ops).toString()), token)
+            classifyChangeAnswer(response.code, response.body)
+        } catch (e: IOException) {
+            YandexChangeOutcome.Failed(MusicProviderFailure.Network)
+        }
+    }
+
+    /** Reads a playlist's fresh header (revision, track count, and track ids) before a `change-relative` write. */
+    fun playlistHeader(token: String, uid: String, kind: String): ProviderResult<YandexPlaylistHeader> =
+        call(token, "/users/$uid/playlists/$kind", query = "rich-tracks=false") { root -> parsePlaylistHeader(root) }
+
+    /** Dislikes or undislikes an artist (`POST /users/{uid}/dislikes/artists/{add-multiple|remove}`, kebab `artist-ids`). */
+    fun setArtistDisliked(token: String, uid: String, artistId: String, disliked: Boolean): ProviderResult<Unit> {
         val action = if (disliked) "add-multiple" else "remove"
-        return call(token, "/users/$uid/dislikes/tracks/$action", form = mapOf("track-ids" to trackId)) { Unit }
+        return callStatus(token, "/users/$uid/dislikes/artists/$action", mapOf("artist-ids" to artistId))
+    }
+
+    /**
+     * Dislikes a track (or undoes it). The id is `trackId:albumId` when the album is known, as the other clients send it.
+     * Success needs the answer's `result.revision`: a 200 without it is a failure, not proof of the change. Shape cross-
+     * checked against other clients (#1287 comment 7309295938, §6); not yet a live answer.
+     */
+    fun setDisliked(token: String, uid: String, trackId: String, disliked: Boolean, albumId: String? = null): ProviderResult<Unit> {
+        val action = if (disliked) "add-multiple" else "remove"
+        val id = if (albumId.isNullOrBlank()) trackId else "$trackId:$albumId"
+        return call(token, "/users/$uid/dislikes/tracks/$action", form = mapOf("track-ids" to id)) { root ->
+            Unit.takeIf { root.result().has("revision") }
+        }
     }
 
     fun playlists(token: String, uid: String): ProviderResult<List<ProviderPlaylist>> =
@@ -126,23 +361,57 @@ internal open class YandexApi(
 
     /** An album with its tracks; the service groups them by disc in `volumes`. */
     fun album(token: String, albumId: String): ProviderResult<ProviderAlbumTracks> =
+        albumDetails(token, albumId).let { res ->
+            when (res) {
+                is ProviderResult.Failure -> res
+                is ProviderResult.Success -> ProviderResult.Success(ProviderAlbumTracks(res.value.album, res.value.tracks))
+            }
+        }
+
+    /** Detailed album response keeping disc `volumes` and optional `genre`/`labels` metadata. */
+    fun albumDetails(token: String, albumId: String): ProviderResult<YandexAlbumDetails> =
         call(token, "/albums/$albumId/with-tracks") { root ->
             val result = root.result()
             val album = parseAlbum(result) ?: return@call null
-            val volumes = result.optJSONArray("volumes") ?: JSONArray()
-            val tracks = (0 until volumes.length()).flatMap { disc -> volumes.optJSONArray(disc)?.tracks().orEmpty() }
-            ProviderAlbumTracks(album, tracks.map { if (it.albumId == null) it.copy(albumId = album.id) else it })
+            val volumesArray = result.optJSONArray("volumes") ?: JSONArray()
+            val volumes = (0 until volumesArray.length()).map { disc ->
+                volumesArray.optJSONArray(disc)?.tracks().orEmpty().map {
+                    if (it.albumId == null) it.copy(albumId = album.id) else it
+                }
+            }.filter { it.isNotEmpty() }
+            val genre = result.optionalString("genre")
+            val labelsArray = result.optJSONArray("labels")
+            val labels = if (labelsArray != null) {
+                (0 until labelsArray.length()).mapNotNull { i ->
+                    val entry = labelsArray.opt(i)
+                    when (entry) {
+                        is JSONObject -> entry.optionalString("name")
+                        is String -> entry.takeIf { it.isNotBlank() }
+                        else -> null
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            YandexAlbumDetails(album = album, volumes = volumes, genre = genre, labels = labels)
         }
+
+    /** The radio settings groups the server offers. Read-only; the answer is parsed defensively (see [parseWaveCatalog]). */
+    fun waveSettings(token: String): ProviderResult<YandexWaveCatalog> =
+        call(token, "/rotor/wave/settings") { root -> parseWaveCatalog(root) }
 
     /**
      * Starts a radio session («Моя волна» for [YandexWave.MY_WAVE_SEED]). [queue] lists tracks already heard, as
-     * `id:albumId`, so a replacement session does not repeat them.
+     * `id:albumId`, so a replacement session does not repeat them. [includeWaveModel] asks for the wave object
+     * (name, description, type) and the interactive mode of a Q2V wave; the personal wave leaves both off.
      */
-    open fun waveStart(token: String, seeds: List<String>, queue: List<String>): ProviderResult<YandexWaveBatch> {
-        val body = JSONObject()
-            .put("seeds", JSONArray(seeds))
-            .put("includeTracksInResponse", true)
-        if (queue.isNotEmpty()) body.put("queue", JSONArray(queue.takeLast(YandexWave.QUEUE_HINT)))
+    open fun waveStart(
+        token: String,
+        seeds: List<String>,
+        queue: List<String>,
+        includeWaveModel: Boolean = false,
+    ): ProviderResult<YandexWaveBatch> {
+        val body = YandexWave.startBody(seeds, queue, includeWaveModel)
         return call(token, "/rotor/session/new", json = body) { root -> parseWaveBatch(root, sessionId = null) }
     }
 
@@ -173,8 +442,11 @@ internal open class YandexApi(
         val tracks = (0 until sequence.length()).mapNotNull { index ->
             val entry = sequence.optJSONObject(index) ?: return@mapNotNull null
             val track = entry.optJSONObject("track") ?: return@mapNotNull null
-            parseTrack(track)?.let { parsed ->
-                if (entry.has("liked") && !entry.isNull("liked")) parsed.copy(liked = entry.optBoolean("liked")) else parsed
+            parseTrack(track, ProviderAudioOrigin.ROTOR)?.let { parsed ->
+                val withParameters = parsed.copy(
+                    audioMetadata = mergeRotorParameters(parsed.audioMetadata, entry.optJSONObject("trackParameters")),
+                )
+                if (entry.has("liked") && !entry.isNull("liked")) withParameters.copy(liked = entry.optBoolean("liked")) else withParameters
             }
         }
         val waveTrackObjects = JSONArray().apply {
@@ -189,31 +461,34 @@ internal open class YandexApi(
             tracks = tracks,
             unknownSession = result.optBoolean("unknownSession", false),
             terminated = result.optBoolean("terminated", false),
+            acceptedSeeds = parseWaveSeeds(root),
+            descriptionSeed = parseWaveDescriptionSeed(root),
+            wave = parseWaveInfo(root),
         )
     }
 
     fun parsePlaylist(item: JSONObject, uid: String): ProviderPlaylist? {
         val kind = item.idOf("kind") ?: return null
-        val title = item.optString("title").takeIf { it.isNotBlank() } ?: return null
+        val title = item.optionalString("title") ?: return null
         val owner = item.optJSONObject("owner")
         val ownerUid = owner?.idOf("uid") ?: item.idOf("uid")
         return ProviderPlaylist(
             kind = kind,
             title = title,
             trackCount = item.optInt("trackCount", 0),
-            coverUrl = coverUrl(item.optJSONObject("cover")?.optString("uri")?.takeIf { it.isNotBlank() } ?: item.optString("ogImage")),
+            coverUrl = coverUrl(item.optJSONObject("cover")?.optionalString("uri") ?: item.optionalString("ogImage")),
             isOwn = ownerUid == uid,
             ownerUid = ownerUid,
-            ownerName = owner?.optString("name")?.takeIf { it.isNotBlank() } ?: owner?.optString("login")?.takeIf { it.isNotBlank() },
-            uuid = item.optString("playlistUuid").takeIf { it.isNotBlank() },
+            ownerName = owner?.optionalString("name") ?: owner?.optionalString("login"),
+            uuid = item.optionalString("playlistUuid"),
         )
     }
 
     fun parseAlbum(o: JSONObject): ProviderAlbum? {
         val id = o.idOf("id") ?: return null
-        val title = o.optString("title").takeIf { it.isNotBlank() } ?: return null
+        val title = o.optionalString("title") ?: return null
         val artists = o.optJSONArray("artists")?.let { array ->
-            (0 until array.length()).mapNotNull { array.optJSONObject(it)?.optString("name")?.takeIf(String::isNotBlank) }
+            (0 until array.length()).mapNotNull { array.optJSONObject(it)?.optionalString("name") }
         }.orEmpty()
         return ProviderAlbum(
             id = id,
@@ -221,7 +496,7 @@ internal open class YandexApi(
             artists = artists,
             year = o.optInt("year", 0).takeIf { it > 0 },
             trackCount = o.optInt("trackCount", 0),
-            coverUrl = coverUrl(o.optString("coverUri")),
+            coverUrl = coverUrl(o.optionalString("coverUri")),
         )
     }
 
@@ -246,81 +521,10 @@ internal open class YandexApi(
      * The file is fetched without the token. Returns the result and a redacted report: format, status codes, key names,
      * value types and line counts. No token, sign, link, lyrics text or track id goes into the report.
      */
-    open fun lyricsWithReport(token: String, trackId: String): Pair<ProviderResult<ProviderLyrics>, String> {
-        val key = lyricsSignKey()
-        if (key.isBlank()) return ProviderResult.Failure(MusicProviderFailure.Unavailable) to "lyrics.sign=missing"
-        val id = trackId.substringBefore(':')
-        val synced = fetchLyrics(token, id, key, LYRICS_FORMAT_LRC)
-        if (!synced.fallback) return synced.result to synced.report
-        val text = fetchLyrics(token, id, key, LYRICS_FORMAT_TEXT)
-        // Plain text found: use it. When the TEXT request only has no lyrics either (NotFound), the LRC outcome stands.
-        // Any other TEXT failure (auth, network, server) is the real answer and must not be hidden behind that NotFound.
-        val textFailure = (text.result as? ProviderResult.Failure)?.failure
-        val result = if (textFailure == MusicProviderFailure.NotFound) synced.result else text.result
-        return result to "${synced.report}; fallback=TEXT; ${text.report}"
-    }
+    open fun lyricsWithReport(token: String, trackId: String): Pair<ProviderResult<ProviderLyrics>, String> =
+        lyricsClient.lyricsWithReport(token, trackId, lyricsSignKey())
 
     fun lyrics(token: String, trackId: String): ProviderResult<ProviderLyrics> = lyricsWithReport(token, trackId).first
-
-    /** One lyrics request in one format. [fallback] is set on an LRC attempt that found no synced text. */
-    private class LyricsAttempt(val result: ProviderResult<ProviderLyrics>, val report: String, val fallback: Boolean)
-
-    private fun fetchLyrics(token: String, trackId: String, key: String, format: String): LyricsAttempt {
-        val prefix = "lyrics.format=$format"
-        val timeStamp = (clock() / 1_000L).toString()
-        val sign = try {
-            YandexSigning.lyricsSign(trackId, timeStamp, key)
-        } catch (e: GeneralSecurityException) {
-            return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.Unknown), "$prefix; lyrics.sign=error", false)
-        }
-        val url = YandexConfig.API_BASE + "/tracks/$trackId/lyrics" +
-            "?format=$format&timeStamp=$timeStamp&sign=${encode(sign)}"
-        val response = try {
-            http.get(url, token)
-        } catch (e: IOException) {
-            return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.Network), "$prefix; lyrics.api=network", false)
-        }
-        val root = try { JSONObject(response.body) } catch (e: JSONException) { null }
-        val head = "$prefix; lyrics.api=${response.code}; " +
-            (root?.let { shapeSummary(it) } ?: "body is not JSON (${response.body.length} chars)")
-        if (response.code == 404) {
-            return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.NotFound), head, fallback = true)
-        }
-        if (response.code !in 200..299) {
-            return LyricsAttempt(ProviderResult.Failure(YandexAuth.failureForCode(response.code)), head, fallback = false)
-        }
-        val info = root?.optJSONObject("result")
-            ?: return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.ServiceChanged), head, fallback = format == LYRICS_FORMAT_LRC)
-        val link = info.optString("downloadUrl").takeIf { it.isNotBlank() }
-            ?: return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.ServiceChanged), head, fallback = format == LYRICS_FORMAT_LRC)
-        val holder = info.optJSONObject("major")?.optString("name")?.takeIf { it.isNotBlank() }
-        val file = try {
-            http.get(link)
-        } catch (e: IOException) {
-            return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.Network), "$head; lyrics.file=network", fallback = false)
-        }
-        val fileHead = "$head; lyrics.file=${file.code}"
-        if (file.code !in 200..299) {
-            return LyricsAttempt(ProviderResult.Failure(YandexAuth.failureForCode(file.code)), fileHead, fallback = false)
-        }
-        val nonEmpty = file.body.lineSequence().count { it.isNotBlank() }
-        val tagged = file.body.lineSequence().count {
-            val line = it.trim()
-            line.startsWith("[") && line.getOrNull(1)?.isDigit() == true
-        }
-        val report = "$fileHead, lines=$nonEmpty, timeTagged=$tagged"
-        if (format == LYRICS_FORMAT_LRC) {
-            val lines = YandexSigning.parseLrc(file.body)
-            return if (lines.isNotEmpty()) {
-                LyricsAttempt(ProviderResult.Success(ProviderLyrics(lines, null, holder)), report, fallback = false)
-            } else {
-                LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.NotFound), report, fallback = true)
-            }
-        }
-        val plain = YandexSigning.plainLyricsText(file.body)
-            ?: return LyricsAttempt(ProviderResult.Failure(MusicProviderFailure.NotFound), report, fallback = false)
-        return LyricsAttempt(ProviderResult.Success(ProviderLyrics(emptyList(), plain, holder)), report, fallback = false)
-    }
 
     /**
      * Full-track MP3 link from the download-info XML. Requires a subscription, which the provider checks first.
@@ -353,35 +557,65 @@ internal open class YandexApi(
         }
     }
 
-    fun parseTrack(o: JSONObject): ProviderTrack? {
+    /**
+     * A special audio file of a track (karaoke or smart preview) from the legacy authorized `/get-file-info`. The
+     * service answers with the original (quality `nq`) when it has no such resource, which is reported as NotFound.
+     * The link is short-lived and never stored.
+     */
+    fun specialAudio(token: String, trackId: String, kind: ProviderSpecialAudio): ProviderResult<ProviderAudio> {
+        val timeStamp = (clock() / 1_000L).toString()
+        val quality = YandexSpecialAudio.qualityOf(kind)
+        return when (val info = YandexSpecialAudioApi.fileInfo(http, token, trackId, quality, timeStamp, lyricsSignKey())) {
+            is ProviderResult.Failure -> info
+            is ProviderResult.Success ->
+                ProviderResult.Success(ProviderAudio(info.value.url, info.value.codec, info.value.bitrateKbps))
+        }
+    }
+
+    /** The short-preview metadata of a track. 404 means the service holds no preview for it. */
+    fun trailer(token: String, trackId: String): ProviderResult<YandexTrailer> =
+        YandexSpecialAudioApi.trailer(http, token, trackId)
+
+    fun parseTrack(o: JSONObject, origin: ProviderAudioOrigin = ProviderAudioOrigin.CATALOG): ProviderTrack? {
         val id = o.idOf("id") ?: return null
-        val title = o.optString("title").takeIf { it.isNotBlank() } ?: return null
+        val title = o.optionalString("title") ?: return null
         val artistObjects = o.optJSONArray("artists")?.let { array ->
             (0 until array.length()).mapNotNull { array.optJSONObject(it) }
         }.orEmpty()
-        val artists = artistObjects.mapNotNull { it.optString("name").takeIf(String::isNotBlank) }
+        val artists = artistObjects.mapNotNull { it.optionalString("name") }
         val artistRefs = artistObjects.mapNotNull { obj ->
-            val name = obj.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val name = obj.optionalString("name") ?: return@mapNotNull null
             obj.idOf("id")?.let { ProviderArtistRef(it, name) }
         }
         val firstAlbum = o.optJSONArray("albums")?.optJSONObject(0)
-        val album = firstAlbum?.optString("title")?.takeIf { it.isNotBlank() }
-        val videoUri = o.optString("backgroundVideoUri")
-            .takeIf { it.startsWith("https://", ignoreCase = true) }
+        val album = firstAlbum?.optionalString("title")
+        val videoUri = o.optionalString("backgroundVideoUri")
+            ?.takeIf { it.startsWith("https://", ignoreCase = true) }
         val videoId = o.idOf("backgroundVideoId")
+        val specialFlags = o.optJSONArray("specialAudioResources")?.let { array ->
+            (0 until array.length()).mapNotNull { index ->
+                when (val entry = array.opt(index)) {
+                    is String -> entry
+                    is JSONObject -> (entry.opt("type") as? String) ?: (entry.opt("name") as? String)
+                    else -> null
+                }
+            }
+        }.orEmpty()
         return ProviderTrack(
             trackId = id,
             title = title,
             artists = artists,
             albumTitle = album,
             durationMs = o.optLong("durationMs", 0L),
-            coverUrl = coverUrl(o.optString("coverUri")),
+            coverUrl = coverUrl(o.optionalString("coverUri")),
             isAvailable = o.optBoolean("available", true),
             liked = null,
             artistRefs = artistRefs,
             albumId = firstAlbum?.idOf("id"),
             backgroundVideoUri = videoUri,
             backgroundVideoId = videoId,
+            specialAudio = YandexSpecialAudio.fromFlags(specialFlags),
+            audioMetadata = parseAudioMetadata(o, origin),
         )
     }
 
@@ -390,6 +624,64 @@ internal open class YandexApi(
     private data class LyricsInfo(val link: String, val holder: String?)
 
     private data class DownloadOption(val bitrateKbps: Int, val url: String, val direct: Boolean)
+
+    /**
+     * Sends listening events to `POST /plays?client-now=`, as the official Android client does. Any 2xx answer is
+     * success; the body is not read. A non-2xx answer maps to a failure like the other calls. Sent with the official
+     * Android client identity and the device header from [yandexDeviceHeader] (#1287 comment 7318596979).
+     * Not sent by the app: the DEV switch in YandexPlaysSender is off.
+     */
+    fun plays(
+        token: String,
+        events: List<YandexPlayEvent>,
+        clientNowMs: Long,
+        deviceHeader: String,
+    ): ProviderResult<Unit> {
+        val now = formatUtcMillis(clientNowMs)
+        return try {
+            val code = sendPlays(token, events, now, deviceHeader).code
+            if (code in 200..299) ProviderResult.Success(Unit)
+            else ProviderResult.Failure(YandexAuth.failureForCode(code))
+        } catch (e: IOException) {
+            ProviderResult.Failure(MusicProviderFailure.Network)
+        }
+    }
+
+    /**
+     * The HTTP status of one `/plays` request, or null when the network failed. For the DEV probe, which shows the answer
+     * and no body. Sent exactly as [plays] sends it.
+     */
+    fun playsStatus(token: String, events: List<YandexPlayEvent>, clientNowMs: Long, deviceHeader: String): Int? =
+        try {
+            sendPlays(token, events, formatUtcMillis(clientNowMs), deviceHeader).code
+        } catch (e: IOException) {
+            null
+        }
+
+    /**
+     * The status and the body of one `/plays` request, for the DEV debug button. The body has the token removed and is
+     * capped (see [redactPlaysBody]). Null when the network failed.
+     */
+    fun playsReport(token: String, events: List<YandexPlayEvent>, clientNowMs: Long, deviceHeader: String): YandexPlaysReport? =
+        try {
+            val response = sendPlays(token, events, formatUtcMillis(clientNowMs), deviceHeader)
+            YandexPlaysReport(response.code, redactPlaysBody(response.body, token))
+        } catch (e: IOException) {
+            null
+        }
+
+    private fun sendPlays(token: String, events: List<YandexPlayEvent>, now: String, deviceHeader: String): YandexResponse {
+        val url = YandexConfig.API_BASE + "/plays?client-now=" + encode(now)
+        val headers = mapOf(
+            "X-Yandex-Music-Client-Now" to now,
+            "X-Request-Id" to UUID.randomUUID().toString(),
+            "X-Yandex-Music-Device" to deviceHeader,
+        )
+        return http.postJson(
+            url, playsBody(events).toString(), token,
+            headers = headers, clientHeader = YandexConfig.PLAYS_CLIENT_HEADER,
+        )
+    }
 
     /**
      * One authenticated JSON call. [map] receives the whole response object and returns null when the shape is
@@ -435,178 +727,10 @@ internal open class YandexApi(
         ProviderResult.Failure(MusicProviderFailure.Network)
     }
 
-    private fun JSONObject.result(): JSONObject = optJSONObject("result") ?: this
-
-    private fun JSONObject.resultArray(): JSONArray = optJSONArray("result") ?: JSONArray()
-
     private fun JSONArray.tracks(): List<ProviderTrack> {
         trackCanvasShapeSummary(this)?.let(onCanvasDiagnostics)
         return (0 until length()).mapNotNull { optJSONObject(it)?.let { obj -> parseTrack(obj) } }
     }
 
-    private fun JSONObject.idOf(name: String): String? =
-        if (has(name) && !isNull(name)) opt(name).toString().takeIf { it.isNotBlank() } else null
-
-    private fun coverUrl(raw: String?): String? =
-        raw?.takeIf { it.isNotBlank() }?.let { "https://" + it.replace("%%", "200x200") }
-
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
-}
-
-/**
- * Reads the account from an /account/status body. The subscription flag is looked for under the keys the
- * official client has been seen to use; any of them set to true counts as a subscription.
- */
-internal fun parseAccountStatus(root: JSONObject): YandexAccount? {
-    val result = root.optJSONObject("result") ?: root
-    val account = result.optJSONObject("account") ?: return null
-    val uid = if (account.has("uid") && !account.isNull("uid")) {
-        account.opt("uid").toString().takeIf { it.isNotBlank() }
-    } else {
-        null
-    } ?: return null
-    val name = account.optString("displayName").ifBlank { account.optString("login") }
-    val plus = result.optJSONObject("plus")
-    val subscription = result.optJSONObject("subscription")
-    val hasPlus = listOf(
-        plus?.optBoolean("has_plus") == true,
-        plus?.optBoolean("hasPlus") == true,
-        subscription?.optBoolean("has_plus") == true,
-        subscription?.optBoolean("hasPlus") == true,
-        result.optBoolean("has_plus") == true,
-        account.optBoolean("has_plus") == true,
-    ).any { it }
-    return YandexAccount(uid = uid, displayName = name, hasPlus = hasPlus, plusSummary = plusSummary(result))
-}
-
-/** Keys whose short, plain string values help diagnose a refusal (error codes, status words). */
-private val SHOWN_STRING_KEYS = setOf("error", "errorCode", "code", "status", "type", "message")
-
-/**
- * Key names of a response and the types of its values, one level into "result". Only the short string values of
- * [SHOWN_STRING_KEYS] are shown, and only plain words; anything that could carry a token is dropped.
- */
-internal fun shapeSummary(root: JSONObject): String {
-    val parts = mutableListOf<String>()
-    fun describe(prefix: String, obj: JSONObject) {
-        for (key in obj.keys().asSequence().sorted()) {
-            val value = obj.opt(key)
-            val shown = when (value) {
-                is Boolean, is Number -> value.toString()
-                is JSONObject -> "object"
-                is JSONArray -> "array(${value.length()})"
-                null, JSONObject.NULL -> "null"
-                is String -> stringShape(key, value)
-                else -> "other"
-            }
-            parts += "$prefix$key=$shown"
-        }
-    }
-    describe("", root)
-    root.optJSONObject("result")?.let { describe("result.", it) }
-    return parts.joinToString(", ")
-}
-
-private fun stringShape(key: String, value: String): String {
-    val plain = value.length <= 60 && Regex("[\\p{L}\\p{N} _.:-]+").matches(value)
-    val safe = plain && listOf("oauth", "bearer", "token", "sign").none { value.contains(it, ignoreCase = true) }
-    return if (key in SHOWN_STRING_KEYS && safe) "\"$value\"" else "string"
-}
-
-/**
- * Key names and scalar values of the subscription-related objects, with no names, ids, tokens or other
- * strings. Logged in DEV to compare the service's answer with the flag the app derived.
- */
-internal fun plusSummary(result: JSONObject): String {
-    val parts = mutableListOf<String>()
-    for (section in listOf("plus", "subscription")) {
-        val obj = result.optJSONObject(section)
-        if (obj == null) {
-            parts += "$section=absent"
-            continue
-        }
-        for (key in obj.keys().asSequence().sorted()) {
-            val value = obj.opt(key)
-            val shown = when (value) {
-                is Boolean, is Number -> value.toString()
-                is JSONObject -> "object"
-                is JSONArray -> "array(${value.length()})"
-                null, JSONObject.NULL -> "null"
-                else -> "string"
-            }
-            parts += "$section.$key=$shown"
-        }
-    }
-    return parts.joinToString(", ")
-}
-
-private val ALLOWED_CANVAS_DIAG_KEYS = setOf(
-    "backgroundVideoUri",
-    "backgroundVideoId",
-    "videoUri",
-    "videoUrl",
-    "coverVideoUri",
-    "motionCover",
-    "canvas",
-)
-
-/**
- * Redacted summary of video/canvas/motion fields seen on track objects in a Yandex API response.
- * Reports only aggregated counts and allowlisted key value types (never scalar values, arbitrary key names,
- * URLs, hostnames, paths, tokens, or track ids).
- */
-internal fun trackCanvasShapeSummary(tracks: JSONArray): String? {
-    var checked = 0
-    var withBackgroundVideoUri = 0
-    var httpsCount = 0
-    var mp4Count = 0
-    var otherVideoKeys = 0
-    val allowlistedTypes = sortedMapOf<String, String>()
-    for (index in 0 until tracks.length()) {
-        val track = tracks.optJSONObject(index) ?: continue
-        checked += 1
-        val bgUri = track.opt("backgroundVideoUri") as? String
-        if (!bgUri.isNullOrBlank()) {
-            withBackgroundVideoUri += 1
-            if (bgUri.startsWith("https://", ignoreCase = true)) httpsCount += 1
-            val beforeQuery = bgUri.substringBefore('?')
-            if (beforeQuery.endsWith(".mp4", ignoreCase = true)) mp4Count += 1
-        }
-        for (key in track.keys()) {
-            if (key == "backgroundVideoUri") continue
-            val lower = key.lowercase()
-            if ("video" !in lower && "canvas" !in lower && "motion" !in lower) continue
-            if (key !in ALLOWED_CANVAS_DIAG_KEYS) {
-                otherVideoKeys += 1
-                continue
-            }
-            val value = track.opt(key)
-            val type = when (value) {
-                is Boolean -> "boolean"
-                is Number -> "number"
-                is JSONObject -> "object"
-                is JSONArray -> "array"
-                null, JSONObject.NULL -> "null"
-                is String -> if (value.isBlank()) "blank" else "string"
-                else -> "other"
-            }
-            allowlistedTypes.putIfAbsent(key, type)
-        }
-    }
-    if (checked == 0) return null
-    val parts = mutableListOf(
-        "canvas.checked=$checked",
-        "backgroundVideoUri=$withBackgroundVideoUri",
-    )
-    if (withBackgroundVideoUri > 0) {
-        parts += "scheme.https=$httpsCount"
-        parts += "ext.mp4=$mp4Count"
-    }
-    if (allowlistedTypes.isNotEmpty()) {
-        parts += "keys=[${allowlistedTypes.entries.joinToString(", ") { "${it.key}=${it.value}" }}]"
-    }
-    if (otherVideoKeys > 0) {
-        parts += "otherVideoKeys=$otherVideoKeys"
-    }
-    return parts.joinToString("; ")
 }

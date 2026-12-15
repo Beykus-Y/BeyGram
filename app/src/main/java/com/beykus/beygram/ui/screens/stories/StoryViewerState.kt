@@ -1,5 +1,8 @@
 package com.beykus.beygram.ui.screens.stories
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.beykus.beygram.diagnostics.StructuredEventLog
 import com.beykus.beygram.diagnostics.report.EventKind
 import com.beykus.beygram.diagnostics.report.Severity
@@ -124,4 +127,26 @@ internal fun logStoryViewerClose(reason: StoryViewerCloseReason, storyCount: Int
             "stories" to storyCount.coerceAtLeast(0).toString()
         )
     )
+}
+
+/** A temporary hold must never change the user's explicit playback choice. */
+internal class StoryPlaybackPause {
+    var manuallyPaused by mutableStateOf(false)
+        private set
+    private var held by mutableStateOf(false)
+
+    val isPaused: Boolean get() = manuallyPaused || held
+
+    fun toggleManual() {
+        manuallyPaused = !manuallyPaused
+    }
+
+    suspend fun holdUntilReleased(waitForRelease: suspend () -> Unit) {
+        held = true
+        try {
+            waitForRelease()
+        } finally {
+            held = false
+        }
+    }
 }

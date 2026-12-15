@@ -35,6 +35,8 @@ internal fun messagePlaybackOrigin(chatId: Long?, messageId: Long, accountId: St
 data class GrowingPlaybackSource(
     val totalSize: Long,
     val readablePrefix: () -> Long,
+    /** Confirmed fraction of the full file transferred, or null when the source cannot confirm it. */
+    val downloadProgress: (() -> Float?)? = null,
     val isComplete: () -> Boolean,
     /** Final local path once TDLib completes; may differ from the growing path. */
     val completedPath: () -> String?,
@@ -98,7 +100,9 @@ data class PlaybackItem(
     val trackTitle: String = title,
     val album: String = "",
     /** Stable identity of this queue occurrence. Equal to [key] unless a caller has a better occurrence id. */
-    val occurrenceId: String = key
+    val occurrenceId: String = key,
+    /** Where playback was started from, for the listening report's `from` (null when unknown). Set by the start call site. */
+    val launchContext: PlaybackLaunchContext? = null,
 ) {
     val isMusic: Boolean get() = kind == MediaKind.Audio
     val hasLocalSource: Boolean get() = path.isNotBlank() || growing != null

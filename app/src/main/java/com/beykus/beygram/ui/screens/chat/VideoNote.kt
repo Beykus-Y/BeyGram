@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateDpAsState
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -32,9 +33,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -73,6 +77,15 @@ import java.util.Date
 
 private val IDLE_SIZE = 220.dp
 internal val VideoNoteBackground = Brush.linearGradient(listOf(Color(0xFF2B2640), Color(0xFF17151D)))
+/** Applies the circular viewport at the AndroidView boundary, not only at an ancestor. */
+internal fun Modifier.videoNoteFrameClip(): Modifier = clip(CircleShape)
+
+/** Configures the actual playback TextureView to honor the same native circular outline. */
+internal fun configureVideoNotePlaybackTextureView(view: TextureView): TextureView = view.apply {
+    setOpaque(false)
+    outlineProvider = CircularVideoNoteOutlineProvider
+    clipToOutline = true
+}
 /** Состояние для кружка без миниатюры: не наблюдаем фиктивный файл с id 0, которого в хранилище нет. */
 private val NoThumbnailState = MutableStateFlow(MediaFileState(0)).asStateFlow()
 
@@ -106,14 +119,34 @@ private fun ProgressRing(fraction: () -> Float, scrubbing: () -> Boolean = { fal
 
 /** Автоматический кружок до приёма TDLib: кадр-заглушка с индикатором обработки или отправки. Его заменяет сообщение в ленте. */
 @Composable
-internal fun PendingVideoNoteBubble(pending: PendingVideoNote) {
+internal fun PendingVideoNoteBubble(
+    pending: PendingVideoNote,
+    decodeRawPoster: suspend (String) -> ImageBitmap? = ::decodePendingVideoNotePoster,
+) {
     val palette = beyGramPalette()
     // Время фиксируется при появлении кружка и не меняется, пока он переходит от обработки к отправке.
     val time = remember(pending.sessionName) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date()) }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.errorAnnouncement()) {
             Box(Modifier.size(IDLE_SIZE).clip(CircleShape).background(VideoNoteBackground), contentAlignment = Alignment.Center) {
-                pending.previewPath?.let { LocalMediaImage(it, Modifier.fillMaxSize()) }
+                val previewPath = pending.previewPath
+                if (previewPath != null) {
+                    LocalMediaImage(previewPath, Modifier.fillMaxSize())
+                } else if (pending.processing) {
+                    pending.rawPreviewPath?.let { path ->
+                        key(pending.accountId, pending.chatId, pending.topicId, pending.sessionName, path) {
+                            val poster by produceState<ImageBitmap?>(null) { value = decodeRawPoster(path) }
+                            poster?.let { frame ->
+                                Image(
+                                    bitmap = frame,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().testTag("pending-video-note-poster"),
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(modifier = Modifier.size(40.dp), color = Color.White, strokeWidth = 3.dp)
@@ -155,7 +188,8 @@ internal fun VideoNoteBubble(
     /** Repository-backed automatic thumbnail download; explicit playback still uses [downloadFile]. */
     autoDownloadFile: ((AutoDownloadRequest) -> Unit)? = null,
     outgoing: Boolean = false,
-    viewOnce: Boolean = false
+    viewOnce: Boolean = false,
+    localSpeech: LocalSpeechUi? = null,
 ) {
     // The bubble reads [file] without byte counters; the upload ring reads progress through the handle.
     val fileHandle = rememberMediaFile(media.fileId, observeFile)
@@ -171,6 +205,7 @@ internal fun VideoNoteBubble(
     val autoDownload = autoDownloadFile ?: LocalAutoDownloadFile.current
     val label = media.kind.label(hostContext)
     val key = media.playbackKey(accountId, origin)
+    val localControl = localSpeech?.let { rememberLocalSpeechControl(key, it) }
     val playbackState = PlaybackEngine.speechState.collectAsStateWithLifecycle()
     // Общий плеер читает только кружок, который играет: у остальных значение null, и на каждом шаге прогресса они не перерисовываются.
     val circle = remember(key) { derivedStateOf { playbackState.value.takeIf { it.item?.key == key } } }.value
@@ -273,8 +308,13 @@ internal fun VideoNoteBubble(
             animationSpec = expandMotion.animationSpec(),
             label = "video note size"
         )
-        Column(horizontalAlignment = Alignment.End) {
-            Box(Modifier.size(minOf(size, availableWidth)).then(if (highlighted) Modifier.border(2.dp, palette.accent, CircleShape) else Modifier)) {
+        val circleSize = minOf(size, availableWidth)
+        Column(horizontalAlignment = if (localControl != null && !outgoing) Alignment.Start else Alignment.End) {
+            Box(
+                Modifier.size(circleSize)
+                    .testTag("video-note-frame:${media.fileId}")
+                    .then(if (highlighted) Modifier.border(2.dp, palette.accent, CircleShape) else Modifier)
+            ) {
                 Box(
                     Modifier.fillMaxSize().clip(CircleShape).background(VideoNoteBackground)
                         .then(
@@ -299,8 +339,10 @@ internal fun VideoNoteBubble(
                     else if (!media.isSecret) media.minithumbnail?.let { MinithumbnailImage(it, Modifier.fillMaxSize()) }
                     // Кадры выводятся в общий плеер, пока кружок показан. Звук от них не зависит: без экрана он продолжает играть.
                     if (showing) AndroidView(
-                        factory = { TextureView(it).apply { setOpaque(false) } },
+                        factory = { configureVideoNotePlaybackTextureView(TextureView(it)) },
                         update = {
+                            // Keep the View-level mask in place even if AndroidView reuses this instance.
+                            configureVideoNotePlaybackTextureView(it)
                             VideoNoteInlineSurfaceRegistry.register(row)
                             PlaybackEngine.attachSpeechVideo(key, row, it)
                         },
@@ -308,7 +350,10 @@ internal fun VideoNoteBubble(
                             VideoNoteInlineSurfaceRegistry.unregister(row)
                             PlaybackEngine.detachSpeechVideo(row)
                         },
-                        modifier = Modifier.fillMaxSize()
+                        // TextureView is hosted by AndroidView. Keep the clip on the view boundary as well as
+                        // on its Compose parent so lifting this bubble into the context popup cannot expose
+                        // the rectangular video surface during the handoff.
+                        modifier = Modifier.fillMaxSize().videoNoteFrameClip()
                     )
                     // Свой кружок во время загрузки на сервер: кольцо показывает прогресс, после приёма кружок принимает обычный вид.
                     if (showing) ProgressRing({ scrubFraction ?: fraction }, { scrubFraction != null })
@@ -328,14 +373,31 @@ internal fun VideoNoteBubble(
                     if (path == null && (waitingForCircle || file.isDownloading)) CircularProgressIndicator(modifier = Modifier.size(40.dp), color = Color.White, strokeWidth = 3.dp)
                     if (path == null && file.error != null && !waitingForCircle) Text(stringResource(R.string.video_note_download_failed), color = Color.White, fontSize = 12.sp,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
-                    if (!showing) Icon(Icons.Rounded.VolumeOff, contentDescription = null, tint = Color.White,
-                        modifier = Modifier.align(if (outgoing) Alignment.TopStart else Alignment.TopEnd).padding(10.dp).size(28.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).padding(6.dp))
+                    if (!showing) Icon(
+                        Icons.Rounded.VolumeOff,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier
+                            .align(if (outgoing) Alignment.TopStart else Alignment.TopEnd)
+                            // The square's corner is outside the clip; inset to the circle's diagonal boundary.
+                            .padding(circleSize * 0.1464466f + 2.dp)
+                            .size(28.dp)
+                            .testTag("video-note-muted:${media.fileId}")
+                            .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                            .padding(6.dp),
+                    )
                 }
                 VideoNoteMetadata(
                     durationText = duration(shownSeconds), time = time, statusIcon = statusIcon,
                     statusDescription = statusDescription, outgoing = outgoing, modifier = Modifier.matchParentSize()
                 )
-                if (transcriptEligible) {
+                if (localSpeech != null && localControl != null) {
+                    LocalSpeechButton(
+                        localSpeech, localControl,
+                        modifier = Modifier.align(if (outgoing) Alignment.TopEnd else Alignment.TopStart),
+                        onVideo = true,
+                    )
+                } else if (transcriptEligible) {
                     IconButton(
                         onClick = {
                             transcriptOpen = !transcriptOpen
@@ -362,7 +424,9 @@ internal fun VideoNoteBubble(
             if (playing && showing) Box(Modifier.width(size), contentAlignment = Alignment.Center) {
                 PlaybackSpeedMenu()
             }
-            if (transcriptOpen && transcriptEligible) TranscriptionSection(
+            if (localSpeech != null && localControl != null) {
+                LocalSpeechSection(localSpeech, key, localControl.expanded, Modifier.width(size))
+            } else if (transcriptOpen && transcriptEligible) TranscriptionSection(
                 media = media,
                 requestPending = transcriptionRequestPending,
                 requestError = transcriptionRequestError,

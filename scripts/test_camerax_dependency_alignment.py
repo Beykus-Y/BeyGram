@@ -14,6 +14,7 @@ GRADLE_APP = ROOT / "app" / "build.gradle.kts"
 CAMERA_MODULES = {
     "camera-camera2",
     "camera-core",
+    "camera-extensions",
     "camera-lifecycle",
     "camera-video",
     "camera-view",

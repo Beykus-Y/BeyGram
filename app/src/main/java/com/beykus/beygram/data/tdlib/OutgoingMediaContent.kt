@@ -50,23 +50,17 @@ internal fun OutgoingMedia.toInputContent(
             this.hasSpoiler = this@toInputContent.hasSpoiler && selfDestructType == null
         }
         MediaKind.VideoNote -> TdApi.InputMessageVideoNote().apply {
-            videoNote = local
-            thumbnail = thumb
-            duration = durationSeconds
-            length = this@toInputContent.width
+            videoNote = TdApi.InputVideoNote(local, thumb, durationSeconds, this@toInputContent.width)
+            this.selfDestructType = selfDestructType
         }
         MediaKind.Voice -> TdApi.InputMessageVoiceNote().apply {
-            voiceNote = local
-            duration = durationSeconds
-            waveform = this@toInputContent.waveform
+            voiceNote = TdApi.InputVoiceNote(local, durationSeconds, this@toInputContent.waveform)
             this.caption = formattedCaption
+            this.selfDestructType = selfDestructType
         }
         // Stickers and GIFs must keep their native bubble type instead of falling back to a document.
         MediaKind.Sticker -> TdApi.InputMessageSticker().apply {
-            sticker = local
-            thumbnail = thumb
-            width = this@toInputContent.width
-            height = this@toInputContent.height
+            sticker = TdApi.InputSticker(local, thumb, this@toInputContent.width, this@toInputContent.height)
             emoji = this@toInputContent.emoji
         }
         MediaKind.Animation -> TdApi.InputMessageAnimation().apply {

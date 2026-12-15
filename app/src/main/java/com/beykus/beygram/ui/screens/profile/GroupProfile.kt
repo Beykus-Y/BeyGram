@@ -250,7 +250,7 @@ internal fun GroupProfileScreen(
             }
             item(key = "rows") {
                 Column {
-                    ProfileRowsCard(profileRows(context, info, withSharedCounts = sharedMessages == null))
+                    ProfileRowsCard(profileRows(context, info, withSharedCounts = sharedMessages == null), onOpenMessageEntity)
                     chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
                     if (onManage != null && info.groupAdmin?.canManageAnything == true) {
                         GroupManagementEntry(info.kind, onManage)

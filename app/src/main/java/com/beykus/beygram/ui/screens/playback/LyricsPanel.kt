@@ -64,11 +64,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -86,6 +91,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -98,6 +104,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.R
 import com.beykus.beygram.data.lyrics.AppLyricsRepository
 import com.beykus.beygram.data.lyrics.LyricsSettingsStore
@@ -110,15 +117,26 @@ import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.data.music.provider.YANDEX_TRACK_KEY_PREFIX
 import com.beykus.beygram.data.yandex.YandexConfig
 import com.beykus.beygram.domain.lyrics.LyricsDocument
+import com.beykus.beygram.domain.lyrics.LyricsAudioUsePolicy
 import com.beykus.beygram.domain.lyrics.LyricsLoadState
 import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsSyncMode
+import com.beykus.beygram.domain.lyrics.LyricsTimeline
 import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.RichLyricLine
+import com.beykus.beygram.domain.lyrics.lyricsAudioUsePolicy
 import com.beykus.beygram.domain.lyrics.SyncedLyrics
 import com.beykus.beygram.domain.music.TrackIdentity
+import com.beykus.beygram.media.bgbeat.BgBeatAnalysis
+import com.beykus.beygram.media.bgbeat.BgBeatManager
+import com.beykus.beygram.media.bgbeat.BgBeatUiState
 import com.beykus.beygram.playback.PlaybackEngine
+import com.beykus.beygram.playback.PlaybackItem
+import com.beykus.beygram.playback.localCopyReady
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.beykus.beygram.ui.components.BeyGramSheet
 import com.beykus.beygram.ui.components.rememberBeyGramSheetState
 import com.beykus.beygram.ui.components.TextButton
@@ -132,6 +150,71 @@ import com.beykus.beygram.ui.motion.rememberMotionSpec
 import com.beykus.beygram.ui.motion.scrollToItemRespectingMotion
 import com.beykus.beygram.ui.screens.music.rememberProviderCover
 import com.beykus.beygram.domain.lyrics.LyricLine as TimedLyricLine
+
+internal val LocalOpenSpeechSettings = staticCompositionLocalOf<(() -> Unit)?> { null }
+internal val LocalOpenSpeechExperiments = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+internal data class LyricsSheetTrackScope(
+    val accountId: String,
+    val playbackKey: String,
+    val occurrenceId: String,
+)
+
+internal data class BoundLyricsStyleSheet(
+    val track: LyricsSheetTrackScope,
+    val selectedLine: String?,
+)
+
+internal data class LyricsAudioDownloadStatus(
+    val downloading: Boolean = false,
+    /** Null is deliberately indeterminate: the source cannot confirm a complete-file byte count. */
+    val progressFraction: Float? = null,
+    /** Set only after the current source confirms completion and publishes its readable final file. */
+    val completedLocalPath: String? = null,
+)
+
+/** The speech path may use a confirmed final file even while the player retains its growing reader. */
+internal fun lyricsSpeechTrack(
+    item: PlaybackItem,
+    identity: TrackIdentity,
+    download: LyricsAudioDownloadStatus,
+): TrackIdentity {
+    val localPath = (if (item.growing != null) download.completedLocalPath else identity.localFilePath)
+        ?.takeIf(::localCopyReady)
+    return if (localPath == identity.localFilePath) identity else identity.copy(localFilePath = localPath)
+}
+
+@Composable
+internal fun rememberLyricsAudioDownloadState(item: PlaybackItem): State<LyricsAudioDownloadStatus> {
+    val source = item.growing
+    fun snapshot(): LyricsAudioDownloadStatus {
+        if (source == null) return LyricsAudioDownloadStatus()
+        if (runCatching { source.isComplete() }.getOrDefault(false)) {
+            val path = runCatching { source.completedPath() }.getOrNull()
+                ?.takeUnless { it.endsWith(".temp") }
+                ?.takeIf(::localCopyReady)
+            return LyricsAudioDownloadStatus(completedLocalPath = path)
+        }
+        val downloading = runCatching { source.isDownloading() }.getOrDefault(false)
+        if (!downloading) return LyricsAudioDownloadStatus()
+        val progress = runCatching { source.downloadProgress?.invoke() }.getOrNull()
+            ?.takeIf { it.isFinite() && it in 0f..1f }
+        return LyricsAudioDownloadStatus(downloading = true, progressFraction = progress)
+    }
+    // produceState alone restarts its producer but otherwise retains the old value across keys.
+    // Replace both state and producer so the next occurrence never observes another track's final path.
+    return key(item.accountId, item.key, item.occurrenceId, item.fileId, source) {
+        produceState(initialValue = remember { snapshot() }) {
+            if (source == null) return@produceState
+            while (true) {
+                val status = snapshot()
+                value = status
+                if (status.completedLocalPath != null) break
+                delay(500)
+            }
+        }
+    }
+}
 
 /** What the lyrics view shows for one track. Failures are mapped to reasons, never to raw provider text. */
 internal sealed interface YandexLyricsState {
@@ -217,24 +300,29 @@ internal fun LyricsPanel(
     fetchLyrics: (suspend (String) -> YandexLyricsState)? = null,
     positionMsOverride: State<Long>? = null,
     onSeekToMs: ((Long) -> Unit)? = null,
-    showTimeline: Boolean = positionMsOverride == null
+    showTimeline: Boolean = positionMsOverride == null,
+    ambientAccent: Color? = null,
+    ambientTrackKey: String? = null
 ) {
     val context = LocalContext.current
     val styleConfig = rememberLyricsStyleConfig()
     val isYandexTrack = player.item.key.startsWith(YANDEX_TRACK_KEY_PREFIX)
     val trackId = remember(player.item.key) { player.item.key.removePrefix(YANDEX_TRACK_KEY_PREFIX) }
+    val providerCover = rememberProviderCover(ProviderTracks.byKey(player.item.key)?.coverUrl)
+    val artworkPath = player.item.artworkPath?.takeIf { it.isNotBlank() } ?: providerCover
+    val audioPath = player.item.path.takeIf { it.isNotBlank() }
     var retryNonce by remember(player.item.key) { mutableIntStateOf(0) }
-    var styleSheetOpen by remember { mutableStateOf(false) }
-    var selectedLineForSheet by remember { mutableStateOf<String?>(null) }
+    val sheetTrackScope = remember(player.item.accountId, player.item.key, player.item.occurrenceId) {
+        LyricsSheetTrackScope(player.item.accountId, player.item.key, player.item.occurrenceId)
+    }
+    var styleSheetRequest by remember { mutableStateOf<BoundLyricsStyleSheet?>(null) }
+    val activeStyleSheet = styleSheetRequest?.takeIf { it.track == sheetTrackScope }
+    val currentSheetTrackScope by rememberUpdatedState(sheetTrackScope)
+    LaunchedEffect(sheetTrackScope) {
+        if (styleSheetRequest?.track != sheetTrackScope) styleSheetRequest = null
+    }
 
     val fallbackDurationMs = player.item.durationSeconds.coerceAtLeast(0) * 1000L
-    val smoothPosition: State<Long> = if (positionMsOverride != null) {
-        positionMsOverride
-    } else {
-        val pos = rememberPlaybackPositionUi()
-        val duration = pos.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
-        rememberSmoothPositionMs(pos.positionMs, duration, player.playing, player.speed)
-    }
 
     val seekHandler: (Long) -> Unit = onSeekToMs ?: { targetMs ->
         val duration = PlaybackEngine.state.value.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
@@ -247,13 +335,22 @@ internal fun LyricsPanel(
     val sourceSettingsFlow = remember(context) { LyricsSettingsStore.flow(context) }
     val sourceSettings by sourceSettingsFlow.collectAsStateWithLifecycle()
     val originChat = if (fetchLyrics == null) rememberOriginChat(player.item.origin) else null
-    val trackIdentity = remember(player.item.key, originChat?.hasProtectedContent, fallbackDurationMs) {
+    val trackIdentity = remember(player.item, originChat?.hasProtectedContent, fallbackDurationMs) {
         TrackIdentity.fromPlaybackItem(
             item = player.item,
             protectedChat = originChat?.hasProtectedContent,
             durationOverrideMs = fallbackDurationMs,
         )
     }
+    val audioDownload by rememberLyricsAudioDownloadState(player.item)
+    // File readiness is tied to track/transfer changes, not position updates or progress ticks.
+    val speechTrack = remember(player.item, trackIdentity, audioDownload.completedLocalPath) {
+        lyricsSpeechTrack(player.item, trackIdentity, audioDownload)
+    }
+    val audioUsePolicy = remember(speechTrack) {
+        lyricsAudioUsePolicy(track = speechTrack, hasLocalAudio = speechTrack.localFilePath != null)
+    }
+    val currentCanExportLine by rememberUpdatedState(audioUsePolicy.canExportDisplayedLyrics)
 
     val legacyState: YandexLyricsState? = if (fetchLyrics != null) {
         rememberLyricsState(trackId = player.item.key, retryNonce = retryNonce, fetch = fetchLyrics)
@@ -261,7 +358,7 @@ internal fun LyricsPanel(
         null
     }
 
-    var v2State by remember(player.item.key) { mutableStateOf<LyricsLoadState>(LyricsLoadState.Loading) }
+    var v2State by remember(trackIdentity, sourceSettings) { mutableStateOf<LyricsLoadState>(LyricsLoadState.Loading) }
     if (fetchLyrics == null) {
         LaunchedEffect(trackIdentity, sourceSettings, retryNonce) {
             v2State = LyricsLoadState.Loading
@@ -271,6 +368,50 @@ internal fun LyricsPanel(
         }
     }
 
+    val kinetic = styleConfig.kineticAvailable && styleConfig.kineticSelected
+    val reducedMotion by rememberMotionInstant(MotionToken.MicroFeedback)
+    val motion = styleConfig.kinetic.copy(
+        style = styleConfig.motion,
+        reducedMotion = styleConfig.kinetic.reducedMotion || reducedMotion,
+    )
+    val visualSceneArtworkRequest = artworkRequestKey(artworkPath, audioPath)
+    var loadedVisualSceneArtwork by remember(visualSceneArtworkRequest, player.item.occurrenceId) {
+        mutableStateOf(
+            cachedArtworkForRequestAndTrack(visualSceneArtworkRequest, player.item.occurrenceId),
+        )
+    }
+    val visualSceneArtwork = if (styleConfig.kineticAvailable && styleConfig.kineticSelected &&
+        styleConfig.visualSceneCoverEnabled
+    ) {
+        loadedVisualSceneArtwork
+            ?: cachedArtworkForRequestAndTrack(visualSceneArtworkRequest, player.item.occurrenceId)
+    } else {
+        null
+    }
+    val onVisualSceneArtworkReady: (String, String?, android.graphics.Bitmap) -> Unit = { requestKey, trackKey, bitmap ->
+        if (requestKey == visualSceneArtworkRequest && trackKey == player.item.occurrenceId &&
+            cachedArtworkForRequestAndTrack(requestKey, trackKey) === bitmap
+        ) {
+            loadedVisualSceneArtwork = bitmap
+        }
+    }
+    val speechLyrics = if (fetchLyrics == null) {
+        rememberKineticSpeech(
+            speechTrack,
+            v2State,
+            player.intentPlaying,
+            hasLocalAudio = speechTrack.localFilePath != null,
+        )
+    } else null
+    val speechDocument = speechLyrics?.state?.let { state -> state.document.takeUnless { state.showOriginal } }
+    val visibleLyrics = speechDocument?.let { LyricsLoadState.Ready(it) } ?: v2State
+    val ready = visibleLyrics as? LyricsLoadState.Ready
+    val needsPosition = legacyState is YandexLyricsState.Ready || (ready != null && ready.document.syncMode != LyricsSyncMode.Plain)
+    val lyricsPosition = positionMsOverride ?: if (needsPosition) {
+        rememberLyricsPosition(player, targetFps = if (kinetic) motion.frameRate else 60)
+    } else {
+        remember { mutableLongStateOf(-1L) }
+    }
     val backFocus = remember { FocusRequester() }
     val ioScope = rememberCoroutineScope()
     LaunchedEffect(Unit) { runCatching { backFocus.requestFocus() } }
@@ -278,25 +419,31 @@ internal fun LyricsPanel(
     Column(modifier.fillMaxSize()) {
         LyricsHeader(
             player = player,
+            providerCover = providerCover,
+            onArtworkReady = onVisualSceneArtworkReady,
             onBack = onBack,
             onOpenStyle = {
-                selectedLineForSheet = null
-                styleSheetOpen = true
+                styleSheetRequest = BoundLyricsStyleSheet(sheetTrackScope, null)
             },
             backFocus = backFocus
         )
+        KaraokeVocalSwitch(
+            trackKey = player.item.key,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            compact = true,
+        )
+        speechLyrics?.let { KineticSpeechControls(it) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (legacyState != null) {
                 LyricsContent(
                     trackKey = player.item.key,
                     state = legacyState,
-                    positionMs = smoothPosition,
+                    positionMs = lyricsPosition,
                     playing = player.playing,
                     style = styleConfig,
                     onSeekToMs = seekHandler,
                     onLongPressLine = { lineText ->
-                        selectedLineForSheet = lineText
-                        styleSheetOpen = true
+                        styleSheetRequest = BoundLyricsStyleSheet(sheetTrackScope, lineText)
                     },
                     onRetry = {
                         if (isYandexTrack) {
@@ -308,18 +455,31 @@ internal fun LyricsPanel(
             } else {
                 LyricsContentV2(
                     trackKey = player.item.key,
-                    state = v2State,
-                    positionMs = smoothPosition,
+                    accountId = player.item.accountId,
+                    motion = motion,
+                    state = visibleLyrics,
+                    positionMs = lyricsPosition,
                     playing = player.playing,
                     style = styleConfig,
+                    ambientAccent = ambientAccent,
+                    ambientTrackKey = ambientTrackKey,
+                    visualSceneArtwork = visualSceneArtwork,
+                    visualSceneArtworkIdentity = player.item.key,
                     onSeekToMs = seekHandler,
                     onLongPressLine = { lineText ->
-                        selectedLineForSheet = lineText
-                        styleSheetOpen = true
+                        styleSheetRequest = BoundLyricsStyleSheet(sheetTrackScope, lineText)
                     },
                     onEnableExternal = {
                         LyricsSettingsStore.setExternalLookupEnabled(context, true)
                     },
+                    localPolicyNotice = audioUsePolicy.takeIf {
+                        v2State is LyricsLoadState.Unavailable &&
+                            (v2State as LyricsLoadState.Unavailable).reason == LyricsUnavailableReasonV2.NoText
+                    },
+                    noTextSpeech = speechLyrics,
+                    audioDownload = audioDownload,
+                    onOpenSpeechSettings = LocalOpenSpeechSettings.current,
+                    onOpenSpeechExperiments = LocalOpenSpeechExperiments.current,
                     onRetry = {
                         if (isYandexTrack) {
                             MusicProviders.yandex(context)?.invalidateLyrics(trackId)
@@ -338,11 +498,11 @@ internal fun LyricsPanel(
         LyricsTransportBar(player = player)
     }
 
-    if (styleSheetOpen) {
+    if (activeStyleSheet != null) {
         LyricsStyleSheet(
             config = styleConfig,
             sourceSettings = sourceSettings,
-            selectedLine = selectedLineForSheet,
+            selectedLine = activeStyleSheet.selectedLine,
             onUpdate = { transform -> LyricsStyleStore.update(context, transform) },
             onToggleExternal = {
                 LyricsSettingsStore.setExternalLookupEnabled(context, !sourceSettings.externalLookupEnabled)
@@ -353,20 +513,29 @@ internal fun LyricsPanel(
                     Toast.makeText(context, R.string.lyrics_cache_cleared, Toast.LENGTH_SHORT).show()
                 }
             },
+            canCopyLine = activeStyleSheet.selectedLine != null && audioUsePolicy.canExportDisplayedLyrics,
             onCopyLine = { text ->
+                val request = styleSheetRequest
+                if (request == null || request.track != currentSheetTrackScope || request.selectedLine != text ||
+                    !currentCanExportLine
+                ) return@LyricsStyleSheet
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 clipboard?.setPrimaryClip(ClipData.newPlainText("lyric", text))
                 Toast.makeText(context, R.string.lyrics_copied, Toast.LENGTH_SHORT).show()
-                styleSheetOpen = false
+                styleSheetRequest = null
             },
-            onDismiss = { styleSheetOpen = false }
+            onDismiss = {
+                if (styleSheetRequest == activeStyleSheet) styleSheetRequest = null
+            }
         )
     }
 }
 
 @Composable
-private fun LyricsHeader(
+internal fun LyricsHeader(
     player: MusicPlayerUi,
+    providerCover: String?,
+    onArtworkReady: (String, String?, android.graphics.Bitmap) -> Unit,
     onBack: () -> Unit,
     onOpenStyle: () -> Unit,
     backFocus: FocusRequester
@@ -374,7 +543,6 @@ private fun LyricsHeader(
     val palette = beyGramPalette()
     val haptic = LocalHapticFeedback.current
     val swipeThresholdPx = with(LocalDensity.current) { 64.dp.toPx() }
-    val providerCover = rememberProviderCover(ProviderTracks.byKey(player.item.key)?.coverUrl)
     val title = player.item.musicTitle().ifBlank { stringResource(R.string.media_kind_audio) }
     val artist = player.item.musicArtist()
 
@@ -438,7 +606,8 @@ private fun LyricsHeader(
                 border = palette.divider.copy(alpha = 0.5f),
                 holdPrevious = true,
                 trackKey = player.item.occurrenceId,
-                visualScope = player.item.origin?.accountId ?: "local"
+                visualScope = player.item.origin?.accountId ?: "local",
+                onArtworkReady = onArtworkReady,
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -476,7 +645,7 @@ private fun LyricsHeader(
 }
 
 @Composable
-private fun LyricsTransportBar(player: MusicPlayerUi) {
+internal fun LyricsTransportBar(player: MusicPlayerUi) {
     val palette = beyGramPalette()
     val playIcon = when {
         player.failed || player.ended -> Icons.Rounded.Replay
@@ -603,15 +772,26 @@ private fun LyricsUnavailableReason.messageRes(): Int = when (this) {
 }
 
 @Composable
-private fun LyricsContentV2(
+internal fun LyricsContentV2(
     trackKey: String,
+    accountId: String,
+    motion: KineticMotionOptions,
     state: LyricsLoadState,
     positionMs: State<Long>,
     playing: Boolean,
     style: LyricsStyleConfig,
+    ambientAccent: Color? = null,
+    ambientTrackKey: String? = null,
     onSeekToMs: (Long) -> Unit,
     onLongPressLine: (String) -> Unit,
     onEnableExternal: () -> Unit,
+    localPolicyNotice: LyricsAudioUsePolicy? = null,
+    noTextSpeech: KineticSpeechActions? = null,
+    audioDownload: LyricsAudioDownloadStatus = LyricsAudioDownloadStatus(),
+    visualSceneArtwork: android.graphics.Bitmap? = null,
+    visualSceneArtworkIdentity: String? = null,
+    onOpenSpeechSettings: (() -> Unit)? = null,
+    onOpenSpeechExperiments: (() -> Unit)? = null,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -620,7 +800,17 @@ private fun LyricsContentV2(
         LyricsLoadState.Loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = palette.accent)
         }
-        is LyricsLoadState.Unavailable -> Box(
+        is LyricsLoadState.Unavailable -> if (state.reason == LyricsUnavailableReasonV2.NoText && localPolicyNotice != null) {
+            Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                LyricsNoTextWithPolicy(
+                    policy = localPolicyNotice,
+                    actions = noTextSpeech,
+                    audioDownload = audioDownload,
+                    onOpenSpeechSettings = onOpenSpeechSettings,
+                    onOpenSpeechExperiments = onOpenSpeechExperiments,
+                )
+            }
+        } else Box(
             modifier.fillMaxSize().padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -660,16 +850,51 @@ private fun LyricsContentV2(
                 }
             }
         }
-        is LyricsLoadState.Ready -> ReadyLyricsV2(
-            trackKey = trackKey,
-            document = state.document,
-            positionMs = positionMs,
-            playing = playing,
-            style = style,
-            onSeekToMs = onSeekToMs,
-            onLongPressLine = onLongPressLine,
-            modifier = modifier
-        )
+        is LyricsLoadState.Ready -> {
+            if (style.kineticAvailable && style.kineticSelected && state.document.syncMode != LyricsSyncMode.Plain) {
+                val beat = if (motion.reactToMusic && !motion.reducedMotion && !motion.powerSaver) {
+                    val context = LocalContext.current
+                    val manager = remember(context) { BgBeatManager.getInstance(context) }
+                    val beatState by manager.uiState.collectAsStateWithLifecycle()
+                    val data = (beatState as? BgBeatUiState.Ready)
+                        ?.takeIf { it.itemKey == trackKey && it.accountId == accountId }
+                    val analysis = data?.analysis
+                    val prepared by produceState<Pair<BgBeatAnalysis, KineticBeatSignal>?>(null, analysis) {
+                        value = analysis?.let { source ->
+                            withContext(Dispatchers.Default) { source to KineticBeatSignal(source) }
+                        }
+                    }
+                    prepared?.takeIf { it.first === analysis }?.second
+                } else {
+                    null
+                }
+                BgKineticStage(
+                    trackKey = trackKey,
+                    document = state.document,
+                    position = positionMs,
+                    textSize = style.size,
+                    modifier = modifier,
+                    motion = motion,
+                    beatSignal = beat,
+                    ambientAccent = ambientAccent,
+                    ambientTrackKey = ambientTrackKey,
+                    visualSceneCoverEnabled = style.visualSceneCoverEnabled,
+                    artworkBitmap = visualSceneArtwork,
+                    artworkIdentity = visualSceneArtworkIdentity,
+                )
+            } else {
+                ReadyLyricsV2(
+                    trackKey = trackKey,
+                    document = state.document,
+                    positionMs = positionMs,
+                    playing = playing,
+                    style = style,
+                    onSeekToMs = onSeekToMs,
+                    onLongPressLine = onLongPressLine,
+                    modifier = modifier
+                )
+            }
+        }
     }
 }
 
@@ -693,8 +918,12 @@ private fun ReadyLyricsV2(
     val hasIntroPause = remember(document, isTimed) {
         isTimed && (document.lines.firstOrNull()?.startMs ?: 0L) >= 2_500L
     }
-    val active by remember(document, isTimed) {
-        derivedStateOf { if (!isTimed) -1 else document.activeLineIndex(positionMs.value) }
+    val timeline = remember(document) { LyricsTimeline(document) }
+    val latest by remember(document, positionMs) {
+        derivedStateOf { document.activeLineIndex(positionMs.value) }
+    }
+    val active by remember(timeline, positionMs) {
+        derivedStateOf { timeline.activeLineAt(positionMs.value, latest) }
     }
     val listMotionInstant = rememberMotionInstant(MotionToken.ListReorder)
     val microMotion = rememberMotionSpec(MotionToken.MicroFeedback)
@@ -797,7 +1026,7 @@ private fun ReadyLyricsV2(
                 if (hasIntroPause) {
                     item(key = "intro-pause") {
                         InstrumentalDotsRow(
-                            active = active == -1,
+                            active = latest == -1,
                             playing = playing,
                             centered = style.alignment == LyricsAlignment.Center,
                             reducedMotion = microMotion.isInstant || style.motion == LyricsMotionStyle.Calm
@@ -808,7 +1037,11 @@ private fun ReadyLyricsV2(
                     items = document.lines,
                     key = { index, line -> "$index:${line.startMs ?: -1L}" }
                 ) { index, line ->
-                    val phase = lyricLinePhase(index, active)
+                    val phase = when {
+                        index == active -> LyricLinePhase.Active
+                        index <= latest -> LyricLinePhase.Past
+                        else -> LyricLinePhase.Upcoming
+                    }
                     val lineStartMs = line.startMs ?: 0L
                     if (line.isInstrumental || line.text.isEmpty()) {
                         InstrumentalDotsRow(
@@ -1234,20 +1467,14 @@ private fun LyricRow(
             )
         }
         val words = richLine?.words.orEmpty()
-        if (isActive && !reduced && words.isNotEmpty() && positionMs != null) {
-            val highlightedWordCount by remember(words, positionMs) {
-                derivedStateOf {
-                    val pos = positionMs.value
-                    var count = 0
-                    for (w in words) {
-                        if (pos >= w.startMs) count++ else break
-                    }
-                    count
-                }
+        // Word emphasis is timing information, not decoration: reduced motion and Calm keep it.
+        if (isActive && words.isNotEmpty() && positionMs != null) {
+            val activeWord by remember(words, positionMs) {
+                derivedStateOf { activeWordIndex(words, positionMs.value) }
             }
             val dimColor = palette.textPrimary.copy(alpha = 0.55f)
             val accentColor = palette.accent
-            val annotated = remember(text, words, highlightedWordCount, accentColor, dimColor) {
+            val annotated = remember(text, words, activeWord, accentColor, dimColor) {
                 buildAnnotatedString {
                     var cursor = 0
                     for ((index, w) in words.withIndex()) {
@@ -1256,7 +1483,7 @@ private fun LyricRow(
                                 append(text.substring(cursor, w.startCharIndex))
                             }
                         }
-                        val wordColor = if (index < highlightedWordCount) accentColor else dimColor
+                        val wordColor = if (index == activeWord) accentColor else dimColor
                         withStyle(SpanStyle(color = wordColor)) {
                             append(text.substring(w.startCharIndex, w.endCharIndexExclusive))
                         }
@@ -1354,6 +1581,7 @@ private fun LyricsStyleSheet(
     onUpdate: ((LyricsStyleConfig) -> LyricsStyleConfig) -> Unit,
     onToggleExternal: () -> Unit,
     onClearCache: () -> Unit,
+    canCopyLine: Boolean,
     onCopyLine: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1381,28 +1609,37 @@ private fun LyricsStyleSheet(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 46.dp)
-                        .clip(styledShape(12.dp))
-                        .background(palette.accentSoft)
-                        .clickable(role = Role.Button) { onCopyLine(selectedLine) }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Rounded.ContentCopy,
-                        contentDescription = null,
-                        tint = palette.accentInk,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
+                if (canCopyLine) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp)
+                            .clip(styledShape(12.dp))
+                            .background(palette.accentSoft)
+                            .clickable(role = Role.Button) { onCopyLine(selectedLine) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            tint = palette.accentInk,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.lyrics_copy_line),
+                            color = palette.accentInk,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
                     Text(
-                        text = stringResource(R.string.lyrics_copy_line),
-                        color = palette.accentInk,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = stringResource(R.string.bg_speech_lyrics_restricted_export),
+                        color = palette.warningText,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                     )
                 }
                 Spacer(Modifier.height(14.dp))
@@ -1433,6 +1670,65 @@ private fun LyricsStyleSheet(
                     selected = config.visual == LyricsVisualStyle.Reading,
                     onClick = { onUpdate { it.copy(visual = LyricsVisualStyle.Reading) } }
                 )
+            }
+
+            if (config.kineticAvailable) {
+                LyricsOptionSection(stringResource(R.string.bg_kinetic_title)) {
+                    LyricsStyleChip(
+                        text = stringResource(R.string.bg_kinetic_standard),
+                        selected = !config.kineticSelected,
+                        onClick = { onUpdate { it.copy(kineticSelected = false) } }
+                    )
+                    LyricsStyleChip(
+                        text = stringResource(R.string.bg_kinetic_title),
+                        selected = config.kineticSelected,
+                        onClick = { onUpdate { it.copy(kineticSelected = true) } }
+                    )
+                }
+            }
+
+            if (config.kineticAvailable && config.kineticSelected) {
+                val options = config.kinetic
+                KineticDirectionPicker(options.direction) { direction ->
+                    onUpdate { it.copy(kinetic = it.kinetic.copy(direction = direction)) }
+                }
+                LyricsOptionSection(stringResource(R.string.bg_kinetic_title)) {
+                    LyricsStyleChip(stringResource(R.string.bg_kinetic_camera), options.followCamera) {
+                        onUpdate { it.copy(kinetic = options.copy(followCamera = !options.followCamera)) }
+                    }
+                    if (options.followCamera) {
+                        LyricsStyleChip(stringResource(R.string.kinetic_cinema_camera), options.cinemaCamera) {
+                            onUpdate { it.copy(kinetic = it.kinetic.copy(cinemaCamera = !it.kinetic.cinemaCamera)) }
+                        }
+                    }
+                    LyricsStyleChip(stringResource(R.string.bg_kinetic_music), options.reactToMusic) {
+                        onUpdate { it.copy(kinetic = options.copy(reactToMusic = !options.reactToMusic)) }
+                    }
+                    LyricsStyleChip(stringResource(R.string.bg_kinetic_reduce_motion), options.reducedMotion) {
+                        onUpdate { it.copy(kinetic = options.copy(reducedMotion = !options.reducedMotion)) }
+                    }
+                    LyricsStyleChip(stringResource(R.string.bg_kinetic_power_saver), options.powerSaver) {
+                        onUpdate { it.copy(kinetic = options.copy(powerSaver = !options.powerSaver)) }
+                    }
+                    LyricsStyleChip(
+                        stringResource(R.string.bg_kinetic_visual_scene_cover),
+                        config.visualSceneCoverEnabled,
+                    ) {
+                        onUpdate { it.copy(visualSceneCoverEnabled = !it.visualSceneCoverEnabled) }
+                    }
+                    if (BuildConfig.DEBUG) {
+                        LyricsStyleChip(stringResource(R.string.bg_kinetic_diagnostics), options.diagnostics) {
+                            onUpdate { it.copy(kinetic = options.copy(diagnostics = !options.diagnostics)) }
+                        }
+                    }
+                }
+                LyricsOptionSection(stringResource(R.string.bg_kinetic_frame_rate)) {
+                    for (fps in listOf(30, 60)) {
+                        LyricsStyleChip(stringResource(R.string.bg_kinetic_fps, fps), options.targetFps == fps) {
+                            onUpdate { it.copy(kinetic = options.copy(targetFps = fps, powerSaver = false)) }
+                        }
+                    }
+                }
             }
 
             LyricsOptionSection(stringResource(R.string.lyrics_motion_section)) {
@@ -1519,16 +1815,44 @@ private fun LyricsOptionSection(title: String, content: @Composable () -> Unit) 
 }
 
 @Composable
-private fun LyricsStyleChip(text: String, selected: Boolean, onClick: () -> Unit) {
+internal fun KineticDirectionPicker(current: KineticDirection, onSelect: (KineticDirection) -> Unit) {
+    LyricsOptionSection(stringResource(R.string.kinetic_direction)) {
+        KineticDirection.entries.forEach { direction ->
+            val label = when (direction) {
+                KineticDirection.Studio -> R.string.kinetic_direction_studio
+                KineticDirection.Ink -> R.string.kinetic_direction_ink
+                KineticDirection.Pulse -> R.string.kinetic_direction_pulse
+            }
+            // Let the picker preview each direction without running a second animation loop.
+            val face = when (direction) {
+                KineticDirection.Studio -> KineticSceneStyle.Default.main
+                KineticDirection.Ink -> kineticArtStyle(direction, 0, KineticSection.Verse).accent
+                KineticDirection.Pulse -> kineticArtStyle(direction, 0, KineticSection.Verse).main
+            }
+            LyricsStyleChip(stringResource(label), direction == current, face) { onSelect(direction) }
+        }
+    }
+}
+
+@Composable
+private fun LyricsStyleChip(
+    text: String,
+    selected: Boolean,
+    sample: KineticTypeSpec? = null,
+    onClick: () -> Unit,
+) {
     val palette = beyGramPalette()
     val shape = styledShape(22.dp)
     Box(
         Modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = if (sample != null) 48.dp else 44.dp)
             .clip(shape)
             .background(if (selected) palette.accent else Color.Transparent, shape)
             .border(1.dp, if (selected) palette.accent else palette.divider, shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .then(
+                if (sample == null) Modifier.clickable(role = Role.Button, onClick = onClick)
+                else Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1536,7 +1860,9 @@ private fun LyricsStyleChip(text: String, selected: Boolean, onClick: () -> Unit
             text = text,
             color = if (selected) palette.onAccent else palette.textPrimary,
             fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontFamily = sample?.family,
+            fontStyle = sample?.fontStyle,
+            fontWeight = sample?.weight ?: if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1
         )
     }

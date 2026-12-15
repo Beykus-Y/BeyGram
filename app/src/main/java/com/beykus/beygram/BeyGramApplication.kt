@@ -7,7 +7,9 @@ import com.beykus.beygram.analytics.AnalyticsSync
 import com.beykus.beygram.media.bgwave.BgWaveHub
 import com.beykus.beygram.media.bgwave.BgWaveListenerKeepAlive
 import com.beykus.beygram.data.music.MusicHistoryRecorder
+import com.beykus.beygram.data.music.MusicHistoryStartup
 import com.beykus.beygram.data.music.MusicLibraries
+import com.beykus.beygram.data.speech.MessageSpeechCache
 import com.beykus.beygram.data.tdlib.TdAccountRegistry
 import com.beykus.beygram.data.tdlib.TdLibBootstrap
 import com.beykus.beygram.data.tdlib.TdLibTelegramRepository
@@ -33,6 +35,13 @@ class BeyGramApplication : Application() {
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @Volatile private var directShareRepository: TelegramRepository? = null
     private var directShareJob: Job? = null
+    private val listenHistory = MusicHistoryStartup()
+
+    internal fun startListenHistoryWhenReady(auth: AuthState, hasRepository: Boolean) {
+        listenHistory.startWhenReady(auth, hasRepository) {
+            MusicHistoryRecorder.start(applicationScope, MusicLibraries.get(this))
+        }
+    }
 
     @Synchronized
     fun startDirectShare(repository: TelegramRepository) {
@@ -45,6 +54,10 @@ class BeyGramApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         PendingTextSendSessions.scheduleStartupQuarantine(this)
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching { MessageSpeechCache.purgeLegacy(cacheDir) }
+                .onFailure { Log.w("BeyGramSpeech", "Obsolete local transcript cache could not be removed") }
+        }
         MultiAccountDiagnostics.initialize(this)
         BgWaveHub.attachAudioManager(getSystemService(android.media.AudioManager::class.java), this)
         BgWaveHub.attachConnectivityManager(getSystemService(android.net.ConnectivityManager::class.java))
@@ -62,8 +75,6 @@ class BeyGramApplication : Application() {
         // Unattended update checks: one process-wide scheduler, independent of TDLib, of notifications and of any
         // screen. It only schedules; the actual request goes through the existing UpdateCoordinator.
         AutomaticUpdateChecks.get(this, applicationScope).start()
-        // Listen history is recorded for the whole process, so plays keep counting after the Activity is gone.
-        MusicHistoryRecorder.start(applicationScope, MusicLibraries.get(this))
         // Background notifications are the only work that needs TDLib without a screen. Starting the client only when they
         // run keeps a disabled feature from connecting after boot; the backend restores the local proxy for that client.
         if (TelegramNotificationService.shouldRun(this) && TdLibBootstrap(this).readiness().canCreateClient) {

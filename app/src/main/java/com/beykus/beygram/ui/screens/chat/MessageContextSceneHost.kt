@@ -1,14 +1,19 @@
 package com.beykus.beygram.ui.screens.chat
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MessageCapabilities
+import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.domain.model.ReactionOption
+import com.beykus.beygram.domain.model.CustomReactionAccess
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -28,9 +33,8 @@ internal fun messageContextSceneEligible(
     if (!message.supportsContextScene()) return false
     // The scene copy renders text, not the wave card; it must never expose the hidden invitation link as plain text.
     if (bgWaveStateOf(message) != null) return false
-    val media = message.media ?: return true
-    // A media bubble is foregrounded only while the reader may still act on it. An answer that has not arrived keeps
-    // the scene: deciding on an unknown would drop the bubble out of the scene and pull it back once capabilities load.
+    if (message.media == null) return true
+    // Unknown rights make the bubble a candidate only; the presentation defers drawing until the answer.
     return capabilities == null ||
         capabilities.canForward ||
         (capabilities.canCopy && message.text.isNotBlank())
@@ -57,6 +61,10 @@ internal data class MessageContextCallbacks(
     val onCopyLink: () -> Unit = {},
     val onCopyEntity: (() -> Unit)? = null,
     val onQuickReaction: ((ReactionOption) -> Unit)? = null,
+    val onQuickReactionAt: ((ReactionOption, Offset) -> Unit)? = null,
+    val reactionsExpanded: Boolean = false,
+    val reactionCatalog: ConversationRepository? = null,
+    val customReactionAccess: CustomReactionAccess = CustomReactionAccess.Unavailable,
     val onReactions: (() -> Unit)? = null,
     val onForward: () -> Unit = {},
     val onForwardCopy: () -> Unit = {},
@@ -80,6 +88,7 @@ internal fun MessageContextSceneHost(
     senderHeader: Boolean,
     anchorBounds: Rect?,
     paneBounds: Rect?,
+    composerBounds: Rect?,
     quoteMaxLength: Int,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     onDownloadFile: (Int) -> Unit,
@@ -87,12 +96,13 @@ internal fun MessageContextSceneHost(
     onQuoteFragment: (SelectedMessageQuote) -> Unit,
     onCopyFragment: (String) -> Unit,
     onForegroundVisible: (Boolean) -> Unit,
-    actions: MessageContextCallbacks
+    actions: MessageContextCallbacks,
+    translation: TranslationUiState? = null
 ) {
     val capabilities = actions.capabilities
-    val eligible = remember(chat.isSecret, chat.hasProtectedContent, message, capabilities) {
-        messageContextSceneEligible(chat, message, capabilities)
-    }
+    val presentation = rememberContextScenePresentation(chat, message, capabilities, capabilityLoadFailed = actions.error != null)
+    if (presentation == ContextScenePresentation.AwaitingMediaRights) return
+    val eligible = presentation == ContextScenePresentation.Lifted
     // TDLib already forbids this; keep a local guard so a stale capability response cannot expose view-once.
     val guarded = capabilities?.let { caps ->
         if (message.isViewOnce) caps.copy(canForward = false, canCopy = false, canGetLink = false, canEdit = false) else caps
@@ -100,6 +110,7 @@ internal fun MessageContextSceneHost(
     MessageContextPopover(
         anchorBounds = anchorBounds,
         paneBounds = paneBounds,
+        composerBounds = composerBounds,
         foreground = if (eligible) {
             { selection ->
                 MessageContextForegroundBubble(
@@ -107,6 +118,7 @@ internal fun MessageContextSceneHost(
                     isRead = isRead,
                     senderHeader = senderHeader,
                     selection = selection,
+                    translation = translation,
                     observeFile = observeFile,
                     onDownloadFile = onDownloadFile,
                     observeCustomEmoji = observeCustomEmoji
@@ -132,6 +144,7 @@ internal fun MessageContextSceneHost(
         observeFile = observeFile,
         onDownloadFile = onDownloadFile,
         onQuickReaction = actions.onQuickReaction,
+        onQuickReactionAt = actions.onQuickReactionAt,
         onClose = actions.onClose,
         onRetry = actions.onRetry,
         onReply = actions.onReply,
@@ -141,6 +154,9 @@ internal fun MessageContextSceneHost(
         onTogglePin = actions.onTogglePin,
         onCopyLink = actions.onCopyLink,
         onCopyEntity = actions.onCopyEntity,
+        reactionsExpanded = actions.reactionsExpanded,
+        reactionCatalog = actions.reactionCatalog,
+        customReactionAccess = actions.customReactionAccess,
         onReactions = actions.onReactions,
         onForward = actions.onForward,
         onForwardCopy = actions.onForwardCopy,
@@ -163,25 +179,39 @@ private fun MessageContextForegroundBubble(
     isRead: Boolean,
     senderHeader: Boolean,
     selection: MessageContextTextSelection?,
+    translation: TranslationUiState?,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     onDownloadFile: (Int) -> Unit,
     observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>
 ) {
-    MessageBubble(
-        message = message,
-        observeFile = observeFile,
-        onDownloadFile = onDownloadFile,
-        isRead = isRead,
-        onOpen = {},
-        onPlayed = {},
-        onAutoDownloadFile = {},
-        onReaction = { _, _ -> },
-        onMusicPlay = { _, _ -> },
-        animateSpecial = false,
-        observeCustomEmoji = observeCustomEmoji,
-        showSenderHeader = senderHeader,
-        paneInset = false,
-        contextTextSelection = selection,
-        contextScenePassive = true
-    )
+    val bubble: @Composable (Dp) -> Unit = { minHeight ->
+        MessageBubble(
+            message = message,
+            observeFile = observeFile,
+            onDownloadFile = onDownloadFile,
+            isRead = isRead,
+            onOpen = {},
+            onPlayed = {},
+            onAutoDownloadFile = {},
+            onReaction = { _, _ -> },
+            onMusicPlay = { _, _ -> },
+            animateSpecial = false,
+            observeCustomEmoji = observeCustomEmoji,
+            showSenderHeader = senderHeader,
+            paneInset = false,
+            translation = translation,
+            contextTextSelection = selection,
+            // Match the source footer's dimensions without creating another usable bot keyboard.
+            inlineContent = { InlineBotButtonRows(message, enabled = false) {} },
+            contextScenePassive = true,
+            contextBubbleMinHeight = minHeight
+        )
+    }
+    if (message.inlineKeyboard.isEmpty()) {
+        bubble(0.dp)
+    } else {
+        // The popup has the measured source height. TextField can measure slightly shorter than plain
+        // text; pin the shared keyboard/footer to the same bottom edge rather than moving its rows.
+        BoxWithConstraints { bubble(maxHeight) }
+    }
 }

@@ -27,6 +27,7 @@ data class GroupAdministratorRights(
     val canDeleteStories: Boolean = false,
     val canManageDirectMessages: Boolean = false,
     val canManageTags: Boolean = false,
+    val canSendWelcomeMessages: Boolean = false,
     val isAnonymous: Boolean = false
 )
 
@@ -406,6 +407,7 @@ fun constrainAdministratorRights(
         canDeleteStories = requested.canDeleteStories && viewerRights.canDeleteStories,
         canManageDirectMessages = requested.canManageDirectMessages && viewerRights.canManageDirectMessages,
         canManageTags = requested.canManageTags && viewerRights.canManageTags,
+        canSendWelcomeMessages = requested.canSendWelcomeMessages && viewerRights.canSendWelcomeMessages,
         isAnonymous = requested.isAnonymous
     )
 }

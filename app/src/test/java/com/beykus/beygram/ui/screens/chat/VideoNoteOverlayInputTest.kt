@@ -42,7 +42,7 @@ class VideoNoteOverlayInputTest {
                         context, owner, scope,
                         currentSettings = { error("No recording starts in this test") },
                         currentDestination = { error("No recording starts in this test") },
-                        onTakeReady = { _, _, _, _, _ -> },
+                        onTakeReady = { _, _, _, _, _, _ -> },
                         onError = {}
                     )
                 }

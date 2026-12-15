@@ -15,17 +15,23 @@ import com.beykus.beygram.domain.music.MetadataLookupDecision
 import com.beykus.beygram.domain.music.TrackIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.job
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import java.util.concurrent.TimeUnit
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 
 data class LrcLibHttpResponse(val code: Int, val body: String, val retryAfterSeconds: Long? = null)
 
@@ -42,7 +48,7 @@ class LrcLibLyricsSource(
     private val isExternalLookupEnabled: () -> Boolean,
     private val http: LrcLibHttpClient = DEFAULT_HTTP_CLIENT,
     private val userAgent: String = DEFAULT_USER_AGENT,
-) : LyricsSource {
+) : LyricsSource, AlternateLyricsSource {
 
     override val id: LyricsSourceId = LyricsSourceId.LrcLib
     override val isExternalNetwork: Boolean = true
@@ -83,30 +89,61 @@ class LrcLibLyricsSource(
         }
 
         coroutineContext.ensureActive()
-        val searchUrl = buildSearchUrl(query)
-        val searchResponse = try {
-            http.get(searchUrl, userAgent)
+        val searchUrls = buildList {
+            add(buildSearchUrl(query))
+            if (query.album != null) add(buildSearchUrl(query.copy(album = null)))
+            add(buildBroadSearchUrl(query))
+        }.distinct()
+        for (searchUrl in searchUrls) {
+            coroutineContext.ensureActive()
+            val searchResponse = try {
+                http.get(searchUrl, userAgent)
+            } catch (_: IOException) {
+                return@withContext LyricsFetchResult.Unavailable(retryable = true)
+            }
+            if (searchResponse.code == 429 || searchResponse.code >= 500) {
+                return@withContext LyricsFetchResult.Unavailable(
+                    retryable = true,
+                    retryAfterMs = retryAfterMsFor(searchResponse),
+                )
+            }
+            if (searchResponse.code == 404) continue
+            if (searchResponse.code !in 200..299) return@withContext LyricsFetchResult.Unavailable(retryable = false)
+            val array = runCatching { JSONArray(searchResponse.body) }.getOrNull()
+                ?: return@withContext LyricsFetchResult.Unavailable(retryable = false)
+            var best: Pair<LyricsDocument, Float>? = null
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val candidate = parseRecord(obj, query) ?: continue
+                if (best == null || candidate.second > best.second) {
+                    best = candidate
+                }
+            }
+            best?.let { return@withContext LyricsFetchResult.Found(it.first, it.second) }
+        }
+        LyricsFetchResult.NotFound
+    }
+
+    /** One real HTTP request per alternate candidate, using LRCLIB's documented search endpoint. */
+    override suspend fun fetchAlternative(identity: TrackIdentity): LyricsFetchResult = withContext(Dispatchers.IO) {
+        if (!supports(identity)) return@withContext LyricsFetchResult.NotFound
+        val query = ExternalMetadataPolicy.sanitizedExternalQuery(identity)
+            ?: return@withContext LyricsFetchResult.NotFound
+        val response = try {
+            http.get(buildSearchUrl(query), userAgent)
         } catch (_: IOException) {
             return@withContext LyricsFetchResult.Unavailable(retryable = true)
         }
-        if (searchResponse.code == 429 || searchResponse.code >= 500) {
-            return@withContext LyricsFetchResult.Unavailable(
-                retryable = true,
-                retryAfterMs = retryAfterMsFor(searchResponse),
-            )
+        if (response.code == 429 || response.code >= 500) {
+            return@withContext LyricsFetchResult.Unavailable(true, retryAfterMsFor(response))
         }
-        if (searchResponse.code !in 200..299) {
-            return@withContext LyricsFetchResult.NotFound
-        }
-        val array = runCatching { JSONArray(searchResponse.body) }.getOrNull()
-            ?: return@withContext LyricsFetchResult.NotFound
+        if (response.code !in 200..299) return@withContext LyricsFetchResult.Unavailable(false)
+        val array = runCatching { JSONArray(response.body) }.getOrNull()
+            ?: return@withContext LyricsFetchResult.Unavailable(false)
         var best: Pair<LyricsDocument, Float>? = null
         for (i in 0 until array.length()) {
-            val obj = array.optJSONObject(i) ?: continue
-            val candidate = parseRecord(obj, query) ?: continue
-            if (best == null || candidate.second > best.second) {
-                best = candidate
-            }
+            val candidate = array.optJSONObject(i)?.let { parseRecord(it, query) } ?: continue
+            if (best == null || candidate.second > best.second) best = candidate
         }
         best?.let { LyricsFetchResult.Found(it.first, it.second) } ?: LyricsFetchResult.NotFound
     }
@@ -127,8 +164,41 @@ class LrcLibLyricsSource(
             isExternalLookup = true,
         )
 
+        // Match both the catalog record and embedded track metadata before using precise cues.
+        val durationSeconds = query.durationSeconds
+        val verifiedRecording = durationSeconds != null && query.artist.isNotBlank() &&
+            durationMs > 0L && kotlin.math.abs(durationMs - durationSeconds * 1_000L) <= 2_000L &&
+            LyricsMatcher.isSameTimedRecording(query, title, artist, album)
+        if (!instrumental && verifiedRecording) {
+            val rich = (obj.opt("lyricsfile") as? String)
+                ?.let { runCatching { LrclibLyricsfileParser.parse(it, durationMs) }.getOrNull() }
+            if (rich != null && rich.lines.any { it.text.isNotBlank() } &&
+                LyricsMatcher.isSameTimedRecording(query, rich.title, rich.artist, rich.album) &&
+                (rich.durationMs == null || kotlin.math.abs(rich.durationMs - durationMs) <= 2_000L)
+            ) {
+                val mode = if (rich.lines.any { it.words.isNotEmpty() }) {
+                    LyricsSyncMode.WordSynced
+                } else {
+                    LyricsSyncMode.LineSynced
+                }
+                val score = LyricsMatcher.scoreCandidate(query, title, artist, durationMs, mode, album)
+                if (score != null) {
+                    return LyricsDocument(
+                        syncMode = mode,
+                        lines = rich.lines,
+                        plainText = plainRaw,
+                        attribution = attribution,
+                    ) to score
+                }
+                // A rejected rich result must not hide a valid line-synced or plain fallback.
+            }
+        }
+
         if (syncedRaw != null) {
-            val (mode, lines) = EnhancedLrcParser.parse(syncedRaw)
+            val (parsedMode, parsedLines) = EnhancedLrcParser.parse(syncedRaw)
+            val demote = parsedMode == LyricsSyncMode.WordSynced && !verifiedRecording
+            val mode = if (demote) LyricsSyncMode.LineSynced else parsedMode
+            val lines = if (demote) parsedLines.map { it.copy(words = emptyList()) } else parsedLines
             if (mode != LyricsSyncMode.Plain && lines.isNotEmpty()) {
                 val score = LyricsMatcher.scoreCandidate(query, title, artist, durationMs, mode, album) ?: return null
                 return LyricsDocument(
@@ -183,11 +253,17 @@ class LrcLibLyricsSource(
         query.album?.let { append("&album_name=").append(encode(it)) }
     }
 
+    /** Last-resort query for catalogs whose artist field joins several performers or has noisy punctuation. */
+    private fun buildBroadSearchUrl(query: ExternalQueryMetadata): String = buildString {
+        append(BASE_URL).append("/api/search?q=").append(encode("${query.title} ${query.artist}".trim()))
+    }
+
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     companion object {
         private fun retryAfterMsFor(response: LrcLibHttpResponse): Long =
-            (response.retryAfterSeconds?.takeIf { it > 0L }?.times(1_000L) ?: DEFAULT_RETRY_AFTER_MS)
+            (response.retryAfterSeconds?.takeIf { it > 0L }
+                ?.coerceAtMost(MAX_RETRY_AFTER_MS / 1_000L)?.times(1_000L) ?: DEFAULT_RETRY_AFTER_MS)
                 .coerceIn(MIN_RETRY_AFTER_MS, MAX_RETRY_AFTER_MS)
 
         private const val BASE_URL = "https://lrclib.net"
@@ -213,26 +289,38 @@ class LrcLibLyricsSource(
             return out.toString(Charsets.UTF_8.name())
         }
 
+        private val client = OkHttpClient.Builder()
+            .connectTimeout(CONNECT_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(READ_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
         val DEFAULT_HTTP_CLIENT = LrcLibHttpClient { url, userAgent ->
-            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", userAgent)
-                setRequestProperty("Accept", "application/json")
-            }
-            val cancelHook = coroutineContext.job.invokeOnCompletion { cause ->
-                if (cause != null) runCatching { connection.disconnect() }
-            }
-            try {
-                val code = connection.responseCode
-                val retryAfter = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val body = stream?.use { readBoundedUtf8(it, MAX_RESPONSE_BYTES) }.orEmpty()
-                LrcLibHttpResponse(code, body, retryAfterSeconds = retryAfter)
-            } finally {
-                cancelHook.dispose()
-                connection.disconnect()
+            suspendCancellableCoroutine { continuation ->
+                val request = Request.Builder().url(url).header("User-Agent", userAgent)
+                    .header("Accept", "application/json").build()
+                val call = client.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resumeWithException(e)
+                    }
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            val result = response.use {
+                                val retryAfter = it.header("Retry-After")?.trim()?.toLongOrNull()
+                                val body = it.body?.byteStream()?.use { stream -> readBoundedUtf8(stream) }.orEmpty()
+                                LrcLibHttpResponse(it.code, body, retryAfterSeconds = retryAfter)
+                            }
+                            if (continuation.isActive) continuation.resume(result)
+                        } catch (e: IOException) {
+                            if (continuation.isActive) continuation.resumeWithException(e)
+                        }
+                    }
+                })
             }
         }
     }

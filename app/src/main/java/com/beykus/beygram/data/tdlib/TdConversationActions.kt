@@ -19,12 +19,13 @@ import java.util.concurrent.ConcurrentHashMap
 internal class TdConversationActions(
     client: () -> Client, private val history: MessageHistoryStore,
     private val map: (TdApi.Message) -> ChatMessage,
+    private val mapReactions: (TdApi.Message) -> List<MessageReaction> = { messageReactions(it.interactionInfo) },
     private val mapLastMessage: (TdApi.Message) -> ForumTopicLastMessage? = { null },
     private val onTopicDraft: (Long, Int, TdApi.DraftMessage?) -> Unit = { _, _, _ -> },
     stealthDelaySeconds: () -> Int? = { null },
-    stealthLock: (() -> Unit) -> Unit = { it() }
+    stealthLock: (() -> Unit) -> Unit = { it() },
+    private val request: TdRequests = TdRequests(client)
 ) {
-    private val request = TdRequests(client)
     // Every send below passes through it, so stealth mode schedules them on the server or refuses them (#541).
     private val stealth = TdStealthScheduler(request, stealthDelaySeconds, stealthLock)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -34,6 +35,23 @@ internal class TdConversationActions(
     private val _limits = MutableStateFlow(MessageLimits())
     val limits = _limits.asStateFlow()
     private val _activeReactions = MutableStateFlow<List<String>>(emptyList())
+    private val defaultReaction = MutableStateFlow<ReactionOption?>(null)
+
+    fun defaultReactionType(type: TdApi.ReactionType?) { defaultReaction.value = type?.let(::optionOf) }
+
+    val quickReactionSettings = combine(defaultReaction, _activeReactions) { preferred, unicode ->
+        QuickReactionSettings(preferred, unicode.distinctBy { ReactionOption(it).identity() })
+    }
+
+    suspend fun setDefaultReaction(option: ReactionOption): Result<Unit> = requestResult {
+        require(!option.isPaid)
+        request(TdApi.SetDefaultReactionType(reactionTypeOf(option)))
+        Unit
+    }
+
+    suspend fun quickReaction(chatId: Long, messageId: Long): Result<ReactionOption?> =
+        availableReactions(chatId, messageId).map { preferredQuickReaction(it, defaultReaction.value) }
+
     fun activeEmojiReactions(emojis: List<String>) { _activeReactions.value = emojis }
     fun option(name: String, value: TdApi.OptionValue) {
         val limit = (value as? TdApi.OptionValueInteger)?.value?.toInt()?.coerceIn(1, 65536) ?: return
@@ -49,11 +67,7 @@ internal class TdConversationActions(
     suspend fun capabilities(chatId: Long, messageId: Long): Result<MessageCapabilities> = conversationResult {
         val properties = request(TdApi.GetMessageProperties(chatId, messageId))
         val message = request(TdApi.GetMessage(chatId, messageId))
-        MessageCapabilities(properties.canBeReplied, properties.canBeCopied && editable(message.content),
-            properties.canBeEdited && message.isOutgoing && editable(message.content),
-            properties.canBeDeletedOnlyForSelf, properties.canBeDeletedForAllUsers,
-            canForward = properties.canBeForwarded, canSave = properties.canBeSaved,
-            canPin = properties.canBePinned, canGetLink = properties.canGetLink)
+        messageCapabilitiesFor(properties, message, ::editable)
     }
 
     /** Предполагаем, что TDLib считает позицию от новых к старым, как результаты поиска: номер от самого раннего — total - position + 1. */
@@ -236,7 +250,9 @@ internal class TdConversationActions(
             if (!request(TdApi.GetMessageProperties(discussionChatId, targetId)).canBeReplied) {
                 throw UserMessageException(UiText.Res(R.string.err_message_cannot_reply))
             }
-            request(TdApi.GetMessage(discussionChatId, targetId))
+            request(TdApi.GetMessage(discussionChatId, targetId)).also { target ->
+                if (target.isEphemeralMessage()) throw UserMessageException(UiText.Res(R.string.err_message_cannot_reply))
+            }
         }
         val content = TdApi.InputMessageText().apply {
             this.text = formattedText(bounded.text, bounded.entities)
@@ -289,7 +305,19 @@ internal class TdConversationActions(
                 cursorRepeated = true
                 break
             }
-            val page = request(TdApi.GetForumTopics(chatId, query.trim(), offsetDate, offsetMessageId, offsetTopicId, FORUM_TOPIC_PAGE_SIZE))
+            val page = request(
+                TdApi.GetForumTopics(
+                    chatId,
+                    query.trim(),
+                    0L,
+                    false,
+                    false,
+                    offsetDate,
+                    offsetMessageId,
+                    offsetTopicId,
+                    FORUM_TOPIC_PAGE_SIZE
+                )
+            )
             // TDLib's total is approximate and can be zero on a later page; the newest non-zero answer is the best one.
             if (page.totalCount > 0) totalCount = page.totalCount
             page.topics.filter { !it.info.isHidden }
@@ -396,6 +424,29 @@ internal class TdConversationActions(
             if (ids.isNotEmpty()) defaultTopicIconIds = ids
             ids
         }
+    }
+
+    suspend fun pickerEmojiCategories(stickers: Boolean): Result<List<PickerEmojiCategory>> = requestResult {
+        val type = if (stickers) TdApi.EmojiCategoryTypeRegularStickers() else TdApi.EmojiCategoryTypeDefault()
+        request(TdApi.GetEmojiCategories(type)).categories.orEmpty().filterNotNull().mapNotNull { category ->
+            val source = category.source as? TdApi.EmojiCategorySourceSearch ?: return@mapNotNull null
+            val emojis = source.emojis.orEmpty().filterNotNull().filter(String::isNotBlank).distinct()
+            val title = category.name.orEmpty()
+            if (title.isBlank() || emojis.isEmpty()) return@mapNotNull null
+            PickerEmojiCategory(title, emojis, category.icon?.customEmojiIdOrNull(), category.icon?.emoji.orEmpty())
+        }.distinct()
+    }
+
+    suspend fun suggestUnicodeEmoji(word: String, languages: List<String>): Result<List<String>> = requestResult {
+        request(TdApi.SearchEmojis(word, languages.toTypedArray())).emojiKeywords.orEmpty()
+            .mapNotNull { it?.emoji?.takeIf(String::isNotBlank) }.distinct().take(12)
+    }
+
+    suspend fun suggestCustomEmoji(chatId: Long, unicode: List<String>): Result<List<Long>> = requestResult {
+        if (unicode.isEmpty()) return@requestResult emptyList()
+        val query = unicode.take(4).joinToString(" ")
+        request(TdApi.GetStickers(TdApi.StickerTypeCustomEmoji(), query, 8, chatId))
+            .stickers.orEmpty().mapNotNull { it?.customEmojiIdOrNull() }.distinct().take(8)
     }
 
     suspend fun searchPickerEmoji(query: String, languages: List<String>): Result<EmojiPickerSearchResults> = requestResult {
@@ -681,11 +732,25 @@ internal class TdConversationActions(
         val properties = request(TdApi.GetMessageProperties(chatId, replyId))
         if (!properties.canBeReplied) throw UserMessageException(UiText.Res(R.string.err_message_cannot_reply))
         val target = request(TdApi.GetMessage(chatId, replyId))
+        if (target.isEphemeralMessage()) throw UserMessageException(UiText.Res(R.string.err_message_cannot_reply))
         val quote = options.replyQuotePayload()
-        if (quote != null && (!properties.canBeCopied || !quote.matchesSource(messageFormattedText(target.content)?.text))) {
+        if (quote != null && (!properties.canBeCopied || !target.effectiveCanBeSaved() ||
+                !quote.matchesSource(messageFormattedText(target.effectiveContent())?.text))) {
             throw UserMessageException(UiText.Res(R.string.err_message_quote_unavailable))
         }
         return target
+    }
+
+    private suspend fun ensureNotEphemeralBotCommand(chatId: Long, text: String) {
+        if (extractLeadingBotCommand(text) == null) return
+        val chatType = request(TdApi.GetChat(chatId)).type as? TdApi.ChatTypePrivate ?: return
+        val user = request(TdApi.GetUser(chatType.userId))
+        if (user.type !is TdApi.UserTypeBot) return
+        val info = request(TdApi.GetUserFullInfo(chatType.userId)).botInfo ?: return
+        val botUsername = user.usernames?.editableUsername ?: user.usernames?.activeUsernames?.firstOrNull()
+        if (matchesEphemeralBotCommand(text, botUsername, info.commands)) {
+            throw UserMessageException(UiText.Res(R.string.chat_bot_unsupported))
+        }
     }
 
     /** [forumTopicId] is used only without a reply target: a reply already carries its topic. */
@@ -723,6 +788,9 @@ internal class TdConversationActions(
         }
         val protocolOptions = sendOptions(resolved.options).apply { paidMessageStarCount = confirmedPaidStars }
         val inputContent = content(resolved.media)
+        if (inputContent is TdApi.InputMessageText) {
+            ensureNotEphemeralBotCommand(chatId, inputContent.text?.text.orEmpty())
+        }
         val message = stealth.scheduledRequest(resolved, TdApi.SendMessage().apply {
             this.chatId = chatId; inputMessageContent = inputContent; this.options = protocolOptions
             if (replyTarget != null) {
@@ -781,7 +849,7 @@ internal class TdConversationActions(
     suspend fun edit(chatId: Long, messageId: Long, text: String, entities: List<MessageTextEntity>): Result<Unit> = conversationResult {
         val properties = request(TdApi.GetMessageProperties(chatId, messageId))
         val original = request(TdApi.GetMessage(chatId, messageId))
-        if (!(properties.canBeEdited && original.isOutgoing && editable(original.content))) throw UserMessageException(UiText.Res(R.string.err_message_cannot_edit))
+        if (!(properties.canBeEdited && original.isOutgoing && !original.isEphemeralMessage() && editable(original.content))) throw UserMessageException(UiText.Res(R.string.err_message_cannot_edit))
         val isText = original.content is TdApi.MessageText
         val bounded = boundTelegramText(text, entities, if (isText) limits.value.text else limits.value.caption)
         if (isText && bounded.text.isBlank()) throw UserMessageException(UiText.Res(R.string.err_edit_text_empty))
@@ -912,10 +980,35 @@ internal class TdConversationActions(
      * and so are custom emoji, which only Premium users can add. A Stars reaction is listed only where TDLib lists one for the message;
      * choosing it opens the Stars confirmation rather than adding it.
      */
-    suspend fun availableReactions(chatId: Long, messageId: Long): Result<List<ReactionOption>> = conversationResult<List<ReactionOption>> {
+    suspend fun searchReactionEmoji(query: String, languages: List<String>, includeCustom: Boolean): Result<EmojiPickerSearchResults> = requestResult {
+        val codes = languages.toTypedArray()
+        coroutineScope {
+            val unicode = async {
+                request(TdApi.SearchEmojis(query, codes)).emojiKeywords.orEmpty()
+                    .mapNotNull { it?.emoji?.takeIf(String::isNotBlank) }.distinct()
+            }
+            val custom: Deferred<List<Long>>? = if (includeCustom) async {
+                requestResult {
+                    val isKeyword = query.any(Char::isLetter)
+                    val emoji = if (isKeyword) "" else query
+                    val keyword = if (isKeyword) query else ""
+                    request(TdApi.SearchStickers(TdApi.StickerTypeCustomEmoji(), emoji, keyword, codes, 0, 40))
+                        .stickers.orEmpty().mapNotNull { it?.customEmojiIdOrNull() }.distinct()
+                }.getOrDefault(emptyList())
+            } else null
+            EmojiPickerSearchResults(unicode = unicode.await(), custom = custom?.await().orEmpty())
+        }
+    }
+
+    suspend fun availableReactions(chatId: Long, messageId: Long): Result<List<ReactionOption>> =
+        messageReactionOptions(chatId, messageId).map { it.options }
+
+    suspend fun messageReactionOptions(chatId: Long, messageId: Long): Result<MessageReactionOptions> = conversationResult {
         val available = request(TdApi.GetMessageAvailableReactions(chatId, messageId, PICKER_ROW_SIZE))
-        if (available.unavailabilityReason != null) emptyList()
-        else pickerOptions(available, request(TdApi.GetChat(chatId)).availableReactions, _activeReactions.value, premium = request(TdApi.GetMe()).isPremium)
+        if (available.unavailabilityReason != null) MessageReactionOptions(emptyList())
+        else reactionCatalogOptions(
+            available, request(TdApi.GetChat(chatId)).availableReactions, _activeReactions.value, request(TdApi.GetMe()).isPremium
+        )
     }
 
     /**
@@ -929,7 +1022,8 @@ internal class TdConversationActions(
         reactionLocks.withLock(chatId to messageId) {
             val chosen = request(TdApi.GetMessage(chatId, messageId)).interactionInfo?.reactions?.reactions.orEmpty()
                 .filter { it.isChosen && it.type !is TdApi.ReactionTypePaid }
-            val own = chosen.firstOrNull { optionOf(it.type) == reaction }
+            val identity = reaction.identity()
+            val own = chosen.firstOrNull { optionOf(it.type)?.identity() == identity }
             if (own != null) {
                 request(TdApi.RemoveMessageReaction(chatId, messageId, own.type))
             } else {
@@ -941,7 +1035,7 @@ internal class TdConversationActions(
                     restore = { request(TdApi.AddMessageReaction(chatId, messageId, it, false, false)) },
                 )
             }
-            val reactions = messageReactions(request(TdApi.GetMessage(chatId, messageId)).interactionInfo)
+            val reactions = mapReactions(request(TdApi.GetMessage(chatId, messageId)))
             history.update(chatId, messageId) { it.copy(reactions = reactions) }
             reactions
         }

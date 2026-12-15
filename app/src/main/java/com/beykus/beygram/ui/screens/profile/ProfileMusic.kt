@@ -78,10 +78,16 @@ internal fun ProfileMusicBar(
     val palette = beyGramPalette()
     val context = LocalContext.current
     val accountId = LocalPlaybackAccountId.current
-    val playback by PlaybackEngine.state.collectAsState()
+    val trackKeys = remember(accountId, ownerId, tracks) {
+        tracks.map { track -> profileAudioPlaybackKey(accountId, ownerId, track.fileId) }
+    }
+    val trackKeySet = remember(trackKeys) { trackKeys.toSet() }
+    val playbackProjection = remember(trackKeySet) { profileMusicPlaybackView(PlaybackEngine.state, trackKeySet) }
+    val initialPlayback = remember(playbackProjection) { PlaybackEngine.state.value.toProfileMusicPlayback(trackKeySet) }
+    val playback by playbackProjection.collectAsState(initial = initialPlayback)
     var listOpen by rememberSaveable(ownerId) { mutableStateOf(false) }
     // Bar shows the track that is playing from this profile; otherwise the first one.
-    val playingIndex = tracks.indexOfFirst { profileAudioPlaybackKey(accountId, ownerId, it.fileId) == playback.item?.key }
+    val playingIndex = playback.activeKey?.let(trackKeys::indexOf) ?: -1
     val index = if (playingIndex >= 0) playingIndex else 0
     val shown = tracks[index]
     val isPlaying = playingIndex >= 0 && playback.playing
@@ -99,7 +105,7 @@ internal fun ProfileMusicBar(
         PlaybackEngine.playQueue(context, queue, start, PlaybackQueueSource(accountId, observeFile, downloadFile, autoDownloadFile))
     }
     fun togglePlayback() {
-        if (playingIndex >= 0) PlaybackEngine.togglePlayPause() else play(index)
+        if (playingIndex >= 0) PlaybackEngine.togglePlayPauseFromUi() else play(index)
     }
 
     val design = LocalDesignSystem.current
@@ -175,11 +181,11 @@ internal fun ProfileMusicBar(
         tracks = tracks,
         own = own,
         accountId = accountId,
-        playingKey = playback.item?.key,
+        playingKey = playback.activeKey,
         onDismiss = { listOpen = false },
         onPlay = { position ->
             listOpen = false
-            if (position == playingIndex) PlaybackEngine.togglePlayPause() else play(position)
+            if (position == playingIndex) PlaybackEngine.togglePlayPauseFromUi() else play(position)
         },
         removeTrack = removeTrack,
         moveTrackToFront = moveTrackToFront

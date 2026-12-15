@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.profile
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -8,8 +9,10 @@ import com.beykus.beygram.ui.components.BeyGramDialog
 import com.beykus.beygram.ui.components.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.AvatarPhoto
 import com.beykus.beygram.domain.model.AutoDownloadRequest
@@ -18,6 +21,7 @@ import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageMedia
 import com.beykus.beygram.domain.model.ProfilePhotoMedia
 import com.beykus.beygram.domain.model.ProfilePhotosPage
+import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.screens.chat.MediaViewer
 import com.beykus.beygram.ui.screens.chat.MediaViewerActions
 import com.beykus.beygram.ui.screens.chat.MediaViewerItem
@@ -64,6 +68,8 @@ internal fun ProfilePhotoGallery(
     var deleteTarget by remember(history) { mutableStateOf<Long?>(null) }
     var deleting by remember(history) { mutableStateOf(false) }
     var settingMain by remember(history) { mutableStateOf(false) }
+    // A rejected write is not a history fetch failure and must not stop pagination.
+    var actionError by remember(history) { mutableStateOf<Pair<Long, String>?>(null) }
     val scope = rememberCoroutineScope()
     val pages = history.window.photos.map { it.viewerItem(title) }
     val subtitle = if (sharedHistory == null || history.totalCount > pages.size) {
@@ -86,14 +92,20 @@ internal fun ProfilePhotoGallery(
             onForward = {}, onEdit = {}, onDelete = { deleteTarget = selectedId }
         ) else null,
         extraFooter = {
+            actionError?.takeIf { it.first == selectedId }?.let { (_, message) ->
+                Text(message, color = Color(0xFFFFBE9D), modifier = Modifier.padding(16.dp).errorAnnouncement())
+            }
             if (own && selectedId > 0L && selectedId != history.currentId) {
                 TextButton(enabled = !settingMain, onClick = {
                     scope.launch {
+                        actionError = null
                         settingMain = true
                         try {
                             setAsMain(selectedId).fold(
                                 onSuccess = { onChanged(); onClose() },
-                                onFailure = { history.error = it.userMessage(context, R.string.feature_action_failed) }
+                                onFailure = {
+                                    actionError = selectedId to it.userMessage(context, R.string.feature_action_failed)
+                                }
                             )
                         } finally { settingMain = false }
                     }
@@ -122,11 +134,15 @@ internal fun ProfilePhotoGallery(
             onConfirm = {
                 val id = deleteTarget ?: return@BeyGramDialog
                 scope.launch {
+                    actionError = null
                     deleting = true
                     try {
                         deletePhoto(id).fold(
                             onSuccess = { deleteTarget = null; onChanged(); onClose() },
-                            onFailure = { history.error = it.userMessage(context, R.string.feature_action_failed); deleteTarget = null }
+                            onFailure = {
+                                actionError = id to it.userMessage(context, R.string.feature_action_failed)
+                                deleteTarget = null
+                            }
                         )
                     } finally { deleting = false }
                 }

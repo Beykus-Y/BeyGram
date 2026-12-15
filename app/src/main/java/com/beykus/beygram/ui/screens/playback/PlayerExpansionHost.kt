@@ -90,6 +90,7 @@ internal fun PlayerExpansionHost() {
     val openMyMusic = LocalOpenMyMusic.current
     val keyboard = LocalSoftwareKeyboardController.current
     val phase = PlayerExpansion.phase
+    var panelForNextOpen by remember { mutableStateOf(PlayerPanel.Player) }
     DisposableEffect(scope) {
         PlayerExpansion.scope = scope
         onDispose { PlayerExpansion.hostDetached(scope) }
@@ -100,9 +101,21 @@ internal fun PlayerExpansionHost() {
         PlayerExpansion.statusTopPx = statusTopPx
     }
     LaunchedEffect(Unit) {
-        MusicPlayerLauncher.openRequests.collect {
-            if (PlaybackEngine.state.value.item?.isMusic == true) PlayerExpansion.open(null)
+        MusicPlayerLauncher.openRequests.collect { requestedPanel ->
+            if (PlaybackEngine.state.value.item?.isMusic == true) {
+                panelForNextOpen = initialPanelForOpenRequest(
+                    currentInitialPanel = panelForNextOpen,
+                    requestedPanel = requestedPanel,
+                    phase = PlayerExpansion.phase
+                )
+                PlayerExpansion.open(null)
+            }
         }
+    }
+    LaunchedEffect(phase) {
+        // The overlay intentionally forgets its panel when dismissed; only a pending explicit
+        // launcher request can choose a different panel on the next open.
+        if (phase == PlayerExpansionPhase.Collapsed) panelForNextOpen = PlayerPanel.Player
     }
     LaunchedEffect(player == null) {
         if (player == null) PlayerExpansion.dismissImmediately()
@@ -117,7 +130,8 @@ internal fun PlayerExpansionHost() {
         enabled = true,
         maxAmount = FULL_COVER_TINT,
         base = sheetSurfaceColor(),
-        visualScope = player?.item?.origin?.accountId ?: "local"
+        visualScope = player?.item?.origin?.accountId ?: "local",
+        visualKey = player?.item?.key
     )
     // Always composed, so the overlay's root coordinates exist before the player first opens.
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { PlayerExpansion.rootCoords = it }) {
@@ -135,7 +149,8 @@ internal fun PlayerExpansionHost() {
             full = full,
             onOpenEqualizer = openEqualizer,
             onOpenMusicSearch = openMusicSearch,
-            onOpenMyMusic = openMyMusic
+            onOpenMyMusic = openMyMusic,
+            initialPanel = panelForNextOpen
         )
     }
 }
@@ -160,10 +175,11 @@ private fun PlayerOverlay(
     full: Rect,
     onOpenEqualizer: (() -> Unit)?,
     onOpenMusicSearch: (() -> Unit)?,
-    onOpenMyMusic: (() -> Unit)?
+    onOpenMyMusic: (() -> Unit)?,
+    initialPanel: PlayerPanel
 ) {
     // Inside the overlay's subtree on purpose: it resets to the player whenever the overlay closes.
-    var panel by rememberSaveable { mutableStateOf(PlayerPanel.Player) }
+    var panel by rememberSaveable(initialPanel) { mutableStateOf(initialPanel) }
     val density = LocalDensity.current
     val phase = PlayerExpansion.phase
     val sheetRadiusPx = with(density) { LocalDesignSystem.current.shapes.corner(28.dp).toPx() }
@@ -276,6 +292,8 @@ private fun PlayerOverlay(
                     onOpenMusicSearch = onOpenMusicSearch,
                     onOpenMyMusic = onOpenMyMusic,
                     ambientAccent = cover.ambientAccent,
+                    kineticAmbientAccent = cover.ambientTarget,
+                    ambientTrackKey = cover.ambientKey,
                     modifier = Modifier.weight(1f)
                 )
             }

@@ -117,7 +117,7 @@ internal class TdServiceMessageMapper(private val baseContext: Context) {
             R.string.service_gifted_stars,
             formatStarAmount(content.starCount)
         )
-        is TdApi.MessageGiftedTon -> context.getString(R.string.service_gifted_ton, tonAmountText(content.tonAmount))
+        is TdApi.MessageGiftedGrams -> context.getString(R.string.service_gifted_ton, tonAmountText(content.gramAmount))
         is TdApi.MessageGiveaway -> context.resources.getQuantityString(
             R.plurals.service_giveaway_started,
             content.winnerCount,

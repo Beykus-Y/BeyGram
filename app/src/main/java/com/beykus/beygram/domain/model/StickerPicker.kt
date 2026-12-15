@@ -5,6 +5,13 @@ package com.beykus.beygram.domain.model
  * cache and are downloaded by the visible grid cells, so opening a large sticker set does not fetch every preview.
  */
 
+data class PickerEmojiCategory(
+    val title: String,
+    val emojis: List<String>,
+    val iconCustomEmojiId: Long? = null,
+    val iconEmoji: String = ""
+)
+
 enum class StickerFileFormat(val mimeType: String, val extension: String) {
     Webp("image/webp", "webp"),
     Tgs("application/x-tgsticker", "tgs"),

@@ -46,13 +46,13 @@ class StickerInputMappingTest {
         val content = media.toInputContent("") as TdApi.InputMessageSticker
 
         assertEquals(MediaKind.Sticker, media.kind)
-        assertEquals(77, (content.sticker as TdApi.InputFileId).id)
-        assertEquals(512, content.width)
-        assertEquals(512, content.height)
+        assertEquals(77, (content.sticker.sticker as TdApi.InputFileId).id)
+        assertEquals(512, content.sticker.width)
+        assertEquals(512, content.sticker.height)
         assertEquals("😀", content.emoji)
-        assertEquals(78, (content.thumbnail.thumbnail as TdApi.InputFileId).id)
-        assertEquals(128, content.thumbnail.width)
-        assertEquals(96, content.thumbnail.height)
+        assertEquals(78, (content.sticker.thumbnail.thumbnail as TdApi.InputFileId).id)
+        assertEquals(128, content.sticker.thumbnail.width)
+        assertEquals(96, content.sticker.thumbnail.height)
     }
 
     @Test
@@ -71,8 +71,8 @@ class StickerInputMappingTest {
 
         val content = media.toInputContent("") as TdApi.InputMessageSticker
 
-        assertEquals(3, (content.sticker as TdApi.InputFileId).id)
-        assertNull(content.thumbnail)
+        assertEquals(3, (content.sticker.sticker as TdApi.InputFileId).id)
+        assertNull(content.sticker.thumbnail)
     }
 
     @Test

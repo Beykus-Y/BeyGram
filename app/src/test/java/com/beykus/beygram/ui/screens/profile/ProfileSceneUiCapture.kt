@@ -74,6 +74,7 @@ class ProfileSceneUiCapture {
             id = 42L,
             title = "Александра Синицына",
             username = "sample_profile",
+            usernames = listOf("sample_profile"),
             bio = "Синтетический профиль для визуальной проверки. Фото, имя и статус меняют положение при прокрутке.",
             status = ProfilePresence.Online,
             photo = AvatarPhoto(smallFileId = 1, bigFileId = 1, photoId = 42L),

@@ -26,10 +26,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -64,19 +65,13 @@ private fun BgBeatIneligibleReason.labelRes(): Int = when (this) {
 /** Height of the player's wave slot: the 40dp wave above the caption row (a 28dp refresh button). */
 internal val BG_BEAT_PLAYER_SLOT_HEIGHT = 68.dp
 
-/**
- * Whether the player keeps [BG_BEAT_PLAYER_SLOT_HEIGHT] for [itemKey] in state [state]. Analysing and ready results
- * keep it. An idle, ineligible or failed state keeps it only while it belongs to another track, because the slot
- * cannot yet be known to be empty for this one. Disabled BG Beat never keeps it.
- */
-internal fun bgBeatPlayerSlotReserved(state: BgBeatUiState, itemKey: String): Boolean {
-    val belongsToOtherItem = state.itemKey != null && state.itemKey != itemKey
-    return when (state) {
-        is BgBeatUiState.Disabled -> false
-        is BgBeatUiState.Analyzing, is BgBeatUiState.Ready -> true
-        is BgBeatUiState.Idle, is BgBeatUiState.Ineligible, is BgBeatUiState.Error -> belongsToOtherItem
-    }
-}
+/** Keep the player's wave slot only for analysis progress or an available waveform. */
+internal fun bgBeatPlayerSlotReserved(state: BgBeatUiState): Boolean =
+    state is BgBeatUiState.Analyzing || state is BgBeatUiState.Ready
+
+/** Old analysis may reserve geometry during handoff, but its content must never cross item identity. */
+internal fun bgBeatStateMatchesDisplayedItem(state: BgBeatUiState, itemKey: String): Boolean =
+    state.itemKey == null || state.itemKey == itemKey
 
 /**
  * Experimental BG Beat music analysis card shown in the music player.
@@ -103,6 +98,10 @@ internal fun BgBeatSection(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val currentPlaybackFractionProvider = rememberUpdatedState(playbackFractionProvider)
+    val drawPlaybackFraction = remember {
+        { currentPlaybackFractionProvider.value() }
+    }
     val manager = BgBeatManager.getInstance(context)
     val uiState by manager.uiState.collectAsStateWithLifecycle()
     val palette = beyGramPalette()
@@ -117,14 +116,13 @@ internal fun BgBeatSection(
     }
 
     // Match the analysis card strictly to the displayed audio item
-    val stateItemKey = uiState.itemKey
-    if (stateItemKey != null && stateItemKey != item.key) {
+    val canRefresh = bgBeatStateMatchesDisplayedItem(uiState, item.key)
+    if (!canRefresh) {
         return
     }
 
     // The player shows only a finished result: a wave of the track and a small BPM caption. States that matter
     // only to the analysis (ready to start, unsupported file, an error) stay out of the player screen.
-    val canRefresh = stateItemKey == null || stateItemKey == item.key
     when (val s = uiState) {
         is BgBeatUiState.Disabled, is BgBeatUiState.Idle, is BgBeatUiState.Ineligible, is BgBeatUiState.Error -> return
         is BgBeatUiState.Analyzing -> {
@@ -140,14 +138,16 @@ internal fun BgBeatSection(
         }
         is BgBeatUiState.Ready -> {
             val analysis = s.analysis
-            var dragFraction by remember(item.key) { mutableStateOf<Float?>(null) }
-            val shownFraction = dragFraction ?: playbackFractionProvider()
+            val dragFraction = remember(item.key) { mutableStateOf<Float?>(null) }
+            val drawnFraction = remember(item.key, drawPlaybackFraction, dragFraction) {
+                { dragFraction.value ?: drawPlaybackFraction() }
+            }
             Column(modifier.fillMaxWidth()) {
                 BgBeatWaveformCanvas(
                     waveform = analysis.waveform,
                     beats = analysis.beats,
                     durationSeconds = analysis.duration,
-                    playbackFraction = shownFraction,
+                    playbackFraction = drawnFraction,
                     accentColor = accentColor,
                     barColor = secondaryColor.copy(alpha = 0.42f),
                     cursorColor = primaryColor,
@@ -162,23 +162,23 @@ internal fun BgBeatSection(
                                     awaitEachGesture {
                                         val down = awaitFirstDown()
                                         val width = size.width.toFloat().coerceAtLeast(1f)
-                                        var current = (down.position.x / width).coerceIn(0f, 1f)
+                                        var current = bgBeatSeekFraction(down.position.x, width)
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        dragFraction = current
+                                        dragFraction.value = current
                                         down.consume()
                                         while (true) {
                                             val event = awaitPointerEvent()
                                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                             if (change.positionChanged()) {
-                                                current = (change.position.x / width).coerceIn(0f, 1f)
-                                                dragFraction = current
+                                                current = bgBeatSeekFraction(change.position.x, width)
+                                                dragFraction.value = current
                                                 change.consume()
                                             }
                                             if (!change.pressed) break
                                         }
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onSeekFraction(current)
-                                        dragFraction = null
+                                        dragFraction.value = null
                                     }
                                 }
                             } else {
@@ -234,62 +234,140 @@ private fun BgBeatWaveformCanvas(
     waveform: List<BgBeatWaveformPeak>,
     beats: List<BgBeatBeat>,
     durationSeconds: Double,
-    playbackFraction: Float,
+    playbackFraction: () -> Float,
     accentColor: Color,
     barColor: Color,
     cursorColor: Color,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier) {
-        val width = size.width
-        val height = size.height
-        val centerY = height / 2f
+    val geometryCache = remember { BgBeatWaveformGeometryCache() }
+    Canvas(
+        modifier = modifier.drawWithCache {
+            val geometry = geometryCache.get(
+                waveform = waveform,
+                beats = beats,
+                durationSeconds = durationSeconds,
+                widthPx = size.width,
+                heightPx = size.height,
+                density = density
+            )
+            onDrawBehind {
+                val fraction = playbackFraction()
+                geometry.bars.forEach { bar ->
+                    drawRect(
+                        color = if (bar.progress <= fraction) accentColor.copy(alpha = 0.72f) else barColor,
+                        topLeft = Offset(bar.x, bar.top),
+                        size = Size(bar.width, bar.height)
+                    )
+                }
 
-        if (waveform.isNotEmpty()) {
-            val count = waveform.size
-            val barWidth = max(1f, width / count)
+                geometry.markers.forEach { marker ->
+                    drawLine(
+                        color = if (marker.downbeat) accentColor else accentColor.copy(alpha = 0.5f),
+                        start = Offset(marker.x, marker.top),
+                        end = Offset(marker.x, geometry.heightPx),
+                        strokeWidth = marker.strokeWidth
+                    )
+                }
 
-            for (i in 0 until count) {
-                val peak = waveform[i]
-                val amp = max(abs(peak.min), abs(peak.max)).coerceIn(0.04f, 1.0f)
-                val barHeight = amp * (height * 0.75f)
-
-                val x = i * barWidth
-                val barProgress = (i + 0.5f) / count
-                drawRect(
-                    color = if (barProgress <= playbackFraction) accentColor.copy(alpha = 0.72f) else barColor,
-                    topLeft = Offset(x, centerY - barHeight / 2f),
-                    size = Size(max(1f, barWidth - 0.5f), barHeight)
+                val cursorX = bgBeatWaveformCursorX(geometry.widthPx, fraction)
+                drawLine(
+                    color = cursorColor,
+                    start = Offset(cursorX, 0f),
+                    end = Offset(cursorX, geometry.heightPx),
+                    strokeWidth = 2f
                 )
             }
         }
+    ) {}
+}
 
-        // Beat markers along the bottom edge
-        if (durationSeconds > 0.0 && beats.isNotEmpty()) {
-            for (beat in beats) {
-                val beatFraction = (beat.time / durationSeconds).toFloat()
-                if (beatFraction in 0f..1f) {
-                    val beatX = beatFraction * width
-                    val markerHeight = if (beat.downbeat) 8f else 4f
-                    val markerColor = if (beat.downbeat) accentColor else accentColor.copy(alpha = 0.5f)
+internal data class BgBeatWaveformBarGeometry(
+    val x: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+    val progress: Float
+)
 
-                    drawLine(
-                        color = markerColor,
-                        start = Offset(beatX, height - markerHeight),
-                        end = Offset(beatX, height),
-                        strokeWidth = if (beat.downbeat) 2f else 1f
-                    )
-                }
-            }
+internal data class BgBeatMarkerGeometry(
+    val x: Float,
+    val top: Float,
+    val strokeWidth: Float,
+    val downbeat: Boolean
+)
+
+internal data class BgBeatWaveformGeometry(
+    val widthPx: Float,
+    val heightPx: Float,
+    val bars: List<BgBeatWaveformBarGeometry>,
+    val markers: List<BgBeatMarkerGeometry>
+)
+
+internal fun bgBeatWaveformCursorX(widthPx: Float, fraction: Float): Float =
+    (fraction * widthPx).coerceIn(0f, widthPx)
+
+internal fun bgBeatSeekFraction(xPx: Float, widthPx: Float): Float =
+    (xPx / widthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+/** Keeps the one geometry currently drawn; playback fraction is deliberately not part of this key. */
+internal class BgBeatWaveformGeometryCache {
+    private data class Key(
+        val waveform: List<BgBeatWaveformPeak>,
+        val beats: List<BgBeatBeat>,
+        val durationSeconds: Double,
+        val widthPx: Float,
+        val heightPx: Float,
+        val density: Float
+    )
+
+    private var key: Key? = null
+    private var value: BgBeatWaveformGeometry? = null
+
+    fun get(
+        waveform: List<BgBeatWaveformPeak>,
+        beats: List<BgBeatBeat>,
+        durationSeconds: Double,
+        widthPx: Float,
+        heightPx: Float,
+        density: Float
+    ): BgBeatWaveformGeometry {
+        val waveformSnapshot = waveform.toList()
+        val beatsSnapshot = beats.toList()
+        val requested = Key(waveformSnapshot, beatsSnapshot, durationSeconds, widthPx, heightPx, density)
+        if (requested == key) return checkNotNull(value)
+
+        val barWidth = if (waveformSnapshot.isEmpty()) 0f else max(1f, widthPx / waveformSnapshot.size)
+        val centerY = heightPx / 2f
+        val bars = waveformSnapshot.mapIndexed { index, peak ->
+            val amplitude = max(abs(peak.min), abs(peak.max)).coerceIn(0.04f, 1.0f)
+            val barHeight = amplitude * (heightPx * 0.75f)
+            BgBeatWaveformBarGeometry(
+                x = index * barWidth,
+                top = centerY - barHeight / 2f,
+                width = max(1f, barWidth - 0.5f),
+                height = barHeight,
+                progress = (index + 0.5f) / waveformSnapshot.size
+            )
         }
-
-        // Synchronized playback cursor
-        val cursorX = (playbackFraction * width).coerceIn(0f, width)
-        drawLine(
-            color = cursorColor,
-            start = Offset(cursorX, 0f),
-            end = Offset(cursorX, height),
-            strokeWidth = 2f
-        )
+        val markers = if (durationSeconds > 0.0) {
+            beatsSnapshot.mapNotNull { beat ->
+                val fraction = (beat.time / durationSeconds).toFloat()
+                if (fraction !in 0f..1f) return@mapNotNull null
+                val markerHeight = if (beat.downbeat) 8f else 4f
+                BgBeatMarkerGeometry(
+                    x = fraction * widthPx,
+                    top = heightPx - markerHeight,
+                    strokeWidth = if (beat.downbeat) 2f else 1f,
+                    downbeat = beat.downbeat
+                )
+            }
+        } else {
+            emptyList()
+        }
+        val built = BgBeatWaveformGeometry(widthPx, heightPx, bars, markers)
+        key = requested
+        value = built
+        return built
     }
 }

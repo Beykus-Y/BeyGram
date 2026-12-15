@@ -11,10 +11,20 @@
     <string name="camera_capture_description">Prendre une photo</string>
     <string name="camera_record_start_description">Démarrer l’enregistrement vidéo</string>
     <string name="camera_record_stop_description">Arrêter l’enregistrement</string>
+    <string name="camera_record_finalizing">Finalisation de l’enregistrement vidéo</string>
     <string name="camera_recording_description">Enregistrement d’une vidéo</string>
     <string name="camera_recording_time">%1$s / %2$s</string>
+    <string name="camera_settings_title">Réglages de l’appareil photo</string>
+    <string name="camera_settings_open">Ouvrir les réglages de l’appareil photo</string>
+    <string name="camera_settings_close">Fermer les réglages de l’appareil photo</string>
+    <string name="camera_choice_group_title">Caméras disponibles</string>
     <string name="camera_switch_description">Changer d’appareil photo</string>
+    <string name="camera_switch_stop_recording">Arrêtez l’enregistrement pour changer d’appareil</string>
+    <string name="camera_switch_state_back">Caméra arrière</string>
+    <string name="camera_switch_state_front">Caméra avant</string>
     <string name="camera_preview_description">Viseur de l’appareil photo</string>
+    <string name="camera_zoom_menu">Commandes de zoom</string>
+    <string name="camera_zoom_presets">Niveaux de zoom</string>
     <string name="camera_zoom_in">Zoom avant</string>
     <string name="camera_zoom_out">Zoom arrière</string>
 
@@ -25,6 +35,7 @@
     <string name="camera_timer_off_value">désactivé</string>
     <string name="camera_timer_seconds_value">%1$d s</string>
     <string name="camera_timer_cancel">Appuyez pour annuler</string>
+    <string name="camera_timer_countdown_description">Encore %1$d s. Appuyez pour annuler</string>
 
     <string name="camera_flash_on">Activer le flash</string>
     <string name="camera_flash_off">Désactiver le flash</string>
@@ -39,8 +50,12 @@
     <string name="camera_permission_title">Accès à l’appareil photo requis</string>
     <string name="camera_permission_message">Autorisez BeyGram à utiliser l’appareil photo pour prendre des photos et des vidéos sans quitter la discussion.</string>
     <string name="camera_permission_audio_missing">Sans accès au microphone, la vidéo sera enregistrée sans son.</string>
+    <string name="camera_permission_audio_status">Vidéo sans son</string>
+    <string name="camera_permission_audio_action">Autoriser le micro</string>
     <string name="camera_permission_action">Autoriser</string>
     <string name="camera_permission_denied">L’accès à l’appareil photo n’a pas été accordé</string>
+    <string name="camera_permission_settings_hint">Autorisez l’accès à l’appareil photo dans les réglages de l’application BeyGram.</string>
+    <string name="camera_permission_settings_action">Ouvrir les réglages</string>
 
     <string name="camera_error_open">Impossible d’ouvrir l’appareil photo</string>
     <string name="camera_error_capture">Impossible de prendre la photo</string>
@@ -80,7 +95,8 @@
     <string name="photo_editor_move_right">Déplacer le recadrage à droite</string>
     <string name="photo_editor_move_up">Déplacer le recadrage vers le haut</string>
     <string name="photo_editor_move_down">Déplacer le recadrage vers le bas</string>
-    <string name="photo_editor_send_original">Envoyer sans recadrage</string>
+    <string name="photo_editor_use_optimized">Ajouter la photo optimisée</string>
+    <string name="photo_editor_use_optimized_hint">Ignore les retouches et compresse la photo.</string>
 
     <string name="video_quality_chip">Vidéo : %1$s</string>
     <string name="video_quality_compact">compacte</string>
@@ -124,8 +140,8 @@
     <string name="composer_quality_mode_compact">Compact</string>
     <string name="composer_quality_mode_balanced">Équilibré</string>
     <string name="composer_quality_mode_original">Original</string>
-    <string name="composer_quality_video_compact_desc">480p · environ 1,2 Mbit/s</string>
-    <string name="composer_quality_video_balanced_desc">720p · environ 2,5 Mbit/s</string>
+    <string name="composer_quality_video_compact_desc">Cible : 480p · environ 1,2 Mbit/s</string>
+    <string name="composer_quality_video_balanced_desc">Cible : 720p · environ 2,5 Mbit/s</string>
     <string name="composer_quality_video_original_desc">Sans réencodage · vidéo originale</string>
     <string name="composer_quality_audio_compact_desc">48 kbit/s · fichier plus petit</string>
     <string name="composer_quality_audio_balanced_desc">96 kbit/s · bonne qualité</string>
@@ -138,7 +154,7 @@
     <string name="composer_quality_delivery">Envoyer comme</string>
     <string name="composer_quality_delivery_media">Média</string>
     <string name="composer_quality_delivery_file">Fichier</string>
-    <string name="composer_quality_delivery_media_hint">Vidéo dans le chat, compressée si nécessaire.</string>
+    <string name="composer_quality_delivery_media_hint">La compression peut réduire la résolution. Choisissez « Original » pour conserver la résolution source.</string>
     <string name="composer_quality_delivery_file_hint">Fichier original sans compression.</string>
     <string name="composer_quality_hint_efficient">Le fichier est déjà efficace — il sera envoyé tel quel.</string>
     <string name="composer_quality_hint_unknown">Impossible de lire les détails — l’original sera envoyé.</string>
@@ -158,4 +174,26 @@
     <string name="composer_attachments_clear_action">Supprimer toutes les pièces jointes</string>
     <string name="composer_menu_chat_unavailable">Envoyez ou retirez d’abord les pièces jointes préparées.</string>
     <string name="composer_quality_all_title">Qualité pour tous</string>
+    <string name="camera_video_storage_estimate">Estimation avec la qualité sélectionnée : jusqu’à %1$s</string>
+    <string name="camera_video_profile_unavailable">La résolution choisie est indisponible. Le mode automatique est activé.</string>
+    <string name="camera_video_storage_low">Espace insuffisant pour enregistrer une vidéo</string>
+    <string name="camera_video_auto">Auto</string>
+    <string name="camera_video_compact">Compact</string>
+    <string name="camera_video_auto_compact">Auto · compact</string>
+    <string name="camera_video_auto_fhd">Auto · 1080p</string>
+    <string name="camera_video_auto_hd">Auto · 720p</string>
+    <string name="camera_focus_center">Faire la mise au point au centre</string>
+    <string name="camera_focus_pending">Mise au point</string>
+    <string name="camera_focus_locked">Mise au point verrouillée</string>
+    <string name="camera_focus_metered">Exposition mesurée</string>
+    <string name="camera_focus_failed">Mise au point indisponible</string>
+    <string name="camera_exposure">Exposition</string>
+    <string name="camera_exposure_value">Exposition %1$d</string>
+    <string name="camera_exposure_reset">Réinitialiser l’exposition</string>
+    <string name="camera_number">Caméra %1$d</string>
+    <string name="camera_preview_timeout">L’aperçu de la caméra est indisponible</string>
+    <string name="camera_preview_retry">Relancer la caméra</string>
+    <string name="camera_ultra_hdr_group">Appareil photo</string>
+    <string name="camera_ultra_hdr_title">Photos Ultra HDR</string>
+    <string name="camera_ultra_hdr_description">Expérience : capturer en Ultra HDR si disponible. Les photos optimisées sont envoyées en SDR.</string>
 </resources>

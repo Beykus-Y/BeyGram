@@ -27,6 +27,10 @@ private const val YANDEX_KEY_PREFIX = "ym:"
 /** Bytes that must be on disk before a download starts playing: about one second of a 320 kbps track. */
 internal const val YANDEX_PLAY_START_BYTES = 40_000L
 
+/** Only a full, non-range response makes Content-Length the size of the whole audio file. */
+internal fun yandexFullResponseSize(responseCode: Int, contentLength: Long): Long? =
+    contentLength.takeIf { responseCode == HttpURLConnection.HTTP_OK && it > 0L }
+
 /**
  * A download in progress. The downloader fills it in as the bytes arrive; the player reads [growingCopy] while the
  * file is still being written. [finished] and [failed] end it.
@@ -69,6 +73,11 @@ internal class YandexDownload {
         val growing = GrowingPlaybackSource(
             totalSize = total,
             readablePrefix = { written.get() },
+            downloadProgress = {
+                val size = total
+                val bytes = written.get()
+                if (size <= 0L || bytes !in 0L..size) null else (bytes.toDouble() / size.toDouble()).toFloat()
+            },
             isComplete = { finished && !failed },
             completedPath = { if (finished && !failed) file.absolutePath else null },
             isDownloading = { !finished && !failed },
@@ -300,7 +309,9 @@ internal object YandexAudioDownloader {
             checkCancelled()
             if (code == HttpURLConnection.HTTP_FORBIDDEN || code == HttpURLConnection.HTTP_GONE) throw LinkExpired()
             if (code !in HttpURLConnection.HTTP_OK..299) throw IOException("Audio download answered $code")
-            progress?.start(target, connection.contentLengthLong)
+            // No Range request is sent. Treat only HTTP 200 Content-Length as the complete-file denominator;
+            // HTTP 206 Content-Length describes the returned range, not necessarily the entire track.
+            progress?.start(target, yandexFullResponseSize(code, connection.contentLengthLong) ?: -1L)
             connection.inputStream.use { input ->
                 target.outputStream().use { output ->
                     val buffer = ByteArray(COPY_BUFFER_BYTES)

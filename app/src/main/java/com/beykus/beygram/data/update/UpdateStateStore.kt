@@ -39,6 +39,15 @@ internal class UpdateStateStore(context: Context) {
 
     fun saveHandoff(apk: StoredApk?) = save(KEY_HANDOFF, apk?.let { storedJson(it) })
 
+    /** Flush before the platform opens the URI; apply() alone can lose the handoff on abrupt process death. */
+    fun recordHandoffBeforeLaunch(apk: StoredApk): Boolean {
+        val previous = prefs.getString(KEY_HANDOFF, null)
+        if (prefs.edit().putString(KEY_HANDOFF, storedJson(apk).toString()).commit()) return true
+        // A failed commit may have changed the in-memory map. Keep any earlier handoff protected.
+        prefs.edit().putString(KEY_HANDOFF, previous).apply()
+        return false
+    }
+
     fun partial(): PartialDownload? = parse(KEY_PARTIAL) { partialFrom(it) }
 
     fun savePartial(partial: PartialDownload?) = save(KEY_PARTIAL, partial?.let { partialJson(it) })

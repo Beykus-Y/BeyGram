@@ -3,9 +3,13 @@ package com.beykus.beygram.ui.screens.playback
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.RandomAccessFile
+import java.io.IOException
 import android.util.LruCache
 import androidx.compose.animation.Crossfade
+import com.beykus.beygram.data.music.id3.Id3v2FrameIndexCache
+import com.beykus.beygram.data.music.id3.Id3v2FramePosition
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -32,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
+import com.beykus.beygram.data.music.provider.ProviderCovers
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private const val MAX_COVER_SIZE = 512
+private const val MAX_COVER_SIZE = MAX_DECODED_COVER_SIDE / 2
 private const val MAX_EMBEDDED_BYTES = 8 * 1024 * 1024
 internal const val ARTWORK_FADE_MS = 220
 
@@ -67,25 +72,43 @@ private object ArtworkCache {
  * between two surfaces of the same track — swipe preview → current card, mini player → full player.
  */
 internal object ArtworkPeek {
-    private val cache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
-    }
-    private val tracks = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
-    }
-    @Synchronized fun get(key: String): Bitmap? = cache.get(key)
-    @Synchronized fun getTrack(trackKey: String): Bitmap? = tracks.get(trackKey)
-    @Synchronized fun put(key: String, bitmap: Bitmap, trackKey: String? = null) {
+    // A decoded cover weighs up to 4 MiB, so the old fixed 4 MiB / 8 MiB caches held one / two covers: warming the
+    // previous track evicted the next one before the swipe reached it. The budget follows the heap and keeps at least
+    // current + both neighbours.
+    private val budget = artworkPeekBudget(Runtime.getRuntime().maxMemory())
+    private val cache = WeightedLru<Bitmap>(budget, ARTWORK_PEEK_MIN_ENTRIES) { it.allocationByteCount.toLong() }
+    private val tracks = WeightedLru<Bitmap>(budget, ARTWORK_PEEK_MIN_ENTRIES) { it.allocationByteCount.toLong() }
+    fun get(key: String): Bitmap? = cache.get(key)
+    fun getTrack(trackKey: String): Bitmap? = tracks.get(trackKey)
+    fun put(key: String, bitmap: Bitmap, trackKey: String? = null) {
         cache.put(key, bitmap)
         if (trackKey != null) tracks.put(trackKey, bitmap)
     }
+
+    /** Records [bitmap] as the cover on screen for [trackKey], unless it already is. */
+    fun showing(trackKey: String, bitmap: Bitmap) {
+        if (tracks.get(trackKey) !== bitmap) tracks.put(trackKey, bitmap)
+    }
+}
+
+/** Returns only a bitmap already displayed for both this exact request and playback occurrence. Never decodes or fetches. */
+internal fun cachedArtworkForRequestAndTrack(requestKey: String?, trackKey: String?): Bitmap? {
+    if (requestKey.isNullOrBlank() || requestKey == "|" || trackKey.isNullOrBlank()) return null
+    val requestBitmap = ArtworkPeek.get(requestKey) ?: return null
+    return requestBitmap.takeIf { ArtworkPeek.getTrack(trackKey) === it }
 }
 
 /** Both sources belong to the key: a miss for the cover alone must not hide an audio file that arrives later. */
 internal fun artworkCacheKey(artFile: File?, audioFile: File?): String? {
     if (artFile == null && audioFile == null) return null
     return listOf(artFile, audioFile).joinToString("|") { file ->
-        file?.let { "${it.absolutePath}:${it.length()}:${it.lastModified()}" } ?: "-"
+        file?.let {
+            // A provider cover's name is its content identity. Its mtime only drives disk LRU, so a warm hit keeps the
+            // same decode key while replacement bytes publish a different name and therefore a different key.
+            val providerIdentity = ProviderCovers.artworkCacheIdentity(it)
+            if (providerIdentity != null) "${it.absolutePath}:${it.length()}:$providerIdentity"
+            else "${it.absolutePath}:${it.length()}:${it.lastModified()}"
+        } ?: "-"
     }
 }
 
@@ -117,6 +140,21 @@ private fun embeddedCover(path: String): Bitmap? {
     if (!file.isFile) return null
     return RandomAccessFile(file, "r").use { input ->
         if (input.length() < 20) return null
+        // A shared index has already located APIC for the same file version. Reuse is allowed only after the index
+        // has been checked against this exact open handle. If anything is uncertain, reset and run the old reader.
+        val indexed = Id3v2FrameIndexCache.indexFor(input, file)
+        if (indexed != null) {
+            val frame = indexed.first("APIC") ?: return null
+            try {
+                // A verified body that does not decode is the legacy result, not a reason to allocate it twice.
+                return readEmbeddedCover(input, frame)
+            } catch (_: IOException) {
+                // The input changed or failed after validation; recover via the legacy reader.
+            }
+        }
+        // A miss or an uncertain indexed read always restarts the legacy reader from the file header.
+        input.seek(0L)
+
         val header = ByteArray(10)
         input.readFully(header)
         if (header[0].toInt() != 73 || header[1].toInt() != 68 || header[2].toInt() != 51) return null
@@ -152,30 +190,42 @@ private fun embeddedCover(path: String): Bitmap? {
                 if (size > MAX_EMBEDDED_BYTES || size < 8) return null
                 val bytes = ByteArray(size.toInt())
                 input.readFully(bytes)
-                val encoding = bytes[0].toInt() and 255
-                if (encoding !in 0..3) return null
-                var pos = 1
-                // MIME string, followed by picture type, description and the image data.
-                while (pos < bytes.size && bytes[pos].toInt() != 0) pos++
-                if (pos + 2 >= bytes.size) return null
-                pos += 2
-                val unit = if (encoding == 1 || encoding == 2) 2 else 1
-                while (pos + unit <= bytes.size) {
-                    val endOfDescription = if (unit == 1) bytes[pos].toInt() == 0
-                        else bytes[pos].toInt() == 0 && bytes[pos + 1].toInt() == 0
-                    pos += unit
-                    if (endOfDescription) break
-                }
-                if (pos >= bytes.size) return null
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, pos, bytes.size - pos, bounds)
-                if (bounds.outWidth !in 1..20000 || bounds.outHeight !in 1..20000) return null
-                return BitmapFactory.decodeByteArray(bytes, pos, bytes.size - pos, bounds.finishSampling())
+                return decodeApicFrame(bytes)
             }
             input.seek(input.filePointer + size)
         }
         null
     }
+}
+
+private fun readEmbeddedCover(input: RandomAccessFile, frame: Id3v2FramePosition): Bitmap? {
+    if (frame.size > MAX_EMBEDDED_BYTES || frame.size < 8) return null
+    val bytes = ByteArray(frame.size)
+    input.seek(frame.offset)
+    input.readFully(bytes)
+    return decodeApicFrame(bytes)
+}
+
+private fun decodeApicFrame(bytes: ByteArray): Bitmap? {
+    val encoding = bytes[0].toInt() and 255
+    if (encoding !in 0..3) return null
+    var pos = 1
+    // MIME string, followed by picture type, description and the image data.
+    while (pos < bytes.size && bytes[pos].toInt() != 0) pos++
+    if (pos + 2 >= bytes.size) return null
+    pos += 2
+    val unit = if (encoding == 1 || encoding == 2) 2 else 1
+    while (pos + unit <= bytes.size) {
+        val endOfDescription = if (unit == 1) bytes[pos].toInt() == 0
+            else bytes[pos].toInt() == 0 && bytes[pos + 1].toInt() == 0
+        pos += unit
+        if (endOfDescription) break
+    }
+    if (pos >= bytes.size) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, pos, bytes.size - pos, bounds)
+    if (bounds.outWidth !in 1..20000 || bounds.outHeight !in 1..20000) return null
+    return BitmapFactory.decodeByteArray(bytes, pos, bytes.size - pos, bounds.finishSampling())
 }
 
 /**
@@ -248,11 +298,15 @@ internal fun TrackArtwork(
     border: Color? = null,
     trackKey: String? = null,
     holdPrevious: Boolean = false,
-    visualScope: Any? = null
+    visualScope: Any? = null,
+    onArtworkReady: ((requestKey: String, trackKey: String?, bitmap: Bitmap) -> Unit)? = null,
 ) {
     val displayKey = artworkRequestKey(artworkPath, audioPath)
     val state = remember(visualScope) { TrackArtworkState() }
     val cached = remember(displayKey, trackKey) { state.cached(displayKey, trackKey) }
+    // A cover drawn from the request cache is published for the occurrence at once, so the next surface of this track
+    // (preview → commit → current card) finds it even when this surface leaves before its own decode finishes.
+    if (cached != null && trackKey != null) SideEffect { ArtworkPeek.showing(trackKey, cached) }
     val image by produceState<ArtworkImage>(
         initialValue = ArtworkImage(displayKey, cached),
         key1 = artworkPath,
@@ -264,7 +318,11 @@ internal fun TrackArtwork(
         decoded.bitmap?.let { ArtworkPeek.put(displayKey, it, trackKey) }
     }
     // Record the ready cover of the request that owns this composition, so the next request can hold it.
-    if (image.source == displayKey && image.bitmap != null) state.held = image.bitmap
+    val readyBitmap = image.bitmap
+    if (image.source == displayKey && readyBitmap != null) state.held = readyBitmap
+    if (image.source == displayKey && readyBitmap != null) {
+        SideEffect { onArtworkReady?.invoke(displayKey, trackKey, readyBitmap) }
+    }
     val visible = state.visible(image, displayKey, cached, holdPrevious)
     val mediaMotion = rememberMotionSpec(MotionToken.MediaExpand)
     val shape = RoundedCornerShape(cornerRadius)

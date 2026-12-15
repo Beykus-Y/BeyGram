@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.chat
 
 import android.content.Context
+import android.os.Bundle
 import androidx.compose.foundation.layout.ColumnScope
 import com.beykus.beygram.ui.components.GlassNotice
 import com.beykus.beygram.ui.components.NoticeTone
@@ -187,11 +188,18 @@ internal class AttachmentState(
     private val sendMedia: suspend (AttachmentSendSnapshot, List<OutgoingMedia>, String, List<MessageTextEntity>) -> Result<Unit>,
     private val sendSticker: suspend (OutgoingMedia, MessageSendOptions) -> Result<Unit>,
     private val sendExtra: suspend (MessageExtraDraft, MessageSendOptions) -> Result<Unit>,
-    internal val mediaLaunchController: ComposerMediaLaunchController? = null
+    internal val mediaLaunchController: ComposerMediaLaunchController? = null,
+    private val discardConfirmState: MutableState<Boolean> = mutableStateOf(false),
+    internal val cameraPermissionOwnerKey: Pair<String, Long> = "" to chatId,
+    private val cameraRecoveryState: MutableState<CameraPermissionRecovery?> = mutableStateOf(null),
+    private val preparePickerMedia: suspend (android.net.Uri, Boolean) -> OutgoingMedia = { uri, document ->
+        importer.prepare(uri, document)
+    },
 ) {
     var menuOpen by mutableStateOf(false)
-    var cameraOpen by mutableStateOf(false)
-        private set
+    private var freshCameraOpen by mutableStateOf(false)
+    val cameraPermissionRecovery: CameraPermissionRecovery? get() = cameraRecoveryState.value
+    val cameraOpen: Boolean get() = freshCameraOpen || cameraPermissionRecovery != null
     var editor: PhotoEditorSession?
         get() = editorState.value
         private set(value) { editorState.value = value }
@@ -201,6 +209,9 @@ internal class AttachmentState(
         private set
     var importing by mutableStateOf(false)
         private set
+    private var visualPickerFailure by mutableStateOf<String?>(null)
+    val canReselectVisualMedia: Boolean
+        get() = visualPickerFailure != null && error == visualPickerFailure && !sending && !importing && !locating
     var sending by mutableStateOf(false)
         private set
     var extra by mutableStateOf<MessageExtraDraft?>(null)
@@ -311,6 +322,7 @@ internal class AttachmentState(
     fun closeMenu() {
         if (sending) return
         menuOpen = false
+        visualPickerFailure = null
         errorState.value = null
     }
 
@@ -328,6 +340,7 @@ internal class AttachmentState(
             return
         }
         menuOpen = false
+        visualPickerFailure = null
         when (action) {
             AttachmentAction.Camera -> openCamera()
             AttachmentAction.PhotoVideo -> pickPhotos()
@@ -368,25 +381,34 @@ internal class AttachmentState(
     }
 
     /** Sends a sticker with explicit options chosen from the send-options dialog (silent/scheduled). */
-    fun sendStickerWithOptions(media: OutgoingMedia, options: MessageSendOptions) {
+    fun sendStickerWithOptions(media: OutgoingMedia, options: MessageSendOptions, isCurrent: () -> Boolean) {
         if (sending || importing) return
         scope.launch {
+            if (!isCurrent()) return@launch
             sending = true
             errorState.value = null
             try {
                 val result = sendSticker(media, options)
-                if (result.isFailure) stickerFailed(media, options, result.exceptionOrNull())
+                if (result.isFailure) stickerFailed(media, options, result.exceptionOrNull(), isCurrent)
             } finally { sending = false }
         }
     }
 
-    private fun stickerFailed(media: OutgoingMedia, options: MessageSendOptions, failure: Throwable?) {
-        if (stealthFallback.offer(failure) { sendStickerWithOptions(media, options.copy(sendNowConsent = true)) }) return
+    private fun stickerFailed(
+        media: OutgoingMedia,
+        options: MessageSendOptions,
+        failure: Throwable?,
+        isCurrent: () -> Boolean = { true }
+    ) {
+        if (!isCurrent()) return
+        if (stealthFallback.offer(failure) { sendStickerWithOptions(media, options.copy(sendNowConsent = true), isCurrent) }) return
         errorState.value = failure.userMessage(context, R.string.sticker_picker_send_failed)
     }
 
-    fun prepare(uris: List<android.net.Uri>, asDocument: Boolean) {
+    fun prepare(uris: List<android.net.Uri>, asDocument: Boolean, fromVisualPicker: Boolean = false) {
+        // The picker can be dismissed without a new selection; keep any prior draft and recovery action.
         if (uris.isEmpty() || locating) return
+        visualPickerFailure = null
         if (pending.size + uris.size > MediaLimits.MAX_ATTACHMENTS) {
             errorState.value = context.getString(R.string.composer_too_many_attachments)
             return
@@ -397,7 +419,7 @@ internal class AttachmentState(
             errorState.value = null
             try {
                 for (uri in uris) {
-                    val prepared = importer.prepare(uri, asDocument)
+                    val prepared = preparePickerMedia(uri, asDocument)
                     try { coroutineContext.ensureActive() } catch (cancelled: CancellationException) {
                         importer.discard(prepared)
                         throw cancelled
@@ -412,9 +434,17 @@ internal class AttachmentState(
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { errorState.value = failure.userMessage(context, R.string.composer_prepare_failed) }
+            catch (failure: Exception) {
+                val message = failure.userMessage(context, R.string.composer_prepare_failed)
+                errorState.value = message
+                if (fromVisualPicker) visualPickerFailure = message
+            }
             finally { importing = false }
         }
+    }
+
+    fun reselectVisualMedia() {
+        if (canReselectVisualMedia) pickPhotos()
     }
 
     /** Full-screen camera entry; it hands one cache file back and closes without leaving the chat. */
@@ -426,22 +456,31 @@ internal class AttachmentState(
         }
         menuOpen = false
         errorState.value = null
-        cameraOpen = true
+        freshCameraOpen = true
     }
 
     fun closeCamera() {
-        cameraOpen = false
+        freshCameraOpen = false
+        cameraRecoveryState.value = null
     }
 
-    /** A camera photo opens the editor first; "send original" is one tap away inside it. */
+    fun updateCameraPermissionRecovery(recovery: CameraPermissionRecovery?) {
+        if (!cameraOpen) return
+        // A restored permission surface can become a fresh preview after a grant (or stay
+        // visible for an explicit retry). No controller, mode, or recording is restored.
+        freshCameraOpen = true
+        cameraRecoveryState.value = recovery
+    }
+
+    /** A camera photo opens the editor before adding the edited or optimized photo. */
     fun capturePhoto(file: File) {
-        cameraOpen = false
+        closeCamera()
         editorError = null
         editor = PhotoEditorSession(file.absolutePath, temporary = true)
     }
 
     fun acceptVideoCapture(file: File) {
-        cameraOpen = false
+        closeCamera()
         importCaptureFile(file)
     }
 
@@ -467,8 +506,8 @@ internal class AttachmentState(
         editor = session.copy(rotation = rotation, crop = crop, quality = quality, keepOriginal = keepOriginal)
     }
 
-    /** Sends the untouched camera take without creating an edited copy. */
-    fun sendEditorOriginal() {
+    /** Adds the capture through standard photo import, skipping the editor adjustments. */
+    fun useOptimizedCameraPhoto() {
         val session = editor ?: return
         if (editorSaving) return
         if (pending.size >= MediaLimits.MAX_ATTACHMENTS) {
@@ -505,7 +544,8 @@ internal class AttachmentState(
                         importer.prepareLocal(
                             File(session.sourcePath),
                             asDocument = true,
-                            displayName = "original.jpg"
+                            displayName = "original.jpg",
+                            stripCameraOriginalGpsExif = true
                         )
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -1031,8 +1071,30 @@ internal class AttachmentState(
         qualityState.value = HashMap()
     }
 
+    val discardConfirmationOpen: Boolean get() = discardConfirmState.value
+
+    fun requestDiscardConfirmation() {
+        if (!sending && pending.isNotEmpty()) discardConfirmState.value = true
+    }
+
+    fun cancelDiscardConfirmation() {
+        discardConfirmState.value = false
+    }
+
+    /** Back dismisses a panel; it must not delete files without the existing destructive confirmation. */
+    fun backFromComposer() {
+        when {
+            discardConfirmationOpen -> cancelDiscardConfirmation()
+            menuOpen -> dismissTransientPanel()
+            pending.isNotEmpty() -> requestDiscardConfirmation()
+            else -> discardAll()
+        }
+    }
+
     fun discardAll() {
+        visualPickerFailure = null
         if (sending) return
+        cancelDiscardConfirmation()
         cancelLocationRequest()
         importJob?.cancel()
         clearQualityState()
@@ -1051,7 +1113,7 @@ internal class AttachmentState(
         notice = null
         errorState.value = null
         menuOpen = false
-        cameraOpen = false
+        closeCamera()
         scope.launch { discarded.filter { it.path.isNotBlank() }.forEach { importer.discard(it) } }
     }
 
@@ -1213,6 +1275,28 @@ internal fun OutgoingMedia.samePendingAttachment(other: OutgoingMedia): Boolean 
     else -> remoteFileId != 0 && remoteFileId == other.remoteFileId
 }
 
+internal enum class CameraPermissionRecovery { WaitingForResult, NeedsSettings }
+
+private fun cameraPermissionRecoverySaver(accountId: String, chatId: Long) =
+    Saver<CameraPermissionRecovery?, Bundle>(
+        save = { recovery ->
+            recovery?.let {
+                Bundle().apply {
+                    putString("account", accountId)
+                    putLong("chat", chatId)
+                    putString("recovery", it.name)
+                }
+            }
+        },
+        restore = { saved ->
+            // Inputs alone don't validate the owner written by the previous composition.
+            if (saved.getString("account") == accountId && saved.containsKey("chat") &&
+                saved.getLong("chat") == chatId
+            ) CameraPermissionRecovery.entries.firstOrNull { it.name == saved.getString("recovery") }
+            else null
+        }
+    )
+
 @Composable
 internal fun rememberAttachmentState(
     chatId: Long,
@@ -1227,6 +1311,10 @@ internal fun rememberAttachmentState(
     val scope = rememberCoroutineScope()
     val pending = rememberSaveable(accountId, chatId) { mutableStateOf(arrayListOf<OutgoingMedia>()) }
     val error = rememberSaveable(accountId, chatId) { mutableStateOf<String?>(null) }
+    val discardConfirm = rememberSaveable(accountId, chatId) { mutableStateOf(false) }
+    val cameraRecovery = rememberSaveable(accountId, chatId, stateSaver = cameraPermissionRecoverySaver(accountId, chatId)) {
+        mutableStateOf<CameraPermissionRecovery?>(null)
+    }
     val viewOnce = rememberSaveable(accountId, chatId) { mutableStateOf(false) }
     // The editor owns the only reference to an un-staged camera take; keep it across rotation.
     val editor = rememberSaveable(accountId, chatId) { mutableStateOf<PhotoEditorSession?>(null) }
@@ -1246,9 +1334,14 @@ internal fun rememberAttachmentState(
             sendMedia = { snapshot, media, caption, entities -> currentSend(snapshot, media, caption, entities) },
             sendSticker = { media, options -> currentSticker(media, options) },
             sendExtra = { draft, options -> currentSendExtra(draft, options) },
-            mediaLaunchController = mediaLaunchController)
+            mediaLaunchController = mediaLaunchController,
+            discardConfirmState = discardConfirm,
+            cameraPermissionOwnerKey = accountId to chatId,
+            cameraRecoveryState = cameraRecovery)
     }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MediaLimits.MAX_ATTACHMENTS)) { state.prepare(it, false) }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MediaLimits.MAX_ATTACHMENTS)) {
+        state.prepare(it, asDocument = false, fromVisualPicker = true)
+    }
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { state.prepare(it, true) }
     val audio = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { state.prepare(it, false) }
     state.pickPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
@@ -1324,8 +1417,6 @@ internal fun AttachmentPanel(
     embedded: Boolean = false
 ) {
     val palette = beyGramPalette()
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focus = LocalFocusManager.current
     val configuration = LocalConfiguration.current
     val visible = state.menuOpen || state.active || state.error != null || state.notice != null || state.canRetryCapture
     val viewOnceAvailable = ViewOncePolicy.canSend(state.outgoingPending, allowViewOnce, scheduled = false)
@@ -1334,7 +1425,6 @@ internal fun AttachmentPanel(
     LaunchedEffect(viewOnceAvailable, state.pending) {
         if (!viewOnceAvailable) state.viewOnce = false
     }
-    var discardConfirm by rememberSaveable { mutableStateOf(false) }
     // Retain only the outgoing presentation for a short closing fade. Staging, deletion
     // and upload state change immediately; this snapshot never restores a removed file.
     var exitPreview by remember(state) { mutableStateOf<List<OutgoingMedia>>(emptyList()) }
@@ -1398,7 +1488,7 @@ internal fun AttachmentPanel(
                 onDownloadFile = onDownloadFile,
                 viewOnceAvailable = viewOnceAvailable,
                 maxListHeight = maxListHeight,
-                onDiscardRequested = { discardConfirm = true }
+                onDiscardRequested = state::requestDiscardConfirmation
             )
             !visible && exitPreview.isNotEmpty() -> PreparedAttachmentsPanel(
                 state = state,
@@ -1419,6 +1509,14 @@ internal fun AttachmentPanel(
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     Text(message, fontSize = 13.sp, modifier = Modifier.errorAnnouncement())
+                    if (state.canReselectVisualMedia) {
+                        TextButton(
+                            onClick = state::reselectVisualMedia,
+                            modifier = Modifier.align(Alignment.End).defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.common_retry), color = palette.accent)
+                        }
+                    }
                     if (state.extraSendFailed) {
                         Text(stringResource(R.string.poll_send_retained), color = palette.textSecondary, fontSize = 12.sp)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -1468,23 +1566,27 @@ internal fun AttachmentPanel(
         Spacer(Modifier.height(4.dp))
     }
     }
-    if (discardConfirm) {
-        BeyGramDialog(
-            onDismissRequest = { discardConfirm = false },
-            title = stringResource(R.string.composer_attachments_clear_title),
-            message = stringResource(R.string.composer_attachments_clear_message),
-            confirmText = stringResource(R.string.composer_attachments_clear_confirm),
-            onConfirm = {
-                discardConfirm = false
-                state.discardAll()
-                focus.clearFocus()
-                keyboard?.hide()
-            },
-            destructive = true,
-            dismissText = stringResource(R.string.composer_attachments_clear_keep),
-            onDismiss = { discardConfirm = false }
-        )
-    }
+}
+
+@Composable
+internal fun AttachmentDiscardDialog(state: AttachmentState) {
+    if (!state.discardConfirmationOpen) return
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    BeyGramDialog(
+        onDismissRequest = state::cancelDiscardConfirmation,
+        title = stringResource(R.string.composer_attachments_clear_title),
+        message = stringResource(R.string.composer_attachments_clear_message),
+        confirmText = stringResource(R.string.composer_attachments_clear_confirm),
+        onConfirm = {
+            state.discardAll()
+            focus.clearFocus()
+            keyboard?.hide()
+        },
+        destructive = true,
+        dismissText = stringResource(R.string.composer_attachments_clear_keep),
+        onDismiss = state::cancelDiscardConfirmation,
+    )
 }
 
 /**
@@ -1847,7 +1949,10 @@ private fun CompactVisualAttachmentTray(
                     }
                 }
                 Box(
-                    modifier = Modifier.animateItem(fadeInSpec = if (reorderMotion.isInstant) null else reorderMotion.animationSpec(), placementSpec = if (reorderMotion.isInstant) null else reorderMotion.animationSpec(), fadeOutSpec = null).size(80.dp).then(if (flightController != null && trackPhoto) Modifier.onGloballyPositioned { flightController.record(item.stagingKey, it) } else Modifier).clip(styledShape(12.dp))
+                    modifier = Modifier.animateItem(fadeInSpec = if (reorderMotion.isInstant) null else reorderMotion.animationSpec(), placementSpec = if (reorderMotion.isInstant) null else reorderMotion.animationSpec(), fadeOutSpec = null)
+                        // The 48 dp corner Remove target must not cover the preview's natural centre tap.
+                        // Widen only the rail item; keep its current height and the full accessible Remove target.
+                        .size(width = 100.dp, height = 80.dp).then(if (flightController != null && trackPhoto) Modifier.onGloballyPositioned { flightController.record(item.stagingKey, it) } else Modifier).clip(styledShape(12.dp))
                         .background(palette.surface2)
                 ) {
                     if (documentTile) {

@@ -1,27 +1,37 @@
 package com.beykus.beygram.ui.screens.chat
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.model.MessageSendState
 import com.beykus.beygram.domain.model.MessageTextEntity
+import com.beykus.beygram.domain.model.TelegramConnectionState
 import com.beykus.beygram.domain.model.TextStyleKind
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -76,6 +86,39 @@ class MessageLayoutV2GeometryTest {
         assertTrue("The time must start below the full text line", timeBounds.top >= textBounds.bottom)
         val bubbleBounds = compose.onNodeWithTag("message-bubble:1").fetchSemanticsNode().boundsInRoot
         assertTrue("The time must stay in the trailing half", timeBounds.center.x > bubbleBounds.center.x)
+    }
+
+    @Test fun narrowOfflineMetadataPreservesTheFullStatusIconAtLargeFontScale() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val status = context.getString(R.string.chat_status_waiting_network)
+        compose.setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, 2f)) {
+                BeyGramTheme {
+                    Box(Modifier.width(76.dp)) {
+                        BubbleMeta(
+                            message = ChatMessage(1, 1, "Hello", "23:59:59", isOutgoing = true,
+                                sendState = MessageSendState.Sending),
+                            isRead = false,
+                            retryAvailable = false,
+                            overlay = false,
+                            onRetry = {},
+                            inline = true,
+                            insideTextInsets = true,
+                            connectionState = TelegramConnectionState.WaitingForNetwork,
+                        )
+                    }
+                }
+            }
+        }
+
+        val text = compose.onNodeWithText(status, substring = true, useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val icon = compose.onNodeWithContentDescription(status, useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val expectedIconPixels = (14f * context.resources.displayMetrics.density)
+        assertEquals("Clock must keep its full 14dp width", expectedIconPixels, icon.width, 1f)
+        assertTrue("Wrapped metadata must stay beside the clock without overlap", text.right < icon.left)
     }
 
     private fun render(

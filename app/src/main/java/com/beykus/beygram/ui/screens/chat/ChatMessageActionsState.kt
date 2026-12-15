@@ -16,7 +16,7 @@ import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.DeleteMessageScope
 import com.beykus.beygram.domain.model.MessageCapabilities
-import com.beykus.beygram.domain.model.ReactionOption
+import com.beykus.beygram.domain.model.MessageReactionOptions
 import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.text.userMessage
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +41,7 @@ internal class ChatMessageActionsState(
     var capabilities by mutableStateOf<MessageCapabilities?>(null)
     var capabilitiesError by mutableStateOf<String?>(null)
     var capabilitiesAttempt by mutableIntStateOf(0)
-    var reactionOptions by mutableStateOf<List<ReactionOption>>(emptyList())
+    var reactionOptions by mutableStateOf(MessageReactionOptions(emptyList()))
     var reactionPickerOpen by mutableStateOf(false)
 
     fun open(id: Long) {
@@ -62,7 +62,7 @@ internal class ChatMessageActionsState(
         pinConfirm = false
         capabilities = null
         capabilitiesError = null
-        reactionOptions = emptyList()
+        reactionOptions = MessageReactionOptions(emptyList())
         reactionPickerOpen = false
     }
 }
@@ -100,11 +100,11 @@ internal fun ChatMessageActionEffects(
         }
     }
     LaunchedEffect(state, conversation, chatId, actionMessageId, reactionOwnerId) {
-        state.reactionOptions = emptyList()
+        state.reactionOptions = MessageReactionOptions(emptyList())
         val owner = reactionOwnerId ?: return@LaunchedEffect
-        val result = conversation.availableReactions(chatId, owner)
+        val result = conversation.messageReactionOptions(chatId, owner)
         currentCoroutineContext().ensureActive()
-        if (state.targetId == actionMessageId) state.reactionOptions = result.getOrNull().orEmpty()
+        if (state.targetId == actionMessageId) state.reactionOptions = result.getOrNull() ?: MessageReactionOptions(emptyList())
     }
 }
 

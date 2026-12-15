@@ -19,24 +19,34 @@ internal const val DEFAULT_GIFT_ANIMATION_BUDGET = 4
 @Stable
 internal class GiftAnimationBudget(val maxActive: Int = DEFAULT_GIFT_ANIMATION_BUDGET) {
     private var activeKeys by mutableStateOf<Set<Any>>(emptySet())
+    // Visible cells that asked while all slots were busy. They are granted in request order when a slot frees up,
+    // so a wait never depends on an unrelated recomposition of that cell.
+    private var waitingKeys by mutableStateOf<List<Any>>(emptyList())
 
     val activeCount: Int get() = activeKeys.size
 
     fun isActive(key: Any): Boolean = key in activeKeys
 
-    fun tryAcquire(key: Any): Boolean {
-        val current = activeKeys
-        if (key in current) return true
-        if (current.size >= maxActive) return false
-        activeKeys = current + key
-        return true
+    /** Registers interest in a slot. Returns whether [key] may animate now; a false result stays queued. */
+    fun request(key: Any): Boolean {
+        if (key in activeKeys) return true
+        val waiting = waitingKeys - key
+        if (activeKeys.size < maxActive) {
+            activeKeys = activeKeys + key
+            waitingKeys = waiting
+            return true
+        }
+        waitingKeys = waiting + key
+        return false
     }
 
     fun release(key: Any) {
-        val current = activeKeys
-        if (key in current) {
-            activeKeys = current - key
-        }
+        val remainingActive = activeKeys - key
+        val remainingWaiting = waitingKeys - key
+        if (remainingActive == activeKeys && remainingWaiting == waitingKeys) return
+        val promoted = remainingWaiting.take((maxActive - remainingActive.size).coerceAtLeast(0))
+        activeKeys = remainingActive + promoted
+        waitingKeys = remainingWaiting.drop(promoted.size)
     }
 }
 

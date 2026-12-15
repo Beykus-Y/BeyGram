@@ -123,8 +123,8 @@ class TdGiftContentTest {
             starCount = 500L
             sticker = this@TdGiftContentTest.sticker(45)
         }
-        val ton = TdApi.MessageGiftedTon().apply {
-            tonAmount = 2_500_000_000L
+        val ton = TdApi.MessageGiftedGrams().apply {
+            gramAmount = 2_500_000_000L
             sticker = this@TdGiftContentTest.sticker(46)
         }
 

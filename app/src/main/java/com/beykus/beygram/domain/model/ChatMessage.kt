@@ -60,6 +60,16 @@ data class ChatMessage(
     val expiredMediaKind: MediaKind? = null,
     /** TDLib's Message.effectId: the effect chosen by the sender, or zero when the message has none. */
     val effectId: Long = 0L,
+    /** True while TDLib's ephemeralMessageContent overlay or standalone ephemeral receiverId applies. */
+    val isEphemeral: Boolean = false,
+    /** True while TDLib's ephemeralMessageContent overlay is active over regular content/markup. */
+    val hasEphemeralOverlay: Boolean = false,
+    /** True when the underlying TDLib Message has a non-null receiverId (standalone ephemeral). */
+    val isStandaloneEphemeral: Boolean = false,
+    /** True after ephemeral overlay clear until a synchronized GetMessage refresh replaces it. */
+    val isEphemeralClearing: Boolean = false,
+    /** Effective TDLib save policy (ephemeralMessageContent.canBeSaved when overlay active, else Message.canBeSaved). */
+    val canBeSaved: Boolean = true,
     /** What Chat Memory kept for this message: a deletion by the other side and earlier versions. Null when nothing was kept. */
     val memory: ChatMemoryMark? = null,
     /** Failure reason reported by TDLib or local send attempt when [sendState] is [MessageSendState.Failed]. */
@@ -69,7 +79,8 @@ data class ChatMessage(
     /** Original sender's display name, never the sender of this forwarded copy. Empty when TDLib has no accessible label. */
     val forwardedFromName: String = "",
     /** The public chat identity TDLib reports for a message sent as a chat, including anonymous admins. */
-    val senderChatId: Long = 0L
+    val senderChatId: Long = 0L,
+    val canViewReactionParticipants: Boolean = false
 ) {
     /** View-once media is the per-message "open once" type, not every attachment in a secret chat. */
     val isViewOnce: Boolean get() = selfDestruct is MessageSelfDestruct.Immediately
@@ -105,16 +116,52 @@ data class MessageReaction(
     val count: Int,
     val isChosen: Boolean = false,
     val customEmojiId: Long = 0L,
-    val isPaid: Boolean = false
+    val isPaid: Boolean = false,
+    val recentParticipants: List<ReactionParticipant> = emptyList()
 ) {
     val option: ReactionOption get() = ReactionOption(emoji, customEmojiId, isPaid)
 }
 
-/**
- * A reaction: a standard [emoji], the custom emoji with [customEmojiId], which has no emoji text, or the paid [isPaid]
- * Stars reaction. A paid option is never added by a plain tap: it opens the Stars confirmation, which asks for the amount.
- */
+data class QuickReactionSettings(
+    val preferred: ReactionOption? = null,
+    val availableUnicode: List<String> = emptyList()
+)
+
+data class ReactionParticipant(
+    val key: String,
+    val name: String,
+    val photo: AvatarPhoto? = null,
+    val accessibleUserId: Long? = null,
+    val option: ReactionOption? = null
+)
+
+data class ReactionParticipantsPage(val people: List<ReactionParticipant>, val nextOffset: String)
+
+/** A Unicode, custom emoji, or paid Stars reaction. Paid options always open the confirmation flow. */
 data class ReactionOption(val emoji: String, val customEmojiId: Long = 0L, val isPaid: Boolean = false)
+
+data class MessageReactionOptions(
+    val options: List<ReactionOption>,
+    val customEmojiAccess: CustomReactionAccess = CustomReactionAccess.Unavailable
+) {
+    val hasPickerContent: Boolean get() = options.isNotEmpty() || customEmojiAccess != CustomReactionAccess.Unavailable
+}
+
+enum class CustomReactionAccess { Unavailable, Locked, Allowed }
+
+internal fun ReactionOption.identity(): ReactionOption = when {
+    isPaid -> ReactionOption("", isPaid = true)
+    customEmojiId != 0L -> ReactionOption("", customEmojiId)
+    else -> copy(emoji = emoji.replace("\uFE0F", ""))
+}
+
+internal fun preferredQuickReaction(allowed: List<ReactionOption>, preferred: ReactionOption? = null): ReactionOption? {
+    val free = allowed.filterNot { it.isPaid }
+    val preferredIdentity = (preferred ?: ReactionOption("❤")).identity()
+    return free.firstOrNull { it.identity() == preferredIdentity }
+        ?: free.firstOrNull { it.identity() == ReactionOption("❤") }
+        ?: free.firstOrNull()
+}
 
 /** The glyph used for a paid reaction when a text fallback is needed; the chips draw a real star icon instead. */
 const val PAID_REACTION_EMOJI = "⭐"

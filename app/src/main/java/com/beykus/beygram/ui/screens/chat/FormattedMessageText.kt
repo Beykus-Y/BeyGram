@@ -65,6 +65,15 @@ internal fun entitySpan(kind: TextStyleKind, accent: Color, secondary: Color): S
     else -> SpanStyle()
 }
 
+internal fun InlineCustomEmojiRun.isConcealedBy(hidden: List<MessageTextEntity>): Boolean =
+    hidden.any { it.offset < end && it.offset + it.length > offset }
+
+internal val HiddenSpoilerTextSpan = SpanStyle(
+    color = Color.Transparent,
+    background = Color.Transparent,
+    textDecoration = TextDecoration.None,
+)
+
 /** Only explicit navigation schemes; bot links cannot launch arbitrary Android intents. */
 internal fun safeMessageUrl(value: String): String? {
     val url = value.trim().let { if (!it.contains(":")) "https://$it" else it }
@@ -165,9 +174,7 @@ private fun RichTextPart(
     // Emoji in a hidden spoiler must not download or appear before the spoiler is revealed.
     val inlineEmoji = remember(part.text, entities, hidden, animationsEnabled, emojiLookupReady) {
         if (!animationsEnabled || !emojiLookupReady) emptyList() else {
-            inlineCustomEmojiRuns(part.text, entities, enabled = true).filterNot { run ->
-                hidden.any { it.offset < run.end && it.offset + it.length > run.offset }
-            }
+            inlineCustomEmojiRuns(part.text, entities, enabled = true).filterNot { it.isConcealedBy(hidden) }
         }
     }
     // A link hidden under an unrevealed spoiler is not tappable; a revealed spoiler exposes its links again.
@@ -203,7 +210,7 @@ private fun RichTextPart(
             if (left < right) addStyle(SpanStyle(textDecoration = TextDecoration.Underline + TextDecoration.LineThrough), left, right)
         } }
         hidden.forEach {
-            addStyle(SpanStyle(color = Color.Transparent, background = Color.Transparent, textDecoration = TextDecoration.None), it.offset, it.offset + it.length)
+            addStyle(HiddenSpoilerTextSpan, it.offset, it.offset + it.length)
         }
     }
     val observeEmoji = observeCustomEmoji
@@ -452,7 +459,7 @@ internal fun openInBrowser(context: Context, target: String) {
  * missing TGS/WebP file, WebM sticker or disabled animation still shows the ordinary emoji instead of a gap.
  */
 @Composable
-private fun InlineCustomEmojiGlyph(
+internal fun InlineCustomEmojiGlyph(
     customEmojiId: Long,
     alternateText: String,
     size: TextUnit,

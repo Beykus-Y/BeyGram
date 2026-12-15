@@ -83,8 +83,10 @@ import com.beykus.beygram.deeplink.YandexMusicTarget
 import com.beykus.beygram.deeplink.yandexHasSubscription
 import com.beykus.beygram.data.music.provider.MusicProviders
 import com.beykus.beygram.data.music.provider.ProviderArtwork
+import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.ui.screens.playback.PlayerExpansionHost
+import com.beykus.beygram.ui.screens.playback.PlayerExpansion
 import com.beykus.beygram.ui.screens.playback.PlayerModalUnderlay
 import com.beykus.beygram.ui.screens.chat.openWithSystemHandler
 import com.beykus.beygram.deeplink.PendingTelegramDeepLink
@@ -108,11 +110,15 @@ import com.beykus.beygram.navigation.AppRoute
 import com.beykus.beygram.navigation.appRouteFromStored
 import com.beykus.beygram.navigation.equalizerBackRouteName
 import com.beykus.beygram.navigation.equalizerEntryReturnRouteName
+import com.beykus.beygram.navigation.lyricsSetupReturnDestination
 import com.beykus.beygram.navigation.accountRouteCanRender
 import com.beykus.beygram.navigation.MainTab
 import com.beykus.beygram.navigation.MainTabPreferences
 import com.beykus.beygram.navigation.TabVisibility
 import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.hasConfirmedForumTopics
+import com.beykus.beygram.ui.screens.chat.isCurrentForumRequest
+import com.beykus.beygram.ui.screens.chat.forumTopicsResultAtRequestStart
 import com.beykus.beygram.domain.model.canOpenGroupStatistics
 import com.beykus.beygram.domain.model.PublicChatOpenResult
 import com.beykus.beygram.domain.model.InteractionEffect
@@ -134,6 +140,7 @@ import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.usesGlassPanels
 import com.beykus.beygram.ui.components.MainTabsScaffold
 import com.beykus.beygram.ui.components.MainTabsHost
+import com.beykus.beygram.ui.components.MusicRootTabsScaffold
 import com.beykus.beygram.ui.components.LocalMainTabTransitionOrigin
 import com.beykus.beygram.ui.components.LocalBackgroundMediaDownload
 import com.beykus.beygram.ui.components.BeyGramDialog
@@ -210,6 +217,7 @@ import com.beykus.beygram.ui.screens.settings.AccountSecurityScreen
 import com.beykus.beygram.ui.screens.settings.BlockedSendersScreen
 import com.beykus.beygram.ui.screens.settings.StorageSettingsScreen
 import com.beykus.beygram.ui.screens.settings.AutoDownloadSettingsScreen
+import com.beykus.beygram.ui.screens.settings.SpeechSettingsScreen
 import com.beykus.beygram.ui.screens.settings.VideoMessageSettingsScreen
 import com.beykus.beygram.ui.screens.settings.SettingsScreen
 import com.beykus.beygram.ui.screens.settings.AppLockSettingsScreen
@@ -268,15 +276,20 @@ import com.beykus.beygram.ui.screens.share.ShareTargetScreen
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.beykus.beygram.ui.screens.playback.MusicPlayerLauncher
+import com.beykus.beygram.ui.screens.playback.PlayerPanel
 import com.beykus.beygram.ui.screens.playback.NowPlayingBar
 import com.beykus.beygram.ui.screens.playback.EqualizerScreen
 import com.beykus.beygram.ui.screens.playback.MusicSearchScreen
 import com.beykus.beygram.ui.screens.playback.LocalOpenEqualizer
 import com.beykus.beygram.ui.screens.playback.LocalOpenMusicSearch
 import com.beykus.beygram.ui.screens.playback.LocalOpenMyMusic
+import com.beykus.beygram.ui.screens.playback.LocalOpenSpeechSettings
+import com.beykus.beygram.ui.screens.playback.LocalOpenSpeechExperiments
 import com.beykus.beygram.ui.screens.bgmusic.LocalOpenMusicPlaylist
 import com.beykus.beygram.ui.screens.music.ProviderMusicHosts
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderAlbum
+import com.beykus.beygram.ui.screens.music.LocalOpenProviderArtist
+import com.beykus.beygram.ui.screens.music.LocalOpenProviderPlaylist
 import com.beykus.beygram.ui.screens.music.LocalOpenMusicSettings
 import com.beykus.beygram.ui.screens.music.MusicSettingsScreen
 import com.beykus.beygram.ui.screens.music.MyMusicScreen
@@ -297,7 +310,8 @@ import kotlinx.coroutines.flow.combine
 /** Экраны, где мини-плеер встроен в свою разметку: над нижним меню или над полем ввода. На остальных экранах он стоит снизу. */
 private val playerBarHostRoutes = setOf(
     AppRoute.Chats, AppRoute.Calls, AppRoute.Contacts, AppRoute.Settings, AppRoute.Chat, AppRoute.MessageThread,
-    AppRoute.Stories, AppRoute.StoryPublisher
+    AppRoute.Stories, AppRoute.StoryPublisher,
+    AppRoute.MyMusic, AppRoute.MusicPlaylist, AppRoute.MusicCollection
 )
 
 /** Корни нижнего меню: переход между ними — переключение вкладки, а не push или pop. */
@@ -550,6 +564,8 @@ internal fun BeyGramAppContent(
 
     // ---- Локальный UI-state --------------------------------------------------
     var routeName by rememberSaveable { mutableStateOf(AppRoute.Start.name) }
+    var speechSettingsReturnRouteName by rememberSaveable { mutableStateOf(AppRoute.Settings.name) }
+    var speechSettingsOpenedFromLyrics by rememberSaveable { mutableStateOf(false) }
     // Equalizer always exits to Settings in its own back handler; remember where it was opened, so both that handler
     // and the toolbar return to the chat/profile/settings that actually opened it.
     var equalizerReturnRouteName by rememberSaveable { mutableStateOf(AppRoute.Settings.name) }
@@ -930,7 +946,14 @@ internal fun BeyGramAppContent(
             com.beykus.beygram.media.bgmotion.BgMascotManager.getInstance(context).onAccountChanged(selectedAccountId)
         }
     }
-    // The music library follows the selected account. Listen history is recorded for the whole process by BeyGramApplication.
+    // Set up the process-owned recorder only once a real selected account can play music.
+    // It still counts playback after the Activity goes away.
+    LaunchedEffect(authState, repositorySelection) {
+        (context.applicationContext as BeyGramApplication).startListenHistoryWhenReady(
+            authState, hasRepository = repositorySelection != null
+        )
+    }
+    // The music library follows the selected account.
     val musicLibrary = remember(context) { MusicLibraries.get(context) }
     LaunchedEffect(selectedAccountId) { musicLibrary.setActiveAccount(selectedAccountId) }
     // Restore only after the selected account's real repository is authorized and online. Paused restoration never
@@ -1041,6 +1064,9 @@ internal fun BeyGramAppContent(
         tabVisibility = visibility
         tabPreferences.save(visibility)
     }
+    // Music is a dock root only while its optional tab is visible. A hidden Music opened from Settings keeps the
+    // ordinary pushed route and its own Back destination.
+    val musicTabInDock = tabVisibility.isVisible(MainTab.Music)
     val tabStateHolder = rememberSaveableStateHolder()
     // Поиск, папка и позиция списка живут выше раскладки: телефон, две панели, поворот и
     // складка переиспользуют одно состояние, а не создают список заново. Ключ аккаунта
@@ -1095,7 +1121,12 @@ internal fun BeyGramAppContent(
     val selectTab: (MainTab) -> Unit = { tab ->
         // A second tap on the active Chats tab brings its list back to the top instead of reopening the same screen.
         if (tab == MainTab.Chats && routeName == MainTab.Chats.route.name) chatsScreenState.requestScrollToTop()
-        else openTab(tab, AppRoute.Chats)
+        else if (tab == MainTab.Music) {
+            // A dock tap always makes Chats the Back destination, exactly like the other roots, even when Music is
+            // already open after being entered from Settings.
+            myMusicReturnRouteName = AppRoute.Chats.name
+            if (routeName != AppRoute.MyMusic.name) openTab(tab, AppRoute.Chats)
+        } else openTab(tab, AppRoute.Chats)
     }
     val openNotifications: (AppRoute) -> Unit = { returnTo ->
         notificationsReturnRouteName = returnTo.name
@@ -1793,10 +1824,10 @@ internal fun BeyGramAppContent(
     // Направление перехода берётся из порядка открытия экранов: назад — pop, новый экран — push, вкладки — сдвиг по порядку панели.
     // Keep back-stack direction local to the active account. A route visited in another account
     // must not turn a new screen into a backwards transition after switching accounts.
-    val routeHistory = remember(selectedAccountId) {
+    val routeHistory = remember(selectedAccountId, musicTabInDock) {
         NavigationHistory(
             initial = route,
-            isRoot = { it in tabRootRoutes },
+            isRoot = { isTabRoot(it, musicTabInDock) },
             rootIndex = { MainTab.entries.indexOfFirst { tab -> tab.route == it } }
         )
     }
@@ -1826,6 +1857,21 @@ internal fun BeyGramAppContent(
         // The player belongs to the screen the equalizer returned to, so it opens once that screen is composed.
         delay(350L)
         MusicPlayerLauncher.open()
+    }
+    LaunchedEffect(route) {
+        if (route == AppRoute.SpeechSettings || !speechSettingsOpenedFromLyrics) return@LaunchedEffect
+        val destination = lyricsSetupReturnDestination(
+            openedFromPlayer = speechSettingsOpenedFromLyrics,
+            returnRouteName = speechSettingsReturnRouteName,
+            settingsRouteName = AppRoute.Settings.name,
+            speechSettingsRouteName = AppRoute.SpeechSettings.name,
+        )
+        speechSettingsOpenedFromLyrics = false
+        if (destination.reopenPlayer && route.name == destination.routeName) {
+            // The overlay's panel state was disposed with the overlay; restore Lyrics explicitly with the unchanged track.
+            delay(350L)
+            MusicPlayerLauncher.open(PlayerPanel.Lyrics)
+        }
     }
     LaunchedEffect(authState, route) {
         val currentRoute = route
@@ -1885,6 +1931,14 @@ internal fun BeyGramAppContent(
     BackHandler(enabled = route == AppRoute.MusicPlaylist) { routeName = musicPlaylistReturnRouteName }
     BackHandler(enabled = route == AppRoute.MusicSettings) { routeName = musicSettingsReturnRouteName }
     BackHandler(enabled = route == AppRoute.AutoDownloadSettings) { routeName = AppRoute.Settings.name }
+    BackHandler(enabled = route == AppRoute.SpeechSettings) {
+        routeName = lyricsSetupReturnDestination(
+            openedFromPlayer = speechSettingsOpenedFromLyrics,
+            returnRouteName = speechSettingsReturnRouteName,
+            settingsRouteName = AppRoute.Settings.name,
+            speechSettingsRouteName = AppRoute.SpeechSettings.name,
+        ).routeName
+    }
     BackHandler(enabled = route == AppRoute.Language || route == AppRoute.Sessions) { routeName = AppRoute.Settings.name }
     BackHandler(enabled = route == AppRoute.AppLock) { routeName = AppRoute.Settings.name }
     BackHandler(enabled = route == AppRoute.NewChat) { routeName = AppRoute.Chats.name }
@@ -2046,6 +2100,7 @@ internal fun BeyGramAppContent(
             onTriggerWords = { openTriggerWords(AppRoute.Settings) },
             onStorage = { routeName = AppRoute.StorageSettings.name },
             onAutoDownload = { routeName = AppRoute.AutoDownloadSettings.name },
+            onSpeech = { routeName = AppRoute.SpeechSettings.name },
             onProxy = { openProxy(AppRoute.Settings) },
             onVideoRecording = { routeName = AppRoute.VideoMessageSettings.name },
             onDiagnostics = { routeName = AppRoute.Diagnostics.name },
@@ -2062,6 +2117,37 @@ internal fun BeyGramAppContent(
                 myMusicReturnRouteName = AppRoute.Settings.name
                 routeName = AppRoute.MyMusic.name
             }
+        )
+    }
+    // The same Music page feeds the shared phone tab host and the wide/hidden standalone route. The host owns the dock,
+    // so only the standalone page asks the mini-player to keep its own system bottom inset.
+    val musicTabContent: @Composable (Boolean) -> Unit = { miniPlayerBottomInset ->
+        MyMusicScreen(
+            accountId = selectedAccountId,
+            telegram = repository,
+            onBack = { routeName = myMusicReturnRouteName },
+            onSearch = { providerFirst ->
+                musicSearchReturnRouteName = AppRoute.MyMusic.name
+                musicSearchFocusOnOpen = true
+                musicSearchProviderFirst = providerFirst
+                routeName = AppRoute.MusicSearch.name
+            },
+            onOpenPlaylist = { playlistId ->
+                musicPlaylistReturnRouteName = AppRoute.MyMusic.name
+                musicPlaylistId = playlistId
+                musicPlaylistAccountId = selectedAccountId
+                routeName = AppRoute.MusicPlaylist.name
+            },
+            onProviderSignIn = {
+                musicSignInReturnRouteName = AppRoute.MyMusic.name
+                routeName = AppRoute.MusicAccountSignIn.name
+            },
+            onOpenCollection = ::openMusicCollection,
+            onOpenSettings = {
+                musicSettingsReturnRouteName = AppRoute.MyMusic.name
+                routeName = AppRoute.MusicSettings.name
+            },
+            miniPlayerBottomInset = miniPlayerBottomInset
         )
     }
     // Fallback while an individual chat is loading; keep its saved state separate from the outgoing main-tab slot.
@@ -2138,9 +2224,24 @@ internal fun BeyGramAppContent(
             // Capture this screen's destination, rather than reading the mutable selection inside a suspended action.
             val forumChatId = chat.id
             val forumAccountId = selectedAccountId
-            fun isCurrentForum(): Boolean = selectedAccountId == forumAccountId && selectedChatId == forumChatId
-            var topicsResult by remember(repository, selectedChatId) {
+            val forumRepository = repository
+            val currentRepositoryState = rememberUpdatedState(repository)
+            val confirmedForumState = rememberUpdatedState(chat.hasConfirmedForumTopics())
+            fun isCurrentForum(): Boolean =
+                isCurrentForumRequest(
+                    targetAccountId = forumAccountId,
+                    currentAccountId = selectedAccountId,
+                    targetChatId = forumChatId,
+                    currentChatId = selectedChatId,
+                    targetRepository = forumRepository,
+                    currentRepository = currentRepositoryState.value,
+                    forumConfirmed = confirmedForumState.value
+                )
+            var topicsResult by remember(repository, selectedAccountId, selectedChatId) {
                 mutableStateOf<Result<com.beykus.beygram.domain.model.ForumTopicsPage?>?>(null)
+            }
+            var wasForumConfirmed by remember(repository, selectedAccountId, selectedChatId) {
+                mutableStateOf<Boolean?>(null)
             }
             // A topic found through server search may not be in the loaded pages yet. Keep the tapped row so the
             // chat header still has its title, icon and closed state while the background list catches up, including
@@ -2154,7 +2255,7 @@ internal fun BeyGramAppContent(
             }
             // A removed topic or a forum turned into a regular group must fall back to the parent chat.
             val activeTopicId = if (
-                selectedTopicChatId == selectedChatId &&
+                chat.hasConfirmedForumTopics() && selectedTopicChatId == selectedChatId &&
                 (
                     topicsResult?.getOrNull()?.topics?.any { it.id == selectedForumTopicId } == true ||
                         // A hidden General topic may not appear in the visible topics list;
@@ -2164,7 +2265,7 @@ internal fun BeyGramAppContent(
                 )
             ) selectedForumTopicId else 0L
             // The all-messages feed is ChatScreen without a topic: the chat's history of every topic. It never coexists with a topic.
-            val allMessagesOpen = forumAllMessages && activeTopicId == 0L
+            val allMessagesOpen = chat.hasConfirmedForumTopics() && forumAllMessages && activeTopicId == 0L
             // A link can lead to a forum group, whose first screen is the topic list rather than ChatScreen. Every
             // Back path in this route consumes the same saved origin so it does not fall through to the chat list.
             fun restoreLinkReturnChat(): Boolean {
@@ -2183,15 +2284,20 @@ internal fun BeyGramAppContent(
                 linkReturnRouteName = null
                 return true
             }
-            var topicsReload by remember(repository, selectedChatId) { mutableIntStateOf(0) }
-            var topicsLoading by remember(repository, selectedChatId) { mutableStateOf(true) }
-            var topicsLoadError by remember(repository, selectedChatId) { mutableStateOf(false) }
-            var canCreateTopic by remember(repository, selectedChatId) { mutableStateOf(false) }
-            var forumBusy by remember(repository, selectedChatId) { mutableStateOf(false) }
-            var forumActionError by remember(repository, selectedChatId) { mutableStateOf<String?>(null) }
+            var topicsReload by remember(repository, selectedAccountId, selectedChatId) { mutableIntStateOf(0) }
+            var topicsLoading by remember(repository, selectedAccountId, selectedChatId) { mutableStateOf(true) }
+            var topicsLoadError by remember(repository, selectedAccountId, selectedChatId) { mutableStateOf(false) }
+            var canCreateTopic by remember(repository, selectedAccountId, selectedChatId) { mutableStateOf(false) }
+            var forumBusy by remember(repository, selectedAccountId, selectedChatId) { mutableStateOf(false) }
+            var forumActionError by remember(repository, selectedAccountId, selectedChatId) { mutableStateOf<String?>(null) }
             val forumScope = rememberCoroutineScope()
-            LaunchedEffect(repository, selectedChatId) {
-                canCreateTopic = repository.canCreateForumTopic(selectedChatId).getOrDefault(false)
+            LaunchedEffect(repository, selectedAccountId, selectedChatId, chat.hasConfirmedForumTopics()) {
+                if (!chat.hasConfirmedForumTopics()) {
+                    canCreateTopic = false
+                    return@LaunchedEffect
+                }
+                val canCreate = repository.canCreateForumTopic(selectedChatId).getOrDefault(false)
+                if (isCurrentForum()) canCreateTopic = canCreate
             }
             fun forumAction(action: suspend () -> Result<Unit>) {
                 if (forumBusy || !isCurrentForum()) return
@@ -2226,7 +2332,19 @@ internal fun BeyGramAppContent(
                     }
                 }
             }
-            LaunchedEffect(repository, selectedChatId, topicsReload) {
+            LaunchedEffect(repository, selectedAccountId, selectedChatId, chat.hasConfirmedForumTopics(), topicsReload) {
+                val forumConfirmed = chat.hasConfirmedForumTopics()
+                topicsResult = forumTopicsResultAtRequestStart(
+                    previous = topicsResult,
+                    wasForumConfirmed = wasForumConfirmed,
+                    isForumConfirmed = forumConfirmed
+                )
+                wasForumConfirmed = forumConfirmed
+                if (!forumConfirmed) {
+                    topicsLoading = false
+                    topicsLoadError = false
+                    return@LaunchedEffect
+                }
                 topicsLoading = true
                 topicsLoadError = false
                 try {
@@ -2246,10 +2364,10 @@ internal fun BeyGramAppContent(
                         if (completed.isFailure && topicsResult?.isSuccess == true) topicsLoadError = true
                     }
                 } finally {
-                    topicsLoading = false
+                    if (isCurrentForum()) topicsLoading = false
                 }
             }
-            val topicsPage = topicsResult?.getOrNull()
+            val topicsPage = topicsResult?.getOrNull().takeIf { chat.hasConfirmedForumTopics() }
             val topics = topicsPage?.topics
             // The feed names each message's topic and opens it; this lookup keeps those labels off the list scan.
             val forumTopicsById = remember(topics) { topics.orEmpty().associateBy { it.id } }
@@ -2284,7 +2402,7 @@ internal fun BeyGramAppContent(
             val forumMode = forumNavigationModes[forumChatId] ?: ForumNavigationMode.Classic
             // "All topics" in a panel view shows the list while the open topic stays open, and Back returns to that topic.
             var forumListRequested by rememberSaveable(selectedAccountId, selectedChatId) { mutableStateOf(false) }
-            val topicPanelsActive = topics != null && forumMode != ForumNavigationMode.Classic
+            val topicPanelsActive = chat.hasConfirmedForumTopics() && topics != null && forumMode != ForumNavigationMode.Classic
             val topicTabsActive = topicPanelsActive && forumMode == ForumNavigationMode.Tabs
             val topicRailActive = topicPanelsActive && forumMode == ForumNavigationMode.Rail
             // A panel view with no open topic opens one at once, so the topic list does not flash in between.
@@ -2350,13 +2468,13 @@ internal fun BeyGramAppContent(
                 )
             }
             when {
-                topicsResult == null -> ForumTopicsLoadingScreen(
+                chat.hasConfirmedForumTopics() && topicsResult == null -> ForumTopicsLoadingScreen(
                     chat = chat,
                     onBack = { if (!restoreLinkReturnChat()) routeName = chatBackRouteName },
                     observeFile = repository::observeFile,
                     downloadFile = repository::downloadFile
                 )
-                topicsResult?.isFailure == true && activeTopicId == 0L && !allMessagesOpen -> ForumTopicsFailureScreen(
+                chat.hasConfirmedForumTopics() && topicsResult?.isFailure == true && activeTopicId == 0L && !allMessagesOpen -> ForumTopicsFailureScreen(
                     chat = chat,
                     onBack = { if (!restoreLinkReturnChat()) routeName = chatBackRouteName },
                     onRetry = { topicsReload++ },
@@ -2370,7 +2488,7 @@ internal fun BeyGramAppContent(
                     observeFile = repository::observeFile,
                     downloadFile = repository::downloadFile
                 )
-                topics != null && !allMessagesOpen && (activeTopicId == 0L || topicPanelsActive && forumListRequested) -> ForumTopicsScreen(
+                chat.hasConfirmedForumTopics() && topics != null && !allMessagesOpen && (activeTopicId == 0L || topicPanelsActive && forumListRequested) -> ForumTopicsScreen(
                     accountId = selectedAccountId,
                     chatId = selectedChatId,
                     chat = chat,
@@ -2694,7 +2812,7 @@ internal fun BeyGramAppContent(
             onDispose { if (chatInfoSecure) changeSecureScreenClaims(-1) }
         }
         val infoFlow = remember(repository, selectedChatId) { repository.observeChatInfo(selectedChatId) }
-        val info by infoFlow.collectAsStateWithLifecycle()
+        val info = key(selectedAccountId, repository, selectedChatId) { infoFlow.collectAsStateWithLifecycle().value }
         LaunchedEffect(repository, selectedChatId) { repository.refreshChatInfo(selectedChatId) }
         // The chat's tracks in the library, as a collection of their own. No row for a protected chat, nor while the chat is loading.
         val openChatMusic: (Long) -> Unit = { chatId ->
@@ -2836,7 +2954,7 @@ internal fun BeyGramAppContent(
     }
     val memberProfileRoute: @Composable () -> Unit = {
         val infoFlow = remember(repository, memberChatId) { repository.observeChatInfo(memberChatId) }
-        val info by infoFlow.collectAsStateWithLifecycle()
+        val info = key(selectedAccountId, repository, memberChatId) { infoFlow.collectAsStateWithLifecycle().value }
         LaunchedEffect(repository, memberChatId) { repository.refreshChatInfo(memberChatId) }
         var memberShowcaseGifts by remember(selectedAccountId, memberChatId) {
             mutableStateOf(emptyList<com.beykus.beygram.domain.model.ReceivedGiftItem>())
@@ -2900,9 +3018,25 @@ internal fun BeyGramAppContent(
         LocalOpenProviderAlbum provides { albumId: String ->
             ProviderMusicHosts.yandex()?.let { host -> openMusicCollection(host.albumRef(albumId)) }
         },
+        LocalOpenProviderArtist provides { artistId: String ->
+            ProviderMusicHosts.yandex()?.let { host -> openMusicCollection(host.artistRef(artistId)) }
+        },
+        LocalOpenProviderPlaylist provides { playlist: ProviderPlaylist ->
+            ProviderMusicHosts.yandex()?.let { host -> openMusicCollection(host.playlistRef(playlist)) }
+        },
         LocalOpenMusicSettings provides {
             musicSettingsReturnRouteName = routeName
             routeName = AppRoute.MusicSettings.name
+        },
+        LocalOpenSpeechSettings provides {
+            speechSettingsReturnRouteName = routeName
+            speechSettingsOpenedFromLyrics = true
+            PlayerExpansion.dismissImmediately()
+            routeName = AppRoute.SpeechSettings.name
+        },
+        LocalOpenSpeechExperiments provides {
+            PlayerExpansion.dismissImmediately()
+            routeName = AppRoute.Experiments.name
         },
         LocalRailCreateChat provides { routeName = AppRoute.NewChat.name },
         LocalOpenMyMusic provides {
@@ -3188,7 +3322,7 @@ GlobalSearchScreen(
                                     } else baseRouteTransitionSpec()
                                 }
                             }
-                        val currentFrame = RouteTransitionFrame(route, routeTwoPane)
+                        val currentFrame = RouteTransitionFrame(route, routeTwoPane, musicTabInDock)
                         if (usesSharedPhoneTabs(currentFrame)) {
                             phoneTabsVisited = true
                             lastMountedMainTabName = MainTab.entries.first { it.route == route }.name
@@ -3213,6 +3347,8 @@ GlobalSearchScreen(
                                         MainTab.Calls -> callsTabContent()
                                         MainTab.Contacts -> contactsTabContent()
                                         MainTab.Settings -> settingsTabContent()
+                                        // Music shares the dock's viewport and transition; its mini-player stays in the page.
+                                        MainTab.Music -> musicTabContent(false)
                                     }
                                 }
                             }
@@ -3220,7 +3356,7 @@ GlobalSearchScreen(
                         AnimatedContent(
                             targetState = currentFrame,
                             modifier = Modifier.fillMaxSize().clipToBounds(),
-                            // Phones: all four roots share one stable chrome slot; the inner viewport owns their slide.
+                            // Phones: all dock roots share one stable chrome slot; the inner viewport owns their slide.
                             // Threads keep the chat slot; on wide screens preserve the existing list/detail slot.
                             contentKey = ::routeHostContentKey,
                             transitionSpec = routeTransitionSpec,
@@ -3455,7 +3591,7 @@ GlobalSearchScreen(
                                 removeProfileAudio = repository::removeProfileAudio,
                                 moveProfileAudioToFront = repository::moveProfileAudioToFront,
                                 onNotifications = { openNotifications(AppRoute.MyProfile) },
-                                hiddenTabs = MainTab.entries.filter { !tabVisibility.isVisible(it) },
+                                hiddenTabs = MainTab.entries.filter { it != MainTab.Music && !tabVisibility.isVisible(it) },
                                 onOpenTab = { tab -> openTab(tab, AppRoute.MyProfile) },
                                 onOpenLinkedChannel = { channelId ->
                                     selectedChatId = channelId; chatBackRouteName = AppRoute.Chats.name; routeName = AppRoute.Chat.name
@@ -3510,6 +3646,7 @@ GlobalSearchScreen(
                                 loadAuctionHistory = repository::giftAuctionHistory,
                                 submitBid = repository::submitGiftAuctionBid,
                                 loadResale = repository::resaleGifts,
+                                loadUpgradeExamples = repository::giftUpgradeExamples,
                                 buyResale = repository::buyResoldGift,
                                 toggleGiftSaved = repository::toggleGiftSaved,
                                 setPinnedGifts = repository::setPinnedGifts,
@@ -3544,32 +3681,26 @@ GlobalSearchScreen(
                             focusOnOpen = musicSearchFocusOnOpen,
                             providerFirst = musicSearchProviderFirst
                         )
-                        AppRoute.MyMusic -> MyMusicScreen(
-                            accountId = selectedAccountId,
-                            telegram = repository,
-                            onBack = { routeName = myMusicReturnRouteName },
-                            onSearch = { providerFirst ->
-                                musicSearchReturnRouteName = AppRoute.MyMusic.name
-                                musicSearchFocusOnOpen = true
-                                musicSearchProviderFirst = providerFirst
-                                routeName = AppRoute.MusicSearch.name
-                            },
-                            onOpenPlaylist = { playlistId ->
-                                musicPlaylistReturnRouteName = AppRoute.MyMusic.name
-                                musicPlaylistId = playlistId
-                                musicPlaylistAccountId = selectedAccountId
-                                routeName = AppRoute.MusicPlaylist.name
-                            },
-                            onProviderSignIn = {
-                                musicSignInReturnRouteName = AppRoute.MyMusic.name
-                                routeName = AppRoute.MusicAccountSignIn.name
-                            },
-                            onOpenCollection = ::openMusicCollection,
-                            onOpenSettings = {
-                                musicSettingsReturnRouteName = AppRoute.MyMusic.name
-                                routeName = AppRoute.MusicSettings.name
+                        AppRoute.MyMusic -> {
+                            if (musicTabInDock && !routeTwoPane) {
+                                // The shared phone host renders this root so Music uses the same dock and tab slide as
+                                // Chats, Calls, Contacts and Settings. The opaque screen slot stays empty here.
+                                Box(Modifier.fillMaxSize())
+                            } else {
+                                // Wide layouts use the rail, and a hidden Music tab keeps the ordinary pushed route.
+                                // Both own the mini-player's system bottom inset themselves.
+                                val content: @Composable () -> Unit = { musicTabContent(true) }
+                                if (musicTabInDock) {
+                                    MusicRootTabsScaffold(
+                                        key = "${selectedAccountId}:${MainTab.Music.route.name}",
+                                        visibility = tabVisibility,
+                                        onSelect = selectTab,
+                                        stateHolder = tabStateHolder,
+                                        content = content,
+                                    )
+                                } else content()
                             }
-                        )
+                        }
                         AppRoute.MusicSettings -> MusicSettingsScreen(
                             onBack = { routeName = musicSettingsReturnRouteName },
                             onOpenEqualizer = { routeName = AppRoute.Equalizer.name }
@@ -3807,7 +3938,16 @@ GlobalSearchScreen(
                             accountId = selectedAccountId,
                             onBack = { routeName = AppRoute.Settings.name }
                         )
+                        AppRoute.SpeechSettings -> SpeechSettingsScreen(onBack = {
+                            routeName = lyricsSetupReturnDestination(
+                                openedFromPlayer = speechSettingsOpenedFromLyrics,
+                                returnRouteName = speechSettingsReturnRouteName,
+                                settingsRouteName = AppRoute.Settings.name,
+                                speechSettingsRouteName = AppRoute.SpeechSettings.name,
+                            ).routeName
+                        })
                         AppRoute.Experiments -> ExperimentsScreen(
+                            videoSettings = recordingSettings,
                             onBack = { routeName = AppRoute.Settings.name },
                             onMusicAccount = {
                                 musicSignInReturnRouteName = AppRoute.Experiments.name
@@ -4140,7 +4280,9 @@ private fun mergeForumTopics(
 @Immutable
 internal data class RouteTransitionFrame(
     val route: AppRoute,
-    val twoPane: Boolean
+    val twoPane: Boolean,
+    /** Whether the optional Music tab is currently part of the bottom dock. */
+    val musicTabVisible: Boolean = true
 )
 
 internal fun routeContentKey(route: AppRoute, twoPane: Boolean): AppRoute = when {
@@ -4148,6 +4290,10 @@ internal fun routeContentKey(route: AppRoute, twoPane: Boolean): AppRoute = when
     route == AppRoute.MessageThread -> AppRoute.Chat
     else -> route
 }
+
+/** True for a bottom-dock root. Hidden Music keeps its standalone pushed route instead of the shared host. */
+internal fun isTabRoot(route: AppRoute, musicTabVisible: Boolean = true): Boolean =
+    route in tabRootRoutes && (route != AppRoute.MyMusic || musicTabVisible)
 
 internal fun routeTransitionMove(
     initial: RouteTransitionFrame,
@@ -4157,7 +4303,7 @@ internal fun routeTransitionMove(
 
 /** Single-pane root tabs share one outer route slot; only their inner page is animated. */
 internal fun usesSharedPhoneTabs(frame: RouteTransitionFrame): Boolean =
-    !frame.twoPane && frame.route in tabRootRoutes
+    !frame.twoPane && isTabRoot(frame.route, frame.musicTabVisible)
 
 /** Auth routes where the main tab host must never remain mounted. */
 private val phoneAuthRoutes = setOf(
@@ -4176,7 +4322,8 @@ private val phoneAuthRoutes = setOf(
  * this layer.
  */
 internal fun shouldKeepPhoneTabsMounted(frame: RouteTransitionFrame, phoneTabsVisited: Boolean): Boolean =
-    !frame.twoPane && (frame.route in tabRootRoutes || (phoneTabsVisited && frame.route !in phoneAuthRoutes))
+    !frame.twoPane && (isTabRoot(frame.route, frame.musicTabVisible) ||
+        (phoneTabsVisited && frame.route !in phoneAuthRoutes))
 
 /** True when the persistent single-pane [MainTabsHost] is covered by an overlay route (Chat, Profile, etc.). */
 val LocalMainTabsCovered = androidx.compose.runtime.compositionLocalOf { false }

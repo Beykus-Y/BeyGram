@@ -85,21 +85,21 @@ import kotlin.math.hypot
 /**
  * Crop/rotate editor for one photo. The source file is never modified; [onSave] hands the chosen
  * transform to [AttachmentState], which imports the export as a new attachment. Camera captures
- * also offer "send without changes", so the original is never silently replaced.
+ * can skip these edits and use the standard photo import.
  */
 @Composable
 internal fun PhotoEditorScreen(
     sourcePath: String,
     saving: Boolean,
     error: String?,
-    canSendOriginal: Boolean,
+    canUseOptimizedPhoto: Boolean,
     initialRotation: PhotoRotation,
     initialCrop: NormalizedCrop,
     initialQuality: PhotoExportQuality,
     initialKeepOriginal: Boolean,
     onDraftChange: (PhotoRotation, NormalizedCrop, PhotoExportQuality, Boolean) -> Unit,
     onCancel: () -> Unit,
-    onSendOriginal: () -> Unit,
+    onUseOptimizedPhoto: () -> Unit,
     onSave: (PhotoRotation, NormalizedCrop, PhotoExportQuality, Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -243,9 +243,12 @@ internal fun PhotoEditorScreen(
                     Text(stringResource(R.string.photo_editor_keep_original_hint), color = palette.textSecondary, fontSize = 11.sp)
                 }
             }
-            if (canSendOriginal) {
-                TextButton(onClick = onSendOriginal, enabled = !saving, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
-                    Text(stringResource(R.string.photo_editor_send_original), color = palette.accent)
+            if (canUseOptimizedPhoto) {
+                Column {
+                    TextButton(onClick = onUseOptimizedPhoto, enabled = !saving, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                        Text(stringResource(R.string.photo_editor_use_optimized), color = palette.accent)
+                    }
+                    Text(stringResource(R.string.photo_editor_use_optimized_hint), color = palette.textSecondary, fontSize = 11.sp)
                 }
             }
         }

@@ -57,6 +57,30 @@ class ArtworkFrameTest {
     }
 
     @Test
+    fun engineConfirmationDoesNotMeanTheDisplayedUiHasAcknowledgedTheCommit() {
+        val incoming = item(2)
+        val pending = commit(targetIndex = 1, incoming = incoming)
+        // The raw engine has switched; the throttled UI is still showing the previous occurrence.
+        assertEquals(true, pending.matchesOccurrence(incoming.occurrenceId, 1))
+        assertEquals(false, pending.matchesOccurrence("ym:1", 0))
+        val beforeUiAcknowledgement = resolveCarouselFrame(pending, "ym:1", 0, gestureOffset = -1f)
+        assertEquals(CarouselFrameMode.CommitHold, beforeUiAcknowledgement.mode)
+        // Releasing here would draw the old occurrence at rest, exactly the recorded rollback.
+        assertEquals(CarouselFrameMode.Gesture, resolveCarouselFrame(null, "ym:1", 0, 0f).mode)
+        val acknowledged = resolveCarouselFrame(pending, incoming.occurrenceId, 1, gestureOffset = -1f)
+        assertEquals(CarouselFrameMode.Settled, acknowledged.mode)
+        assertEquals(0f, acknowledged.offset, 0.0001f)
+    }
+
+    @Test
+    fun pendingCommitDoesNotMatchNullOrWrongQueueIndex() {
+        val pending = commit(targetIndex = 1, incoming = item(2))
+        assertEquals(false, pending.matchesOccurrence(null, 1))
+        assertEquals(false, pending.matchesOccurrence("ym:2", 0))
+        assertEquals(true, pending.matchesOccurrence("ym:2", 1))
+    }
+
+    @Test
     fun sameTrackInAnotherQueueRowIsNotTheConfirmedTarget() {
         // Two rows carry the same track key: the queue index tells them apart.
         val incoming = item(2)

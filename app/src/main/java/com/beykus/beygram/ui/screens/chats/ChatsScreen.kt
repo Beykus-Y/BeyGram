@@ -89,6 +89,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.beykus.beygram.data.settings.ChatListStorySettingsStore
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -106,6 +108,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -133,6 +136,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.ListDensity
 import com.beykus.beygram.data.update.UpdateBannerState
@@ -178,6 +182,8 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.beykus.beygram.ui.accessibility.accessibleChatRowDescription
@@ -227,6 +233,7 @@ private val archivePullThreshold = 104.dp
 private val chatListEdgeFadeHeight = 24.dp
 
 @Composable
+@OptIn(ExperimentalComposeUiApi::class)
 fun ChatsScreen(
     chats: List<ChatPreview>,
     archivedChats: List<ChatPreview>,
@@ -610,7 +617,8 @@ fun ChatsScreen(
     }
 
     // Серверная папка: якорь первой строки, автоподгрузка страниц и ключи строк (ChatsListPaging.kt, ChatsScreenState.kt).
-    val showStoryBar = activeFolderId == null && query.isBlank()
+    val storiesVisible by remember(context) { ChatListStorySettingsStore.getInstance(context) }.visible.collectAsStateWithLifecycle()
+    val showStoryBar = shouldShowChatListStories(storiesVisible, activeFolderId, query)
     val showArchiveRow = archiveAvailable && !archiveHidden
     val showLocalSearchHeader = query.isNotBlank()
     val showFolderFooter = activeFolderId != null
@@ -906,6 +914,12 @@ fun ChatsScreen(
             // Under glass chrome the rows run on beneath the pane and are blurred there: dissolving them on a 24 dp strip
             // first would cut a row off before it reaches the glass (the glass layout only).
             modifier = modifier.nestedScroll(pullConnection).nestedScroll(headerConnection)
+                .then(
+                    if (BuildConfig.BUILD_TYPE == "benchmark" && query.isBlank() &&
+                        (regularChats.isNotEmpty() || pinnedChats.isNotEmpty())
+                    ) Modifier.semantics { testTagsAsResourceId = true }.testTag("benchmark_startup_chat_list")
+                    else Modifier
+                )
                 .chatListEdgeFade(topPadding, fadeBottom = dock.floating && dock.contentInset == 0.dp) {
                     if (glass) 0f else topEdgeFade
                 },
@@ -926,7 +940,7 @@ fun ChatsScreen(
                     )
                 }
             }
-            if (activeFolderId == null && query.isBlank()) {
+            if (showStoryBar) {
                 item(key = "story_bar") {
                     StoryBarSection(
                         stories = stories,
@@ -995,10 +1009,13 @@ fun ChatsScreen(
             if (regularChats.isEmpty() && pinnedChats.isEmpty()) {
                 item(key = "empty_state") {
                     when {
-                        activeFolderId != null && folderLoad.loading -> Box(Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = palette.accent)
-                        }
-                        activeFolderId != null && query.isBlank() && selectedFilter == ChatFilter.All -> when (folderEmptyContent(folderLoad)) {
+                        activeFolderId != null -> when (
+                            folderEmptyContent(
+                                folderLoad,
+                                filtered = query.isNotBlank() || selectedFilter != ChatFilter.All,
+                                pagingStalled = folderPagingStalled,
+                            )
+                        ) {
                             FolderEmptyContent.Loading -> Box(Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = palette.accent)
                             }
@@ -1008,6 +1025,8 @@ fun ChatsScreen(
                                     modifier = Modifier.errorAnnouncement())
                                 TextButton(onClick = { onFolderLoadMore(activeFolderId) }) { Text(stringResource(R.string.common_retry)) }
                             }
+                            FolderEmptyContent.ManualLoadMore -> Unit // The footer owns the only load-more button.
+                            FolderEmptyContent.NoMatches -> EmptyState(selectedFilter, query)
                             FolderEmptyContent.Empty ->
                                 Text(stringResource(R.string.chat_folder_empty), color = palette.textSecondary,
                                     modifier = Modifier.fillMaxWidth().padding(32.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -1066,7 +1085,7 @@ fun ChatsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         // Without rows the empty state shows the error instead, so it is not repeated here.
                         val showFolderError = folderLoad.error && hasFolderRows
-                        if (folderLoad.loading) CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(26.dp))
+                        if (folderLoad.loading && hasFolderRows) CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(26.dp))
                         if (showFolderError) Text(stringResource(R.string.chat_folder_load_failed),
                             color = palette.danger, fontSize = 13.sp, modifier = Modifier.errorAnnouncement())
                         // The manual button appears after an error, or when automatic paging got no new rows from a page.
@@ -1895,7 +1914,9 @@ internal fun ChatListItem(chat: ChatPreview, observeFile: (Int) -> StateFlow<Med
     observeForumTopic: ((Long, Long) -> StateFlow<ForumTopicBrief?>)? = null,
     observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?> = { MutableStateFlow<CustomEmoji?>(null) },
     /** Opens the topic that a forum row names; null leaves the topic line as plain text. */
-    onTopicClick: (() -> Unit)? = null) {
+    onTopicClick: (() -> Unit)? = null,
+    /** Actions the row offers to TalkBack in addition to opening the chat, such as its swipe actions. */
+    rowActions: List<CustomAccessibilityAction> = emptyList()) {
     val palette = beyGramPalette()
     val listDensity = LocalChatListDensity.current
     val design = LocalDesignSystem.current
@@ -1942,9 +1963,13 @@ internal fun ChatListItem(chat: ChatPreview, observeFile: (Int) -> StateFlow<Med
                 // TalkBack announces which conversation is already open in the right pane.
                 if (highlighted) selected = true
                 // The merged row has no separate stop for the topic line, so TalkBack gets opening it as an action.
-                if (topicTap != null && openTopicLabel != null) {
-                    customActions = listOf(CustomAccessibilityAction(openTopicLabel) { topicTap(); true })
+                val actions = buildList {
+                    if (topicTap != null && openTopicLabel != null) {
+                        add(CustomAccessibilityAction(openTopicLabel) { topicTap(); true })
+                    }
+                    addAll(rowActions)
                 }
+                if (actions.isNotEmpty()) customActions = actions
             }
             .padding(horizontal = (20.dp - main.rowInset).coerceAtLeast(0.dp), vertical = rowPadding),
         verticalAlignment = Alignment.CenterVertically

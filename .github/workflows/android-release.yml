@@ -27,6 +27,11 @@ on:
         required: true
         default: false
         type: boolean
+      approve_storage_epoch:
+        description: "Only required when intentionally bumping TDLib storageEpoch (e.g. 61)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -104,15 +109,18 @@ jobs:
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
 
-      - name: Require changelog when a PR changes the Stable version
+      - name: Require a newer Stable version and changelog for main
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          if git diff --quiet "$BASE_SHA" HEAD -- release-version.properties; then
-            echo '::notice::Stable version unchanged; no new release changelog required.'
-          else
+          if [ "$BASE_REF" = main ]; then
+            base_version="$RUNNER_TEMP/stable-base-version.properties"
+            git show "$BASE_SHA:release-version.properties" > "$base_version"
+            python3 scripts/release_notes.py validate --newer-than-file "$base_version"
+          elif ! git diff --quiet "$BASE_SHA" HEAD -- release-version.properties; then
             python3 scripts/release_notes.py validate
           fi
 
@@ -199,16 +207,16 @@ jobs:
           } > secrets.properties
 
       - name: Verify TDLib artifacts against the recorded provenance
-        # libtdjni.so and tdlib-java.jar have no build log in Git. docs/tdlib-artifacts.json records their sha256 and
-        # size; a replacement that changes neither is the only one CI can accept without a dedicated rebuild.
-        run: python3 scripts/verify_tdlib_artifacts.py
+        # libtdjni.so and tdlib-java.jar have no build log in Git. docs/tdlib-artifacts.json records their sha256,
+        # size, ELF 16 KiB alignment, bytecode policy, and storageEpoch; CI must stop on mismatch or downgrade.
+        run: python3 scripts/verify_tdlib_artifacts.py --require-storage-epoch --min-storage-epoch 60
 
       - name: Run unit tests
         # JVM tests of the dev debug variant. They run before the APKs are built, so a failing test fails this job,
         # and a failed main build cannot be published. A rerun happens only when every failure is a Robolectric
         # download failure (scripts/gradle-test-retry.sh).
         env:
-          # Only the test steps resolve Robolectric through the mirror; the APK steps keep Maven Central only.
+          # Use the mirror for network-heavy verification; the app APK build remains on Maven Central only.
           BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
         run: scripts/gradle-test-retry.sh app/build/test-results/testDevDebugUnitTest :app:testDevDebugUnitTest
 
@@ -247,6 +255,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Install BG Speech Rust toolchain
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup target add --toolchain 1.95.0 aarch64-linux-android
+
       - name: Read the NDK version
         id: ndk
         run: echo "version=$(sed -n 's/.*ndkVersion = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)" >> "$GITHUB_OUTPUT"
@@ -270,6 +283,8 @@ jobs:
         # configuration cache is off: the module's synthetic-merge task is not cacheable in this AGP version.
         env:
           BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
+          # Resolve AndroidX Benchmark's Wire dependency through the mirror on shared GitHub runners.
+          BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
         run: ./gradlew --no-daemon --no-configuration-cache :macrobenchmark:assembleDevBenchmark
 
       - name: Save OpenSSL for Android (BG Wave)
@@ -356,6 +371,8 @@ jobs:
           fi
           echo "APKs prepared in $out:"
           find "$out" -name '*.apk' -exec ls -l {} + | sed 's/^/::notice::/'
+          python3 scripts/verify_tdlib_artifacts.py --apk "$out/dev-debug/BeyGram-dev-debug.apk" --require-storage-epoch --min-storage-epoch 60
+          python3 scripts/verify_tdlib_artifacts.py --apk "$release_out" --require-storage-epoch --min-storage-epoch 60
 
       - name: Upload prod release APK
         uses: actions/upload-artifact@v4
@@ -415,6 +432,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Leaves room for the wait for a main build still running on this commit.
     timeout-minutes: 60
+    concurrency:
+      # Serialize durable epoch/read-before-write checks across tag and manual runs.
+      group: android-stable-publish
+      cancel-in-progress: false
     permissions:
       contents: write
       actions: read
@@ -522,6 +543,11 @@ jobs:
             echo "::error::APK signer digest '${digest:-none}' ($signers signer(s)) is not the pinned release key. Refusing to publish." >&2
             exit 1
           fi
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          tags=$(git ls-remote --tags "$remote" 'refs/tags/tdlib-stable-epoch-*')
+          stable_tag_floor=$(printf '%s\n' "$tags" | python3 scripts/dev_ota_gate.py parse-epoch-tags --channel stable)
+          stable_floor=$(( stable_tag_floor > 60 ? stable_tag_floor : 60 ))
+          python3 scripts/verify_tdlib_artifacts.py --apk "$apk" --require-storage-epoch --min-storage-epoch "$stable_floor"
           mv "$apk" "apks/BeyGram-$VERSION-prod-release.apk"
 
       - name: Validate embedded APK version and generate update manifest
@@ -585,61 +611,8 @@ jobs:
           } >> "$output"
           echo "::notice::Prepared release notes for $tag"
 
-      - name: Create or update release
+      - name: Publish only after all Stable preflight checks pass
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          tag="v$VERSION"
-          apk_name="BeyGram-$VERSION-prod-release.apk"
-          notes_file="$RUNNER_TEMP/beygram-release-notes.md"
-          # A pre-existing tag must resolve to the exact commit whose signed APK was checked.
-          tag_err="$RUNNER_TEMP/tag.err"
-          if tag_sha=$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>"$tag_err"); then
-            :
-          elif grep -qE 'HTTP (404|422)' "$tag_err"; then
-            tag_sha=""
-          else
-            cat "$tag_err" >&2
-            echo "::error::Cannot verify tag $tag; refusing to publish." >&2
-            exit 1
-          fi
-          if [ -n "$tag_sha" ] && [ "$tag_sha" != "$GITHUB_SHA" ]; then
-            echo "::error::Tag $tag points to ${tag_sha:0:7}, not ${GITHUB_SHA:0:7}; refusing to publish." >&2
-            exit 1
-          fi
-
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
-            if [ "$draft" != 'true' ]; then
-              # Published releases are immutable from this workflow, even on retries.
-              assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets)
-              if ! printf '%s\n' "$assets" | jq -e --arg apk "$apk_name" \
-                  '([.assets[].name] | index($apk) != null) and ([.assets[].name] | index("BeyGram-stable-update.json") != null)' >/dev/null; then
-                echo "::error::Already published $tag is missing required files. Refusing to mutate it." >&2
-                exit 1
-              fi
-              echo "::notice::Release $tag is already published; leaving its notes and assets unchanged."
-              exit 0
-            fi
-            # Retry a partial failure only while the release is still a Draft.
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" \
-              --title "BeyGram $VERSION" --notes-file "$notes_file"
-          else
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" --title "BeyGram $VERSION" \
-              --notes-file "$notes_file" --draft
-          fi
-
-          gh release upload "$tag" \
-            "apks/$apk_name" "apks/BeyGram-stable-update.json" \
-            --repo "$GITHUB_REPOSITORY" --clobber
-          assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets)
-          if ! printf '%s\n' "$assets" | jq -e --arg apk "$apk_name" \
-              '([.assets[].name] | index($apk) != null) and ([.assets[].name] | index("BeyGram-stable-update.json") != null)' >/dev/null; then
-            echo "::error::Draft release is missing required assets; it remains unpublished." >&2
-            exit 1
-          fi
-          # Only now make the release visible to the app's /releases/latest updater.
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
-
+          APPROVE_STORAGE_EPOCH: ${{ inputs.approve_storage_epoch }}
+        run: bash scripts/publish_stable_release.sh

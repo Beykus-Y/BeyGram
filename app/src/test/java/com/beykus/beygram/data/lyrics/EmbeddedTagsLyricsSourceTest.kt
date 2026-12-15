@@ -1,20 +1,27 @@
 package com.beykus.beygram.data.lyrics
 
 import com.beykus.beygram.domain.lyrics.LyricsFetchResult
+import com.beykus.beygram.domain.lyrics.LyricsLoadState
+import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.lyrics.LyricsSourceId
 import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.music.TrackIdentity
 import com.beykus.beygram.playback.PlaybackItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import java.nio.charset.StandardCharsets
 
 class EmbeddedTagsLyricsSourceTest {
@@ -46,6 +53,44 @@ class EmbeddedTagsLyricsSourceTest {
     }
 
     @Test
+    fun aLocalReadErrorIsReportedWithoutCachingTheTrackAsHavingNoLyrics() = runBlocking {
+        val file = tempFolder.newFile("temporarily-unreadable.mp3").apply { writeBytes(ByteArray(32)) }
+        val track = TrackIdentity.fromPlaybackItem(
+            PlaybackItem("local|embedded|error", MediaKind.Audio, file.absolutePath, "Fixture", 30),
+        )
+        val reads = AtomicInteger()
+        val source = EmbeddedTagsLyricsSource { _ ->
+            if (reads.incrementAndGet() == 1) throw IOException("Fixture read failed")
+            "Recovered local lyrics"
+        }
+        val repo = LyricsRepository(listOf(source))
+        val settings = LyricsSourceSettings(externalLookupEnabled = false)
+
+        assertEquals(
+            LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed),
+            repo.observeLyrics(track, settings).toList().last(),
+        )
+        val recovered = repo.observeLyrics(track, settings).toList().last() as LyricsLoadState.Ready
+        assertEquals("Recovered local lyrics", recovered.document.plainText)
+        assertEquals(2, reads.get())
+    }
+
+    @Test
+    fun aCancelledReadDoesNotBecomeAReportedFailureOrMiss() {
+        val file = tempFolder.newFile("cancelled.mp3").apply { writeBytes(ByteArray(32)) }
+        val track = TrackIdentity.fromPlaybackItem(
+            PlaybackItem("local|embedded|cancelled", MediaKind.Audio, file.absolutePath, "Fixture", 30),
+        )
+        val cancelled = CancellationException("Track changed")
+        val source = EmbeddedTagsLyricsSource { _ -> throw cancelled }
+
+        val observed = assertThrows(CancellationException::class.java) {
+            runBlocking { source.fetch(track) }
+        }
+        assertEquals(cancelled.message, observed.message)
+    }
+
+    @Test
     fun rejectsSecretMediaForEmbeddedTagReads() {
         val file = tempFolder.newFile("secret.mp3")
         val identity = TrackIdentity.fromPlaybackItem(
@@ -59,6 +104,60 @@ class EmbeddedTagsLyricsSourceTest {
             )
         )
         assertFalse(EmbeddedTagsLyricsSource().supports(identity))
+    }
+
+    @Test
+    fun readsAbsoluteYrcSegmentsFromAnEmbeddedTag() = runBlocking {
+        val lyrics = "[1200,2200](1200,300,0)北 (1890,500,0)🎵 (2530,450,0)שלום"
+        val result = fetchSyntheticTag("absolute-yrc.mp3", lyrics)
+        val line = result.document.lines.single()
+        assertEquals(LyricsSyncMode.WordSynced, result.document.syncMode)
+        assertEquals("北 🎵 שלום", line.text)
+        assertEquals(1_200L, line.startMs)
+        assertEquals(3_400L, line.endMs)
+        assertEquals(listOf(1_200L to 1_500L, 1_890L to 2_390L, 2_530L to 2_980L), line.words.map {
+            it.startMs to it.endMs
+        })
+        assertEquals("🎵 ", line.text.substring(line.words[1].startCharIndex, line.words[1].endCharIndexExclusive))
+    }
+
+    @Test
+    fun readsRelativeKrcSegmentsPauseAndLanguageLayers() = runBlocking {
+        val language = """{"content":[{"type":1,"lyricContent":[["Light"],[]]},{"type":0,"lyricContent":[["go","lu"]]}]}"""
+        val encoded = java.util.Base64.getEncoder().encodeToString(language.toByteArray(Charsets.UTF_8))
+        val lyrics = """
+            [offset:100]
+            [language:$encoded]
+            [2500,800]<0,220,0>光<420,250,0>路
+            [3500,350]
+        """.trimIndent()
+        val result = fetchSyntheticTag("relative-krc.mp3", lyrics)
+        val (line, pause) = result.document.lines
+        assertEquals(LyricsSyncMode.WordSynced, result.document.syncMode)
+        assertEquals(2_600L, line.startMs)
+        assertEquals(3_400L, line.endMs)
+        assertEquals(listOf(2_600L to 2_820L, 3_020L to 3_270L), line.words.map {
+            it.startMs to it.endMs
+        })
+        assertEquals("Light", line.translation)
+        assertEquals("golu", line.romanization)
+        assertTrue(pause.isInstrumental)
+    }
+
+    @Test
+    fun malformedSegmentTimingFallsBackToAWholeLine() = runBlocking {
+        val result = fetchSyntheticTag("malformed-krc.mp3", "[1000,250]<0,75,0>left <-5,450,0>right")
+        assertEquals(LyricsSyncMode.LineSynced, result.document.syncMode)
+        val line = result.document.lines.single()
+        assertEquals("left right", line.text)
+        assertTrue(line.words.isEmpty())
+    }
+
+    private suspend fun fetchSyntheticTag(name: String, raw: String): LyricsFetchResult.Found {
+        val file = tempFolder.newFile(name)
+        writeId3v2UsltMp3(file, raw)
+        val item = PlaybackItem("local|embedded|$name", MediaKind.Audio, file.absolutePath, "Fixture", 30)
+        return EmbeddedTagsLyricsSource().fetch(TrackIdentity.fromPlaybackItem(item)) as LyricsFetchResult.Found
     }
 
     private fun writeId3v2UsltMp3(file: File, lyrics: String) {

@@ -7,14 +7,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -54,12 +53,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -71,17 +70,17 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.ui.components.BeyGramDialog
 import com.beykus.beygram.ui.components.BeyGramPopover
 import com.beykus.beygram.ui.components.BeyGramPopoverItem
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.domain.model.CustomEmoji
+import com.beykus.beygram.domain.model.CustomReactionAccess
 import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.domain.model.ReactionOption
-import com.beykus.beygram.ui.components.SystemEmojiFont
-import com.beykus.beygram.ui.components.emojiPresentation
+import com.beykus.beygram.domain.model.identity
 import com.beykus.beygram.ui.design.GlassPanel
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.LocalGlassBackdrop
@@ -112,6 +111,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -258,6 +258,7 @@ internal fun MessageActionsBar(
 internal fun MessageContextPopover(
     anchorBounds: Rect?,
     paneBounds: Rect? = null,
+    composerBounds: Rect? = null,
     foreground: (@Composable (MessageContextTextSelection?) -> Unit)? = null,
     foregroundText: String? = null,
     foregroundEntities: List<MessageTextEntity> = emptyList(),
@@ -278,6 +279,7 @@ internal fun MessageContextPopover(
     observeFile: (Int) -> StateFlow<MediaFileState>,
     onDownloadFile: (Int) -> Unit,
     onQuickReaction: ((ReactionOption) -> Unit)? = null,
+    onQuickReactionAt: ((ReactionOption, Offset) -> Unit)? = null,
     onClose: () -> Unit,
     onRetry: () -> Unit,
     onReply: () -> Unit,
@@ -288,6 +290,9 @@ internal fun MessageContextPopover(
     onTogglePin: () -> Unit,
     onCopyLink: () -> Unit = {},
     onCopyEntity: (() -> Unit)? = null,
+    reactionsExpanded: Boolean = false,
+    reactionCatalog: ConversationRepository? = null,
+    customReactionAccess: CustomReactionAccess = CustomReactionAccess.Unavailable,
     onReactions: (() -> Unit)? = null,
     onForward: () -> Unit = {},
     onForwardCopy: () -> Unit = {},
@@ -306,11 +311,12 @@ internal fun MessageContextPopover(
 
     var moreOpen by remember(capabilities, canPin) { mutableStateOf(false) }
     var rootBounds by remember { mutableStateOf<Rect?>(null) }
-    var menuSize by remember { mutableStateOf(IntSize.Zero) }
-    val freeReactions = remember(reactionOptions) { reactionOptions.filter { !it.isPaid }.take(6) }
+    var menuSize by remember(reactionsExpanded) { mutableStateOf(IntSize.Zero) }
+    var reactionQuery by remember(reactionsExpanded) { mutableStateOf("") }
+    val compactOptions = remember(reactionOptions) { reactionOptions.filter { !it.isPaid }.take(6) }
     // Latch the unconstrained desired height per menu content state so clamping never feeds a smaller
     // height back into placement and causes a 600 -> 430 -> 600 measurement oscillation.
-    var desiredMenuHeightPx by remember(capabilities, moreOpen, error, freeReactions.size) { androidx.compose.runtime.mutableIntStateOf(0) }
+    var desiredMenuHeightPx by remember(capabilities, moreOpen, error, compactOptions.size, reactionsExpanded) { androidx.compose.runtime.mutableIntStateOf(0) }
     if (menuSize.height > desiredMenuHeightPx) desiredMenuHeightPx = menuSize.height
     var visible by remember { mutableStateOf(motionSpec.isInstant) }
     var closing by remember { mutableStateOf(false) }
@@ -354,29 +360,34 @@ internal fun MessageContextPopover(
         )
     } ?: Rect.Zero
 
-    val viewportBounds = paneBounds?.intersect(windowBounds) ?: windowBounds
-    val preferredSceneMenuHeight = with(density) { 280.dp.roundToPx() }
-    val menuWidth = menuSize.width.coerceAtLeast(with(density) { 248.dp.roundToPx() })
-    val showReactionStrip = onQuickReaction != null && (freeReactions.isNotEmpty() || onReactions != null)
-    val reactionCount = freeReactions.size + if (onReactions != null) 1 else 0
-    val reactionWidth = if (showReactionStrip) with(density) { (16 + reactionCount * 44).dp.roundToPx() } else 0
-    val reactionHeight = if (showReactionStrip) with(density) { 56.dp.roundToPx() } else 0
+    val viewportBounds = computeMessageContextViewport(windowBounds, paneBounds, composerBounds)
     val sceneViewport = viewportBounds.deflate(marginPx.toFloat())
+    val paneWidth = with(density) { sceneViewport.width.coerceAtLeast(0f).toDp() }
+    val expandedWidth = minOf(360.dp, paneWidth)
+    val preferredSceneMenuHeight = with(density) { (if (reactionsExpanded) 372.dp else 280.dp).roundToPx() }
+    val menuWidth = if (reactionsExpanded) with(density) { expandedWidth.roundToPx() }
+        else menuSize.width.coerceAtLeast(with(density) { 248.dp.roundToPx() })
+    val expandButtonWidth = if (onReactions != null) 48 else 0
+    val compactCapacity = ((paneWidth.value - 16 - expandButtonWidth + 4) / 52).toInt().coerceIn(0, 6)
+    val freeReactions = compactOptions.take(compactCapacity)
+    val showReactionStrip = !reactionsExpanded && onQuickReaction != null && (freeReactions.isNotEmpty() || onReactions != null)
+    val stripWidth = 16 + expandButtonWidth + freeReactions.size * 48 + (freeReactions.size - 1).coerceAtLeast(0) * 4
+    val reactionWidth = if (showReactionStrip) with(density) { stripWidth.dp.roundToPx() } else 0
+    val reactionHeight = if (showReactionStrip) with(density) { 56.dp.roundToPx() } else 0
     val anchoredScene = if (foreground != null && anchorBounds != null) {
         computeMessageContextScene(
             anchorBounds, sceneViewport, preferredSceneMenuHeight,
             minPopoverHeightPx, menuWidth, gapPx, isOutgoing, reactionWidth, reactionHeight
         )
     } else null
-    val scrollForeground = anchoredScene == null && foreground != null &&
+    val overheightFallback = anchoredScene == null && foreground != null &&
         foregroundText != null && capabilities?.canCopy == true
-    val scene = anchoredScene ?: if (scrollForeground) {
-        computeScrollableMessageContextScene(
-            anchorBounds, sceneViewport, preferredSceneMenuHeight, minPopoverHeightPx,
-            menuWidth, gapPx, isOutgoing, reactionWidth, reactionHeight
-        )
-    } else null
-    val showForeground = scene != null
+    // The overheight fallback keeps the source row in the timeline. No lifted copy is drawn, so the card must not
+    // reserve half of a short pane for a synthetic message: use the whole safe pane instead.
+    val scene = anchoredScene
+    // When the measured source bubble cannot fit next to the menu, keep the original timeline row in place. A
+    // reduced-height duplicate changes line wrapping and timestamp geometry; an inner scroll is not a faithful bubble.
+    val showForeground = anchoredScene != null
     val selection = if (showForeground && foregroundText != null && capabilities?.canCopy == true) {
         remember(foregroundText, foregroundEntities) { MessageContextTextSelection(foregroundText, foregroundEntities) }
     } else null
@@ -386,7 +397,7 @@ internal fun MessageContextPopover(
         onDispose { if (showForeground) reportForeground(false) }
     }
 
-    val placement = scene?.menu ?: computeMessagePopoverPlacement(
+    val anchoredPlacement = scene?.menu ?: computeMessagePopoverPlacement(
         anchorBounds = anchorBounds,
         viewportBounds = viewportBounds,
         menuWidthPx = menuWidth,
@@ -396,6 +407,10 @@ internal fun MessageContextPopover(
         isOutgoing = isOutgoing,
         minPopoverHeightPx = minPopoverHeightPx
     )
+    val compactCard = overheightFallback || anchoredPlacement.useBottomSheetFallback
+    val placement = if (compactCard) {
+        PopoverPlacement(0, 0, placedAbove = false, useBottomSheetFallback = true)
+    } else anchoredPlacement
 
     val maxCardHeightPx = computePopoverMaxHeightPx(viewportBounds, marginPx)
     val effectiveMaxHeightPx = if (!placement.useBottomSheetFallback && placement.maxHeightPx != null) {
@@ -404,12 +419,38 @@ internal fun MessageContextPopover(
         maxCardHeightPx
     }
     val maxCardHeightDp = if (effectiveMaxHeightPx > 0) with(density) { effectiveMaxHeightPx.toDp() } else 360.dp
-
+    val compactFallbackBounds = if (placement.useBottomSheetFallback) {
+        computeMessageCompactFallbackBounds(viewportBounds, marginPx, with(density) { 420.dp.roundToPx() })
+    } else null
+    // A quick-reaction row is only useful when it leaves a whole action visible below it. In a shorter card the
+    // action wins; the message's own reaction chips stay untouched in the original timeline row.
+    val inlineStripMinimumPx = with(density) { 56.dp.roundToPx() + 56.dp.roundToPx() + 1.dp.roundToPx() }
+    val showInlineReactionStrip = showReactionStrip && effectiveMaxHeightPx >= inlineStripMinimumPx
+    if (shouldDismissUnusableMessageContext(
+            rootMeasured = rootBounds != null,
+            compactFallback = placement.useBottomSheetFallback,
+            compactBounds = compactFallbackBounds,
+            minWidthPx = with(density) { 48.dp.roundToPx() },
+            // At least one action, its vertical padding and, when it fits, the fixed reaction strip.
+            minHeightPx = if (showInlineReactionStrip) inlineStripMinimumPx else with(density) { 56.dp.roundToPx() },
+        )
+    ) {
+        // The pane is measured but has nowhere to render even one action. Unmount the focusable Popup immediately.
+        LaunchedEffect(Unit) { close() }
+        return
+    }
 
     Popup(
         alignment = Alignment.TopStart,
         offset = IntOffset.Zero,
-        onDismissRequest = { if (selectedText != null) selection?.clear() else dismiss() },
+        onDismissRequest = {
+            when {
+                selectedText != null -> selection?.clear()
+                reactionsExpanded && reactionQuery.isNotEmpty() -> { reactionQuery = "" }
+                reactionsExpanded && onReactions != null -> onReactions()
+                else -> dismiss()
+            }
+        },
         properties = PopupProperties(focusable = true, clippingEnabled = false)
     ) {
         // A popup is a window of its own: the backdrop recorded in the activity window is not part of it and its
@@ -419,7 +460,7 @@ internal fun MessageContextPopover(
         Box(
             Modifier
                 .fillMaxSize()
-                .onGloballyPositioned { rootBounds = it.boundsInWindow() }
+                .onGloballyPositioned { rootBounds = it.mediaScreenBounds() }
                 .pointerInput(closing) {
                     if (closing) {
                         awaitPointerEventScope {
@@ -430,82 +471,57 @@ internal fun MessageContextPopover(
                         }
                     }
                 }
-                .background(Color.Black.copy(alpha = (if (showForeground) 0.62f else 0.28f) * progress))
         ) {
-            Box(
-                Modifier.fillMaxSize().clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = dismiss
-                )
+            MessageContextBackdrop(
+                rootBounds = rootBounds,
+                composerBounds = composerBounds,
+                progress = progress,
+                showForeground = showForeground,
+                onDismiss = dismiss
             )
-            if (scene != null && foreground != null) {
+            if (showForeground && scene != null && foreground != null) {
                 val root = rootBounds ?: Rect.Zero
                 val target = scene.messageBounds
-                val origin = if (scrollForeground) target else anchorBounds ?: target
+                val origin = anchorBounds ?: target
+                val transition = computeMessageContextTransitionBounds(origin, target, sceneViewport, progress)
                 Box(
                     Modifier.absoluteOffset {
                         IntOffset(
-                            (origin.left + (target.left - origin.left) * progress - root.left).roundToInt(),
-                            (origin.top + (target.top - origin.top) * progress - root.top).roundToInt()
+                            (transition.left - root.left).roundToInt(),
+                            (transition.top - root.top).roundToInt()
                         )
                     }.size(with(density) { target.width.toDp() }, with(density) { target.height.toDp() }).clipToBounds()
                         .contextSurfaceHitTarget()
-                        .then(if (selection != null) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 ) { foreground(selection) }
             }
             val reactionStrip: @Composable () -> Unit = {
-            if (showReactionStrip && onQuickReaction != null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    freeReactions.forEach { option ->
-                        val chosen = option in chosenReactions
-                        val label = option.emoji.ifBlank { stringResource(R.string.message_action_react) }
-                        Box(
-                            Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(if (chosen) palette.accentSoft else Color.Transparent)
-                                .clickable(role = Role.Button) { onQuickReaction(option) }
-                                .semantics {
-                                    contentDescription = label
-                                    selected = chosen
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (option.customEmojiId != 0L) {
-                                val emoji by observeCustomEmoji(option.customEmojiId).collectAsStateWithLifecycle()
-                                val fileId = emoji?.fileId ?: 0
-                                val file by remember(fileId) { observeFile(fileId) }.collectAsStateWithLifecycle()
-                                androidx.compose.runtime.LaunchedEffect(fileId) {
-                                    if (fileId != 0) onDownloadFile(fileId)
+                if (showReactionStrip && onQuickReaction != null) {
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        val capacity = ((maxWidth.value - expandButtonWidth + 4) / 52).toInt().coerceAtLeast(0)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                compactOptions.take(capacity).forEach { option ->
+                                    ReactionPickerCell(
+                                        option, chosenReactions.any { it.identity() == option.identity() },
+                                        observeCustomEmoji, observeFile, onDownloadFile, onQuickReaction, onQuickReactionAt
+                                    )
                                 }
-                                val path = file.localPath
-                                if (path != null) {
-                                    LocalMediaImage(path, Modifier.size(24.dp), fit = true, animate = false)
-                                } else {
-                                    Text(emojiPresentation(option.emoji.ifBlank { "✨" }), fontSize = 20.sp, fontFamily = SystemEmojiFont)
+                            }
+                            onReactions?.let { togglePicker ->
+                                IconButton(onClick = togglePicker, modifier = Modifier.size(48.dp)) {
+                                    Icon(
+                                        Icons.Rounded.AddReaction,
+                                        stringResource(R.string.message_action_react),
+                                        tint = palette.accent
+                                    )
                                 }
-                            } else {
-                                Text(emojiPresentation(option.emoji), fontSize = 20.sp, fontFamily = SystemEmojiFont)
                             }
                         }
                     }
-                    onReactions?.let { openPicker ->
-                        IconButton(
-                            onClick = openPicker,
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(Icons.Rounded.AddReaction, stringResource(R.string.message_action_react), tint = palette.accent)
-                        }
-                    }
-                }
                 }
             }
             scene?.reactionBounds?.takeUnless { selectedText != null }?.let { bounds ->
@@ -541,9 +557,18 @@ internal fun MessageContextPopover(
                         return@Column
                     }
 
-                    if (showReactionStrip && scene?.reactionBounds == null) {
+                    if (showInlineReactionStrip && scene?.reactionBounds == null) {
                         reactionStrip()
                         HorizontalDivider(color = palette.divider)
+                    }
+
+                    if (reactionsExpanded && onQuickReaction != null) {
+                        MessageReactionCatalog(
+                            reactionOptions, chosenReactions, reactionQuery, { reactionQuery = it }, reactionCatalog,
+                            observeCustomEmoji, observeFile, onDownloadFile, onQuickReaction, onQuickReactionAt,
+                            customAccess = customReactionAccess, onCollapse = onReactions
+                        )
+                        return@Column
                     }
 
                     when {
@@ -699,14 +724,8 @@ internal fun MessageContextPopover(
             }
 
             val cardScale = if (motionSpec.isInstant) 1f else 0.94f + 0.06f * progress
-            val paneWidth = with(density) { sceneViewport.width.coerceAtLeast(0f).toDp() }
             val cardModifier = (if (placement.useBottomSheetFallback) {
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .widthIn(max = 420.dp)
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = with(density) { (safeBottom + marginPx).toDp() })
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             } else {
                 val rootLeft = rootBounds?.left ?: 0f
                 val rootTop = rootBounds?.top ?: 0f
@@ -719,8 +738,8 @@ internal fun MessageContextPopover(
                         IntOffset((placement.x - rootLeft).roundToInt(), (y - rootTop).roundToInt())
                     }
                     .widthIn(
-                        min = minOf(236.dp, paneWidth),
-                        max = minOf(296.dp, paneWidth)
+                        min = if (reactionsExpanded) expandedWidth else minOf(236.dp, paneWidth),
+                        max = if (reactionsExpanded) expandedWidth else minOf(296.dp, paneWidth)
                     )
             }).heightIn(max = maxCardHeightDp)
                 .onSizeChanged { menuSize = it }
@@ -739,7 +758,22 @@ internal fun MessageContextPopover(
                     else -> 16.dp
                 }
             )
-            MessageContextSurface(cardModifier, shape, cardContent)
+            if (placement.useBottomSheetFallback) {
+                val root = rootBounds
+                val bounds = compactFallbackBounds
+                if (root != null && bounds != null) {
+                    // Align inside the pane, not inside the full Popup window (which can include another pane).
+                    Box(
+                        Modifier.absoluteOffset {
+                            IntOffset((bounds.left - root.left).roundToInt(), (bounds.top - root.top).roundToInt())
+                        }.size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })
+                    ) {
+                        MessageContextSurface(cardModifier, shape, cardContent)
+                    }
+                }
+            } else {
+                MessageContextSurface(cardModifier, shape, cardContent)
+            }
         }
         }
     }
@@ -935,16 +969,45 @@ private fun DeleteChoice(text: String, selected: Boolean, enabled: Boolean, onSe
     }
 }
 
+/** No missing/temporarily unloaded target can turn this into an ordinary composer. */
+@Composable
+internal fun ChatMessageEditBanner(
+    draft: ChatMessageEditDraft,
+    target: ChatMessage?,
+    limit: Int,
+    error: String?,
+    onClose: () -> Unit,
+) {
+    val targetUnavailable = target == null || !draft.matches(target)
+    EditBanner(
+        original = target?.let { it.text.ifBlank { it.summary() } }.orEmpty(),
+        isCaption = draft.isCaption,
+        count = draft.text.codePointCount(0, draft.text.length),
+        limit = limit,
+        error = if (targetUnavailable) stringResource(R.string.message_edit_target_unavailable) else error,
+        onClose = onClose,
+        targetUnavailable = targetUnavailable,
+    )
+}
+
 /** Banner above the field while editing: the original text is shown and can be dismissed. */
 @Composable
-internal fun EditBanner(original: String, isCaption: Boolean, count: Int, limit: Int, error: String?, onClose: () -> Unit) {
+internal fun EditBanner(
+    original: String,
+    isCaption: Boolean,
+    count: Int,
+    limit: Int,
+    error: String?,
+    onClose: () -> Unit,
+    targetUnavailable: Boolean = false,
+) {
     val palette = beyGramPalette()
     ChatFloatingBarHost(Modifier.motionEntrance(MotionToken.BannerChange, 8.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.Edit, null, tint = palette.accent, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(if (isCaption) stringResource(R.string.message_edit_caption_banner) else stringResource(R.string.message_edit_banner), color = palette.accentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(error ?: original, color = if (error != null) palette.danger else palette.textSecondary, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            Text(error ?: original, color = if (error != null) palette.danger else palette.textSecondary, fontSize = 14.sp, maxLines = if (targetUnavailable) 2 else 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = if (error != null) Modifier.errorAnnouncement() else Modifier)
         }
         Text("$count / $limit", color = if (count > limit) palette.danger else palette.textSecondary, fontSize = 12.sp)

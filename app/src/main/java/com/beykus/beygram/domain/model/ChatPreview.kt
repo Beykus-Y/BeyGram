@@ -56,6 +56,9 @@ data class ChatPreview(
     val accentColor: PeerAccentColor? = null
 )
 
+/** Forum topics are a separate entry screen only after TDLib confirms a supergroup is a forum. */
+fun ChatPreview.hasConfirmedForumTopics(): Boolean = isGroup && !isChannel && isForum
+
 /**
  * Telegram's list order for the Main list and for server folders: pinned chats first, then TDLib's position.
  * Chat IDs are unique, so no two different chats compare equal and the order is total.

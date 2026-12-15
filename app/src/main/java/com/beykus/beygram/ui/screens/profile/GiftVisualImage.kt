@@ -9,9 +9,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +63,8 @@ internal fun GiftVisualImage(
     size: Dp,
     /** A static cell never plays or downloads the sticker itself; it shows the thumbnail, used for small symbols. */
     staticOnly: Boolean = false,
+    /** Profile C retains artwork across collapse. Null keeps the usual tile playback policy. */
+    artworkHidden: Boolean? = null,
     fallback: @Composable () -> Unit
 ) {
     val access = LocalGiftFileAccess.current
@@ -103,27 +103,33 @@ internal fun GiftVisualImage(
     val path = file.localPath
     val thumbnailPath = if (thumbnailId != null) thumbnail.localPath else null
     val reducedMotion = rememberSystemReducedMotion()
-    val animated = !staticOnly && !reducedMotion &&
+    // Use the same poster as explicitly paused artwork, not a decoded or previously paused sticker frame.
+    val showStaticArtwork = staticOnly || reducedMotion
+    val animated = !showStaticArtwork &&
         (visual.format == StickerFileFormat.Tgs || visual.format == StickerFileFormat.Webp)
     val autoplay = rememberAutoplayEligible(enabled = animated)
     val budget = LocalGiftAnimationBudget.current
     val budgetKey = remember { Any() }
-    var budgetGranted by remember(budget, budgetKey) { mutableStateOf(budget == null) }
-    val wantsPlay = animated && autoplay.eligible.value
+    // The budget publishes grants as state, so a cell that waited while the surface was full starts playing as soon
+    // as another cell releases its slot, without needing an unrelated recomposition.
+    val budgetActive = budget == null || budget.isActive(budgetKey)
+    // TGS can pause and resume the same frame. For an already-playing WebP, Android's drawable
+    // restarts at frame zero after stop/start, so leave that budgeted drawable running under the fade.
+    val retainWebp = visual.format == StickerFileFormat.Webp && budgetActive
+    val wantsPlay = animated && autoplay.eligible.value && (artworkHidden != true || retainWebp)
     DisposableEffect(budget, budgetKey, wantsPlay, path) {
         if (budget == null) {
-            budgetGranted = true
+            // No surface budget: nothing to request or release.
         } else if (wantsPlay && path != null) {
-            budgetGranted = budget.tryAcquire(budgetKey)
+            budget.request(budgetKey)
         } else {
             budget.release(budgetKey)
-            budgetGranted = false
         }
         onDispose {
             budget?.release(budgetKey)
         }
     }
-    val shouldPlay = wantsPlay && budgetGranted
+    val shouldPlay = wantsPlay && budgetActive
     val description = stringResource(R.string.gifts_gift_generic)
     // What the cell shows until the sticker can be drawn: the thumbnail, or the emoji when there is none.
     val preview: @Composable () -> Unit = {
@@ -139,9 +145,12 @@ internal fun GiftVisualImage(
     ) {
         when {
             // With animation off, TgsSticker shows the poster and never parses the file.
-            path != null && !staticOnly && visual.format == StickerFileFormat.Tgs ->
-                TgsSticker(path, Modifier.fillMaxSize(), playing = shouldPlay, poster = preview, fallback = preview)
-            path != null && !staticOnly && visual.format == StickerFileFormat.Webp ->
+            path != null && !showStaticArtwork && visual.format == StickerFileFormat.Tgs ->
+                TgsSticker(
+                    path, Modifier.fillMaxSize(), playing = shouldPlay, poster = preview,
+                    retainProgressOnPause = artworkHidden != null, fallback = preview,
+                )
+            path != null && !showStaticArtwork && visual.format == StickerFileFormat.Webp ->
                 LocalMediaImage(path, Modifier.fillMaxSize(), fit = true, animate = shouldPlay)
             else -> preview()
         }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="camera_photo_flash_off">Sin flash</string>
+    <string name="camera_photo_flash_auto">Flash automático</string>
+    <string name="camera_photo_flash_on">Con flash</string>
+    <string name="camera_photo_flash_screen">Luz de pantalla</string>
+    <string name="camera_torch_on">Encender la linterna</string>
+    <string name="camera_torch_off">Apagar la linterna</string>
+</resources>

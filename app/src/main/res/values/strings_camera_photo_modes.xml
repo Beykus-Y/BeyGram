@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="camera_photo_standard">Стандарт</string>
+    <string name="camera_photo_detail">Детали</string>
+    <string name="camera_photo_instant">Мгновенный</string>
+    <string name="camera_photo_hdr">HDR</string>
+    <string name="camera_photo_night">Ночь</string>
+    <string name="camera_photo_portrait">Портрет</string>
+    <string name="camera_photo_retouch">Ретушь</string>
+    <string name="camera_photo_mode_unavailable">Режим фото недоступен. Включён стандартный режим</string>
+    <string name="camera_photo_cancel">Отменить съёмку</string>
+</resources>

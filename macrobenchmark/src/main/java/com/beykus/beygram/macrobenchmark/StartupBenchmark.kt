@@ -2,21 +2,23 @@ package com.beykus.beygram.macrobenchmark
 
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
+import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Cold start of BeyGram (#1119).
+ * Cold start of the signed-in chat list (#1119); reject login, splash or an empty benchmark data set.
  *
- * `StartupTimingMetric` reports time-to-initial-display and time-to-full-display for each iteration; the benchmark
- * library prints P50/P90/P95/P99 and min/max, which is what the issue asks to record. Five iterations, identical build
- * type and device for every run.
+ * `StartupTimingMetric` reports platform startup timings; time-to-full-display is optional. Five iterations,
+ * identical build type, account fixture and device for every run.
  *
  * `CompilationMode.None()` measures the build as it arrives on the device, which is what a user gets right after an
  * update; `CompilationMode.Partial` is the "warmed" reading. Both are reported separately and never mixed.
@@ -38,8 +40,7 @@ class StartupBenchmark {
         iterations = ITERATIONS,
         setupBlock = { killApp() },
     ) {
-        pressHome()
-        startActivityAndWait()
+        launchSignedInChatList()
     }
 
     @Test
@@ -53,8 +54,7 @@ class StartupBenchmark {
         iterations = ITERATIONS,
         setupBlock = { killApp() },
     ) {
-        pressHome()
-        startActivityAndWait()
+        launchSignedInChatList()
     }
 
     /**
@@ -96,6 +96,15 @@ class StartupBenchmark {
     ) {
         pressHome()
         startActivityAndWait()
+    }
+
+    private fun MacrobenchmarkScope.launchSignedInChatList() {
+        startActivityAndWait()
+        // The Perfetto metric still uses the platform's startup landmarks. This wait only validates the fixture,
+        // so an unseeded benchmark install can never be mistaken for a successful signed-in cold start.
+        check(device.wait(Until.hasObject(By.res("benchmark_startup_chat_list")), LAUNCH_TIMEOUT_MS)) {
+            Benchmarks.NO_ACCOUNT_MESSAGE
+        }
     }
 
     private companion object {

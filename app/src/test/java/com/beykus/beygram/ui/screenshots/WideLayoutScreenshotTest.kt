@@ -102,7 +102,7 @@ private fun WideScene(style: DesignStyle, layout: WindowLayout, dark: Boolean) {
                     listPaneWidth = chatListPaneWidthDp(layout.widthDp, layout.heightCompact).dp,
                     navigationRail = {
                         MainTabRail(
-                            tabs = MainTab.entries,
+                            tabs = MainTab.entries.filter { it != MainTab.Music },
                             selected = MainTab.Chats,
                             onSelect = {},
                             slim = layout.navigation == WindowNavigation.SlimRail

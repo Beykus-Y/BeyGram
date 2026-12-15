@@ -73,19 +73,22 @@ internal fun PlainMessageWithMeta(
 internal fun SelectableMessageBody(
     selection: MessageContextTextSelection,
     modifier: Modifier,
-    trailingMetadata: (@Composable () -> Unit)?
+    trailingMetadata: (@Composable () -> Unit)?,
+    observeCustomEmoji: ObserveCustomEmoji? = null,
+    observeFile: ObserveMediaFile? = null,
+    downloadFile: DownloadMediaFile? = null
 ) {
     val size = LocalMessageTextSize.current
     val lineHeight = (size.value * LocalMessageLineSpacing.current).sp
     val color = beyGramPalette().messageText
     if (trailingMetadata == null) {
         androidx.compose.foundation.layout.Box(modifier) {
-            ContextSelectableMessageText(selection, color, size, lineHeight) {}
+            ContextSelectableMessageText(selection, color, size, lineHeight, {}, observeCustomEmoji, observeFile, downloadFile)
         }
     } else {
         MeasuredMessageTextWithMeta(
             modifier = modifier,
-            text = { onTextLayout -> ContextSelectableMessageText(selection, color, size, lineHeight, onTextLayout) },
+            text = { onTextLayout -> ContextSelectableMessageText(selection, color, size, lineHeight, onTextLayout, observeCustomEmoji, observeFile, downloadFile) },
             meta = trailingMetadata
         )
     }

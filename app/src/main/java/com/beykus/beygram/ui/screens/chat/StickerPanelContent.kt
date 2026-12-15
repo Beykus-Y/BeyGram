@@ -242,7 +242,7 @@ internal fun StickerUnifiedFeed(
 }
 
 @Composable
-private fun StickerGrid(
+internal fun StickerGrid(
     stickers: List<StickerItem>,
     observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit,

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -162,11 +163,13 @@ internal class PackUsageStore(
 /** One switch for both sticker and custom emoji packs; the usage lists stay separate per kind. */
 @Composable
 internal fun PackOrderDialog(
+    accountId: String,
     dynamic: Boolean,
     onToggle: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = beyGramPalette()
+    val (suggestions, setSuggestions) = rememberStickerSuggestionPreference(accountId)
     BeyGramDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.pack_order_title),
@@ -186,6 +189,18 @@ internal fun PackOrderDialog(
                     )
                 }
                 Switch(checked = dynamic, onCheckedChange = onToggle)
+            }
+            Text(
+                stringResource(R.string.sticker_suggestions_title),
+                color = palette.textPrimary,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+            StickerSuggestionMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = suggestions == mode,
+                    onClick = { setSuggestions(mode) },
+                    label = { Text(stringResource(mode.title)) }
+                )
             }
         },
         confirmText = stringResource(R.string.common_close),

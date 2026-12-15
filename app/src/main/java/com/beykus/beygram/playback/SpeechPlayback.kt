@@ -18,11 +18,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+internal const val SPEECH_POSITION_UPDATE_INTERVAL_MS = 100L
+
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class SpeechPlayback(
     private val scope: CoroutineScope,
     private val canPlay: () -> Boolean,
     private val onActivityChanged: (PlaybackItem?) -> Unit,
+    private val onAudioBecomingNoisy: () -> Unit = {},
 ) {
     private val current = MutableStateFlow(PlaybackState())
     val state = current.asStateFlow()
@@ -81,23 +84,7 @@ internal class SpeechPlayback(
         player = target
         target.volume = lastGain ?: (AudioCoexistenceSettings.state.value.speechPercent / 100f)
         target.setPlaybackSpeed(speed)
-        target.addListener(object : Player.Listener {
-            override fun onEvents(source: Player, events: Player.Events) {
-                if (player !== target) return
-                if (target.playerError != null || target.playbackState == Player.STATE_ENDED) {
-                    val failed = target.playerError != null
-                    val snapshot = current.value
-                    stop()
-                    if (!item.systemPrivate || (s.preview && failed)) current.value = snapshot.copy(
-                        playing = false, intentPlaying = false, isBuffering = false, ended = !failed, failed = failed,
-                    )
-                    return
-                }
-                publish(target)
-                onActivityChanged(item.takeIf { target.playWhenReady })
-                dispatchStarted()
-            }
-        })
+        target.addListener(listenerFor(target))
         pendingSeek = positionMs.takeIf { shouldDeferGrowingSeek(item.growing, it) }
         target.setMediaItem(s.media, if (pendingSeek != null) 0 else positionMs)
         onActivityChanged(item)
@@ -112,7 +99,7 @@ internal class SpeechPlayback(
         }
         ticker = scope.launch {
             while (isActive && player === target) {
-                delay(100)
+                delay(SPEECH_POSITION_UPDATE_INTERVAL_MS)
                 if (player !== target) break
                 val deferred = pendingSeek
                 if (deferred != null && !shouldDeferGrowingSeek(item.growing, deferred)) {
@@ -121,6 +108,37 @@ internal class SpeechPlayback(
                 }
                 publish(target)
             }
+        }
+    }
+
+    internal fun listenerFor(target: ExoPlayer): Player.Listener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (player === target && !playWhenReady &&
+                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+            ) {
+                // This individual event precedes onEvents, which releases the speech/music owner.
+                onAudioBecomingNoisy()
+                // Media3 paused the player directly; this never crossed our pause()/toggle() path.
+                if (player === target) scheduleIdleRelease()
+            }
+        }
+
+        override fun onEvents(source: Player, events: Player.Events) {
+            if (player !== target) return
+            val s = session ?: return
+            val item = s.item
+            if (target.playerError != null || target.playbackState == Player.STATE_ENDED) {
+                val failed = target.playerError != null
+                val snapshot = current.value
+                stop()
+                if (!item.systemPrivate || (s.preview && failed)) current.value = snapshot.copy(
+                    playing = false, intentPlaying = false, isBuffering = false, ended = !failed, failed = failed,
+                )
+                return
+            }
+            publish(target)
+            onActivityChanged(item.takeIf { target.playWhenReady })
+            dispatchStarted()
         }
     }
 
@@ -190,6 +208,12 @@ internal class SpeechPlayback(
         publish(target)
         onActivityChanged(null)
         scheduleIdleRelease()
+    }
+
+    fun abandonFocusWait() {
+        current.value = current.value.copy(waitingForFocus = false)
+        onActivityChanged(null)
+        if (player != null) scheduleIdleRelease()
     }
 
     fun setGain(gain: Float) {

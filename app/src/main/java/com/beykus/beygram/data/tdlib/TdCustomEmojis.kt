@@ -1,17 +1,21 @@
 package com.beykus.beygram.data.tdlib
 
 import com.beykus.beygram.domain.model.CustomEmoji
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Ответ TDLib на один custom emoji: найден, пустой ответ или запрос не прошёл. */
 internal sealed interface CustomEmojiAnswer {
@@ -20,7 +24,7 @@ internal sealed interface CustomEmojiAnswer {
     /** TDLib ответил без стикера: такого id нет или он удалён. Повторы ограничены бюджетом пауз. */
     object Missing : CustomEmojiAnswer
 
-    /** TDLib не ответил, например нет сети. Повторы идут, пока ответа нет. */
+    /** TDLib did not answer. A later connection or subscription can retry. */
     object Unanswered : CustomEmojiAnswer
 }
 
@@ -38,95 +42,163 @@ internal class TdCustomEmojis(
         } else {
             lookupCustomEmojisBatch(TdRequests(client), ids)
         }
-    }
+    },
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
-    private val flows = ConcurrentHashMap<Long, MutableStateFlow<CustomEmoji?>>()
-    private val attempts = ConcurrentHashMap<Long, Int>()
-    private val batchLock = Any()
-    private val pendingBatch = LinkedHashSet<Long>()
-    private val inFlightIds = HashSet<Long>()
+    private class Observation(emoji: CustomEmoji?) {
+        val state = MutableStateFlow(emoji)
+        var collectors = 0
+        var inFlight = false
+        var attempts = 0
+        var unanswered = false
+        var retry: Job? = null
+    }
+
+    private data class Cached(val emoji: CustomEmoji?, val expiresAt: Long = Long.MAX_VALUE)
+
+    private val lock = Any()
+    private val observations = HashMap<Long, Observation>()
+    private val cache = LinkedHashMap<Long, Cached>(16, 0.75f, true)
+    private val pending = LinkedHashMap<Long, Observation>()
     private var flushJob: Job? = null
 
-    /** The sticker of [customEmojiId]; null until TDLib has answered. */
-    fun observe(customEmojiId: Long): StateFlow<CustomEmoji?> {
-        flows[customEmojiId]?.let { return it }
-        val flow = MutableStateFlow<CustomEmoji?>(null)
-        flows.putIfAbsent(customEmojiId, flow)?.let { return it }
-        enqueue(customEmojiId)
-        return flow
-    }
+    /** Lookup work belongs to active collectors. A remembered flow can be collected again after the LRU evicts its value. */
+    @OptIn(kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi::class)
+    fun observe(customEmojiId: Long): StateFlow<CustomEmoji?> = object : StateFlow<CustomEmoji?> {
+        override val value: CustomEmoji?
+            get() = synchronized(lock) { observations[customEmojiId]?.state?.value ?: cached(customEmojiId)?.emoji }
 
-    private fun enqueue(id: Long) {
-        if (flows[id]?.value != null) return
-        synchronized(batchLock) {
-            if (flows[id]?.value != null || id in inFlightIds) return
-            pendingBatch.add(id)
-            if (flushJob == null) {
-                flushJob = scope.launch { flushPending() }
+        override val replayCache: List<CustomEmoji?>
+            get() = listOf(value)
+
+        override suspend fun collect(collector: FlowCollector<CustomEmoji?>): Nothing {
+            val observation = synchronized(lock) {
+                val hit = cached(customEmojiId)
+                val entry = observations.getOrPut(customEmojiId) { Observation(hit?.emoji) }
+                entry.collectors++
+                if (entry.collectors == 1 && hit == null && entry.state.value == null) enqueue(customEmojiId, entry)
+                entry
+            }
+            try {
+                observation.state.collect(collector)
+            } finally {
+                synchronized(lock) {
+                    observation.collectors--
+                    if (observation.collectors == 0 && observations[customEmojiId] === observation) {
+                        pending.remove(customEmojiId)
+                        observation.retry?.cancel()
+                        observation.retry = null
+                        if (!observation.inFlight) observations.remove(customEmojiId)
+                    }
+                }
             }
         }
+    }
+
+    fun connectionReady() = synchronized(lock) {
+        observations.forEach { (id, observation) ->
+            if (observation.collectors > 0 && observation.unanswered && !observation.inFlight) {
+                observation.attempts = 0
+                observation.retry?.cancel()
+                observation.retry = null
+                enqueue(id, observation)
+            }
+        }
+    }
+
+    fun clear() = synchronized(lock) {
+        flushJob?.cancel()
+        flushJob = null
+        pending.clear()
+        cache.clear()
+        observations.values.forEach {
+            it.retry?.cancel()
+            it.state.value = null
+        }
+        observations.clear()
+    }
+
+    private fun cached(id: Long): Cached? {
+        val entry = cache[id] ?: return null
+        if (entry.expiresAt > nowMs()) return entry
+        cache.remove(id)
+        return null
+    }
+
+    private fun cache(id: Long, entry: Cached) {
+        cache[id] = entry
+        if (cache.size > MAX_CACHE_ENTRIES) cache.remove(cache.keys.first())
+    }
+
+    private fun enqueue(id: Long, observation: Observation) {
+        if (observation.collectors == 0 || observation.inFlight) return
+        pending[id] = observation
+        if (flushJob == null) flushJob = scope.launch { flushPending() }
     }
 
     private suspend fun flushPending() {
         delay(BATCH_WINDOW_MS)
         while (true) {
-            val chunk: LongArray = synchronized(batchLock) {
-                if (pendingBatch.isEmpty()) {
+            val chunk = synchronized(lock) {
+                if (pending.isEmpty()) {
                     flushJob = null
                     return
                 }
-                val taken = pendingBatch.take(MAX_BATCH_SIZE)
-                taken.forEach { id ->
-                    pendingBatch.remove(id)
-                    inFlightIds.add(id)
+                pending.entries.take(MAX_BATCH_SIZE).map { (id, observation) ->
+                    pending.remove(id)
+                    observation.inFlight = true
+                    id to observation
                 }
-                taken.toLongArray()
             }
-            processBatch(chunk)
+            val answers = try {
+                batchLookup(chunk.map { it.first }.toLongArray())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyMap()
+            }
+            currentCoroutineContext().ensureActive()
+            synchronized(lock) {
+                for ((id, observation) in chunk) {
+                    if (observations[id] !== observation) continue
+                    observation.inFlight = false
+                    applyAnswer(id, observation, answers[id] ?: CustomEmojiAnswer.Unanswered)
+                    if (observation.collectors == 0) observations.remove(id)
+                }
+            }
         }
     }
 
-    private suspend fun processBatch(chunk: LongArray) {
-        val answers = try {
-            batchLookup(chunk)
-        } finally {
-            synchronized(batchLock) {
-                chunk.forEach { inFlightIds.remove(it) }
-            }
+    private fun applyAnswer(id: Long, observation: Observation, answer: CustomEmojiAnswer) {
+        if (answer is CustomEmojiAnswer.Found) {
+            cache(id, Cached(answer.emoji))
+            observation.state.value = answer.emoji
+            return
         }
-        for (id in chunk) {
-            when (val answer = answers[id] ?: CustomEmojiAnswer.Unanswered) {
-                is CustomEmojiAnswer.Found -> {
-                    flows[id]?.value = answer.emoji
-                    attempts.remove(id)
-                }
-                CustomEmojiAnswer.Missing -> {
-                    val attempt = (attempts[id] ?: 0) + 1
-                    attempts[id] = attempt
-                    if (attempt <= RETRY_PAUSES_MILLIS.size) {
-                        val pause = RETRY_PAUSES_MILLIS[attempt - 1]
-                        scope.launch {
-                            delay(pause)
-                            enqueue(id)
-                        }
-                    }
-                }
-                CustomEmojiAnswer.Unanswered -> {
-                    val attempt = (attempts[id] ?: 0) + 1
-                    attempts[id] = attempt
-                    val pause = RETRY_PAUSES_MILLIS[minOf(attempt - 1, RETRY_PAUSES_MILLIS.lastIndex)]
-                    scope.launch {
-                        delay(pause)
-                        enqueue(id)
+        if (observation.collectors == 0) return
+        observation.unanswered = answer == CustomEmojiAnswer.Unanswered
+        val pause = RETRY_PAUSES_MILLIS.getOrNull(observation.attempts++)
+        if (pause != null) {
+            observation.retry = scope.launch {
+                delay(pause)
+                val job = currentCoroutineContext()[Job]
+                synchronized(lock) {
+                    if (observations[id] === observation && observation.retry === job) {
+                        observation.retry = null
+                        enqueue(id, observation)
                     }
                 }
             }
+        } else if (answer == CustomEmojiAnswer.Missing) {
+            cache(id, Cached(null, nowMs() + MISSING_TTL_MS))
         }
     }
 
     private companion object {
         const val BATCH_WINDOW_MS = 24L
         const val MAX_BATCH_SIZE = 100
+        const val MAX_CACHE_ENTRIES = 512
+        const val MISSING_TTL_MS = 5 * 60_000L
         val RETRY_PAUSES_MILLIS = longArrayOf(2_000L, 5_000L, 15_000L, 30_000L)
     }
 }
@@ -137,8 +209,9 @@ private fun posterFileId(sticker: TdApi.Sticker): Int? =
 
 private suspend fun lookupCustomEmojisBatch(requests: TdRequests, customEmojiIds: LongArray): Map<Long, CustomEmojiAnswer> {
     if (customEmojiIds.isEmpty()) return emptyMap()
-    val stickers = runCatching { requests(TdApi.GetCustomEmojiStickers(customEmojiIds)) }.getOrNull()?.stickers
-        ?: return customEmojiIds.associateWith { CustomEmojiAnswer.Unanswered }
+    val stickers = withTimeoutOrNull(6_000L) {
+        requests.awaitResponse(TdApi.GetCustomEmojiStickers(customEmojiIds))
+    }?.stickers ?: return emptyMap()
     val byId = HashMap<Long, TdApi.Sticker>(stickers.size)
     stickers.filterNotNull().forEach { sticker ->
         val customId = (sticker.fullType as? TdApi.StickerFullTypeCustomEmoji)?.customEmojiId

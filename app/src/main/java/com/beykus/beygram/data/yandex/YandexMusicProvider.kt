@@ -1,6 +1,7 @@
 package com.beykus.beygram.data.yandex
 
 import android.util.Log
+import org.json.JSONObject
 import com.beykus.beygram.data.music.provider.MusicProvider
 import com.beykus.beygram.data.music.provider.MusicProviderAccount
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
@@ -11,13 +12,21 @@ import com.beykus.beygram.data.music.provider.ProviderAudio
 import com.beykus.beygram.data.music.provider.ProviderLyrics
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
+import com.beykus.beygram.data.music.provider.ProviderSpecialAudio
 import com.beykus.beygram.data.music.provider.ProviderTrack
+import com.beykus.beygram.data.music.provider.ProviderTrailer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 
 /** Result of one sign-in poll. The UI repeats polls at the interval until [Signed] or [Failed]. */
 internal sealed interface YandexSignInPoll {
@@ -46,7 +55,7 @@ internal class YandexMusicProvider(
     private val mutableState = MutableStateFlow<MusicProviderState>(MusicProviderState.SignedOut)
     override val state: StateFlow<MusicProviderState> = mutableState.asStateFlow()
 
-    private val refreshLock = Any()
+    private val refreshLock = java.util.concurrent.locks.ReentrantLock()
 
     /**
      * Identifies the signed-in account. Bumped, under [refreshLock], whenever the account is replaced or removed:
@@ -87,7 +96,19 @@ internal class YandexMusicProvider(
     private fun bumpGeneration() {
         generation += 1
         canvasDiagnostics = null
-        synchronized(lyricsLock) { lyricsCache.clear() }
+        waveCatalogCache.clear()
+        historyCache.clear()
+        synchronized(collectionLock) {
+            collectionBlockCache.clear()
+            collectionRequests.clear()
+        }
+        synchronized(wheelLock) { wheelCache.clear() }
+        trackDetailsCache.clear()
+        synchronized(lyricsLock) {
+            lyricsCache.clear()
+            lyricsInFlight.clear()
+            lyricsEpoch += 1
+        }
     }
 
     // Sign-in -----------------------------------------------------------------------------------------------------
@@ -184,7 +205,7 @@ internal class YandexMusicProvider(
                         )
                         // A cancelled screen does not interrupt the blocking requests above, so check again here.
                         ensureActive()
-                        val committed = synchronized(refreshLock) {
+                        val committed = refreshLock.withLyricsCancellation {
                             val current = synchronized(pendingLock) {
                                 isCurrentAttempt(code).also {
                                     if (it) {
@@ -250,7 +271,7 @@ internal class YandexMusicProvider(
 
     /** Deletes the stored session and publishes SignedOut. Under the lock, so a refresh cannot write it back. */
     private fun clearSession() {
-        synchronized(refreshLock) {
+        refreshLock.withLyricsCancellation {
             synchronized(pendingLock) {
                 attemptId += 1
                 pending = null
@@ -267,7 +288,7 @@ internal class YandexMusicProvider(
      * belonged to a previous account must not delete the account that signed in since. True when it cleared.
      */
     private fun clearSessionIf(gen: Long): Boolean {
-        val cleared = synchronized(refreshLock) {
+        val cleared = refreshLock.withLyricsCancellation {
             if (generation != gen) {
                 false
             } else {
@@ -290,7 +311,7 @@ internal class YandexMusicProvider(
                 // Write back only if the account is still the one this request started with: a sign-out (or a
                 // sign-in with another account) during the request must not be undone. The stored session is used
                 // as the base, so a token refreshed meanwhile in the same generation is kept.
-                val saved = synchronized(refreshLock) {
+                val saved = refreshLock.withLyricsCancellation {
                     val current = store.load()
                     if (generation == gen && current != null) {
                         val updated = current.copy(
@@ -316,6 +337,112 @@ internal class YandexMusicProvider(
     override suspend fun search(query: String, limit: Int): ProviderResult<List<ProviderTrack>> =
         withSession { s -> api.search(s.accessToken, query, limit) }
 
+    /** Tracks and sections for [query] in one search (DEV). Read-only; the account comes from the session. */
+    suspend fun searchAll(query: String, trackLimit: Int, sectionLimit: Int): ProviderResult<YandexSearchAll> =
+        withSession { s -> api.searchAll(s.accessToken, s.uid, query, trackLimit, sectionLimit) }
+
+    /** An artist's studio albums, newest first (DEV). Read-only; the account comes from the session. */
+    suspend fun artistAlbums(artistId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
+        withSession { s -> api.artistAlbums(s.accessToken, artistId, limit) }
+
+    /** A landing page skeleton (DEV): its title and blocks. Read-only; the account comes from the session. */
+    suspend fun landingSkeleton(landingId: String, limit: Int): ProviderResult<YandexLandingSkeleton> =
+        withSession { s -> api.landingSkeleton(s.accessToken, landingId, limit) }
+
+    private val collectionLock = Any()
+    private data class CollectionPageKey(val uid: String, val sourceUri: String, val page: Int, val pageSize: Int)
+    private data class CollectionRequestKey(val page: CollectionPageKey, val generation: Long)
+
+    private val collectionBlockCache = object : LinkedHashMap<CollectionPageKey, YandexCollectionBlock>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CollectionPageKey, YandexCollectionBlock>?): Boolean =
+            size > 32
+    }
+
+    private val collectionRequestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val collectionRequests = mutableMapOf<CollectionRequestKey, Deferred<ProviderResult<YandexCollectionBlock>>>()
+
+    /** One page of a collection block by its source uri (DEV), cached per account and cleared on generation bump. */
+    suspend fun collectionEntities(sourceUri: String, page: Int, pageSize: Int): ProviderResult<YandexCollectionBlock> =
+        withSessionGen { s, gen ->
+            val cacheKey = CollectionPageKey(s.uid, sourceUri, page, pageSize)
+            synchronized(collectionLock) { collectionBlockCache[cacheKey] }?.let {
+                return@withSessionGen ProviderResult.Success(it)
+            }
+            val requestKey = CollectionRequestKey(cacheKey, gen)
+            val request = synchronized(collectionLock) {
+                collectionBlockCache[cacheKey]?.let { return@withSessionGen ProviderResult.Success(it) }
+                collectionRequests[requestKey] ?: collectionRequestScope.async(start = CoroutineStart.LAZY) {
+                    val result = api.collectionEntities(s.accessToken, s.uid, sourceUri, page, pageSize)
+                    if (result is ProviderResult.Success) {
+                        // Use the same lock order as account-generation changes so stale work cannot repopulate cache.
+                        refreshLock.withLyricsCancellation {
+                            if (generation == gen) synchronized(collectionLock) { collectionBlockCache[cacheKey] = result.value }
+                        }
+                    }
+                    result
+                }.also { created ->
+                    collectionRequests[requestKey] = created
+                    created.invokeOnCompletion {
+                        synchronized(collectionLock) {
+                            if (collectionRequests[requestKey] === created) collectionRequests.remove(requestKey)
+                        }
+                    }
+                }
+            }
+            request.start()
+            request.await()
+        }
+
+    private val wheelLock = Any()
+    private val wheelCache = object : LinkedHashMap<String, YandexWheel>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, YandexWheel>?): Boolean = size > 8
+    }
+
+    /** The wheel for the given wave seeds (DEV), cached per account and cleared on generation bump. */
+    suspend fun wheel(seeds: List<String>): ProviderResult<YandexWheel> = withSessionGen { s, _ ->
+        val key = "${s.uid}|${seeds.joinToString(",")}"
+        synchronized(wheelLock) { wheelCache[key] }?.let { return@withSessionGen ProviderResult.Success(it) }
+        when (val res = api.wheel(s.accessToken, seeds)) {
+            is ProviderResult.Failure -> res
+            is ProviderResult.Success -> {
+                synchronized(wheelLock) { wheelCache[key] = res.value }
+                res
+            }
+        }
+    }
+
+    suspend fun wheelFeedback(
+        wheelId: String,
+        eventType: String,
+        itemType: String,
+        itemId: String,
+        position: Int,
+    ): ProviderResult<Unit> = withSessionGen { s, _ ->
+        api.wheelFeedback(s.accessToken, wheelId, eventType, itemType, itemId, position)
+    }
+
+    suspend fun listeningHistory(force: Boolean = false): ProviderResult<List<YandexHistoryDay>> =
+        withSessionGen { s, _ ->
+            if (!force) {
+                historyCache.get(s.uid)?.let { return@withSessionGen ProviderResult.Success(it) }
+            }
+            when (val result = api.listeningHistory(s.accessToken)) {
+                is ProviderResult.Failure -> result
+                is ProviderResult.Success -> {
+                    historyCache.put(s.uid, result.value)
+                    result
+                }
+            }
+        }
+
+    /** DEV debug: one `/plays` request, returning its status and redacted body. Null result means the network failed. */
+    suspend fun playsReport(events: List<YandexPlayEvent>, clientNowMs: Long, deviceHeader: String): ProviderResult<YandexPlaysReport?> =
+        withSession { s -> ProviderResult.Success(api.playsReport(s.accessToken, events, clientNowMs, deviceHeader)) }
+
+    /** One artist's page for the artist screen (DEV). Read-only; the answer is read defensively. */
+    suspend fun artistPage(artistId: String, limit: Int): ProviderResult<YandexArtistPage> =
+        withSession { s -> api.artistPage(s.accessToken, artistId, limit) }
+
     override suspend fun likedTracks(): ProviderResult<List<ProviderTrack>> = withSession { s ->
         when (val ids = api.likedTrackIds(s.accessToken, s.uid)) {
             is ProviderResult.Failure -> ids
@@ -328,8 +455,60 @@ internal class YandexMusicProvider(
     override suspend fun setLiked(trackId: String, liked: Boolean): ProviderResult<Unit> =
         withSession { s -> api.setLiked(s.accessToken, s.uid, trackId, liked) }
 
-    override suspend fun setDisliked(trackId: String, disliked: Boolean): ProviderResult<Unit> =
-        withSession { s -> api.setDisliked(s.accessToken, s.uid, trackId, disliked) }
+    override suspend fun setDisliked(trackId: String, disliked: Boolean, albumId: String?): ProviderResult<Unit> =
+        withSession { s -> api.setDisliked(s.accessToken, s.uid, trackId, disliked, albumId) }
+
+    /** Likes or unlikes an album, artist or playlist on the account (DEV). The id is the collection's own id. */
+    suspend fun setCollectionLiked(kind: YandexLikeKind, id: String, liked: Boolean): ProviderResult<Unit> =
+        withSessionGen { s, _ -> api.setLikedCollection(s.accessToken, s.uid, kind, id, liked) }
+
+    suspend fun dislikedTrackIds(): ProviderResult<List<String>> =
+        withSessionGen { s, _ -> api.dislikedTrackIds(s.accessToken, s.uid) }
+
+    suspend fun setArtistDisliked(artistId: String, disliked: Boolean): ProviderResult<Unit> =
+        withSessionGen { s, _ -> api.setArtistDisliked(s.accessToken, s.uid, artistId, disliked) }
+
+    suspend fun createPlaylist(title: String, visibility: String = "private", description: String? = null): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.createPlaylist(s.accessToken, s.uid, title, visibility, description) }
+
+    suspend fun renamePlaylist(kind: String, name: String): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.renamePlaylist(s.accessToken, s.uid, kind, name) }
+
+    suspend fun setPlaylistDescription(kind: String, description: String): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.setPlaylistDescription(s.accessToken, s.uid, kind, description) }
+
+    suspend fun setPlaylistVisibility(kind: String, visibility: String): ProviderResult<YandexPlaylistHeader> =
+        withSessionGen { s, _ -> api.setPlaylistVisibility(s.accessToken, s.uid, kind, visibility) }
+
+    suspend fun deletePlaylist(kind: String): ProviderResult<Unit> =
+        withSessionGen { s, _ -> api.deletePlaylist(s.accessToken, s.uid, kind) }
+
+    suspend fun addTrackToPlaylist(kind: String, track: YandexPlaylistTrack): YandexChangeOutcome =
+        changeTracksInPlaylist(kind) { header ->
+            playlistInsertOp(at = header.trackCount.coerceAtLeast(0), tracks = listOf(track))
+        }
+
+    suspend fun removeTrackFromPlaylist(kind: String, trackId: String, expectedIndex: Int): YandexChangeOutcome =
+        changeTracksInPlaylist(kind) { header ->
+            if (header.trackIds.getOrNull(expectedIndex) != trackId) null
+            else playlistDeleteOp(from = expectedIndex, to = expectedIndex + 1)
+        }
+
+    private suspend fun changeTracksInPlaylist(
+        kind: String,
+        operation: (YandexPlaylistHeader) -> JSONObject?,
+    ): YandexChangeOutcome = changeVersionedYandexPlaylist(
+        expectedGeneration = generation,
+        readHeader = { expected ->
+            withSessionGen(expected) { session, _ -> api.playlistHeader(session.accessToken, session.uid, kind) }
+        },
+        operation = operation,
+        write = { expected, revision, op ->
+            withSessionGen(expected) { session, _ ->
+                ProviderResult.Success(api.changePlaylist(session.accessToken, session.uid, kind, revision, listOf(op)))
+            }
+        },
+    )
 
     override suspend fun playlists(): ProviderResult<List<ProviderPlaylist>> =
         withSession { s -> api.playlists(s.accessToken, s.uid) }
@@ -371,22 +550,79 @@ internal class YandexMusicProvider(
     override suspend fun album(albumId: String): ProviderResult<ProviderAlbumTracks> =
         withSession { s -> api.album(s.accessToken, albumId) }
 
+    suspend fun albumDetails(albumId: String): ProviderResult<YandexAlbumDetails> =
+        withSession { s -> api.albumDetails(s.accessToken, albumId) }
+
     /**
      * Lyrics per track. A result is reused for a while, so reopening the panel does not ask the service again.
      * Keyed by account generation and emptied whenever the generation changes; at most [LYRICS_CACHE_LIMIT] entries.
      */
     private val lyricsLock = Any()
+    /** The last good radio settings catalog per account; see [waveSettingsCatalog]. */
+    private val waveCatalogCache = YandexWaveCatalogCache()
+    private val historyCache = YandexHistoryCache()
+    private val trackDetailsCache = YandexTrackDetailsCache()
+
+    suspend fun trackDetails(trackId: String): ProviderResult<YandexTrackDetails> = withSessionGen { s, _ ->
+        trackDetailsCache.get(s.uid, trackId)?.let { return@withSessionGen ProviderResult.Success(it) }
+        when (val res = api.trackDetails(s.accessToken, trackId)) {
+            is ProviderResult.Failure -> res
+            is ProviderResult.Success -> {
+                trackDetailsCache.put(s.uid, res.value)
+                res
+            }
+        }
+    }
+
+    suspend fun accountSettings(): ProviderResult<YandexAccountSettings> =
+        withSessionGen { s, _ -> api.accountSettings(s.accessToken) }
+
+    suspend fun setAccountSetting(key: String, value: String): ProviderResult<Unit> =
+        withSessionGen { s, _ -> api.setAccountSetting(s.accessToken, key, value) }
     private val lyricsCache = object : LinkedHashMap<String, Pair<Long, ProviderResult<ProviderLyrics>>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, ProviderResult<ProviderLyrics>>>?): Boolean =
             size > LYRICS_CACHE_LIMIT
     }
 
+    /**
+     * One shared lyrics request per account generation and track. The second caller of the same track joins the
+     * running request instead of starting another one. [lyricsLock] guards the cache, this map and the counters;
+     * it is never held across a suspension, so a monitor never waits for the network or another coroutine.
+     * An entry is removed when its request ends, when its last subscriber cancels, or when its generation is
+     * invalidated. The [epoch] is part of the entry identity: a completion from an older epoch is never cached.
+     */
+    private class LyricsInFlight(
+        val requestKey: LyricsRequestKey,
+        val cacheKey: String,
+        val generation: Long,
+        val cancellation: YandexLyricsCancellation,
+        val epoch: Long,
+    ) {
+        lateinit var deferred: Deferred<ProviderResult<ProviderLyrics>>
+        var subscribers = 0
+    }
+
+    private data class LyricsRequestKey(val generation: Long, val trackId: String)
+
+    private val lyricsInFlight = mutableMapOf<LyricsRequestKey, LyricsInFlight>()
+    private var lyricsEpoch = 0L
+    private val lyricsRequestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /** Number of cached lyrics results. For tests. */
     internal fun lyricsCacheSize(): Int = synchronized(lyricsLock) { lyricsCache.size }
 
+    /** Number of shared lyrics requests still tracked. For tests. */
+    internal fun lyricsInFlightCount(): Int = synchronized(lyricsLock) { lyricsInFlight.size }
+
     override fun invalidateLyrics(trackId: String) {
-        val key = "$generation:$trackId"
-        synchronized(lyricsLock) { lyricsCache.remove(key) }
+        val gen = generation
+        synchronized(lyricsLock) {
+            lyricsCache.remove("$gen:$trackId")
+            // Leave subscribers already waiting on the old request alone, but make its late result unable to
+            // enter the cache or serve a new caller for the same track.
+            lyricsInFlight.remove(LyricsRequestKey(gen, trackId))
+            lyricsEpoch += 1
+        }
     }
 
     private fun lyricsTtl(result: ProviderResult<ProviderLyrics>): Long =
@@ -403,43 +639,138 @@ internal class YandexMusicProvider(
         }
     }
 
-    override suspend fun lyrics(trackId: String): ProviderResult<ProviderLyrics> {
+    override suspend fun lyrics(trackId: String): ProviderResult<ProviderLyrics> = cancellableYandexLyrics {
+        lookupLyrics(trackId)
+    }
+
+    private suspend fun lookupLyrics(trackId: String): ProviderResult<ProviderLyrics> {
         val gen = generation
-        val key = "$gen:$trackId"
-        val at = now()
-        synchronized(lyricsLock) {
-            val entry = lyricsCache[key]
+        val cacheKey = "$gen:$trackId"
+        val requestKey = LyricsRequestKey(gen, trackId)
+        val request = synchronized(lyricsLock) {
+            val at = now()
+            val entry = lyricsCache[cacheKey]
             if (entry != null) {
                 if (at - entry.first < lyricsTtl(entry.second)) return entry.second
-                lyricsCache.remove(key)
+                lyricsCache.remove(cacheKey)
+            }
+            val active = lyricsInFlight[requestKey]
+            if (active != null) {
+                active.subscribers += 1
+                active
+            } else {
+                val created = LyricsInFlight(
+                    requestKey = requestKey,
+                    cacheKey = cacheKey,
+                    generation = gen,
+                    cancellation = YandexLyricsCancellation(),
+                    epoch = ++lyricsEpoch,
+                )
+                created.deferred = lyricsRequestScope.async(start = CoroutineStart.LAZY) {
+                    runLyricsRequest(created, trackId)
+                }
+                created.subscribers = 1
+                lyricsInFlight[requestKey] = created
+                created
             }
         }
-        val outcome = withSession { s -> ProviderResult.Success(api.lyricsWithReport(s.accessToken, trackId)) }
-        val result = when (outcome) {
-            is ProviderResult.Success -> {
-                val (result, report) = outcome.value
-                if (result is ProviderResult.Failure) lyricsDiagnostics = "lyricsFailure=${result.failure}; $report"
+        try {
+            coroutineContext.ensureActive()
+            request.deferred.start()
+            return request.deferred.await()
+        } finally {
+            releaseLyricsRequest(request)
+        }
+    }
+
+    /**
+     * Runs the shared request under its own cancellation token. A peer cancel only leaves the request subscribed;
+     * the last subscriber cancels [LyricsInFlight.cancellation] and the job, which is what aborts an active
+     * transport or its rate-limit fallback. The result is cached only while this exact epoch is still current.
+     */
+    private suspend fun runLyricsRequest(
+        request: LyricsInFlight,
+        trackId: String,
+    ): ProviderResult<ProviderLyrics> {
+        try {
+            return cancellableYandexLyrics(request.cancellation) {
+                val outcome = withSessionGen(request.generation) { s, _ ->
+                    ProviderResult.Success(api.lyricsWithReport(s.accessToken, trackId))
+                }
+                val result = when (outcome) {
+                    is ProviderResult.Success -> {
+                        val (result, report) = outcome.value
+                        if (result is ProviderResult.Failure) lyricsDiagnostics = "lyricsFailure=${result.failure}; $report"
+                        result
+                    }
+                    is ProviderResult.Failure -> ProviderResult.Failure(outcome.failure)
+                }
+                if (isCacheable(result)) {
+                    // Same lock order as account-generation changes: refreshLock, then lyricsLock.
+                    refreshLock.withLyricsCancellation {
+                        synchronized(lyricsLock) {
+                            val current = lyricsInFlight[request.requestKey]
+                            if (generation == request.generation &&
+                                current != null &&
+                                current === request &&
+                                current.epoch == request.epoch
+                            ) {
+                                val stored = now()
+                                val expired = lyricsCache.entries.filter { stored - it.value.first >= lyricsTtl(it.value.second) }
+                                expired.forEach { lyricsCache.remove(it.key) }
+                                lyricsCache[request.cacheKey] = stored to result
+                            }
+                        }
+                    }
+                }
                 result
             }
-            is ProviderResult.Failure -> ProviderResult.Failure(outcome.failure)
-        }
-        if (isCacheable(result)) {
+        } finally {
             synchronized(lyricsLock) {
-                // A result that arrives after the account changed belongs to nobody now.
-                if (generation == gen) {
-                    val stored = now()
-                    val expired = lyricsCache.entries.filter { stored - it.value.first >= lyricsTtl(it.value.second) }
-                    expired.forEach { lyricsCache.remove(it.key) }
-                    lyricsCache[key] = stored to result
+                if (lyricsInFlight[request.requestKey] === request) lyricsInFlight.remove(request.requestKey)
+            }
+        }
+    }
+
+    /** Drops one subscriber; the last one cancels the request and frees its map entry. Never under a lock. */
+    private fun releaseLyricsRequest(request: LyricsInFlight) {
+        val cancel = synchronized(lyricsLock) {
+            if (request.subscribers <= 0) {
+                false
+            } else {
+                request.subscribers -= 1
+                if (request.subscribers > 0) {
+                    false
+                } else {
+                    val active = !request.deferred.isCompleted
+                    if (lyricsInFlight[request.requestKey] === request) lyricsInFlight.remove(request.requestKey)
+                    active
                 }
             }
         }
-        return result
+        if (cancel) {
+            request.cancellation.cancel()
+            request.deferred.cancel()
+        }
     }
 
     override suspend fun audio(trackId: String): ProviderResult<ProviderAudio> = withSession { s ->
         if (!s.hasSubscription) ProviderResult.Failure(MusicProviderFailure.SubscriptionRequired)
         else api.audio(s.accessToken, trackId)
+    }
+
+    /**
+     * A karaoke or smart-preview file. The provider does not pre-check the subscription: the service decides what it
+     * serves, and an answer with the original quality instead of the requested one is reported as NotFound.
+     */
+    override suspend fun specialAudio(trackId: String, kind: ProviderSpecialAudio): ProviderResult<ProviderAudio> =
+        withSession { s -> api.specialAudio(s.accessToken, trackId, kind) }
+
+    override suspend fun trailer(trackId: String): ProviderResult<ProviderTrailer> = withSession { s ->
+        when (val result = api.trailer(s.accessToken, trackId)) {
+            is ProviderResult.Failure -> result
+            is ProviderResult.Success -> ProviderResult.Success(ProviderTrailer(result.value.durationMs))
+        }
     }
 
     // «Моя волна» ---------------------------------------------------------------------------------------------------
@@ -449,10 +780,15 @@ internal class YandexMusicProvider(
      * of a wave carry the [generation] (see [accountGeneration]) the wave belongs to: the session is captured under
      * the lock only if it is still that sign-in, otherwise the call fails with NotSignedIn before any request.
      */
-    suspend fun waveStart(generation: Long, seeds: List<String>, queue: List<String>): ProviderResult<YandexWaveBatch> =
+    suspend fun waveStart(
+        generation: Long,
+        seeds: List<String>,
+        queue: List<String>,
+        includeWaveModel: Boolean = false,
+    ): ProviderResult<YandexWaveBatch> =
         withSessionGen(generation) { s, _ ->
             if (!s.hasSubscription) ProviderResult.Failure(MusicProviderFailure.SubscriptionRequired)
-            else api.waveStart(s.accessToken, seeds, queue)
+            else api.waveStart(s.accessToken, seeds, queue, includeWaveModel)
         }
 
     suspend fun waveNext(generation: Long, sessionId: String, queue: List<String>): ProviderResult<YandexWaveBatch> =
@@ -460,6 +796,20 @@ internal class YandexMusicProvider(
 
     suspend fun waveFeedback(generation: Long, sessionId: String, event: YandexWaveEvent, batchId: String?): ProviderResult<Unit> =
         withSessionGen(generation) { s, _ -> api.waveFeedback(s.accessToken, sessionId, event, batchId) }
+
+    /**
+     * The server's radio settings groups for the signed-in account (read-only). A good answer is kept per account in
+     * [waveCatalogCache]; a failure changes nothing. Nothing reads the cache yet, so the sheet is unchanged.
+     */
+    suspend fun waveSettingsCatalog(): ProviderResult<YandexWaveCatalog> = withSessionGen { s, _ ->
+        when (val catalog = api.waveSettings(s.accessToken)) {
+            is ProviderResult.Failure -> catalog
+            is ProviderResult.Success -> {
+                waveCatalogCache.put(s.uid, catalog.value)
+                catalog
+            }
+        }
+    }
 
     // Session handling --------------------------------------------------------------------------------------------
 
@@ -472,7 +822,7 @@ internal class YandexMusicProvider(
      * generation the request belongs to. If the account changes at any point, the result is NotSignedIn: the
      * request never switches to another account and never publishes what an old account got.
      */
-    private suspend fun <T> withSessionGen(block: (YandexSession, Long) -> ProviderResult<T>): ProviderResult<T> =
+    private suspend fun <T> withSessionGen(block: suspend (YandexSession, Long) -> ProviderResult<T>): ProviderResult<T> =
         withSessionGen(null, block)
 
     /**
@@ -482,11 +832,11 @@ internal class YandexMusicProvider(
      */
     private suspend fun <T> withSessionGen(
         expectedGeneration: Long?,
-        block: (YandexSession, Long) -> ProviderResult<T>,
+        block: suspend (YandexSession, Long) -> ProviderResult<T>,
     ): ProviderResult<T> =
         withContext(Dispatchers.IO) {
             if (!isConfigured()) return@withContext ProviderResult.Failure(MusicProviderFailure.Unavailable)
-            val (stored, gen) = synchronized(refreshLock) { store.load() to generation }
+            val (stored, gen) = refreshLock.withLyricsCancellation { store.load() to generation }
             if (expectedGeneration != null && gen != expectedGeneration) {
                 return@withContext ProviderResult.Failure(MusicProviderFailure.NotSignedIn)
             }
@@ -525,7 +875,7 @@ internal class YandexMusicProvider(
     /** Refreshes the token of the session of generation [gen]. When the account changed meanwhile, nothing is done. */
     private fun refresh(session: YandexSession, gen: Long): ProviderResult<YandexSession> {
         var signedOut = false
-        val result: ProviderResult<YandexSession> = synchronized(refreshLock) {
+        val result: ProviderResult<YandexSession> = refreshLock.withLyricsCancellation {
             if (generation != gen) {
                 ProviderResult.Failure(MusicProviderFailure.NotSignedIn)
             } else {

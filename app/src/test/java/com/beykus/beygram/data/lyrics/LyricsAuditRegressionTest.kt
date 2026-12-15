@@ -110,8 +110,9 @@ class LyricsAuditRegressionTest {
         assertEquals(2, calls)
 
         repo.clearAccountCacheOffMain("acc-1")
-        assertNull(disk.get("acc-1|tg:10|v${LyricsDocument.CURRENT_FORMAT_VERSION}", 10_000L))
-        assertNotNull(disk.get("acc-2|tg:20|v${LyricsDocument.CURRENT_FORMAT_VERSION}", 10_000L))
+        val diskReader = LyricsRepository(sources = emptyList(), diskCache = disk, now = { 10_000L })
+        assertTrue(diskReader.observeLyrics(id1, settings).toList().last() is LyricsLoadState.Unavailable)
+        assertTrue(diskReader.observeLyrics(id2, settings).toList().last() is LyricsLoadState.Ready)
 
         // acc-2 stays cached, acc-1 must re-fetch.
         repo.observeLyrics(id2, settings).toList()

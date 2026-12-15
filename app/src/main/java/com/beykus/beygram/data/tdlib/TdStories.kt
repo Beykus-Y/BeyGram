@@ -1062,6 +1062,7 @@ internal class TdStories(
                 content,
                 null,
                 trimmed?.let { TdApi.FormattedText(it, emptyArray()) },
+                null,
                 privacy.toTdSettings(selectedUserIds),
                 intArrayOf(),
                 activePeriodSeconds,

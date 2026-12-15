@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_waiting_for_audio_focus">Le son est occupé. La musique reprendra dès qu’il sera disponible.</string>
+</resources>

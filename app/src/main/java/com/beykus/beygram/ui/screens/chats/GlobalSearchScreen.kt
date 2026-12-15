@@ -115,6 +115,15 @@ import com.beykus.beygram.ui.components.GlassScreenScaffold
 
 private const val SEARCH_DEBOUNCE_MILLIS = 400L
 
+/**
+ * Message filters only narrow the message source. They stay hidden in Chats and People, where they do not change the
+ * results and would make an unfiltered list look filtered.
+ */
+internal fun searchFiltersApplyTo(category: GlobalSearchCategory): Boolean = when (category) {
+    GlobalSearchCategory.All, GlobalSearchCategory.Messages, GlobalSearchCategory.Media -> true
+    GlobalSearchCategory.Chats, GlobalSearchCategory.People -> false
+}
+
 /** Rows of one section in the All view. The rest of the section is one tap away, under «Показать все». */
 private const val SEARCH_ALL_PREVIEW_ROWS = 3
 
@@ -219,7 +228,7 @@ fun GlobalSearchScreen(
         filter.chatType,
         filter.period.takeIf { it != GlobalSearchPeriod.Any }
     ).count { it != null }
-    val filterBarVisible = query.isNotBlank() && (showMessages || activeFilterCount > 0)
+    val filterBarVisible = query.isNotBlank() && searchFiltersApplyTo(category)
     val appliedFilterSummary = listOfNotNull(
         appliedKind?.let { stringResource(kindLabel(it)) },
         filter.chatType?.let { stringResource(chatTypeLabel(it)) },
@@ -528,7 +537,9 @@ fun GlobalSearchScreen(
             LazyColumn(
                 Modifier.fillMaxSize(),
                 state = session.listState,
-                contentPadding = PaddingValues(top = chrome.top + 4.dp, bottom = 4.dp)
+                // The results card already sits below the toolbar and the query controls; only the card's own
+                // inner padding belongs here. Adding chrome.top again left a toolbar-high blank strip under glass.
+                contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp)
             ) {
                 if (query.isBlank()) {
                     item("recent-heading") {

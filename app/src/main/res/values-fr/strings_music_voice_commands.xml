@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_voice_opt_in">Commandes vocales du lecteur (expérimental)</string>
+    <string name="music_voice_opt_in_detail">Uniquement dans le lecteur ouvert avec un modèle BG Speech russe ou anglais installé. Les commandes restent sur cet appareil.</string>
+    <string name="music_voice_button">Commande vocale</string>
+    <string name="music_voice_preparing">Préparation du microphone…</string>
+    <string name="music_voice_listening">Dis « pause », « reprendre », « titre suivant » ou « titre précédent » en russe ou en anglais.</string>
+    <string name="music_voice_finish">Terminer la commande</string>
+    <string name="music_voice_cancel">Annuler</string>
+    <string name="music_voice_processing">Reconnaissance de la commande…</string>
+    <string name="music_voice_applied">Commande acceptée</string>
+    <string name="music_voice_not_understood">Commande non reconnue</string>
+    <string name="music_voice_grant_mic">Autorise la prise de son, puis appuie de nouveau.</string>
+    <string name="music_voice_unavailable">Les commandes vocales ne sont pas disponibles pour ce mode de lecture ou cette langue.</string>
+    <string name="music_voice_model_missing">Installe un modèle compatible dans les paramètres de BG Speech.</string>
+    <string name="music_voice_interrupted">Impossible de capter la commande. Vérifie le microphone et réessaie dans un endroit calme.</string>
+</resources>

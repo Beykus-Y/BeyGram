@@ -83,6 +83,7 @@ import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.playback.MusicBotCache
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.playback.PlaybackItem
+import com.beykus.beygram.playback.PlaybackLaunchContext
 import com.beykus.beygram.playback.PlaybackOrigin
 import com.beykus.beygram.playback.PlaybackQueueSource
 import com.beykus.beygram.ui.screens.music.reportMusicOutcome
@@ -395,7 +396,7 @@ internal fun MusicSearchScreen(
     val history by historyFlow.collectAsStateWithLifecycle()
     val providerPlay: (List<ProviderTrack>, Int) -> Unit = { tracks, index ->
         keepQuery()
-        ProviderArtwork.playTracks(context, tracks, index)
+        ProviderArtwork.playTracks(context, tracks, index, SEARCH_LAUNCH)
     }
     val trimmed = query.trim()
     val localDone = searchedQuery == trimmed
@@ -809,3 +810,6 @@ private fun musicItem(
     )
     return item.copy(secret = item.secret || chat?.hasProtectedContent == true)
 }
+
+/** Where a track started from search results is reported from (`mobile-search-search_results-default`). */
+private val SEARCH_LAUNCH = PlaybackLaunchContext(page = "search", card = "search_results")

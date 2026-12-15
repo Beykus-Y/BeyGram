@@ -11,7 +11,12 @@ import com.beykus.beygram.domain.lyrics.LyricsSyncMode
 import com.beykus.beygram.domain.lyrics.LyricsUnavailableReasonV2
 import com.beykus.beygram.domain.music.TrackAudioSource
 import com.beykus.beygram.domain.music.TrackIdentity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -20,7 +25,9 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Coordinates multi-source lyrics lookup with bounded concurrency, early usable result emission,
@@ -31,6 +38,8 @@ class LyricsRepository(
     private val diskCache: LyricsDiskCache? = null,
     private val now: () -> Long = { System.currentTimeMillis() },
     private val maxConcurrency: Int = 2,
+    private val alternateTimeoutMs: Long = 12_000L,
+    private val totalTimeoutMs: Long = 35_000L,
 ) {
     private sealed interface MemoryEntry {
         val storedAtMs: Long
@@ -46,13 +55,45 @@ class LyricsRepository(
         data class Miss(
             override val storedAtMs: Long,
             override val ttlMs: Long,
+            val reason: LyricsUnavailableReasonV2,
         ) : MemoryEntry
     }
 
     private val cacheLock = Any()
 
-    @Volatile
-    private var cacheGeneration = 0L
+    private data class OriginalLookup(
+        val identity: TrackIdentity,
+        val storageKey: String,
+        val source: LyricsSource,
+        val epoch: CacheEpoch,
+    )
+
+    private class OriginalFlight(val result: Deferred<LyricsFetchResult>, var subscribers: Int = 1)
+    private val originalInFlight = mutableMapOf<OriginalLookup, OriginalFlight>()
+    // Provider Retry-After is a temporary cooldown, never a cached NoText result.
+    private val cooldowns = object : LinkedHashMap<String, Long>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > MEMORY_CACHE_LIMIT
+    }
+
+    private class CacheEpoch(var observers: Int = 1) {
+        @Volatile
+        var current = true
+    }
+
+    // Only tracks with living observers retain an epoch. A detached epoch can never rejoin.
+    private val activeEpochs = mutableMapOf<String, CacheEpoch>()
+
+    private fun acquireCacheEpoch(key: String, job: Job): CacheEpoch {
+        val epoch = synchronized(cacheLock) {
+            activeEpochs[key]?.also { it.observers++ } ?: CacheEpoch().also { activeEpochs[key] = it }
+        }
+        job.invokeOnCompletion {
+            synchronized(cacheLock) {
+                if (--epoch.observers == 0 && activeEpochs[key] === epoch) activeEpochs.remove(key)
+            }
+        }
+        return epoch
+    }
 
     private val memoryCache = object : LinkedHashMap<String, MemoryEntry>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MemoryEntry>?): Boolean =
@@ -71,48 +112,51 @@ class LyricsRepository(
             invalidateOffMain(identity)
         }
 
-        val startedMemGen = synchronized(cacheLock) { cacheGeneration }
+        val epoch = acquireCacheEpoch(key, checkNotNull(currentCoroutineContext()[Job]))
         val startedDiskGen = diskCache?.currentGeneration() ?: 0
 
         val currentMs = now()
-        val cachedHit = readMemoryHit(key, currentMs)?.takeIf { isAllowedBySettingsAndPrivacy(it.document, identity, settings) }
+        val cachedHit = readMemoryHit(key, currentMs)
+            ?.takeIf { isAllowedBySettingsAndPrivacy(it.document, identity, settings) }
         if (cachedHit != null) {
             send(LyricsLoadState.Ready(cachedHit.document, isUpgrading = false))
             return@channelFlow
         }
-
         val diskHit = if (diskCache != null) {
             withContext(Dispatchers.IO) { diskCache.get(key, currentMs) }
-        } else {
-            null
-        }?.takeIf { isAllowedBySettingsAndPrivacy(it.document, identity, settings) }
-        if (diskHit != null) {
-            writeMemory(
-                key = key,
-                entry = MemoryEntry.Hit(
-                    document = diskHit.document,
-                    score = 1f,
-                    storedAtMs = diskHit.storedAtMs,
-                    ttlMs = diskHit.ttlMs,
-                ),
-                expectedGen = startedMemGen,
-            )
-            send(LyricsLoadState.Ready(diskHit.document, isUpgrading = false))
+        } else null
+        val usableDiskHit = diskHit?.takeIf { isAllowedBySettingsAndPrivacy(it.document, identity, settings) }
+        if (usableDiskHit != null) {
+            writeMemory(key, MemoryEntry.Hit(usableDiskHit.document, 1f, usableDiskHit.storedAtMs, usableDiskHit.ttlMs), epoch)
+            send(LyricsLoadState.Ready(usableDiskHit.document, isUpgrading = false))
             return@channelFlow
         }
 
-        if (!forceRefresh && hasValidNegativeCache(negKey, currentMs)) {
-            send(LyricsLoadState.Unavailable(fallbackUnavailableReason(identity, settings, sawAuth = false, sawRetryable = false)))
-            return@channelFlow
+        if (!forceRefresh) {
+            val coolingDown = synchronized(cacheLock) {
+                val until = cooldowns[negKey] ?: 0L
+                if (currentMs >= until) { cooldowns.remove(negKey); false } else true
+            }
+            if (coolingDown) {
+                send(LyricsLoadState.Unavailable(LyricsUnavailableReasonV2.Failed))
+                return@channelFlow
+            }
+            readNegativeCacheReason(negKey, currentMs)?.let { cachedReason ->
+                send(LyricsLoadState.Unavailable(cachedReason))
+                return@channelFlow
+            }
         }
 
         val eligibleSources = sources.filter { source ->
             isSourceEnabled(source.id, settings) &&
-                (!source.isExternalNetwork || (settings.externalLookupEnabled && identity.privacy.allowsExternalMetadataLookup)) &&
+                (!source.isExternalNetwork || (settings.externalLookupEnabled && identity.allowsExternalLyrics)) &&
                 source.supports(identity)
         }
 
-        if (eligibleSources.isEmpty()) {
+        if (eligibleSources.isEmpty() && sources.none { source ->
+                source is AlternateLyricsSource && isSourceEnabled(source.id, settings) &&
+                    (!source.isExternalNetwork || (settings.externalLookupEnabled && identity.allowsExternalLyrics))
+            }) {
             send(LyricsLoadState.Unavailable(fallbackUnavailableReason(identity, settings, sawAuth = false, sawRetryable = false)))
             return@channelFlow
         }
@@ -122,14 +166,23 @@ class LyricsRepository(
         var best: RankedDoc? = null
         var sawAuth = false
         var sawRetryable = false
-        var retryBackoffMs = 0L
+        var retryAfterMs: Long? = null
         var sawNonRetryableFailure = false
+        var alternateSourceFailed = false
         var remaining = eligibleSources.size
 
-        coroutineScope {
+        val lookupStartedNs = System.nanoTime()
+        val originalCompleted = withTimeoutOrNull(totalTimeoutMs) {
+          coroutineScope {
             eligibleSources.map { source ->
                 async {
-                    val outcome = semaphore.withPermit { source.fetch(identity) }
+                    val outcome = semaphore.withPermit {
+                        if (!forceRefresh && source.id == LyricsSourceId.LrcLib && source.isExternalNetwork) {
+                            fetchSharedOriginal(OriginalLookup(identity, key, source, epoch))
+                        } else {
+                            source.fetch(identity)
+                        }
+                    }
                     val emitDoc: LyricsDocument?
                     val emitUpgrading: Boolean
                     synchronized(stateLock) {
@@ -137,7 +190,7 @@ class LyricsRepository(
                         when (outcome) {
                             is LyricsFetchResult.Found -> {
                                 val candidate = RankedDoc(outcome.document, outcome.matchScore)
-                                if (best == null || isBetter(candidate, best!!)) {
+                                if (isUsable(outcome.document) && (best == null || isBetter(candidate, best!!))) {
                                     best = candidate
                                     emitDoc = candidate.document
                                     emitUpgrading = remaining > 0
@@ -147,15 +200,16 @@ class LyricsRepository(
                                 }
                             }
                             LyricsFetchResult.AuthRequired -> {
+                                if (source is AlternateLyricsSource) alternateSourceFailed = true
                                 sawAuth = true
                                 emitDoc = null
                                 emitUpgrading = false
                             }
                             is LyricsFetchResult.Unavailable -> {
+                                if (source is AlternateLyricsSource) alternateSourceFailed = true
                                 if (outcome.retryable) {
                                     sawRetryable = true
-                                    val hint = outcome.retryAfterMs ?: RETRYABLE_BACKOFF_DEFAULT_MS
-                                    if (hint > retryBackoffMs) retryBackoffMs = hint
+                                    outcome.retryAfterMs?.let { retryAfterMs = maxOf(retryAfterMs ?: 0, it) }
                                 } else {
                                     sawNonRetryableFailure = true
                                 }
@@ -173,31 +227,108 @@ class LyricsRepository(
                     }
                 }
             }.awaitAll()
+          }
+          true
+        } ?: false
+        if (!originalCompleted) sawRetryable = true
+
+        // Preserve the original concurrent search and upgrades. Only search variants after every
+        // original source returned a definitive miss; failures and cancellation are not misses.
+        if (best == null && originalCompleted && !alternateSourceFailed) {
+            val alternateSources = sources.filter { source ->
+                source is AlternateLyricsSource && isSourceEnabled(source.id, settings) &&
+                    (!source.isExternalNetwork || (settings.externalLookupEnabled && identity.allowsExternalLyrics))
+            }
+            var exhausted = true
+            var attempts = 0
+            val elapsedMs = (System.nanoTime() - lookupStartedNs) / 1_000_000L
+            val remainingMs = (totalTimeoutMs - elapsedMs).coerceAtLeast(0L)
+            val completed = withTimeoutOrNull(minOf(alternateTimeoutMs, remainingMs)) {
+                search@ for (candidate in LyricsQueryCandidates.generate(identity)) {
+                    for (source in alternateSources) {
+                        if (!source.supports(candidate)) continue
+                        if (attempts >= ALTERNATE_REQUEST_LIMIT) {
+                            exhausted = false
+                            break@search
+                        }
+                        attempts++
+                        when (val outcome = (source as AlternateLyricsSource).fetchAlternative(candidate)) {
+                            is LyricsFetchResult.Found -> {
+                                if (!isUsable(outcome.document)) continue
+                                // A simplified version label cannot establish that timings match
+                                // the playing recording. Keep the words but discard those timings.
+                                val originalMetadata = listOf(identity.title, identity.artist, identity.localFilePath?.let { File(it).name }.orEmpty()).joinToString(" ")
+                                val strippedVersion = VERSION_LABEL.containsMatchIn(originalMetadata) &&
+                                    !VERSION_LABEL.containsMatchIn(candidate.title + " " + candidate.artist)
+                                val document = if (strippedVersion) outcome.document.copy(
+                                    syncMode = LyricsSyncMode.Plain,
+                                    lines = outcome.document.lines.map { it.copy(startMs = null, endMs = null, words = emptyList()) },
+                                ) else outcome.document
+                                best = RankedDoc(document, outcome.matchScore)
+                                break@search
+                            }
+                            LyricsFetchResult.NotFound -> Unit
+                            LyricsFetchResult.AuthRequired -> { sawAuth = true; break@search }
+                            is LyricsFetchResult.Unavailable -> {
+                                if (outcome.retryable) {
+                                    sawRetryable = true
+                                    retryAfterMs = outcome.retryAfterMs
+                                } else sawNonRetryableFailure = true
+                                break@search
+                            }
+                        }
+                    }
+                }
+                true
+            } ?: false
+            if (!completed || !exhausted) sawRetryable = true
         }
 
         val finalBest = best
         if (finalBest != null) {
             val storedAt = now()
             val ttl = positiveTtl(finalBest.document.attribution.sourceId)
-            writeMemory(key, MemoryEntry.Hit(finalBest.document, finalBest.score, storedAt, ttl), startedMemGen)
+            writeMemory(key, MemoryEntry.Hit(finalBest.document, finalBest.score, storedAt, ttl), epoch)
             if (diskCache != null) {
                 withContext(Dispatchers.IO) {
-                    diskCache.put(key, finalBest.document, ttl, storedAt, expectedGeneration = startedDiskGen)
+                    diskCache.put(key, finalBest.document, ttl, storedAt, expectedGeneration = startedDiskGen) { epoch.current }
                 }
             }
             send(LyricsLoadState.Ready(finalBest.document, isUpgrading = false))
         } else {
-            val reason = fallbackUnavailableReason(identity, settings, sawAuth, sawRetryable)
-            if (!sawAuth && !sawNonRetryableFailure) {
-                if (sawRetryable) {
-                    val backoffTtl = retryBackoffMs.coerceIn(RETRYABLE_BACKOFF_MIN_MS, RETRYABLE_BACKOFF_MAX_MS)
-                    writeMemory(negKey, MemoryEntry.Miss(now(), backoffTtl), startedMemGen)
-                } else {
-                    val negTtl = if (identity.audioSource == TrackAudioSource.YandexMusic) YANDEX_NEGATIVE_TTL_MS else EXTERNAL_NEGATIVE_TTL_MS
-                    writeMemory(negKey, MemoryEntry.Miss(now(), negTtl), startedMemGen)
-                }
+            val reason = fallbackUnavailableReason(identity, settings, sawAuth, sawRetryable || sawNonRetryableFailure)
+            if (sawRetryable && retryAfterMs != null) synchronized(cacheLock) {
+                if (epoch.current) cooldowns[negKey] = now() + retryAfterMs!!.coerceIn(RETRYABLE_BACKOFF_MIN_MS, RETRYABLE_BACKOFF_MAX_MS)
+            }
+            if (!sawAuth && !sawNonRetryableFailure && !sawRetryable) {
+                val negTtl = if (identity.audioSource == TrackAudioSource.YandexMusic) YANDEX_NEGATIVE_TTL_MS else EXTERNAL_NEGATIVE_TTL_MS
+                writeMemory(negKey, MemoryEntry.Miss(now(), negTtl, reason), epoch)
             }
             send(LyricsLoadState.Unavailable(reason))
+        }
+    }
+
+    /** Share only the original external LRCLIB call, not each observer's ranking/upgrade or deadline. */
+    private suspend fun fetchSharedOriginal(key: OriginalLookup): LyricsFetchResult {
+        val context = currentCoroutineContext()
+        val flight = synchronized(cacheLock) {
+            if (!key.epoch.current) return@synchronized null
+            originalInFlight[key]?.takeUnless { it.result.isCompleted }?.also { it.subscribers++ }
+                ?: OriginalFlight(CoroutineScope(context.minusKey(Job)).async(start = CoroutineStart.LAZY) {
+                    key.source.fetch(key.identity)
+                }).also { originalInFlight[key] = it }
+        }
+        if (flight == null) return key.source.fetch(key.identity)
+        try {
+            return flight.result.await()
+        } finally {
+            val cancel = synchronized(cacheLock) {
+                if (--flight.subscribers == 0) {
+                    if (originalInFlight[key] === flight) originalInFlight.remove(key)
+                    !flight.result.isCompleted
+                } else false
+            }
+            if (cancel) flight.result.cancel()
         }
     }
 
@@ -221,7 +352,13 @@ class LyricsRepository(
         if (accountId.isBlank()) return
         val prefix = "$accountId|"
         synchronized(cacheLock) {
-            cacheGeneration += 1
+            activeEpochs.entries.removeAll { (key, epoch) ->
+                if (!key.startsWith(prefix)) return@removeAll false
+                epoch.current = false
+                true
+            }
+            originalInFlight.keys.removeAll { it.storageKey.startsWith(prefix) }
+            cooldowns.keys.removeAll { it.startsWith(prefix) }
             val iter = memoryCache.keys.iterator()
             while (iter.hasNext()) {
                 if (iter.next().startsWith(prefix)) iter.remove()
@@ -247,6 +384,9 @@ class LyricsRepository(
         val negPrefix = "$key|neg|"
         synchronized(cacheLock) {
             memoryCache.remove(key)
+            activeEpochs.remove(key)?.current = false
+            originalInFlight.keys.removeAll { it.storageKey == key }
+            cooldowns.keys.removeAll { it.startsWith(negPrefix) }
             val iter = memoryCache.keys.iterator()
             while (iter.hasNext()) {
                 if (iter.next().startsWith(negPrefix)) iter.remove()
@@ -256,8 +396,11 @@ class LyricsRepository(
 
     private fun clearMemoryCache() {
         synchronized(cacheLock) {
-            cacheGeneration += 1
+            activeEpochs.values.forEach { it.current = false }
+            activeEpochs.clear()
+            originalInFlight.clear()
             memoryCache.clear()
+            cooldowns.clear()
         }
     }
 
@@ -270,17 +413,17 @@ class LyricsRepository(
         entry as? MemoryEntry.Hit
     }
 
-    private fun hasValidNegativeCache(negKey: String, atMs: Long): Boolean = synchronized(cacheLock) {
-        val entry = memoryCache[negKey] ?: return false
+    private fun readNegativeCacheReason(negKey: String, atMs: Long): LyricsUnavailableReasonV2? = synchronized(cacheLock) {
+        val entry = memoryCache[negKey] ?: return null
         if (atMs - entry.storedAtMs >= entry.ttlMs) {
             memoryCache.remove(negKey)
-            return false
+            return null
         }
-        entry is MemoryEntry.Miss
+        (entry as? MemoryEntry.Miss)?.reason
     }
 
-    private fun writeMemory(key: String, entry: MemoryEntry, expectedGen: Long) = synchronized(cacheLock) {
-        if (cacheGeneration == expectedGen) {
+    private fun writeMemory(key: String, entry: MemoryEntry, epoch: CacheEpoch) = synchronized(cacheLock) {
+        if (epoch.current) {
             memoryCache[key] = entry
         }
     }
@@ -289,6 +432,7 @@ class LyricsRepository(
         LyricsSourceId.YandexMusic -> settings.yandexEnabled
         LyricsSourceId.EmbeddedTags -> settings.embeddedTagsEnabled
         LyricsSourceId.LrcLib -> settings.lrcLibEnabled
+        LyricsSourceId.LocalSpeech -> false
     }
 
     private fun isAllowedBySettingsAndPrivacy(
@@ -298,10 +442,13 @@ class LyricsRepository(
     ): Boolean {
         if (!isSourceEnabled(doc.attribution.sourceId, settings)) return false
         if (doc.attribution.isExternalLookup) {
-            return settings.externalLookupEnabled && identity.privacy.allowsExternalMetadataLookup
+            return settings.externalLookupEnabled && identity.allowsExternalLyrics
         }
         return true
     }
+
+    private val TrackIdentity.allowsExternalLyrics: Boolean
+        get() = privacy.allowsExternalMetadataLookup
 
     private fun fallbackUnavailableReason(
         identity: TrackIdentity,
@@ -311,56 +458,80 @@ class LyricsRepository(
     ): LyricsUnavailableReasonV2 = when {
         sawAuth -> LyricsUnavailableReasonV2.NotSignedIn
         sawRetryable -> LyricsUnavailableReasonV2.Failed
-        identity.audioSource != TrackAudioSource.YandexMusic && !identity.privacy.allowsExternalMetadataLookup ->
-            LyricsUnavailableReasonV2.RestrictedPrivacy
-        identity.audioSource != TrackAudioSource.YandexMusic && !settings.externalLookupEnabled ->
-            LyricsUnavailableReasonV2.ExternalLookupDisabled
+        !identity.allowsExternalLyrics -> LyricsUnavailableReasonV2.RestrictedPrivacy
+        !settings.externalLookupEnabled -> LyricsUnavailableReasonV2.ExternalLookupDisabled
         else -> LyricsUnavailableReasonV2.NoText
     }
 
     private fun positiveTtl(sourceId: LyricsSourceId): Long = when (sourceId) {
         LyricsSourceId.YandexMusic -> YANDEX_POSITIVE_TTL_MS
         LyricsSourceId.EmbeddedTags,
+        LyricsSourceId.LocalSpeech,
         LyricsSourceId.LrcLib -> EXTERNAL_POSITIVE_TTL_MS
     }
 
+    private fun isUsable(document: LyricsDocument): Boolean =
+        document.isInstrumentalTrack || document.lines.any { it.text.isNotBlank() } || !document.plainText.isNullOrBlank()
+
     private fun isBetter(candidate: RankedDoc, current: RankedDoc): Boolean {
-        val cRank = syncRank(candidate.document.syncMode)
-        val curRank = syncRank(current.document.syncMode)
+        val cRank = candidate.rank
+        val curRank = current.rank
         if (cRank != curRank) return cRank > curRank
         return candidate.score > current.score
     }
 
-    private fun syncRank(mode: LyricsSyncMode): Int = when (mode) {
-        LyricsSyncMode.WordSynced -> 3
-        LyricsSyncMode.LineSynced -> 2
-        LyricsSyncMode.Plain -> 1
+    private fun cacheKey(identity: TrackIdentity): String {
+        // Older keys do not contain metadata and cannot safely be migrated across versions.
+        val digest = MessageDigest.getInstance("SHA-256")
+        listOf(identity.title, identity.artist, identity.album, identity.localFilePath.orEmpty()).forEach {
+            val bytes = it.toByteArray(Charsets.UTF_8)
+            digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array())
+            digest.update(bytes)
+        }
+        val metadataHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "${identity.accountId}|${trackPart(identity)}|${identity.durationMs}|${identity.isrc.orEmpty()}|meta=$metadataHash|lyrics1515-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
     }
 
-    private fun cacheKey(identity: TrackIdentity): String {
-        val trackPart = if (identity.providerTrackId != null) {
+    internal fun legacyCacheKey(identity: TrackIdentity): String =
+        "${identity.accountId}|${trackPart(identity)}|${identity.durationMs}|${identity.isrc.orEmpty()}|lyrics3-v${LyricsDocument.CURRENT_FORMAT_VERSION}"
+
+    private fun trackPart(identity: TrackIdentity): String =
+        if (identity.providerTrackId != null) {
             "ym:${identity.providerTrackId}"
         } else {
             identity.playbackKey
         }
-        return "${identity.accountId}|$trackPart|v${LyricsDocument.CURRENT_FORMAT_VERSION}"
-    }
 
     private fun negativeCacheKey(identity: TrackIdentity, settings: LyricsSourceSettings): String =
         "${cacheKey(identity)}|neg|ext=${settings.externalLookupEnabled}" +
             "|emb=${settings.embeddedTagsEnabled}|ym=${settings.yandexEnabled}|lrc=${settings.lrcLibEnabled}" +
-            "|file=${!identity.localFilePath.isNullOrBlank()}|priv=${identity.privacy.allowsExternalMetadataLookup}"
+            "|file=${!identity.localFilePath.isNullOrBlank()}|priv=${identity.allowsExternalLyrics}|pol=2"
 
-    private data class RankedDoc(val document: LyricsDocument, val score: Float)
+    private data class RankedDoc(val document: LyricsDocument, val score: Float) {
+        val rank: Int = when (document.syncMode) {
+            LyricsSyncMode.WordSynced -> {
+                val vocal = document.lines.count { !it.isInstrumental && it.text.isNotBlank() }
+                val timed = document.lines.count { line ->
+                    !line.isInstrumental && line.words.any { it.endMs > it.startMs }
+                }
+                if (timed == 0) 2
+                else if (document.attribution.isExternalLookup && (score < 0.82f || timed * 2 < vocal)) 1
+                else 3
+            }
+            LyricsSyncMode.LineSynced -> 2
+            LyricsSyncMode.Plain -> 0
+        }
+    }
 
     companion object {
+        private val VERSION_LABEL = Regex("(?i)\\b(?:slowed|speed(?:ed)?\\s*up|sped\\s*up|reverb|nightcore)\\b")
+        private const val ALTERNATE_REQUEST_LIMIT = 12
         private const val MEMORY_CACHE_LIMIT = 64
         private const val YANDEX_POSITIVE_TTL_MS = 10 * 60_000L
         private const val EXTERNAL_POSITIVE_TTL_MS = 7L * 24 * 60 * 60_000L
         private const val YANDEX_NEGATIVE_TTL_MS = 60_000L
         private const val EXTERNAL_NEGATIVE_TTL_MS = 15 * 60_000L
         private const val RETRYABLE_BACKOFF_MIN_MS = 15_000L
-        private const val RETRYABLE_BACKOFF_DEFAULT_MS = 60_000L
         private const val RETRYABLE_BACKOFF_MAX_MS = 10 * 60_000L
     }
 }

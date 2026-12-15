@@ -44,6 +44,30 @@ class GrowingAudioPlaybackTest {
         assertNull(partialAudioPlaybackPath(state, "audio/x-unknown"))
     }
 
+    @Test fun downloadProgressUsesConfirmedFileBytesAndRejectsUnknownRangeOffsets() {
+        val file = MediaFileState(
+            id = 30,
+            size = 1_000L,
+            downloadedBytes = 250L,
+            isDownloading = true,
+            downloadPath = "/partial",
+            downloadedPrefixBytes = 20L,
+        )
+        val observed = MutableStateFlow(file)
+        val source = requireNotNull(
+            growingAudioSource(file, 30, "audio/ogg", { observed }, onNeedMore = {}, assumeSupported = true)
+        )
+
+        assertEquals(0.25f, requireNotNull(source.downloadProgress).invoke()!!, 0.001f)
+        observed.value = file.copy(downloadedBytes = 500L)
+        assertEquals(0.5f, source.downloadProgress!!.invoke()!!, 0.001f)
+
+        observed.value = file.copy(downloadedBytes = 500L, downloadOffset = 64L)
+        assertNull("a nonzero TDLib offset cannot establish whole-file progress", source.downloadProgress!!.invoke())
+        observed.value = file.copy(size = 0L)
+        assertNull("an unknown total stays indeterminate", source.downloadProgress!!.invoke())
+    }
+
     @Test fun growingSourceReadsLivePrefixAndCompletion() {
         val state = MutableStateFlow(
             MediaFileState(3, size = 100, downloadPath = "/partial", downloadedPrefixBytes = 20, isDownloading = true)

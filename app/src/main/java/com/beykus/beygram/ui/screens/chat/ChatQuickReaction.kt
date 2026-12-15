@@ -19,11 +19,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-internal fun preferredQuickReaction(allowed: List<ReactionOption>): ReactionOption? {
-    val preferred = allowed.firstOrNull { !it.isPaid && it.customEmojiId == 0L && it.emoji.removeSuffix("\uFE0F") == "❤" }
-    return preferred ?: allowed.firstOrNull { !it.isPaid }
-}
-
 /** The inner bubble handles its own taps before the row sees free-space gestures. */
 @Composable
 internal fun Modifier.quickReactionOnFreeSpace(chatId: Long, messageId: Long, onDoubleTap: (() -> Unit)?): Modifier {
@@ -36,7 +31,7 @@ internal fun Modifier.quickReactionOnFreeSpace(chatId: Long, messageId: Long, on
 @Composable
 internal fun rememberBubbleQuickReaction(
     message: ChatMessage,
-    load: suspend (Long, Long) -> Result<List<ReactionOption>>,
+    load: suspend (Long, Long) -> Result<ReactionOption?>,
     react: (Long, ReactionOption) -> Unit
 ): () -> Unit = key(message.chatId, message.id, load) {
     val scope = rememberCoroutineScope()
@@ -48,9 +43,9 @@ internal fun rememberBubbleQuickReaction(
             busy = true
             scope.launch {
                 try {
-                    val allowed = load(message.chatId, message.id).getOrNull().orEmpty()
+                    val option = load(message.chatId, message.id).getOrNull()
                     currentCoroutineContext().ensureActive()
-                    preferredQuickReaction(allowed)?.let {
+                    option?.takeUnless { it.isPaid }?.let {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         currentReact(message.id, it)
                     }

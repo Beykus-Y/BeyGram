@@ -173,7 +173,8 @@ object VideoNoteDiagnostics {
         decision: VideoNoteFpsDecision?,
         previewRange: IntRange?,
         supportedRanges: String,
-        captureBitrate: Int
+        captureBitrate: Int,
+        targetFpsOverride: Int? = null
     ) {
         if (!settings.diagnosticsEnabled) return
         initialize(context)
@@ -195,13 +196,30 @@ object VideoNoteDiagnostics {
             id = sessionId,
             startedAt = now,
             status = VideoNoteStatus.RECORDING,
-            targetFps = settings.requestedFrameRateRange().last,
+            targetFps = targetFpsOverride ?: settings.requestedFrameRateRange().last,
             entries = start,
             attemptedMaxFps = decision?.selected?.last,
             fallbackReason = decision?.let { fpsCauseText(context, it.cause) },
             fpsCause = decision?.cause?.name
         )
         persist(listOf(report) + mutableReports.value.filterNot { it.id == sessionId })
+    }
+
+    /** Starts the same opt-in local report for the experimental direct GPU path. */
+    internal fun beginGpu(context: Context, sessionId: String, settings: VideoMessageSettings) {
+        if (!settings.diagnosticsEnabled) return
+        begin(
+            context = context,
+            sessionId = sessionId,
+            settings = settings,
+            lens = "GPU direct",
+            decision = null,
+            previewRange = null,
+            supportedRanges = "not sampled on GPU path",
+            captureBitrate = GpuVideoNoteFormat.VIDEO_BITRATE,
+            targetFpsOverride = GpuVideoNoteFormat.FPS
+        )
+        append(sessionId, "gpu_profile=AVC_${GpuVideoNoteFormat.SIDE}x${GpuVideoNoteFormat.SIDE}@${GpuVideoNoteFormat.FPS}_AAC_${GpuVideoNoteFormat.AUDIO_SAMPLE_RATE}Hz_mono")
     }
 
     @Synchronized

@@ -44,8 +44,17 @@ internal fun FormattingTextField(value: String, entities: List<MessageTextEntity
     focusRequest: Int = 0, cursor: ComposerCursor? = null,
     trailingAction: (@Composable () -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
-    embedded: Boolean = false) {
-    var field by remember { mutableStateOf(TextFieldValue(value)) }
+    embedded: Boolean = false,
+    maxLines: Int = 5,
+    formattingAvailable: Boolean = true,
+    focusOnMount: Boolean = false,
+    textFieldModifier: Modifier = Modifier,
+    clipboardExportAllowed: Boolean = true,
+) {
+    // The recorder temporarily replaces this field. On return, use its remembered composer selection.
+    var field by remember {
+        mutableStateOf(TextFieldValue(value, cursor?.selectionFor(value) ?: TextRange.Zero))
+    }
     // Text set from outside keeps the cursor an outside edit chose (see [ComposerCursor]); otherwise it goes to the end.
     val current = if (field.text == value) field else TextFieldValue(value, cursor?.selectionFor(value) ?: TextRange(value.length))
     var format by remember { mutableStateOf(false) }
@@ -60,13 +69,19 @@ internal fun FormattingTextField(value: String, entities: List<MessageTextEntity
     // Each reply start bumps [focusRequest]. The value seen on entry is not a request, so a field that comes back
     // after a recording does not take focus on its own.
     var handledFocus by remember { mutableIntStateOf(focusRequest) }
+    LaunchedEffect(Unit) {
+        if (focusOnMount && !locked) {
+            focusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
     LaunchedEffect(focusRequest) {
         if (focusRequest == handledFocus) return@LaunchedEffect
         handledFocus = focusRequest
         focusRequester.requestFocus()
         keyboard?.show()
     }
-    SelectionMenuProvider(modifier) {
+    SelectionMenuProvider(modifier, clipboardExportAllowed) {
         val container = composerFieldContainer(design)
         val fieldShape = androidx.compose.foundation.shape.RoundedCornerShape(design.shapes.composer)
         // BasicTextField, not TextField: the Material field is never shorter than 56 dp, and the composer is 48 dp.
@@ -81,11 +96,12 @@ internal fun FormattingTextField(value: String, entities: List<MessageTextEntity
                         onChange(next.text)
                     }
                     field = next
-                    cursor?.update(next.text, next.selection)
+                    cursor?.update(next.text, next.selection, composing = next.composition != null)
                 }
             },
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = ComposerButtonSize).focusRequester(focusRequester).appendTextContextMenuComponents {
-                if (!current.selection.collapsed) item(FormatSelectionKey, formatLabel) {
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = ComposerButtonSize).focusRequester(focusRequester)
+                .then(textFieldModifier).appendTextContextMenuComponents {
+                if (formattingAvailable && !current.selection.collapsed) item(FormatSelectionKey, formatLabel) {
                     range = current.selection
                     close()
                     format = true
@@ -94,7 +110,7 @@ internal fun FormattingTextField(value: String, entities: List<MessageTextEntity
             textStyle = TextStyle(color = palette.textPrimary, fontSize = 16.sp, lineHeight = 24.sp),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             cursorBrush = SolidColor(palette.accent),
-            maxLines = 5,
+            maxLines = maxLines,
             visualTransformation = VisualTransformation { text ->
                 TransformedText(buildAnnotatedString {
                     append(text)
@@ -162,5 +178,5 @@ internal fun FormattingTextField(value: String, entities: List<MessageTextEntity
 
 /** The field fill: the BeyGram field tone, or the Material 3 container ramp when the style is tonal. */
 @Composable
-private fun composerFieldContainer(design: DesignSystem): Color =
+internal fun composerFieldContainer(design: DesignSystem): Color =
     if (design.composerTonal) MaterialTheme.colorScheme.surfaceContainerHigh else beyGramPalette().surface2

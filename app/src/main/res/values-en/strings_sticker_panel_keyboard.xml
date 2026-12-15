@@ -8,7 +8,12 @@
     <string name="sticker_panel_clear_recent">Clear recent stickers</string>
     <string name="sticker_panel_clear_recent_confirm">Clear this account’s recent sticker history?</string>
     <string name="emoji_clear_recent">Clear recent emoji</string>
-    <string name="emoji_clear_recent_confirm">Clear this account\'s recent emoji? They will not be recovered from message history afterwards.</string>
+    <string name="emoji_recent_options">Recent emoji options</string>
+    <string name="emoji_restore_recent">Restore from Telegram</string>
+    <string name="emoji_restore_recent_done">Recent emoji restored</string>
+    <string name="emoji_restore_recent_empty">No new emoji found in message history</string>
+    <string name="emoji_restore_recent_failed">Could not restore emoji. Try again.</string>
+    <string name="emoji_clear_recent_confirm">Clear this account’s recent emoji? You can restore them manually from message history.</string>
     <string name="emoji_clear_recent_short">Clear</string>
     <string name="pack_order_title">Pack order</string>
     <string name="pack_order_dynamic">Sort by usage</string>

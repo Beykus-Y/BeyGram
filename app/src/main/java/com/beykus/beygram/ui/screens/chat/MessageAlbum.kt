@@ -187,7 +187,9 @@ internal fun MessageAlbumBubble(
     /** Loads the earlier texts that Chat Memory kept for a member; without it the album shows no versions link. */
     onLoadVersions: (suspend (chatId: Long, messageId: Long) -> List<ChatMemoryVersion>)? = null,
     composerMediaLaunches: Map<Long, ComposerMediaLaunch> = emptyMap(),
-    loadQuickReactions: (suspend (Long, Long) -> Result<List<ReactionOption>>)? = null,
+    loadQuickReactions: (suspend (Long, Long) -> Result<ReactionOption?>)? = null,
+    onViewReactionParticipants: ((Long, ReactionOption) -> Unit)? = null,
+    onQuickReaction: ((Long, ReactionOption) -> Unit)? = null,
     onComposerMediaLaunchFinished: (ComposerMediaLaunch) -> Unit = {}
 ) {
     if (messages.isEmpty()) return
@@ -225,7 +227,10 @@ internal fun MessageAlbumBubble(
     }
 
     val quickReaction = if (!selectionMode && loadQuickReactions != null && reactionOwner.sendState == MessageSendState.Sent) {
-        rememberBubbleQuickReaction(reactionOwner, loadQuickReactions, onReaction)
+        rememberBubbleQuickReaction(
+            reactionOwner, loadQuickReactions,
+            onQuickReaction?.takeUnless { chronological.any { it.isViewOnce } } ?: onReaction
+        )
     } else null
     Column(
         Modifier.fillMaxWidth()
@@ -280,6 +285,7 @@ internal fun MessageAlbumBubble(
                                             onToggleSelection = onToggleSelection,
                                             composerMediaLaunch = composerMediaLaunches[message.id],
                                             mosaicTile = true,
+                                            allowBitmapCache = message.canBeSaved && !message.isViewOnce && message.selfDestruct == null,
                                             reserveEndForTime = timeOverLastTile && tileIndex == chronological.lastIndex,
                                             onComposerMediaLaunchFinished = onComposerMediaLaunchFinished
                                         )
@@ -316,6 +322,7 @@ internal fun MessageAlbumBubble(
                                             val media = message.media ?: return@forEach
                                             AlbumMediaTile(media, observeFile, onDownloadFile, onAutoDownloadFile, onOpen = { onOpen(message.id) }, onLongPress = { onActions(message.id) },
                                                 modifier = Modifier.weight(1f), selectionMode = selectionMode, selectionLabel = selectionLabel,
+                                                allowBitmapCache = message.canBeSaved && !message.isViewOnce && message.selfDestruct == null,
                                                 onToggleSelection = onToggleSelection,
                                                 composerMediaLaunch = composerMediaLaunches[message.id],
                                                 onComposerMediaLaunchFinished = onComposerMediaLaunchFinished)
@@ -359,7 +366,11 @@ internal fun MessageAlbumBubble(
                         // shared bubble instead of a detached row underneath the media.
                         if (!selectionMode) MessageReactionChips(
                             reactionOwner.reactions, observeCustomEmoji, observeFile, onDownloadFile,
+                            motionMessageId = reactionOwner.id,
                             onToggle = { onReaction(reactionOwner.id, it) },
+                            onViewParticipants = onViewReactionParticipants
+                                ?.takeIf { reactionOwner.canViewReactionParticipants && chronological.none { it.selfDestruct != null } }
+                                ?.let { open -> { option -> open(reactionOwner.id, option) } },
                             modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp)
                         )
                     }
@@ -435,6 +446,7 @@ private fun AlbumMediaTile(
     onToggleSelection: () -> Unit = {},
     composerMediaLaunch: ComposerMediaLaunch? = null,
     mosaicTile: Boolean = false,
+    allowBitmapCache: Boolean,
     reserveEndForTime: Boolean = false,
     onComposerMediaLaunchFinished: (ComposerMediaLaunch) -> Unit = {}
 ) {
@@ -446,12 +458,12 @@ private fun AlbumMediaTile(
     val openLabel = stringResource(R.string.a11y_media_open, mediaLabel)
     val longPressLabel = stringResource(R.string.a11y_message_actions)
     // Only the progress indicator reads byte counters, through the handle.
-    val fileHandle = rememberMediaFile(media.fileId, observeFile)
+    val accountId = LocalPlaybackAccountId.current
+    val fileHandle = key(accountId) { rememberMediaFile(media.fileId, observeFile) }
     val file by fileHandle.content
     val thumbId = media.thumbnailFileId ?: media.fileId
-    val thumbHandle = rememberMediaFile(thumbId, observeFile)
+    val thumbHandle = key(accountId) { rememberMediaFile(thumbId, observeFile) }
     val thumb by thumbHandle.content
-    val accountId = LocalPlaybackAccountId.current
     val policySettings by remember(context, accountId) {
         AutoDownloadSettingsStore.getInstance(context.applicationContext, accountId).settings
     }.collectAsStateWithLifecycle()
@@ -492,18 +504,33 @@ private fun AlbumMediaTile(
         .then(autoplay.modifier),
         contentAlignment = Alignment.Center) {
         val minithumbnail = if (media.isSecret) null else media.minithumbnail
-        val soft = softMinithumbnailSlot(minithumbnail)
+        val cacheAlbumPhoto = allowBitmapCache && !media.isSecret && !media.isSecretChat && !media.hasSpoiler &&
+            media.kind == MediaKind.Photo && (media.mimeType == "image/jpeg" || media.mimeType == "image/png")
+        val soft = softMinithumbnailSlot(minithumbnail, cacheDecodedBitmap = cacheAlbumPhoto)
         val thumbPath = thumb.localPath
+        val thumbSource = albumThumbnailSource(cacheAlbumPhoto, accountId, thumbId, thumbPath, thumb)
+        val imageSource = if (imagePath == thumbPath) thumbSource
+        else albumThumbnailSource(cacheAlbumPhoto, accountId, media.fileId, imagePath, file)
         // The tile keeps the preview under the original while the original decodes, so it never flashes a spinner.
         val originalPlaceholder: (@Composable () -> Unit)? = if (imagePath != thumbPath && thumbPath != null) {
-            val layer: @Composable () -> Unit = { LocalMediaImage(thumbPath, Modifier.fillMaxSize(), maxDimension = ALBUM_TILE_DECODE_DIMENSION, animate = false, placeholder = soft) }
+            val layer: @Composable () -> Unit = {
+                key(accountId, thumbId, thumbPath, cacheAlbumPhoto) {
+                    LocalMediaImage(thumbPath, Modifier.fillMaxSize(), maxDimension = ALBUM_TILE_DECODE_DIMENSION,
+                        animate = false, placeholder = soft, cacheDecodedBitmap = cacheAlbumPhoto && thumbSource != null,
+                        sharedAlbumImage = thumbSource)
+                }
+            }
             layer
         } else soft
-        if (revealed && imagePath != null) LocalMediaImage(
-            imagePath, Modifier.fillMaxSize(), maxDimension = ALBUM_TILE_DECODE_DIMENSION, animate = autoplay.eligible.value,
-            placeholder = originalPlaceholder
-        )
-        else if (revealed && minithumbnail != null) SoftMinithumbnail(minithumbnail, Modifier.fillMaxSize())
+        if (revealed && imagePath != null) key(accountId, media.fileId, imagePath, cacheAlbumPhoto) {
+            LocalMediaImage(
+                imagePath, Modifier.fillMaxSize(), maxDimension = ALBUM_TILE_DECODE_DIMENSION, animate = autoplay.eligible.value,
+                placeholder = originalPlaceholder, cacheDecodedBitmap = cacheAlbumPhoto && imageSource != null,
+                sharedAlbumImage = imageSource
+            )
+        } else if (revealed && minithumbnail != null) key(accountId, media.fileId, cacheAlbumPhoto) {
+            SoftMinithumbnail(minithumbnail, Modifier.fillMaxSize(), cacheDecodedBitmap = cacheAlbumPhoto)
+        }
         // Drawn after the image layers so the mask covers them; it fades out on reveal.
         AnimatedVisibility(
             visible = !revealed,

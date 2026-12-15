@@ -11,10 +11,20 @@
     <string name="camera_capture_description">Take photo</string>
     <string name="camera_record_start_description">Start video recording</string>
     <string name="camera_record_stop_description">Stop recording</string>
+    <string name="camera_record_finalizing">Finishing video recording</string>
     <string name="camera_recording_description">Recording video</string>
     <string name="camera_recording_time">%1$s / %2$s</string>
+    <string name="camera_settings_title">Camera settings</string>
+    <string name="camera_settings_open">Open camera settings</string>
+    <string name="camera_settings_close">Close camera settings</string>
+    <string name="camera_choice_group_title">Available cameras</string>
     <string name="camera_switch_description">Switch camera</string>
+    <string name="camera_switch_stop_recording">Stop recording to switch cameras</string>
+    <string name="camera_switch_state_back">Back camera</string>
+    <string name="camera_switch_state_front">Front camera</string>
     <string name="camera_preview_description">Camera viewfinder</string>
+    <string name="camera_zoom_menu">Zoom controls</string>
+    <string name="camera_zoom_presets">Zoom presets</string>
     <string name="camera_zoom_in">Zoom in</string>
     <string name="camera_zoom_out">Zoom out</string>
 
@@ -25,6 +35,7 @@
     <string name="camera_timer_off_value">off</string>
     <string name="camera_timer_seconds_value">%1$d s</string>
     <string name="camera_timer_cancel">Tap to cancel</string>
+    <string name="camera_timer_countdown_description">%1$d s left. Tap to cancel</string>
 
     <string name="camera_flash_on">Turn flash on</string>
     <string name="camera_flash_off">Turn flash off</string>
@@ -39,8 +50,12 @@
     <string name="camera_permission_title">Camera access needed</string>
     <string name="camera_permission_message">Allow BeyGram to use the camera so you can take photos and videos without leaving the chat.</string>
     <string name="camera_permission_audio_missing">Without microphone access the video will be recorded silently.</string>
+    <string name="camera_permission_audio_status">Video without sound</string>
+    <string name="camera_permission_audio_action">Allow microphone</string>
     <string name="camera_permission_action">Allow</string>
     <string name="camera_permission_denied">Camera access was not granted</string>
+    <string name="camera_permission_settings_hint">Allow camera access in the BeyGram app settings.</string>
+    <string name="camera_permission_settings_action">Open settings</string>
 
     <string name="camera_error_open">Could not open the camera</string>
     <string name="camera_error_capture">Could not take the photo</string>
@@ -80,7 +95,8 @@
     <string name="photo_editor_move_right">Move crop right</string>
     <string name="photo_editor_move_up">Move crop up</string>
     <string name="photo_editor_move_down">Move crop down</string>
-    <string name="photo_editor_send_original">Send uncropped</string>
+    <string name="photo_editor_use_optimized">Add optimized photo</string>
+    <string name="photo_editor_use_optimized_hint">Skips editor adjustments and compresses the photo.</string>
 
     <string name="video_quality_chip">Video: %1$s</string>
     <string name="video_quality_compact">compact</string>
@@ -124,8 +140,8 @@
     <string name="composer_quality_mode_compact">Compact</string>
     <string name="composer_quality_mode_balanced">Balanced</string>
     <string name="composer_quality_mode_original">Original</string>
-    <string name="composer_quality_video_compact_desc">480p · about 1.2 Mbps</string>
-    <string name="composer_quality_video_balanced_desc">720p · about 2.5 Mbps</string>
+    <string name="composer_quality_video_compact_desc">Target: 480p · about 1.2 Mbps</string>
+    <string name="composer_quality_video_balanced_desc">Target: 720p · about 2.5 Mbps</string>
     <string name="composer_quality_video_original_desc">No re-encode · original video</string>
     <string name="composer_quality_audio_compact_desc">48 kbps · smaller file</string>
     <string name="composer_quality_audio_balanced_desc">96 kbps · good quality</string>
@@ -138,7 +154,7 @@
     <string name="composer_quality_delivery">Send as</string>
     <string name="composer_quality_delivery_media">Media</string>
     <string name="composer_quality_delivery_file">File</string>
-    <string name="composer_quality_delivery_media_hint">Video in chat, compressed when needed.</string>
+    <string name="composer_quality_delivery_media_hint">Compression can reduce resolution. Choose Original to keep the source resolution.</string>
     <string name="composer_quality_delivery_file_hint">Original file without compression.</string>
     <string name="composer_quality_hint_efficient">The file is already efficient — it will be sent as is.</string>
     <string name="composer_quality_hint_unknown">Could not read the media details — the original will be sent.</string>
@@ -158,4 +174,26 @@
     <string name="composer_attachments_clear_action">Remove all attachments</string>
     <string name="composer_menu_chat_unavailable">Send or remove the prepared attachments first.</string>
     <string name="composer_quality_all_title">Quality for all</string>
+    <string name="camera_video_storage_estimate">Estimated at selected quality: up to %1$s</string>
+    <string name="camera_video_profile_unavailable">The selected resolution is unavailable. Switched to Auto.</string>
+    <string name="camera_video_storage_low">Not enough storage to record video</string>
+    <string name="camera_video_auto">Auto</string>
+    <string name="camera_video_compact">Compact</string>
+    <string name="camera_video_auto_compact">Auto · compact</string>
+    <string name="camera_video_auto_fhd">Auto · 1080p</string>
+    <string name="camera_video_auto_hd">Auto · 720p</string>
+    <string name="camera_focus_center">Focus at center</string>
+    <string name="camera_focus_pending">Focusing</string>
+    <string name="camera_focus_locked">Focus locked</string>
+    <string name="camera_focus_metered">Exposure metered</string>
+    <string name="camera_focus_failed">Focus unavailable</string>
+    <string name="camera_exposure">Exposure</string>
+    <string name="camera_exposure_value">Exposure %1$d</string>
+    <string name="camera_exposure_reset">Reset exposure</string>
+    <string name="camera_number">Camera %1$d</string>
+    <string name="camera_preview_timeout">Camera preview is unavailable</string>
+    <string name="camera_preview_retry">Retry camera</string>
+    <string name="camera_ultra_hdr_group">Camera</string>
+    <string name="camera_ultra_hdr_title">Ultra HDR photos</string>
+    <string name="camera_ultra_hdr_description">Experiment: capture Ultra HDR when the camera supports it. Optimized photos are sent in SDR.</string>
 </resources>

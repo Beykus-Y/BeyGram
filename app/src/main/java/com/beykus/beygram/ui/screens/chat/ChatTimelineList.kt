@@ -12,6 +12,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -26,6 +31,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.MessageAnimationConfig
+import com.beykus.beygram.data.tdlib.IncomingTextTiming
 import com.beykus.beygram.deeplink.MessageEntityLink
 import com.beykus.beygram.domain.model.*
 import com.beykus.beygram.domain.repository.ConversationRepository
@@ -108,17 +114,30 @@ internal fun ChatTimelineList(
     onJump: (MessageReply) -> Unit,
     onSwipeReply: (Long) -> Unit,
     onReaction: (Long, ReactionOption) -> Unit,
+    reactionFlight: ReactionFlightState,
+    onQuickReaction: (Long, ReactionOption) -> Unit,
     onToggleSelection: (ChatMessage) -> Unit,
     onRequestBotWebApp: (String, Long, Long, BotWebAppSource, String) -> Unit,
     onRetryTranslation: (ChatMessage) -> Unit,
     onCancelTranslation: (Long) -> Unit,
     onDismissTranslation: (Long) -> Unit,
+    localSpeechEnabled: Boolean,
+    localSpeechHighlight: Boolean,
+    localTranscriptions: Map<Long, LocalSpeechState>,
+    onLocalSpeech: (ChatMessage, Boolean) -> Unit,
+    onCancelLocalSpeech: (Long) -> Unit,
     onTranscribe: (ChatMessage) -> Unit,
     onRateTranscription: (ChatMessage, Boolean) -> Unit,
     onStickerOpen: (Long) -> Unit,
     onError: (String) -> Unit
 ) {
     val palette = beyGramPalette()
+    var participants by remember(accountId, conversation, chat.id, forumTopicId) {
+        mutableStateOf<Pair<Long, ReactionOption>?>(null)
+    }
+    val showParticipants: ((Long, ReactionOption) -> Unit)? =
+        if (chat.isSecret || chat.hasProtectedContent) null else { messageId, option -> participants = messageId to option }
+    CompositionLocalProvider(LocalReactionFlight provides reactionFlight) {
     LazyColumn(
         state = listState,
         reverseLayout = true,
@@ -198,7 +217,9 @@ internal fun ChatTimelineList(
                                             }
                                         },
                                         onReply = if (swipeReplyAllowed) onSwipeReply else null,
-                                        onReaction = onReaction, loadQuickReactions = conversation::availableReactions,
+                                        onReaction = onReaction, loadQuickReactions = conversation::quickReaction,
+                                        onQuickReaction = onQuickReaction,
+                                        onViewReactionParticipants = showParticipants,
                                         observeCustomEmoji = conversation::observeCustomEmoji,
                                         onRetry = { onRetryFailedMessages(listItem.messages.filter { it.sendState == MessageSendState.Failed }.map { it.id }) },
                                         selectionMode = selectionMode,
@@ -238,11 +259,19 @@ internal fun ChatTimelineList(
                     // store their layout; the rectangle is computed when something reads it.
                     val bubblePosition: (LayoutCoordinates) -> Unit = { coordinates ->
                         bubbleCoordinates[message.id] = coordinates
+                        if (!message.isOutgoing && IncomingTextTiming.hasPendingLayout() && coordinates.isAttached) {
+                            val visible = coordinates.boundsInWindow()
+                            if (visible.width > 0f && visible.height > 0f) {
+                                IncomingTextTiming.layout(accountId, chat.id, message.id)
+                            }
+                        }
                         val inActionMenu = actionsId == message.id
                         if (inActionMenu || launch != null) {
-                            val rect = coordinates.boundsInWindow()
-                            if (inActionMenu) onActionAnchorBounds(rect)
-                            launch?.positionRow(message.id, rect)
+                            // The scene lifts the whole bubble, not the slice that the timeline clip leaves on
+                            // screen. A clipped anchor shortens the lifted copy and flattens a video note at
+                            // the history edges. The composer launch keeps its window-space visible row.
+                            if (inActionMenu) coordinates.messageContextAnchorBounds()?.let(onActionAnchorBounds)
+                            launch?.positionRow(message.id, coordinates.boundsInWindow())
                         }
                     }
                     val isCenteredRow = message.serviceText != null
@@ -324,7 +353,9 @@ internal fun ChatTimelineList(
                                             onShowFailureDetails = if (message.isOutgoing && message.sendState == MessageSendState.Failed) {
                                                 { onShowFailedSendTarget(FailedSendTarget(message, localAttempt?.attemptId)) }
                                             } else null,
-                                            onReaction = onReaction, loadQuickReactions = conversation::availableReactions,
+                                            onReaction = onReaction, loadQuickReactions = conversation::quickReaction,
+                                            onQuickReaction = onQuickReaction.takeUnless { message.isViewOnce },
+                                            onViewReactionParticipants = showParticipants,
                                             quickReactionAcrossRow = true, observeCustomEmoji = conversation::observeCustomEmoji,
                                             inlineContent = { InlineBotButtons(message, conversation, riskGuard, onRequestBotWebApp, onOpenEntity = onOpenMessageEntity) },
                                             onBubblePositioned = bubblePosition,
@@ -339,7 +370,18 @@ internal fun ChatTimelineList(
                                             transcriptionRequestError = transcriptionFailure,
                                             transcriptionRated = message.id in ratedTranscriptions,
                                             speechRecognitionUi = speechRecognitionUi,
-                                            onTranscribe = if (message.sendState == MessageSendState.Sent && TranslationPolicy.canTranscribe(chat.isSecret, media)) {
+                                            localSpeech = if (localSpeechEnabled && !selectionMode && message.canTranscribeLocally()) {
+                                                LocalSpeechUi(
+                                                    state = localTranscriptions[message.id],
+                                                    allowCopy = !chat.isSecret && !chat.hasProtectedContent && media?.isSecret != true,
+                                                    highlight = localSpeechHighlight,
+                                                    request = { retry -> onLocalSpeech(message, retry) },
+                                                    cancel = { onCancelLocalSpeech(message.id) },
+                                                )
+                                            } else null,
+                                            onTranscribe = if (!localSpeechEnabled && message.sendState == MessageSendState.Sent &&
+                                                TranslationPolicy.canTranscribe(chat.isSecret, media)
+                                            ) {
                                                 { onTranscribe(message) }
                                             } else null,
                                             onRateTranscription = if (chat.isSecret) {
@@ -467,6 +509,18 @@ internal fun ChatTimelineList(
             item(key = "history_empty") {
                 Text(stringResource(R.string.chat_history_empty), color = palette.textSecondary, modifier = Modifier.padding(8.dp))
             }
+        }
+    }
+    }
+    participants?.let { (messageId, option) ->
+        val target = messages.firstOrNull { it.id == messageId && it.canViewReactionParticipants }
+        if (showParticipants != null && !selectionMode && target != null) {
+            ReactionParticipantsDialog(
+                conversation, chat.id, messageId, option, target.reactions,
+                observeFile, onDownloadFile, onOpenProfile = onServiceUser
+            ) { participants = null }
+        } else {
+            LaunchedEffect(messageId, option) { participants = null }
         }
     }
 }

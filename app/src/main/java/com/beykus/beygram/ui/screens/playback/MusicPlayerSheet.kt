@@ -16,7 +16,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -135,6 +134,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -262,7 +262,9 @@ internal fun MusicPlayerContent(
     onOpenMusicSearch: (() -> Unit)?,
     onOpenMyMusic: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    ambientAccent: Color = beyGramPalette().surface
+    ambientAccent: Color = beyGramPalette().surface,
+    kineticAmbientAccent: Color = ambientAccent,
+    ambientTrackKey: String? = null
 ) {
     val source = rememberPlaybackSourceLabel(
         origin = player.item.origin,
@@ -492,6 +494,7 @@ internal fun MusicPlayerContent(
                     )
                     PlayerBody(
                         modifier = Modifier.weight(1f),
+                        voiceCommandsVisible = panel == PlayerPanel.Player,
                         player = player,
                         rhythmSignal = rhythmSignal,
                         cardCanvasState = cardCanvasState,
@@ -519,7 +522,9 @@ internal fun MusicPlayerContent(
                 LyricsPanel(
                     player = player,
                     onBack = { onPanel(PlayerPanel.Player) },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    ambientAccent = kineticAmbientAccent,
+                    ambientTrackKey = ambientTrackKey
                 )
             }
             if (showQueue) {
@@ -798,6 +803,7 @@ private fun PlayerBody(
     onOpenLyrics: () -> Unit,
     onOpenEqualizer: (() -> Unit)?,
     onShowInChat: (() -> Unit)?,
+    voiceCommandsVisible: Boolean,
     modifier: Modifier = Modifier
 ) {
     val mediaMotion = rememberMotionSpec(MotionToken.MediaExpand)
@@ -826,7 +832,8 @@ private fun PlayerBody(
                         onOpenQueue = onOpenQueue,
                         onOpenLyrics = onOpenLyrics,
                         onOpenEqualizer = onOpenEqualizer,
-                        onShowInChat = onShowInChat
+                        onShowInChat = onShowInChat,
+                        voiceCommandsVisible = voiceCommandsVisible,
                     )
                 }
             }
@@ -852,7 +859,8 @@ private fun PlayerBody(
                         onOpenQueue = onOpenQueue,
                         onOpenLyrics = onOpenLyrics,
                         onOpenEqualizer = onOpenEqualizer,
-                        onShowInChat = onShowInChat
+                        onShowInChat = onShowInChat,
+                        voiceCommandsVisible = voiceCommandsVisible,
                     )
                 }
             }
@@ -867,7 +875,8 @@ private fun PlayerDetails(
     onOpenQueue: () -> Unit,
     onOpenLyrics: () -> Unit,
     onOpenEqualizer: (() -> Unit)?,
-    onShowInChat: (() -> Unit)?
+    onShowInChat: (() -> Unit)?,
+    voiceCommandsVisible: Boolean,
 ) {
     // The position is read only inside the provider, which the wave calls while drawing. The rest of the details
     // (title, controls, actions) therefore does not recompose four times a second.
@@ -886,11 +895,12 @@ private fun PlayerDetails(
     TransportControls(player, mediaMotion)
     Spacer(Modifier.height(14.dp))
     PlayerActions(player, onOpenQueue, onOpenLyrics, onOpenEqualizer)
+    if (voiceCommandsVisible && player.item.isMusic && !player.item.systemPrivate) MusicVoiceCommandButton(player.item.occurrenceId)
     Spacer(Modifier.height(10.dp))
-    // The wave slot keeps its height while BG Beat moves between analysing, ready and a track change, so the column
-    // does not jump. Disabled BG Beat and an item that cannot be analysed take no space.
+    // Reserve the wave slot only for analysis or a waveform. Stale empty states from the previous item must not
+    // introduce an empty row while the UI waits for BG Beat to publish the new item's state.
     val bgBeatState by BgBeatManager.getInstance(LocalContext.current).uiState.collectAsStateWithLifecycle()
-    val reserveWaveSlot = bgBeatPlayerSlotReserved(bgBeatState, player.item.key)
+    val reserveWaveSlot = bgBeatPlayerSlotReserved(bgBeatState)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -986,9 +996,6 @@ private fun PlayerArtwork(
     )
     val nextAdjacent = adjacent.first
     val prevAdjacent = adjacent.second
-    val queue by remember {
-        PlaybackEngine.state.map { it.queue }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = PlaybackEngine.state.value.queue)
     // Preload adjacent provider covers so static artwork appears immediately during swipe.
     val nextProviderCover = rememberProviderCover(nextAdjacent?.let { ProviderTracks.byKey(it.item.key)?.coverUrl })
     val prevProviderCover = rememberProviderCover(prevAdjacent?.let { ProviderTracks.byKey(it.item.key)?.coverUrl })
@@ -1013,38 +1020,33 @@ private fun PlayerArtwork(
         }
         ArtworkPreloader.preload(neighbours)
     }
-    // Confirmation is event-driven: the preview stays until the target occurrence is actually current, or the queue
-    // drops it, or a generous safety timeout expires. A slow provider row is not mistaken for a failed swipe.
-    LaunchedEffect(pendingCommit, player.item?.occurrenceId, player.queueIndex) {
+    // The engine and MusicPlayerUi publish on different paths. Never release the held artwork just because
+    // the engine has reached the target: the old UI can still be on screen for several frames.
+    LaunchedEffect(pendingCommit, player.item.occurrenceId, player.queueIndex) {
         val commit = pendingCommit ?: return@LaunchedEffect
-        fun isTarget(item: PlaybackItem?, queueIndex: Int): Boolean =
-            item?.occurrenceId == commit.incomingItem.occurrenceId && queueIndex == commit.targetIndex
-        if (isTarget(player.item, player.queueIndex)) {
+        if (commit.matchesOccurrence(player.item.occurrenceId, player.queueIndex)) {
             offsetFraction.snapTo(0f)
-            pendingCommit = null
+            if (pendingCommit === commit) pendingCommit = null
             return@LaunchedEffect
         }
         withTimeoutOrNull(SWIPE_COMMIT_TIMEOUT_MS) {
             PlaybackEngine.state.first { state ->
-                isTarget(state.item, state.queueIndex) ||
+                commit.matchesOccurrence(state.item?.occurrenceId, state.queueIndex) ||
                     state.queue.getOrNull(commit.targetIndex)?.occurrenceId != commit.incomingItem.occurrenceId
+            }
+        }
+        // Once the engine confirms, keep the target visible until this effect is restarted by the UI
+        // acknowledgement. Also observe supersession so an external skip cannot leave the hold stuck.
+        while (true) {
+            val state = PlaybackEngine.state.value
+            if (!commit.matchesOccurrence(state.item?.occurrenceId, state.queueIndex)) break
+            PlaybackEngine.state.first { current ->
+                !commit.matchesOccurrence(current.item?.occurrenceId, current.queueIndex)
             }
         }
         if (pendingCommit !== commit) return@LaunchedEffect
         pendingCommit = null
-        val current = PlaybackEngine.state.value
-        if (isTarget(current.item, current.queueIndex)) {
-            offsetFraction.snapTo(0f)
-        } else {
-            offsetFraction.animateTo(0f, mediaMotion.animationSpec())
-        }
-    }
-    LaunchedEffect(queue) {
-        val commit = pendingCommit ?: return@LaunchedEffect
-        if (queue.getOrNull(commit.targetIndex)?.occurrenceId != commit.incomingItem.occurrenceId) {
-            pendingCommit = null
-            offsetFraction.animateTo(0f, mediaMotion.animationSpec())
-        }
+        offsetFraction.animateTo(0f, mediaMotion.animationSpec())
     }
     // Short visual feedback badge when double-tapping left/right half of the artwork (±10s).
     var seekFlashDirection by remember(player.item.key) { mutableIntStateOf(0) }
@@ -1078,7 +1080,11 @@ private fun PlayerArtwork(
                 var totalDrag = 0f
                 var startFraction = 0f
                 var velocityTracker = VelocityTracker()
-                detectHorizontalDragGestures(
+                detectArtworkCarouselDrags(
+                    canStart = {
+                        val engine = PlaybackEngine.state.value
+                        canStartArtworkDrag(pendingCommit, engine.item?.occurrenceId, engine.queueIndex)
+                    },
                     onDragStart = {
                         activeGestureJob?.cancel()
                         if (pendingCommit != null) {
@@ -1126,16 +1132,20 @@ private fun PlayerArtwork(
                                 }
                                 // An explicit jump to the adjacent occurrence, independent of the Previous restart
                                 // threshold. The exact queue row is validated: equal track keys are different rows.
-                                if (!PlaybackEngine.skipToAdjacent(decision, incoming.queueIndex, incoming.item.occurrenceId)) {
-                                    offsetFraction.animateTo(0f, mediaMotion.animationSpec())
-                                    return@launch
-                                }
-                                pendingCommit = PendingSwipeCommit(
+                                val commit = PendingSwipeCommit(
                                     targetIndex = incoming.queueIndex,
                                     direction = decision,
                                     incomingItem = incoming.item,
                                     incomingProviderCover = incomingCover,
                                 )
+                                // Publish the hold before the engine can synchronously change the queue/current item.
+                                pendingCommit = commit
+                                if (!PlaybackEngine.skipToAdjacent(decision, incoming.queueIndex, incoming.item.occurrenceId)) {
+                                    if (pendingCommit === commit) pendingCommit = null
+                                    suppressEntryScaleKey = null
+                                    offsetFraction.animateTo(0f, mediaMotion.animationSpec())
+                                    return@launch
+                                }
                                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                             }
                         }
@@ -1393,6 +1403,10 @@ private fun TrackMetadata(player: MusicPlayerUi, mediaMotion: MotionSpec) {
             }
         }
     }
+    KaraokeVocalSwitch(
+        trackKey = player.item.key,
+        modifier = Modifier.padding(top = 10.dp),
+    )
     PlayerStatusLine(player)
 }
 
@@ -1426,7 +1440,7 @@ private fun PlayerStatusLine(player: MusicPlayerUi) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(stringResource(R.string.player_failed), color = palette.danger, fontSize = 13.sp)
-            TextButton(onClick = { PlaybackEngine.togglePlayPause() }) {
+            TextButton(onClick = { PlaybackEngine.togglePlayPauseFromUi() }) {
                 Text(stringResource(R.string.player_retry))
             }
         }
@@ -1556,8 +1570,29 @@ internal fun rememberSmoothPositionMs(positionMs: Long, durationMs: Long, playin
     return shown
 }
 
+/**
+ * Fraction of the track under the thumb. The draw lambda calls it with the interpolated position on every frame; the
+ * accessibility value calls it with whole seconds only, so the semantics tree does not change on every frame.
+ */
+internal fun seekBarFraction(positionMs: Long, durationMs: Long, overrideFraction: Float? = null): Float {
+    if (overrideFraction != null) return overrideFraction.coerceIn(0f, 1f)
+    if (durationMs <= 0L) return 0f
+    return (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+}
+
+/**
+ * Position exposed to TalkBack and to the time labels. It advances in whole seconds so ordinary playback stays out of
+ * composition, but the exact end is kept: a track whose duration is 1500 ms (or shorter than one second) must report a
+ * full bar when it really reaches the end instead of the last whole second.
+ */
+internal fun accessibleSeekPositionMs(positionMs: Long, durationMs: Long): Long {
+    if (durationMs <= 0L) return 0L
+    val clamped = positionMs.coerceIn(0L, durationMs)
+    return if (clamped >= durationMs) durationMs else clamped / 1_000L * 1_000L
+}
+
 @Composable
-private fun PlayerSeekBar(
+internal fun PlayerSeekBar(
     position: PlaybackPositionUi,
     fallbackDurationSeconds: Int,
     contentLabel: String,
@@ -1573,7 +1608,15 @@ private fun PlayerSeekBar(
     val fallbackDurationMs = (fallbackDurationSeconds.coerceAtLeast(0) * 1000L)
     val duration = position.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
     val enabled = duration > 0L
-    val played = overrideFraction ?: if (duration > 0L) (smoothMs.value.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    // The thumb moves every frame, but the accessible value and the label only need whole seconds. This derived state
+    // keeps the composition still between seconds; the drawn fill below reads smoothMs inside the draw lambda.
+    val playedMs by remember(smoothMs, duration) {
+        derivedStateOf { accessibleSeekPositionMs(smoothMs.value, duration) }
+    }
+    // An explicit drag or pending seek keeps its exact fraction; only the text goes through milliseconds for the clock.
+    val override = overrideFraction?.coerceIn(0f, 1f)
+    val shownMs = override?.let { (it * duration).toLong() } ?: playedMs
+    val played = override ?: seekBarFraction(playedMs, duration)
     val buffered = if (duration > 0L) position.bufferedFraction.coerceIn(0f, 1f) else 0f
     val trackHeightDp by animateDpAsState(
         targetValue = if (dragging != null) 6.dp else 4.dp,
@@ -1587,7 +1630,7 @@ private fun PlayerSeekBar(
     )
     val stateText = stringResource(
         R.string.player_progress_a11y,
-        playbackClock((played * duration).toLong()),
+        playbackClock(shownMs.coerceIn(0L, duration)),
         playbackClock(duration)
     )
     val density = LocalDensity.current
@@ -1667,45 +1710,77 @@ private fun PlayerSeekBar(
                 .onGloballyPositioned { targets.seek = it }
                 .graphicsLayer { alpha = if (PlayerExpansion.fullSharedHidden(FlightRole.Progress)) 0f else 1f }
         ) {
-            val padding = 10.dp.toPx()
-            val trackWidth = (size.width - padding * 2f).coerceAtLeast(1f)
-            val centerY = size.height / 2f
-            val trackHeight = trackHeightDp.toPx()
-            val start = Offset(padding, centerY)
-            fun barEnd(fraction: Float) = Offset(padding + trackWidth * fraction, centerY)
-            val track = if (enabled) palette.divider else palette.divider.copy(alpha = 0.5f)
-            drawLine(track, start, Offset(padding + trackWidth, centerY), strokeWidth = trackHeight, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            if (buffered > 0f) {
-                drawLine(
-                    palette.accent.copy(alpha = 0.32f),
-                    start,
-                    barEnd(buffered),
-                    strokeWidth = trackHeight,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round
-                )
-            }
-            if (played > 0f) {
-                drawLine(
-                    if (enabled) palette.accent else palette.textSecondary,
-                    start,
-                    barEnd(played),
-                    strokeWidth = trackHeight,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round
-                )
-            }
-            if (enabled) {
-                drawCircle(
-                    color = palette.accent,
-                    radius = thumbRadiusDp.toPx(),
-                    center = Offset(barEnd(played).x, centerY)
-                )
-                drawCircle(
-                    color = palette.surface,
-                    radius = (thumbRadiusDp * 0.42f).toPx(),
-                    center = Offset(barEnd(played).x, centerY)
-                )
-            }
+            // Read the interpolated playhead in draw: a tick invalidates the canvas, not the composition above it.
+            drawSeekBarTrack(
+                playedFraction = seekBarFraction(smoothMs.value, duration, overrideFraction),
+                bufferedFraction = buffered,
+                enabled = enabled,
+                dividerColor = palette.divider,
+                accentColor = palette.accent,
+                surfaceColor = palette.surface,
+                textSecondaryColor = palette.textSecondary,
+                paddingPx = 10.dp.toPx(),
+                trackHeightPx = trackHeightDp.toPx(),
+                thumbRadiusPx = thumbRadiusDp.toPx()
+            )
         }
+    }
+}
+
+/** Draws the seek track, the buffered span, the played fill and the thumb. All parameters are draw-time values. */
+internal fun DrawScope.drawSeekBarTrack(
+    playedFraction: Float,
+    bufferedFraction: Float,
+    enabled: Boolean,
+    dividerColor: Color,
+    accentColor: Color,
+    surfaceColor: Color,
+    textSecondaryColor: Color,
+    paddingPx: Float,
+    trackHeightPx: Float,
+    thumbRadiusPx: Float
+) {
+    val trackWidth = (size.width - paddingPx * 2f).coerceAtLeast(1f)
+    val centerY = size.height / 2f
+    val start = Offset(paddingPx, centerY)
+    fun barEnd(fraction: Float) = Offset(paddingPx + trackWidth * fraction, centerY)
+    val track = if (enabled) dividerColor else dividerColor.copy(alpha = 0.5f)
+    drawLine(
+        track,
+        start,
+        Offset(paddingPx + trackWidth, centerY),
+        strokeWidth = trackHeightPx,
+        cap = androidx.compose.ui.graphics.StrokeCap.Round
+    )
+    if (bufferedFraction > 0f) {
+        drawLine(
+            accentColor.copy(alpha = 0.32f),
+            start,
+            barEnd(bufferedFraction),
+            strokeWidth = trackHeightPx,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+    }
+    if (playedFraction > 0f) {
+        drawLine(
+            if (enabled) accentColor else textSecondaryColor,
+            start,
+            barEnd(playedFraction),
+            strokeWidth = trackHeightPx,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+    }
+    if (enabled) {
+        drawCircle(
+            color = accentColor,
+            radius = thumbRadiusPx,
+            center = Offset(barEnd(playedFraction).x, centerY)
+        )
+        drawCircle(
+            color = surfaceColor,
+            radius = thumbRadiusPx * 0.42f,
+            center = Offset(barEnd(playedFraction).x, centerY)
+        )
     }
 }
 
@@ -1720,10 +1795,13 @@ private fun PlayerTimeRow(
     val palette = beyGramPalette()
     val fallbackDurationMs = (fallbackDurationSeconds.coerceAtLeast(0) * 1000L)
     val duration = position.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
-    // Whole seconds only, so the labels recompose once a second even though the playhead moves every frame.
-    val playedSecond by remember(smoothMs) { derivedStateOf { smoothMs.value / 1_000L } }
+    // Whole seconds only, so the labels recompose once a second even though the playhead moves every frame. The exact
+    // end is kept for the same reason as in PlayerSeekBar: the accessible text and the bar describe one position.
+    val playedMs by remember(smoothMs, duration) {
+        derivedStateOf { accessibleSeekPositionMs(smoothMs.value, duration) }
+    }
     // While the thumb is dragged or settling, the labels show the target time, not the old position.
-    val shownMs = overrideFraction?.let { (it * duration).toLong() } ?: (playedSecond * 1_000L)
+    val shownMs = overrideFraction?.coerceIn(0f, 1f)?.let { (it * duration).toLong() } ?: playedMs
     val timeStyle = remember { TextStyle(fontSize = 12.sp, fontFeatureSettings = "tnum") }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1878,7 +1956,7 @@ private fun PlayPauseButton(player: MusicPlayerUi, mediaMotion: MotionSpec) {
             .graphicsLayer { alpha = if (PlayerExpansion.fullSharedHidden(FlightRole.Play)) 0f else 1f }
             .clip(CircleShape)
             .background(palette.accent)
-            .clickable(role = Role.Button) { PlaybackEngine.togglePlayPause() }
+            .clickable(role = Role.Button) { PlaybackEngine.togglePlayPauseFromUi() }
             .semantics {
                 contentDescription = label
                 stateDescription = stateText
@@ -2334,7 +2412,7 @@ private fun QueuePanel(
                     QueueCurrentCard(
                         row = visibleCurrent,
                         showSourcePosition = current.shuffleEnabled && visibleCurrent.index >= 0,
-                        onPlayPause = { PlaybackEngine.togglePlayPause() },
+                        onPlayPause = { PlaybackEngine.togglePlayPauseFromUi() },
                         onShowInChat = visibleCurrent.item.origin?.let { origin ->
                             {
                                 PlaybackEngine.requestShowInChat(origin)
@@ -2503,10 +2581,10 @@ private fun QueuePanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Rounded.PlayArrow, null, tint = palette.accentInk, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.PlayArrow, null, tint = palette.onAccent, modifier = Modifier.size(16.dp))
                 Text(
                     stringResource(R.string.queue_jump_to_current),
-                    color = palette.accentInk,
+                    color = palette.onAccent,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )

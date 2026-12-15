@@ -30,9 +30,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.settings.TRANSLATION_LANGUAGES
+import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MessageTranslation
+import com.beykus.beygram.domain.model.MessageTextEntity
 import com.beykus.beygram.ui.components.beyGramPalette
 import kotlinx.coroutines.flow.StateFlow
 
@@ -41,6 +43,25 @@ internal sealed interface TranslationUiState {
     data object Loading : TranslationUiState
     data class Ready(val translation: MessageTranslation) : TranslationUiState
     data class Failed(val error: String) : TranslationUiState
+}
+
+/** Compare only tracked translations, looking through the raw history once without retaining a second cache. */
+internal fun changedTranslationSourceIds(
+    messages: List<ChatMessage>,
+    trackedIds: Set<Long>,
+    sources: Map<Long, Pair<String, List<MessageTextEntity>>>,
+): Set<Long> {
+    if (trackedIds.isEmpty()) return emptySet()
+    val unvisited = trackedIds.toMutableSet()
+    val changed = trackedIds.toMutableSet()
+    for (message in messages) {
+        // Match firstOrNull's first occurrence even if an intermediate history snapshot repeats an ID.
+        if (!unvisited.remove(message.id)) continue
+        val source = sources[message.id]
+        if (source != null && source.first == message.text && source.second == message.entities) changed.remove(message.id)
+        if (unvisited.isEmpty()) break
+    }
+    return changed
 }
 
 private val translationLanguageLabels = mapOf(
@@ -108,7 +129,8 @@ internal fun TranslationBlock(
     observeCustomEmoji: ((Long) -> StateFlow<CustomEmoji?>)? = null,
     observeFile: ((Int) -> StateFlow<MediaFileState>)? = null,
     downloadFile: ((Int) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    passive: Boolean = false
 ) {
     val palette = beyGramPalette()
     Column(modifier.fillMaxWidth().padding(top = 6.dp)) {
@@ -122,7 +144,7 @@ internal fun TranslationBlock(
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.translation_translating), color = palette.textSecondary, fontSize = 13.sp,
                     modifier = Modifier.weight(1f))
-                TextButton(onClick = onCancel) { Text(stringResource(R.string.common_cancel), color = palette.accent) }
+                TextButton(onClick = onCancel, enabled = !passive) { Text(stringResource(R.string.common_cancel), color = palette.accent) }
             }
             is TranslationUiState.Ready -> Column(Modifier.padding(top = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -131,7 +153,7 @@ internal fun TranslationBlock(
                         color = palette.accentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = onDismiss, enabled = !passive) {
                         Icon(Icons.Rounded.Close, stringResource(R.string.translation_dismiss), tint = palette.textSecondary,
                             modifier = Modifier.size(18.dp))
                     }
@@ -142,8 +164,8 @@ internal fun TranslationBlock(
             is TranslationUiState.Failed -> Column(Modifier.padding(top = 6.dp)) {
                 Text(state.error, color = palette.danger, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close), color = palette.textSecondary) }
-                    TextButton(onClick = onRetry) { Text(stringResource(R.string.common_retry), color = palette.accent) }
+                    TextButton(onClick = onDismiss, enabled = !passive) { Text(stringResource(R.string.common_close), color = palette.textSecondary) }
+                    TextButton(onClick = onRetry, enabled = !passive) { Text(stringResource(R.string.common_retry), color = palette.accent) }
                 }
             }
         }

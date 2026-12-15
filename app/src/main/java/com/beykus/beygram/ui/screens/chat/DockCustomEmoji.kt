@@ -31,6 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -38,6 +42,7 @@ import com.beykus.beygram.R
 import com.beykus.beygram.playback.LocalPlaybackAccountId
 import com.beykus.beygram.domain.model.CustomEmoji
 import com.beykus.beygram.domain.model.EmojiPickerSearchResults
+import com.beykus.beygram.domain.model.PickerEmojiCategory
 import com.beykus.beygram.domain.model.CustomEmojiSetBrief
 import com.beykus.beygram.domain.repository.ConversationRepository
 import com.beykus.beygram.ui.components.SystemEmojiFont
@@ -45,6 +50,7 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.components.emojiPresentation
 import com.beykus.beygram.ui.text.userMessage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -235,32 +241,41 @@ internal fun DockCustomEmojiCell(
         dock.observeCustomEmoji(id)
     }.collectAsStateWithLifecycle()
     val emoji = current?.takeIf { it.customEmojiId == id }
+    val premiumLabel = if (dock.locked) stringResource(R.string.sticker_panel_premium_badge) else null
+    val emojiFallbackLabel = stringResource(R.string.sticker_panel_tab_emoji)
     Box(
         modifier.height(48.dp).then(if (onClick != null && emoji != null) {
-            Modifier.clickable(role = Role.Button) { onClick(emoji) }
+            // The renderer's image is decorative and its Unicode fallback disappears after loading.
+            // Name the button itself so its accessibility label survives that change.
+            Modifier.clickable(role = Role.Button) { onClick(emoji) }.semantics {
+                contentDescription = emoji.emoji.ifBlank { emojiFallbackLabel }
+                if (premiumLabel != null) stateDescription = premiumLabel
+            }
         } else Modifier),
         contentAlignment = Alignment.Center
     ) {
-if (emoji != null) {
-            CustomEmojiImage(
-                emoji = emoji,
-                size = 28.dp,
-                observeFile = dock.observeFile,
-                downloadFile = dock.downloadFile,
-                fallback = {
-                    Text(
-                        emojiPresentation(emoji.emoji),
-                        fontSize = 24.sp,
-                        lineHeight = 24.sp,
-                        fontFamily = SystemEmojiFont
-                    )
-                },
-                animated = animated
-            )
-            if (dock.locked) {
+        if (emoji != null) {
+            Box(if (onClick != null) Modifier.clearAndSetSemantics {} else Modifier) {
+                CustomEmojiImage(
+                    emoji = emoji,
+                    size = 28.dp,
+                    observeFile = dock.observeFile,
+                    downloadFile = dock.downloadFile,
+                    fallback = {
+                        Text(
+                            emojiPresentation(emoji.emoji),
+                            fontSize = 24.sp,
+                            lineHeight = 24.sp,
+                            fontFamily = SystemEmojiFont
+                        )
+                    },
+                    animated = animated
+                )
+            }
+            if (premiumLabel != null) {
                 Icon(
                     Icons.Rounded.Lock,
-                    contentDescription = stringResource(R.string.sticker_panel_premium_badge),
+                    contentDescription = premiumLabel.takeIf { onClick == null },
                     tint = beyGramPalette().accent,
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 2.dp).size(12.dp)
                 )
@@ -275,17 +290,26 @@ internal fun DockEmojiSearch(
     query: String,
     dock: DockCustomEmoji,
     onUnicode: (String) -> Unit,
-    modifier: Modifier
+    modifier: Modifier,
+    category: PickerEmojiCategory? = null,
+    chatId: Long = 0L
 ) {
     val context = LocalContext.current
     val languages = context.resources.configuration.locales
     val languageCodes = remember(languages) { List(languages.size()) { languages[it].language }.distinct() }
-    var results by remember(conversation, query) { mutableStateOf<Result<EmojiPickerSearchResults>?>(null) }
-    var attempt by remember(conversation, query) { mutableIntStateOf(0) }
-    LaunchedEffect(conversation, query, languageCodes, attempt) {
+    var results by remember(conversation, query, category) { mutableStateOf<Result<EmojiPickerSearchResults>?>(null) }
+    var attempt by remember(conversation, query, category) { mutableIntStateOf(0) }
+    LaunchedEffect(conversation, query, languageCodes, category, chatId, attempt) {
         results = null
-        delay(300)
-        results = conversation.searchPickerEmoji(query.trim(), languageCodes)
+        if (category == null) {
+            delay(300)
+            results = conversation.searchPickerEmoji(query.trim(), languageCodes)
+        } else {
+            results = Result.success(EmojiPickerSearchResults(unicode = category.emojis))
+            val custom = conversation.suggestCustomEmoji(chatId, category.emojis).getOrDefault(emptyList())
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            results = Result.success(EmojiPickerSearchResults(unicode = category.emojis, custom = custom))
+        }
     }
     val found = results?.getOrNull()
     LazyVerticalGrid(

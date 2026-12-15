@@ -38,6 +38,64 @@ import kotlin.coroutines.resumeWithException
 @OptIn(UnstableApi::class)
 class VideoNoteProcessor(private val context: Context) {
     /**
+     * Accept a single already-masked GPU result without invoking Media3 Transformer. The result
+     * carries backend-produced mask evidence; the container itself is reopened and checked here
+     * before it is copied into upload-owned storage.
+     */
+    suspend fun processDirect(
+        result: VideoNoteCaptureResult,
+        outputDirectory: File,
+        diagnosticId: String? = null
+    ): List<OutgoingMedia> {
+        val verified = inspectGpuOutput(result.file)
+        require(result == verified) { "GPU result contract does not match the finalized file" }
+        // The inspection above already reopened the finalized source and read these fields. Reopening it
+        // with an identical metadata retriever cannot produce new evidence for the outgoing record.
+        val info = validatedGpuMetadata(verified)
+        withContext(Dispatchers.IO) { check(outputDirectory.mkdirs() || outputDirectory.isDirectory) { "Cannot create GPU upload directory" } }
+        val output = File(outputDirectory, "video-note-1.mp4")
+        return try {
+            require(result.file.canonicalFile != output.canonicalFile) { "GPU source must remain separate from the upload-owned copy" }
+            withContext(Dispatchers.IO) {
+                if (result.file.canonicalFile != output.canonicalFile) result.file.copyTo(output, overwrite = true)
+            }
+            val copied = inspectGpuOutput(output)
+            require(copied.width == result.width && copied.height == result.height &&
+                kotlin.math.abs(copied.durationMs - result.durationMs) <= 500L) { "Copied GPU result failed validation" }
+            val thumbnail = extractThumbnail(output, File(outputDirectory, "video-note-1-thumb.jpg"))
+            if (diagnosticId != null) {
+                VideoNoteDiagnostics.append(diagnosticId, "GPU output validated without transcoding", VideoNoteStatus.PROCESSING)
+                VideoNoteDiagnostics.inspect(diagnosticId, "GPU final", output, output = true,
+                    exportFrameCount = copied.decodedFrameCount)
+            }
+            listOf(outgoingMedia(output, info, 1, thumbnail))
+        } catch (failure: Exception) {
+            output.delete()
+            throw failure
+        }
+    }
+
+    /** Produce immutable sendability evidence only after reopening and checking the completed file. */
+    suspend fun inspectGpuOutput(file: File): VideoNoteCaptureResult = withContext(Dispatchers.IO) {
+        require(file.isFile && file.length() > 0L) { "GPU result file is missing or empty" }
+        val info = metadata(file)
+        require(info.width == GpuVideoNoteFormat.SIDE && info.height == GpuVideoNoteFormat.SIDE) {
+            "Direct GPU delivery is enabled only for the validated 480x480 profile"
+        }
+        val facts = outputFacts(file, GpuVideoNoteFormat.SIDE, info)
+        require(videoNoteOutputIssue(facts) == null && facts.videoMime == "video/avc") {
+            "GPU result failed AVC/container/decoder validation"
+        }
+        val audio = audioMime(file)
+        require(audio == "audio/mp4a-latm") { "GPU result has no AAC audio track" }
+        require(maskOutsideIsBlack(file, info.durationMs)) { "GPU result failed the decoded mask check" }
+        val sync = firstVideoSampleIsSync(file)
+        require(sync) { "GPU result does not start with an independently decodable video sample" }
+        VideoNoteCaptureResult(file, info.durationMs, info.width, info.height, facts.videoMime, audio,
+            facts.decodedFrames, maskVerified = true, firstVideoSampleIsSync = sync)
+    }
+
+    /**
      * Перекодирует RAW в замаскированные сегменты. RAW может лежать в no_backup, поэтому готовые файлы
      * складываются в [outputDirectory] (filesDir/uploads, рядом с другими вложениями на отправку).
      * Сбой сегмента не удаляет ни готовые сегменты, ни RAW: долгую запись нельзя терять из-за одной ошибки.
@@ -239,11 +297,9 @@ class VideoNoteProcessor(private val context: Context) {
             MediaMetadataRetriever().let { retriever ->
                 try {
                     retriever.setDataSource(file.absolutePath)
-                    val duration = info.durationMs.coerceAtLeast(1L)
-                    listOf(0L, duration / 2, (duration * 9 / 10).coerceAtLeast(1L))
-                        .count { positionMs ->
-                            retriever.getFrameAtTime(positionMs * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) != null
-                        }
+                    countDecodableProbeFrames(info.durationMs) { positionUs ->
+                        retriever.getFrameAtTime(positionUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }
                 } finally {
                     retriever.release()
                 }
@@ -260,7 +316,56 @@ class VideoNoteProcessor(private val context: Context) {
         )
     }
 
-    private data class VideoMetadata(val width: Int, val height: Int, val durationMs: Long)
+    private fun audioMime(file: File): String? = runCatching {
+        MediaExtractor().let { extractor ->
+            try {
+                extractor.setDataSource(file.absolutePath)
+                (0 until extractor.trackCount)
+                    .map { extractor.getTrackFormat(it) }
+                    .firstOrNull { (it.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/") }
+                    ?.getString(MediaFormat.KEY_MIME)
+            } finally { extractor.release() }
+        }
+    }.getOrNull()
+
+    /** Check well outside the circular edge so a missing shader mask fails closed after encoding. */
+    private fun maskOutsideIsBlack(file: File, durationMs: Long): Boolean = runCatching {
+        MediaMetadataRetriever().let { retriever ->
+            try {
+                retriever.setDataSource(file.absolutePath)
+                val atMs = listOf(0L, durationMs / 2, (durationMs * 9 / 10).coerceAtLeast(1L))
+                atMs.all { position ->
+                    val frame = retriever.getFrameAtTime(position * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: return@all false
+                    try {
+                        val points = listOf(
+                            1 to 1, frame.width / 2 to 1, frame.width - 2 to 1, 1 to frame.height / 2,
+                            frame.width - 2 to frame.height / 2, 1 to frame.height - 2,
+                            frame.width / 2 to frame.height - 2, frame.width - 2 to frame.height - 2
+                        )
+                        points.all { (x, y) ->
+                            val color = frame.getPixel(x, y)
+                            maxOf(Color.red(color), Color.green(color), Color.blue(color)) <= MASK_BLACK_MAX_CHANNEL
+                        }
+                    } finally { frame.recycle() }
+                }
+            } finally { retriever.release() }
+        }
+    }.getOrDefault(false)
+
+    private fun firstVideoSampleIsSync(file: File): Boolean = runCatching {
+        MediaExtractor().let { extractor ->
+            try {
+                extractor.setDataSource(file.absolutePath)
+                val track = (0 until extractor.trackCount).firstOrNull {
+                    extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == "video/avc"
+                } ?: return@let false
+                extractor.selectTrack(track)
+                extractor.sampleTime >= 0L && extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+            } finally { extractor.release() }
+        }
+    }.getOrDefault(false)
+
     private data class TargetProfile(val side: Int, val videoBitrate: Int, val audioBitrate: Int)
 
     private fun VideoMessageSettings.targetProfile(): TargetProfile = when (preset) {
@@ -270,6 +375,34 @@ class VideoNoteProcessor(private val context: Context) {
         VideoQualityPreset.Custom -> TargetProfile(customSide, customVideoBitrateKbps * 1_000, customAudioBitrateKbps * 1_000)
     }
 
+}
+
+/** The source fields the outgoing record needs, or what a metadata retriever reads from the file. */
+internal data class VideoMetadata(val width: Int, val height: Int, val durationMs: Long)
+
+/**
+ * The validated GPU result already carries the source metadata read during inspection. Rebuild the record
+ * fields from that result instead of setting up an identical retriever on the same finalized file again.
+ * The helper deliberately takes no file, so it cannot reopen the source.
+ */
+internal fun validatedGpuMetadata(result: VideoNoteCaptureResult): VideoMetadata =
+    VideoMetadata(result.width, result.height, result.durationMs)
+
+/**
+ * Counts how many of the three fixed #1228 probe positions decode. The retriever hands out a fresh bitmap for each
+ * call and the probe only needs the presence of a frame, so the bitmap is released immediately after the check
+ * instead of being left to the garbage collector. Positions and the decode option stay unchanged.
+ */
+internal fun countDecodableProbeFrames(durationMs: Long, frameAt: (positionUs: Long) -> Bitmap?): Int {
+    val duration = durationMs.coerceAtLeast(1L)
+    return listOf(0L, duration / 2, (duration * 9 / 10).coerceAtLeast(1L)).count { positionMs ->
+        val frame = frameAt(positionMs * 1_000L) ?: return@count false
+        try {
+            true
+        } finally {
+            frame.recycle()
+        }
+    }
 }
 
 /**
@@ -323,7 +456,8 @@ internal const val VIDEO_NOTE_MAX_MS = 60_000L
 private const val THUMBNAIL_SIDE = 320
 private const val THUMBNAIL_QUALITY = 85
 /** Кадр берётся не с нулевой секунды: первые миллисекунды после старта кодировщика часто чёрные. */
-private const val THUMBNAIL_TIME_US = 200_000L
+internal const val THUMBNAIL_TIME_US = 200_000L
+private const val MASK_BLACK_MAX_CHANNEL = 24
 
 /**
  * Длина сегмента при нарезке. Перекодированный клип выходит длиннее заданного на несколько десятков миллисекунд

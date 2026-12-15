@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
@@ -172,27 +173,32 @@ internal fun ProfileHeaderPinnedGifts(
         }
     }
 
-    if (giftsInteractive) {
-        ProvideGiftAnimationBudget(maxActive = 2) {
-            Box(modifier.fillMaxSize()) {
-                slots.forEachIndexed { index, slot ->
-                    val gift = pinned.getOrNull(index) ?: return@forEachIndexed
-                    // Stable identity per gift: the same gift keeps its composition when the slot order changes.
-                    key(gift.uiKey) {
+    ProvideGiftAnimationBudget(maxActive = 2) {
+        Box(modifier.fillMaxSize()) {
+            slots.forEachIndexed { index, slot ->
+                val gift = pinned.getOrNull(index) ?: return@forEachIndexed
+                // Keep both the slot and its artwork alive across the collapse threshold.
+                key(gift.uiKey) {
                     val label = gift.collectible?.let {
                         val baseName = gift.name.ifBlank { it.title }.ifBlank { stringResource(R.string.gifts_gift_generic) }
                         "$baseName #${it.number}"
                     } ?: gift.name.ifBlank { stringResource(R.string.gifts_gift_generic) }
+                    val interaction = if (giftsInteractive) {
+                        Modifier
+                            .clickable(role = Role.Button) { detailGift = gift }
+                            .semantics { contentDescription = label }
+                    } else {
+                        Modifier.clearAndSetSemantics {}
+                    }
                     Box(
                         Modifier
                             .offset { IntOffset(slot.xPx.roundToInt(), slot.yPx.roundToInt()) }
                             .size(itemSizeDp)
                             .graphicsLayer {
-                                val sc = frame()
-                                val c = sc?.collapse ?: 0f
+                                val c = frame()?.collapse ?: 0f
                                 val r = reveal().coerceIn(0f, 1f)
                                 val fade = (1f - c * 2.4f).coerceIn(0f, 1f)
-                                alpha = fade * (0.95f - r * 0.08f)
+                                alpha = if (fade > 0.01f) fade * (0.95f - r * 0.08f) else 0f
                                 val converge = c * 0.35f
                                 translationX = (avatarCenterX - itemSizePx / 2f - slot.xPx) * converge +
                                     slot.immersiveXOffsetPx * r * (1f - c)
@@ -202,8 +208,7 @@ internal fun ProfileHeaderPinnedGifts(
                                 scaleX = scale
                                 scaleY = scale
                             }
-                            .clickable(role = Role.Button) { detailGift = gift }
-                            .semantics { contentDescription = label }
+                            .then(interaction)
                     ) {
                         GiftArtworkFrame(
                             visual = gift.visual,
@@ -213,9 +218,9 @@ internal fun ProfileHeaderPinnedGifts(
                             stickerSize = 28.dp,
                             symbolSize = 12.dp,
                             cornerRadius = 14.dp,
-                            staticOnly = reduceMotion
+                            staticOnly = reduceMotion,
+                            artworkHidden = !giftsInteractive
                         )
-                    }
                     }
                 }
             }

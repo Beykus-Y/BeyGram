@@ -63,6 +63,9 @@ class AccountSwitcherRoutesUiTest {
         val sheetTitle = app.getString(R.string.account_switcher_title)
         val stealthTitle = app.getString(R.string.stealth_title)
         compose.onNodeWithText(app.getString(R.string.settings_title)).performTouchInput { click() }
+        val privacyHub = app.getString(R.string.settings_page_privacy)
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText(privacyHub))
+        compose.onNodeWithText(privacyHub).performTouchInput { click() }
         val accounts = app.getString(R.string.secondary_accounts_title)
         compose.onNode(hasScrollAction()).performScrollToNode(hasText(accounts))
         compose.onNodeWithText(accounts).performTouchInput { click() }

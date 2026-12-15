@@ -2,6 +2,17 @@ package com.beykus.beygram.ui.screens.chat
 
 import android.content.Context
 import androidx.annotation.StringRes
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Pets
+import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.SentimentSatisfied
+import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.RecentEmojiHistory
 
@@ -18,7 +29,7 @@ internal const val RECENT_EMOJI_GROUP_ID = "recent"
 internal data class EmojiGroup(
     val id: String,
     @StringRes val titleRes: Int,
-    val icon: String,
+    val icon: ImageVector,
     val emoji: List<String>
 )
 
@@ -28,13 +39,11 @@ internal data class EmojiGroup(
  * renders on the Android versions this app supports.
  */
 internal object EmojiCatalog {
-    private const val RECENT_ICON = "🕒"
-
     val groups: List<EmojiGroup> = listOf(
         EmojiGroup(
             id = "smileys",
             titleRes = R.string.emoji_category_smileys,
-            icon = "😀",
+            icon = Icons.Rounded.SentimentSatisfied,
             emoji = listOf(
                 "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃",
                 "😉", "😊", "😇", "🥰", "😍", "🤩", "😘", "😋", "😜", "🤪",
@@ -52,7 +61,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "animals",
             titleRes = R.string.emoji_category_animals,
-            icon = "🐶",
+            icon = Icons.Rounded.Pets,
             emoji = listOf(
                 "🐵", "🐒", "🦍", "🐶", "🐕", "🐩", "🐺", "🦊", "🦝", "🐱",
                 "🐈", "🦁", "🐯", "🐅", "🐆", "🐴", "🐎", "🦄", "🦓", "🦌",
@@ -68,7 +77,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "food",
             titleRes = R.string.emoji_category_food,
-            icon = "🍕",
+            icon = Icons.Rounded.Restaurant,
             emoji = listOf(
                 "🍇", "🍈", "🍉", "🍊", "🍋", "🍌", "🍍", "🥭", "🍎", "🍏",
                 "🍐", "🍑", "🍒", "🍓", "🥝", "🥥", "🍅", "🥑", "🍆", "🥔",
@@ -87,7 +96,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "activity",
             titleRes = R.string.emoji_category_activity,
-            icon = "⚽",
+            icon = Icons.Rounded.SportsSoccer,
             emoji = listOf(
                 "⚽", "🏀", "🏈", "⚾", "🥎", "🎾", "🏐", "🏉", "🥏", "🎱",
                 "🏓", "🏸", "🏒", "🏑", "🥍", "🏏", "🥅", "⛳", "🏹", "🎣",
@@ -101,7 +110,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "travel",
             titleRes = R.string.emoji_category_travel,
-            icon = "🚗",
+            icon = Icons.Rounded.DirectionsCar,
             emoji = listOf(
                 "🚗", "🚕", "🚙", "🚌", "🚎", "🚓", "🚑", "🚒", "🚐", "🚚",
                 "🚛", "🚜", "🛵", "🚲", "🛴", "🛶", "🚨", "🚔", "🚍", "🚘",
@@ -116,7 +125,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "objects",
             titleRes = R.string.emoji_category_objects,
-            icon = "💡",
+            icon = Icons.Rounded.Lightbulb,
             emoji = listOf(
                 "⌚", "📱", "📲", "💻", "💽", "💾", "💿", "📀", "📷", "📸",
                 "📹", "🎥", "📞", "📺", "📻", "📡", "⏰", "⏳", "⌛", "🔋",
@@ -134,7 +143,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "symbols",
             titleRes = R.string.emoji_category_symbols,
-            icon = "🔣",
+            icon = Icons.Rounded.StarOutline,
             emoji = listOf(
                 "✨", "💫", "⭐", "🌟", "💥", "🔥", "💢", "💯", "✅", "❌",
                 "❎", "➕", "➖", "➗", "❓", "❔", "❕", "❗", "‼️", "⁉️",
@@ -151,7 +160,7 @@ internal object EmojiCatalog {
         EmojiGroup(
             id = "flags",
             titleRes = R.string.emoji_category_flags,
-            icon = "🏁",
+            icon = Icons.Rounded.Flag,
             emoji = listOf(
                 "🏁", "🚩", "🇺🇸", "🇬🇧", "🇨🇦", "🇦🇺", "🇳🇿", "🇮🇪", "🇫🇷", "🇩🇪",
                 "🇮🇹", "🇪🇸", "🇵🇹", "🇳🇱", "🇧🇪", "🇨🇭", "🇦🇹", "🇸🇪", "🇳🇴", "🇩🇰",
@@ -165,10 +174,10 @@ internal object EmojiCatalog {
         )
     )
 
-    /** Recent emoji lead the list, and the section is left out until the user has picked one. */
-    fun withRecent(recent: List<String>): List<EmojiGroup> {
-        if (recent.isEmpty()) return groups
-        return listOf(EmojiGroup(RECENT_EMOJI_GROUP_ID, R.string.emoji_category_recent, RECENT_ICON, recent)) + groups
+    /** Keep an empty recent section when it provides the history action. */
+    fun withRecent(recent: List<String>, showEmpty: Boolean = false): List<EmojiGroup> {
+        if (recent.isEmpty() && !showEmpty) return groups
+        return listOf(EmojiGroup(RECENT_EMOJI_GROUP_ID, R.string.emoji_category_recent, Icons.Rounded.History, recent)) + groups
     }
 }
 
@@ -176,29 +185,29 @@ internal object EmojiCatalog {
 internal fun List<String>.withRecentEmoji(emoji: String): List<String> =
     (listOf(emoji) + filterNot { it == emoji }).take(RECENT_EMOJI_LIMIT)
 
-/**
- * Unicode and custom recents belong to the account that selected them. The recovery state is kept here too: an explicit
- * clear suppresses recovery for good, while a failed attempt is retried only after a pause, so opening the dock never
- * starts a scan on every tap.
- */
+/** Identifies one explicit recent-emoji recovery. A newer request or any clear retires older tokens. */
+internal class RecentEmojiRestoreToken(
+    internal val accountId: String,
+    internal val requestId: Long,
+)
+
+/** Unicode and custom recents belong to the account that selected or restored them. */
 internal class RecentEmojiStore(context: Context, private val accountId: String) {
     private val recentKey = "recent_$accountId"
     private val customKey = "custom_recent_$accountId"
-    private val restoreDoneKey = "restore_done_$accountId"
-    private val restoreSuppressedKey = "restore_suppressed_$accountId"
-    private val restoreAttemptKey = "restore_attempt_$accountId"
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
-    fun peekUnicode(): List<String>? = unicodeCache[accountId]
+    fun peekUnicode(): List<String>? = withAccountLock { unicodeCache[accountId] }
 
-    fun peekCustom(): List<Long>? = customCache[accountId]
+    fun peekCustom(): List<Long>? = withAccountLock { customCache[accountId] }
 
     suspend fun warmUp(): Pair<List<String>, List<Long>> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        migrateLegacyIfNeeded()
-        load() to loadCustom()
+        withAccountLock { loadLocked() to loadCustomLocked() }
     }
 
-    fun load(): List<String> = unicodeCache[accountId] ?: run {
+    fun load(): List<String> = withAccountLock { loadLocked() }
+
+    private fun loadLocked(): List<String> = unicodeCache.computeIfAbsent(accountId) {
         migrateLegacyIfNeeded()
         try {
             preferences.getString(recentKey, null).orEmpty()
@@ -208,82 +217,90 @@ internal class RecentEmojiStore(context: Context, private val accountId: String)
                 .take(RECENT_EMOJI_LIMIT)
         } catch (_: Exception) {
             emptyList()
-        }.also { unicodeCache[accountId] = it }
+        }
     }
 
-    fun loadCustom(): List<Long> = customCache[accountId] ?: try {
-        preferences.getString(customKey, null).orEmpty()
-            .split(SEPARATOR)
-            .mapNotNull { it.toLongOrNull()?.takeIf { id -> id > 0L } }
-            .distinct()
-            .take(RECENT_CUSTOM_EMOJI_LIMIT)
-    } catch (_: Exception) {
-        emptyList()
-    }.also { customCache[accountId] = it }
+    fun loadCustom(): List<Long> = withAccountLock { loadCustomLocked() }
+
+    private fun loadCustomLocked(): List<Long> = customCache.computeIfAbsent(accountId) {
+        try {
+            preferences.getString(customKey, null).orEmpty()
+                .split(SEPARATOR)
+                .mapNotNull { it.toLongOrNull()?.takeIf { id -> id > 0L } }
+                .distinct()
+                .take(RECENT_CUSTOM_EMOJI_LIMIT)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     /** Stores [emoji] as the newest entry and returns the updated list so the picker can show it at once. */
-    fun record(emoji: String): List<String> {
-        val updated = load().withRecentEmoji(emoji)
+    fun record(emoji: String): List<String> = withAccountLock {
+        val updated = loadLocked().withRecentEmoji(emoji)
         unicodeCache[accountId] = updated
         persist(recentKey, updated.joinToString(SEPARATOR))
-        return updated
+        updated
     }
 
-    fun recordCustom(customEmojiId: Long): List<Long> {
-        if (customEmojiId <= 0L) return loadCustom()
-        val updated = (listOf(customEmojiId) + loadCustom().filterNot { it == customEmojiId })
-            .take(RECENT_CUSTOM_EMOJI_LIMIT)
-        customCache[accountId] = updated
-        persist(customKey, updated.joinToString(SEPARATOR))
-        return updated
+    fun recordCustom(customEmojiId: Long): List<Long> = withAccountLock {
+        if (customEmojiId <= 0L) {
+            loadCustomLocked()
+        } else {
+            val updated = (listOf(customEmojiId) + loadCustomLocked().filterNot { it == customEmojiId })
+                .take(RECENT_CUSTOM_EMOJI_LIMIT)
+            customCache[accountId] = updated
+            persist(customKey, updated.joinToString(SEPARATOR))
+            updated
+        }
     }
 
     /**
-     * Appends recovered Unicode emoji after the local ones. Local entries are newer and keep their order; an emoji
-     * already present is not duplicated and does not move.
+     * Registers a new explicit recovery. Every call gets a fresh token, so a second request supersedes the first even
+     * when no clear happened between them. The token must be passed back to [mergeRecovered].
      */
-    fun mergeRecovered(history: RecentEmojiHistory): List<String> {
-        if (restoreSuppressed()) return emptyList()
-        if (history.unicode.isEmpty()) return load()
-        val merged = (load() + history.unicode).distinct().take(RECENT_EMOJI_LIMIT)
-        unicodeCache[accountId] = merged
-        persist(recentKey, merged.joinToString(SEPARATOR))
-        return merged
+    fun beginRestore(): RecentEmojiRestoreToken = withAccountLock {
+        val requestId = nextRestoreRequest.incrementAndGet()
+        restoreRequests[accountId] = requestId
+        RecentEmojiRestoreToken(accountId, requestId)
     }
 
-    /** Appends recovered custom emoji after the local ones, without duplicates or reordering the local entries. */
-    fun mergeRecoveredCustom(ids: List<Long>): List<Long> {
-        if (restoreSuppressed()) return emptyList()
-        if (ids.isEmpty()) return loadCustom()
-        val merged = (loadCustom() + ids.filter { it > 0L }).distinct().take(RECENT_CUSTOM_EMOJI_LIMIT)
-        customCache[accountId] = merged
-        persist(customKey, merged.joinToString(SEPARATOR))
-        return merged
+    /**
+     * Local choices stay first, including those made while the explicit history request was in flight. The token check,
+     * the read and the write share the per-account lock with [clearAll] and [clearAccount], so a clear cannot land
+     * between them and a late result cannot resurrect cleared entries.
+     */
+    fun mergeRecovered(history: RecentEmojiHistory, token: RecentEmojiRestoreToken): Pair<List<String>, List<Long>>? =
+        withAccountLock {
+            if (token.accountId != accountId || restoreRequests[accountId] != token.requestId) {
+                null
+            } else {
+                val unicode = (loadLocked() + history.unicode).distinct().take(RECENT_EMOJI_LIMIT)
+                val custom = (loadCustomLocked() + history.customEmojiIds.filter { it > 0L })
+                    .distinct()
+                    .take(RECENT_CUSTOM_EMOJI_LIMIT)
+                saveBothLocked(unicode, custom)
+            }
+        }
+
+    fun clearAll(): Pair<List<String>, List<Long>> = withAccountLock {
+        invalidateRestore(accountId)
+        saveBothLocked(emptyList(), emptyList())
     }
 
-    /** Both lists are cleared by one explicit action; recovery must not bring the old entries back. */
-    fun clearAll(): Pair<List<String>, List<Long>> {
-        unicodeCache[accountId] = emptyList()
-        customCache[accountId] = emptyList()
+    /** Must be called with the account lock held. */
+    private fun saveBothLocked(unicode: List<String>, custom: List<Long>): Pair<List<String>, List<Long>> {
+        unicodeCache[accountId] = unicode
+        customCache[accountId] = custom
         preferences.edit()
-            .putString(recentKey, "")
-            .putString(customKey, "")
-            .putBoolean(restoreSuppressedKey, true)
+            .putString(recentKey, unicode.joinToString(SEPARATOR))
+            .putString(customKey, custom.joinToString(SEPARATOR))
             .apply()
-        return emptyList<String>() to emptyList()
+        return unicode to custom
     }
 
-    fun restoreSuppressed(): Boolean = preferences.getBoolean(restoreSuppressedKey, false)
-
-    fun restoreDone(): Boolean = preferences.getBoolean(restoreDoneKey, false)
-
-    fun markRestoreDone() {
-        if (restoreSuppressed()) return
-        preferences.edit().putBoolean(restoreDoneKey, true).apply()
-    }
-
+    /** Must be called with the account lock held. */
     private fun migrateLegacyIfNeeded() {
-        if (accountId != LEGACY_ACCOUNT_ID || restoreSuppressed() || preferences.contains(recentKey)) return
+        if (accountId != LEGACY_ACCOUNT_ID || preferences.contains(recentKey)) return
         val legacyValue = runCatching { preferences.getString(LEGACY_RECENT_KEY, null) }.getOrNull() ?: return
         runCatching {
             preferences.edit()
@@ -293,17 +310,7 @@ internal class RecentEmojiStore(context: Context, private val accountId: String)
         }
     }
 
-    /** A failed or cancelled attempt is retried only after [RESTORE_RETRY_MS], not on every dock opening. */
-    fun mayAttemptRestore(nowMs: Long): Boolean {
-        if (restoreSuppressed() || restoreDone()) return false
-        val last = preferences.getLong(restoreAttemptKey, 0L)
-        return last <= 0L || nowMs - last >= RESTORE_RETRY_MS
-    }
-
-    fun markRestoreAttempt(nowMs: Long) {
-        preferences.edit().putLong(restoreAttemptKey, nowMs).apply()
-    }
-
+    /** Must be called with the account lock held. */
     private fun persist(key: String, value: String) {
         try {
             preferences.edit().putString(key, value).apply()
@@ -312,32 +319,60 @@ internal class RecentEmojiStore(context: Context, private val accountId: String)
         }
     }
 
+    private fun <T> withAccountLock(block: () -> T): T = synchronized(accountLock(accountId)) { block() }
+
     companion object {
         private const val PREFERENCES = "emoji_panel"
         private const val SEPARATOR = ","
-        private const val RESTORE_RETRY_MS = 15 * 60_000L
         private const val LEGACY_ACCOUNT_ID = "legacy"
         private const val LEGACY_RECENT_KEY = "recent"
         private val unicodeCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
         private val customCache = java.util.concurrent.ConcurrentHashMap<String, List<Long>>()
+        private val restoreRequests = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+        /**
+         * Request ids only grow and are never reset. A token from before [clearMemoryCache] therefore cannot match a
+         * later request even though the per-account request map was cleared.
+         */
+        private val nextRestoreRequest = java.util.concurrent.atomic.AtomicLong()
+
+        /**
+         * One monitor per account. [record], [clearAll] and [clearAccount] run on different threads (Compose UI, TDLib
+         * updates and IO cleanup), so the monitor is what makes their cache and preference transitions serial.
+         */
+        private val accountLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+        private fun accountLock(accountId: String): Any =
+            accountLocks.computeIfAbsent(accountId) { Any() }
+
+        /** Must be called with the account lock held. */
+        private fun invalidateRestore(accountId: String) {
+            restoreRequests[accountId] = nextRestoreRequest.incrementAndGet()
+        }
 
         fun clearAccount(context: Context, accountId: String) {
-            unicodeCache.remove(accountId)
-            customCache.remove(accountId)
-            val prefs = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-            prefs.edit().apply {
-                remove("recent_$accountId")
-                remove("custom_recent_$accountId")
-                remove("restore_done_$accountId")
-                remove("restore_suppressed_$accountId")
-                remove("restore_attempt_$accountId")
-                if (accountId == LEGACY_ACCOUNT_ID) remove(LEGACY_RECENT_KEY)
-            }.apply()
+            // Same monitor as mergeRecovered/record/clearAll: the wipe cannot land inside a commit or vice versa.
+            synchronized(accountLock(accountId)) {
+                invalidateRestore(accountId)
+                unicodeCache.remove(accountId)
+                customCache.remove(accountId)
+                val prefs = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+                prefs.edit().apply {
+                    remove("recent_$accountId")
+                    remove("custom_recent_$accountId")
+                    remove("restore_done_$accountId")
+                    remove("restore_suppressed_$accountId")
+                    remove("restore_attempt_$accountId")
+                    if (accountId == LEGACY_ACCOUNT_ID) remove(LEGACY_RECENT_KEY)
+                }.apply()
+            }
         }
 
         internal fun clearMemoryCache() {
             unicodeCache.clear()
             customCache.clear()
+            restoreRequests.clear()
+            // accountLocks stay mapped so a concurrent clear and commit still meet on the same monitor.
         }
     }
 }

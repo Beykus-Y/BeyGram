@@ -81,10 +81,10 @@ internal fun giftChatContent(
         emoji = content.sticker?.emoji.orEmpty(),
         visual = visual(content.sticker),
     )
-    is TdApi.MessageGiftedTon -> GiftChatContent(
+    is TdApi.MessageGiftedGrams -> GiftChatContent(
         kind = GiftChatKind.Ton,
         stickerFileId = content.sticker?.sticker?.id ?: 0,
-        tonAmount = content.tonAmount.coerceAtLeast(0L),
+        tonAmount = content.gramAmount.coerceAtLeast(0L),
         emoji = content.sticker?.emoji.orEmpty(),
         visual = visual(content.sticker),
     )

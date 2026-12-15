@@ -3,6 +3,7 @@ package com.beykus.beygram.ui.screens.stories
 import com.beykus.beygram.domain.model.ChatStories
 import com.beykus.beygram.domain.model.StoryPreview
 import com.beykus.beygram.domain.model.TelegramConnectionState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,6 +21,37 @@ class StoryViewerStateTest {
         avatarColorArgb = 0L,
         stories = ids.map { preview(it) }
     )
+
+    @Test
+    fun releasingHoldKeepsManualPauseUntilExplicitResume() = runBlocking {
+        val pause = StoryPlaybackPause()
+        pause.toggleManual()
+
+        pause.holdUntilReleased {
+            assertTrue(pause.isPaused)
+            assertTrue(pause.manuallyPaused)
+        }
+
+        assertTrue(pause.isPaused)
+        pause.toggleManual()
+        assertFalse(pause.isPaused)
+    }
+
+    @Test
+    fun cancelledHoldDoesNotLeavePlaybackPaused() = runBlocking {
+        val pause = StoryPlaybackPause()
+
+        val result = runCatching {
+            pause.holdUntilReleased {
+                assertTrue(pause.isPaused)
+                assertFalse(pause.manuallyPaused)
+                throw CancellationException("gesture cancelled")
+            }
+        }
+
+        assertTrue(result.exceptionOrNull() is CancellationException)
+        assertFalse(pause.isPaused)
+    }
 
     @Test
     fun emptyListUpdateKeepsTheLastKnownAuthor() {

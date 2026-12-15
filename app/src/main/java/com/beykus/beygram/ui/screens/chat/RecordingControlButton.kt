@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -28,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
@@ -56,7 +59,17 @@ internal fun RecordingControlButton(
     onCanceling: (Boolean) -> Unit,
     onLock: () -> Unit,
     onRelease: (Boolean) -> Unit,
-    onDragOffset: (Float, Float) -> Unit = { _, _ -> }
+    onDragOffset: (Float, Float) -> Unit = { _, _ -> },
+    activeDescription: String? = null,
+    activeIcon: ImageVector? = null,
+    activeEnabled: Boolean? = null,
+    onActiveClick: (() -> Unit)? = null,
+    activeActionLabel: String? = null,
+    onActiveAction: (() -> Unit)? = null,
+    idleActionLabel: String? = null,
+    onIdleAction: (() -> Unit)? = null,
+    idleDictationAvailable: Boolean = false,
+    activeIndicator: Boolean = false,
 ) {
     val palette = beyGramPalette()
     // Material 3 draws the idle voice control as a filled tonal circle, apart from the grey field beside it.
@@ -70,6 +83,12 @@ internal fun RecordingControlButton(
     val lock by rememberUpdatedState(onLock)
     val release by rememberUpdatedState(onRelease)
     val dragOffset by rememberUpdatedState(onDragOffset)
+    val activeClick by rememberUpdatedState(onActiveClick)
+    val activeAction by rememberUpdatedState(onActiveAction)
+    val currentActiveEnabled by rememberUpdatedState(activeEnabled)
+    // Do not key pointerInput on this state: the first hold must keep its release callback.
+    val ignoreNewIndicatorGesture by rememberUpdatedState(active && activeIndicator)
+    val idleAction by rememberUpdatedState(onIdleAction)
     val cancelDistance = with(LocalDensity.current) { 92.dp.toPx() }
     val lockDistance = with(LocalDensity.current) { 72.dp.toPx() }
     val longPressTimeout = LocalViewConfiguration.current.longPressTimeoutMillis
@@ -85,25 +104,42 @@ internal fun RecordingControlButton(
     // Semantics OnClick is used by TalkBack/Switch Access; it is deliberately
     // separate from raw tap/long-press so physical Telegram-style gestures stay intact.
     Box(Modifier.size(ComposerButtonSize).semantics(mergeDescendants = true) {
-            role = Role.Button
-            contentDescription = if (active) lockLabel else startLabel
-            if (!enabled) disabled()
+            val showingIndicator = active && activeIndicator
+            if (!showingIndicator) role = Role.Button
+            contentDescription = if (active) activeDescription ?: lockLabel else startLabel
+            val clickEnabled = !showingIndicator && enabled && !(active && currentActiveEnabled == false)
+            if (!clickEnabled) {
+                if (!showingIndicator) disabled()
+            }
             else {
-                onClick(label = if (active) lockLabel else startLabel) {
-                    if (active) lock() else accessibleStart()
-                    true
+                onClick(label = if (active) activeDescription ?: lockLabel else startLabel) {
+                    if (!enabled || (active && currentActiveEnabled == false)) false
+                    else {
+                        if (active) (activeClick ?: lock).invoke() else accessibleStart()
+                        true
+                    }
                 }
                 customActions = if (active) listOf(
                     CustomAccessibilityAction(cancelLabel) { release(true); true },
-                    CustomAccessibilityAction(sendLabel) { release(false); true }
-                ) else listOf(
-                    CustomAccessibilityAction(modeLabel) { tap(); true }
-                )
+                    CustomAccessibilityAction(activeActionLabel ?: sendLabel) {
+                        if (activeActionLabel != null) activeAction?.invoke() else release(false)
+                        true
+                    }
+                ) else buildList {
+                    add(CustomAccessibilityAction(modeLabel) { tap(); true })
+                    if (idleActionLabel != null && idleAction != null) {
+                        add(CustomAccessibilityAction(idleActionLabel) {
+                            idleAction?.invoke()
+                            true
+                        })
+                    }
+                }
             }
         }.pointerInput(enabled, longPressTimeout) {
             if (!enabled) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                if (ignoreNewIndicatorGesture) return@awaitEachGesture
                 var change = down
                 val deadline = SystemClock.uptimeMillis() + longPressTimeout
                 while (change.pressed && SystemClock.uptimeMillis() < deadline) {
@@ -162,21 +198,53 @@ internal fun RecordingControlButton(
         }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(ComposerButtonSize).graphicsLayer { translationX = dragX.floatValue; translationY = dragY.floatValue }
             .clip(CircleShape).testTag("recording_control_button"), contentAlignment = Alignment.Center) {
-            ComposerMaterial(
-                when {
-                    active || canceling -> palette.danger
-                    tonal -> palette.accentSoft
-                    else -> palette.surface2
-                },
-                CircleShape, embedded = active || canceling, compactControl = true
-            )
-            Icon(if (mode == ComposerRecordingMode.Voice) Icons.Rounded.Mic else Icons.Rounded.Videocam,
-                contentDescription = null,
-                tint = when {
-                    active || canceling -> palette.onAccent
-                    tonal -> palette.accentInk
-                    else -> palette.textSecondary
-                }, modifier = Modifier.size(ComposerIconSize).testTag("recording_control_glyph"))
+            if (active && activeIndicator && activeIcon != null) {
+                // Dictation sends only via the labelled dock action. This node keeps the ongoing
+                // microphone gesture, but its face and semantics are a status indicator, not Send.
+                ComposerMaterial(
+                    if (canceling) palette.danger else palette.accentSoft,
+                    CircleShape, embedded = true, compactControl = true,
+                )
+                Icon(
+                    activeIcon, contentDescription = null,
+                    tint = if (canceling) palette.onAccent else palette.accentInk,
+                    modifier = Modifier.size(ComposerIconSize).testTag("recording_control_dictation_indicator"),
+                )
+            } else if (active && activeIcon != null) {
+                DictationVoiceSendControlFace(canSend = currentActiveEnabled ?: enabled)
+            } else {
+                ComposerMaterial(
+                    when {
+                        active || canceling -> palette.danger
+                        tonal -> palette.accentSoft
+                        else -> palette.surface2
+                    },
+                    CircleShape, embedded = active || canceling, compactControl = true
+                )
+                Box(Modifier.size(ComposerIconSize)) {
+                    Icon(
+                        if (mode == ComposerRecordingMode.Voice) Icons.Rounded.Mic else Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = when {
+                            active || canceling -> palette.onAccent
+                            tonal -> palette.accentInk
+                            else -> palette.textSecondary
+                        },
+                        modifier = Modifier.align(Alignment.Center).size(ComposerIconSize)
+                            .testTag("recording_control_glyph"),
+                    )
+                    if (!active && mode == ComposerRecordingMode.Voice && idleDictationAvailable) {
+                        Icon(
+                            Icons.Rounded.Subtitles,
+                            contentDescription = null,
+                            tint = if (tonal) palette.accentInk else palette.textPrimary,
+                            modifier = Modifier.align(Alignment.BottomEnd).size(12.dp)
+                                .background(palette.surface2, CircleShape)
+                                .testTag("dictation_recorder_hint"),
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -130,7 +130,7 @@ internal class TdMediaMapper(
     private fun thumbnail(thumb: TdApi.Thumbnail?): Int? = thumb?.file?.let(::register)
 
     fun media(content: TdApi.MessageContent, freshSpeechError: Boolean = false): MessageMedia? = when (content) {
-        is TdApi.MessagePhoto -> photoMedia(content.photo, content.hasSpoiler, content.isSecret)
+        is TdApi.MessagePhoto -> photoMedia(content.photo, content.hasSpoiler, content.isSecret, content.video)
         is TdApi.MessageVideo -> content.video.let {
             MessageMedia(MediaKind.Video, register(it.video), thumbnail(it.thumbnail), it.fileName.orEmpty(), it.mimeType.orEmpty().ifBlank { "video/mp4" }, it.width, it.height, it.duration, content.hasSpoiler, content.isSecret, minithumbnail = it.minithumbnail?.data, supportsStreaming = it.supportsStreaming)
         }
@@ -297,12 +297,13 @@ internal class TdMediaMapper(
     )
 
     /** The largest TDLib size is the file to show; the smallest size of at least 240 px is its preview. */
-    private fun photoMedia(photo: TdApi.Photo, hasSpoiler: Boolean, isSecret: Boolean): MessageMedia? {
+    private fun photoMedia(photo: TdApi.Photo, hasSpoiler: Boolean, isSecret: Boolean, livePhoto: TdApi.Video? = null): MessageMedia? {
         val sizes = photo.sizes.orEmpty().filter { it.photo != null }
         val full = sizes.maxByOrNull { it.width.toLong() * it.height }
         val preview = sizes.filter { maxOf(it.width, it.height) >= 240 }.minByOrNull { it.width.toLong() * it.height }
             ?: sizes.minByOrNull { it.width.toLong() * it.height }
-        return full?.let { MessageMedia(MediaKind.Photo, register(it.photo), preview?.photo?.let(::register), "", "image/jpeg", it.width, it.height, hasSpoiler = hasSpoiler, isSecret = isSecret, minithumbnail = photo.minithumbnail?.data) }
+        return full?.let { MessageMedia(MediaKind.Photo, register(it.photo), preview?.photo?.let(::register), "", "image/jpeg", it.width, it.height, hasSpoiler = hasSpoiler, isSecret = isSecret, minithumbnail = photo.minithumbnail?.data,
+            livePhotoVideoFileId = livePhoto?.video?.let(::register)) }
     }
 
     /** Locked bundles keep TDLib's preview and price; map every available item only after purchase. */

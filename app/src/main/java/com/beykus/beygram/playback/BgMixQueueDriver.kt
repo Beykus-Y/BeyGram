@@ -1,7 +1,10 @@
 package com.beykus.beygram.playback
 
+import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.media.bgmix.BgMixAudible
 import com.beykus.beygram.media.bgmix.BgMixPlayer
+import com.beykus.beygram.media.bgmix.BgMixSettingsStore
+import com.beykus.beygram.media.bgmix.BgMixSourceCues
 import com.beykus.beygram.media.bgmix.BgMixStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -96,6 +99,30 @@ internal class BgMixQueueDriver(private val cacheDir: File) {
     fun itemAt(index: Int): PlaybackItem? = items.getOrNull(index)
 
     /**
+     * The provider's tempo hint for [item], or null. Only a Rotor answer carries one; the native side still builds the
+     * local beat grid, phase and confidence and falls back to the full search when the narrow window is not confident.
+     */
+    private fun bpmOf(item: PlaybackItem): Double? =
+        resolveBgMixTempoPrior(item.key, BgMixSettingsStore.providerTempoEnabled.value, ProviderTracks::tempoPriorByKey)
+
+    private fun sourceCuesOf(item: PlaybackItem): BgMixSourceCues? {
+        // The existing opt-out must also keep new queue items on the fully local path.
+        if (!BgMixSettingsStore.providerTempoEnabled.value || item.growing != null) return null
+        val providerTrack = ProviderTracks.byKey(item.key)?.takeIf { it.isAvailable } ?: return null
+        val metadata = providerTrack.audioMetadata ?: return null
+        if (metadata.fade == null && metadata.mixFade == null) return null
+        return BgMixSourceCues.forResolvedOriginal(
+            playbackKey = item.key,
+            playbackPath = item.path,
+            playbackDurationSeconds = item.durationSeconds,
+            providerKey = providerTrack.key,
+            resolvedOriginalPath = LazyTrackRegistry.sourceFor(item.key)?.resolvedPath(item.key),
+            sourceDurationMs = providerTrack.durationMs,
+            metadata = metadata,
+        )
+    }
+
+    /**
      * Gives every queue item with [key] the cover [path], in the active session and in the staged one. The engine copies
      * the queue from here on every status tick, so a cover that arrives later must reach this copy too, or the next tick
      * wipes it from the player, the notification and the lock screen.
@@ -151,7 +178,7 @@ internal class BgMixQueueDriver(private val cacheDir: File) {
                 if (!created.start()) emptyList()
                 else {
                     caller.ensureActive()
-                    created.setQueue(listOf(File(file.path)))
+                    created.setQueue(listOf(File(file.path)), { bpmOf(file) }, { sourceCuesOf(file) })
                 }
             }
             caller.ensureActive()
@@ -225,7 +252,7 @@ internal class BgMixQueueDriver(private val cacheDir: File) {
         while (appendedUntil < end) {
             val index = appendedUntil
             val file = fileFor(items[index]) ?: break
-            val id = session.addTrack(File(file.path))
+            val id = session.addTrack(File(file.path), bpmOf(file), sourceCuesOf(file))
             if (id == 0L) break
             nativeIndexById = nativeIndexById + (id to index)
             items = items.toMutableList().also { it[index] = file }
@@ -506,3 +533,10 @@ internal fun bgMixAwaitsNextPage(
     repeat: PlaybackRepeatMode,
     pageInFlight: Boolean
 ): Boolean = finished && pendingIndex == null && endless && repeat == PlaybackRepeatMode.Off && pageInFlight
+
+/** A null prior selects the native analyzer's full local search. No provider lookup in Local mode. */
+internal fun resolveBgMixTempoPrior(
+    key: String,
+    providerTempoEnabled: Boolean,
+    cachedPrior: (String) -> Double?,
+): Double? = if (providerTempoEnabled) cachedPrior(key) else null

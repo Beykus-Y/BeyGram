@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import com.beykus.beygram.ui.components.Button
@@ -39,6 +41,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,6 +55,7 @@ import com.beykus.beygram.diagnostics.shareConnectionDiagnosticsOrError
 import com.beykus.beygram.domain.model.AuthState
 import com.beykus.beygram.domain.model.TelegramConnectionState
 import com.beykus.beygram.ui.components.AuthScaffold
+import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.components.TelegramQrCode
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.components.beyGramTextFieldColors
@@ -153,7 +158,12 @@ fun LoginPhoneScreen(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Phone,
-                    imeAction = ImeAction.Next
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canContinue) onContinue("+${phone.filter(Char::isDigit)}")
+                    }
                 ),
                 isError = errorMessage != null,
                 supportingText = if (errorMessage != null) {
@@ -239,6 +249,7 @@ private fun LoginModeTabs(
             .fillMaxWidth()
             .clip(styledShape(14.dp))
             .background(palette.surface2)
+            .selectableGroup()
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -270,7 +281,8 @@ private fun RowScope.LoginModeButton(
         enabled = enabled,
         modifier = Modifier
             .weight(1f)
-            .height(42.dp),
+            .height(42.dp)
+            .semantics { this.selected = selected },
         shape = styledShape(11.dp),
         contentPadding = PaddingValues(0.dp),
         colors = ButtonDefaults.textButtonColors(
@@ -339,7 +351,7 @@ private fun QrLoginPanel(
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().errorAnnouncement()
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(

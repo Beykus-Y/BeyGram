@@ -51,7 +51,7 @@ internal fun InlineBotButtons(
         if (url == null || runCatching { uri.openUri(url) }.isFailure) Toast.makeText(context, R.string.chat_link_failed, Toast.LENGTH_SHORT).show()
     }
     fun unsupported() = Toast.makeText(context, R.string.chat_bot_unsupported, Toast.LENGTH_LONG).show()
-    BotButtonRows(message.inlineKeyboard, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) { button ->
+    InlineBotButtonRows(message, enabled = !busy) { button ->
         when (button.kind) {
             BotButtonKind.Url -> open(button.value)
             BotButtonKind.User -> open("tg://user?id=${button.value}")
@@ -88,6 +88,12 @@ internal fun InlineBotButtons(
 }
 
 @Composable
+internal fun InlineBotButtonRows(message: ChatMessage, enabled: Boolean, onClick: (BotButton) -> Unit) {
+    if (message.inlineKeyboard.isEmpty()) return
+    BotButtonRows(message.inlineKeyboard, enabled, Modifier.fillMaxWidth().padding(horizontal = 4.dp), onClick)
+}
+
+@Composable
 internal fun BotButtonRows(rows: List<List<BotButton>>, enabled: Boolean, modifier: Modifier = Modifier, onClick: (BotButton) -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         rows.forEach { buttons ->
@@ -109,7 +115,7 @@ internal fun BotReplyKeyboard(
     sendGuard: StealthSendGuard,
     onOpenWebApp: ((url: String, botUserId: Long, messageId: Long, source: BotWebAppSource, buttonText: String) -> Unit)? = null
 ) {
-    if (keyboard == null || keyboard.forceReply || keyboard.rows.isEmpty()) return
+    if (keyboard == null || keyboard.rows.isEmpty()) return
     var visible by remember(chatId, keyboard.messageId) { mutableStateOf(true) }
     var busy by remember(chatId, keyboard.messageId) { mutableStateOf(false) }
     val controller = LocalSoftwareKeyboardController.current
@@ -127,7 +133,11 @@ internal fun BotReplyKeyboard(
                     val scheduled = conversation.stealthSchedulesSends()
                     busy = true
                     try {
-                        conversation.sendMessage(chatId, button.text).onSuccess {
+                        conversation.sendMessage(
+                            chatId,
+                            button.text,
+                            replyToMessageId = keyboard.messageId.takeIf { keyboard.forceReply }
+                        ).onSuccess {
                             if (scheduled) showStealthScheduledNotice(context)
                             if (keyboard.oneTime) {
                                 visible = false

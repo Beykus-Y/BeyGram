@@ -13,6 +13,7 @@ import com.beykus.beygram.domain.model.MessageSpecialContent
 import com.beykus.beygram.domain.model.UnreadMarkCounts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
@@ -103,6 +104,90 @@ class MessageHistoryStoreTest {
         store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
         store.put(message(60L, 60L))
         assertEquals(listOf(50L), store.observe(1L).value.messages.map { it.id })
+    }
+
+    @Test fun incomingBurstInAJumpWindowIsKeptOutsideWithoutDuplicatesOrReordering() {
+        val store = MessageHistoryStore()
+        store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
+        var publishes = 0
+        store.put(message(60L, 60L), beforePublish = { publishes++ })
+        store.put(message(61L, 61L))
+        // A repeated delivery of the same id replaces the kept copy instead of adding a second one.
+        store.put(message(60L, 60L).copy(text = "edited"))
+        val history = store.observe(1L).value
+        assertEquals(listOf(50L), history.messages.map { it.id })
+        assertEquals(listOf(60L, 61L), history.outsideWindowMessages.map { it.id })
+        assertEquals("edited", history.outsideWindowMessages.first().text)
+        assertEquals(1, publishes)
+        // Live updates still reach the kept copy while it waits for the newest messages to load.
+        store.update(1L, 61L) { it.copy(isEdited = true) }
+        assertTrue(store.observe(1L).value.outsideWindowMessages.last().isEdited)
+        assertEquals(listOf(50L), store.observe(1L).value.messages.map { it.id })
+    }
+
+    @Test fun keptJumpWindowMessageWinsOverAStalePageCopy() {
+        val store = MessageHistoryStore()
+        store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
+        // The newest-messages page is requested before the burst arrives; its copy of the burst is older.
+        val epoch = store.beginLoad(1L)!!
+        val requestVersion = store.version()
+        store.put(message(60L, 60L).copy(text = "live"))
+        val applied = store.finishLoad(
+            1L, listOf(message(60L, 60L).copy(text = "stale"), message(49L, 49L)),
+            hasOlder = true, requestVersion = requestVersion, epoch = epoch,
+        )
+        assertTrue(applied)
+        val messages = store.observe(1L).value.messages
+        assertEquals(listOf(49L, 50L, 60L), messages.map { it.id })
+        assertEquals("live", messages.last().text)
+    }
+
+    @Test fun deletedJumpWindowMessageStaysDeletedWhenAPageReturnsIt() {
+        val store = MessageHistoryStore()
+        store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
+        store.put(message(60L, 60L))
+        store.delete(1L, listOf(60L))
+        assertTrue(store.observe(1L).value.outsideWindowMessages.isEmpty())
+        store.finishLoad(1L, listOf(message(60L, 60L), message(49L, 49L)), hasOlder = true)
+        assertEquals(listOf(49L, 50L), store.observe(1L).value.messages.map { it.id })
+        assertTrue(store.observe(1L).value.outsideWindowMessages.isEmpty())
+    }
+
+    @Test fun jumpWindowRetentionIsBoundedKeepingTheNewestCopies() {
+        val store = MessageHistoryStore()
+        store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
+        // More arrivals than the retention bound, delivered while the jump window stays open.
+        for (id in 60L..659L) store.put(message(id, id))
+        var history = store.observe(1L).value
+        assertEquals(listOf(50L), history.messages.map { it.id })
+        assertEquals(256, history.outsideWindowMessages.size)
+        assertEquals(659L, history.outsideWindowMessages.last().id)
+        assertEquals(404L, history.outsideWindowMessages.first().id)
+        // A repeated delivery of a kept id updates it in place instead of growing the kept list.
+        store.put(message(659L, 659L).copy(text = "edited"))
+        history = store.observe(1L).value
+        assertEquals(256, history.outsideWindowMessages.size)
+        assertEquals("edited", history.outsideWindowMessages.last().text)
+    }
+
+    @Test fun jumpWindowArrivalDoesNotRebuildTheVisibleWindowOrUnrelatedKeptCopies() {
+        val store = MessageHistoryStore()
+        store.replaceWithWindow(1L, listOf(message(50L, 50L)), reachesLatest = false)
+        store.recordOutsideWindow(1L, listOf(message(5L, 5L)))
+        val before = store.observe(1L).value
+        store.put(message(60L, 60L))
+        val afterJumpArrival = store.observe(1L).value
+        // The visible timeline keeps its list instance, so its readers do not re-derive rows for an outside arrival.
+        assertSame(before.messages, afterJumpArrival.messages)
+        assertEquals(listOf(50L), afterJumpArrival.messages.map { it.id })
+
+        // An unrelated incoming message in the normal window leaves the kept list instance untouched.
+        store.restartFromLatest(1L)
+        store.finishLoad(1L, listOf(message(60L, 60L), message(50L, 50L), message(49L, 49L)), hasOlder = true)
+        val inWindow = store.observe(1L).value
+        store.put(message(61L, 61L))
+        assertSame(inWindow.outsideWindowMessages, store.observe(1L).value.outsideWindowMessages)
+        assertEquals(listOf(49L, 50L, 60L, 61L), store.observe(1L).value.messages.map { it.id })
     }
 
     @Test fun sentConfirmationReplacesUnsentMessageInsideAJumpWindow() {
@@ -299,6 +384,53 @@ class MessageHistoryStoreTest {
         history.finishLoad(1L, listOf(event), hasOlder = false)
         history.put(event)
         assertEquals("Создана тема", history.observe(1L).value.messages.single().serviceText)
+    }
+
+    @Test fun updatingOneWindowReusesTheUntouchedListAndPreservesRowOrder() {
+        val store = MessageHistoryStore()
+        store.put(message(1L))
+        store.put(message(2L))
+        store.recordOutsideWindow(1L, listOf(message(5L)))
+        val flow = store.observe(1L)
+        val original = flow.value
+
+        store.update(1L, 2L) { it.copy(isEdited = true) }
+        val edited = flow.value
+        assertSame(original.outsideWindowMessages, edited.outsideWindowMessages)
+        assertSame(original.messages.first(), edited.messages.first())
+        assertEquals(listOf(1L, 2L), edited.messages.map { it.id })
+        assertTrue(edited.messages.last().isEdited)
+
+        store.update(1L, 5L) { it.copy(isEdited = true) }
+        assertSame(edited.messages, flow.value.messages)
+        assertTrue(flow.value.outsideWindowMessages.single().isEdited)
+    }
+
+    @Test fun updateKeepsBothCopiesOfAMessageCurrent() {
+        val store = MessageHistoryStore()
+        store.put(message(1L).copy(text = "inside"))
+        store.recordOutsideWindow(1L, listOf(message(1L).copy(text = "outside")))
+        store.update(1L, 1L) { it.copy(text = it.text + " updated") }
+        val history = store.observe(1L).value
+        assertEquals("inside updated", history.messages.single().text)
+        assertEquals("outside updated", history.outsideWindowMessages.single().text)
+    }
+
+    @Test fun noOpPreservesTheEmittedInstanceButStillProtectsAgainstAnInFlightPage() {
+        val store = MessageHistoryStore()
+        store.put(message(1L).copy(isEdited = true))
+        store.beginLoad(1L)
+        val requestVersion = store.version()
+        val flow = store.observe(1L)
+        val original = flow.value
+
+        store.update(1L, 42L) { error("Unknown ID must not call the transform") }
+        assertEquals(requestVersion, store.version())
+        store.update(1L, 1L) { it.copy() }
+        assertSame(original, flow.value)
+        assertTrue(store.version() > requestVersion)
+        store.finishLoad(1L, listOf(message(1L)), hasOlder = false, requestVersion = requestVersion)
+        assertTrue(flow.value.messages.single().isEdited)
     }
 
     @Test fun outsideWindowCommentsTakeUpdatesWithoutJoiningTheWindow() {

@@ -19,7 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -134,6 +134,8 @@ private fun ChartPlot(
     val axis = remember(chart) { chartAxis(chart) }
     val axisStart = axis.first
     val axisEnd = axis.second
+    // Paths depend on the chart data, the kind and the pixel size, not on the palette; a redraw at the same size reuses them.
+    val geometryCache = remember(chart) { StatisticsChartGeometryCache() }
 
     Text(
         rangeLabel,
@@ -159,7 +161,7 @@ private fun ChartPlot(
                 Modifier.fillMaxWidth().height(PlotHeight)
                     .semantics { contentDescription = description }
             ) {
-                drawStatisticsChart(chart, series, palette, range.first, range.second)
+                drawStatisticsChart(chart, series, palette, range.first, range.second, geometryCache)
             }
             if (axisStart != null && axisEnd != null) {
                 Row(Modifier.fillMaxWidth().padding(top = 3.dp)) {
@@ -309,32 +311,70 @@ private fun chartAxis(chart: ChannelStatisticsChart): ChartAxis {
 
 private const val MIN_CHART_TIMESTAMP = 1_000_000_000_000L
 
+/** The key covers everything that changes path coordinates: data, kind, pixel size and density. */
+internal data class StatisticsChartGeometryKey(
+    val chart: ChannelStatisticsChart,
+    val series: List<ChannelChartSeries>,
+    val width: Float,
+    val height: Float,
+    val density: Float,
+    val minValue: Long,
+    val maxValue: Long
+)
+
+/** Keeps the prepared paths across draws until the chart, its mode or the canvas geometry changes. */
+internal class StatisticsChartGeometryCache {
+    private var key: StatisticsChartGeometryKey? = null
+    private var geometry: StatisticsChartGeometry? = null
+
+    fun get(key: StatisticsChartGeometryKey, build: () -> StatisticsChartGeometry): StatisticsChartGeometry {
+        val cached = geometry
+        if (cached != null && this.key == key) return cached
+        return build().also {
+            geometry = it
+            this.key = key
+        }
+    }
+}
+
+internal data class StatisticsChartGeometry(val layers: List<ChartLayer>)
+
+internal sealed interface ChartLayer {
+    val seriesIndex: Int
+
+    data class Line(val path: Path, override val seriesIndex: Int) : ChartLayer
+    data class Fill(val path: Path, override val seriesIndex: Int, val alpha: Float) : ChartLayer
+    data class Dot(val center: Offset, override val seriesIndex: Int) : ChartLayer
+    data class Bar(val rect: Rect, override val seriesIndex: Int) : ChartLayer
+}
+
 private fun DrawScope.drawStatisticsChart(
     chart: ChannelStatisticsChart,
     series: List<ChannelChartSeries>,
     palette: BeyGramPalette,
     minValue: Long,
-    maxValue: Long
+    maxValue: Long,
+    cache: StatisticsChartGeometryCache
 ) {
-    val allPoints = series.flatMap { it.points }
-    if (allPoints.isEmpty()) return
-    val minX = allPoints.minOf { it.x }
-    val maxX = allPoints.maxOf { it.x }
+    if (size.width <= 0f || size.height <= 0f) return
+    val geometry = cache.get(
+        StatisticsChartGeometryKey(
+            chart = chart,
+            series = series,
+            width = size.width,
+            height = size.height,
+            density = density,
+            minValue = minValue,
+            maxValue = maxValue
+        )
+    ) {
+        buildStatisticsChartGeometry(chart, series, size.width, size.height, density, minValue, maxValue)
+    }
     val left = 2.dp.toPx()
     val right = size.width - 2.dp.toPx()
     val top = 4.dp.toPx()
     val bottom = size.height - 4.dp.toPx()
-    val width = (right - left).coerceAtLeast(1f)
     val height = (bottom - top).coerceAtLeast(1f)
-    val valueSpan = (maxValue - minValue).coerceAtLeast(1L).toFloat()
-
-    fun x(value: Long): Float = if (maxX == minX) {
-        left + width / 2f
-    } else {
-        left + (value - minX).toFloat() / (maxX - minX).toFloat() * width
-    }
-
-    fun y(value: Long): Float = bottom - (value - minValue).toFloat() / valueSpan * height
 
     repeat(3) { index ->
         val gridY = top + height * index / 2f
@@ -346,135 +386,194 @@ private fun DrawScope.drawStatisticsChart(
         )
     }
 
+    geometry.layers.forEach { layer ->
+        val color = seriesColor(palette, layer.seriesIndex)
+        when (layer) {
+            is ChartLayer.Line -> drawPath(layer.path, color, style = seriesStroke(layer.seriesIndex))
+            is ChartLayer.Fill -> drawPath(layer.path, color.copy(alpha = layer.alpha))
+            is ChartLayer.Dot -> drawCircle(color, radius = 2.5.dp.toPx(), center = layer.center)
+            is ChartLayer.Bar -> {
+                val fill = if (layer.seriesIndex == 0) color else color.copy(alpha = 0.35f)
+                drawRect(color = fill, topLeft = layer.rect.topLeft, size = layer.rect.size)
+                if (layer.seriesIndex > 0) {
+                    // Later series also get a dashed edge, so they stay apart without colour.
+                    drawRect(
+                        color = color,
+                        topLeft = layer.rect.topLeft,
+                        size = layer.rect.size,
+                        style = seriesStroke(layer.seriesIndex)
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun buildStatisticsChartGeometry(
+    chart: ChannelStatisticsChart,
+    series: List<ChannelChartSeries>,
+    width: Float,
+    height: Float,
+    density: Float,
+    minValue: Long,
+    maxValue: Long
+): StatisticsChartGeometry {
+    val allPoints = series.flatMap { it.points }
+    if (allPoints.isEmpty()) return StatisticsChartGeometry(emptyList())
+    val minX = allPoints.minOf { it.x }
+    val maxX = allPoints.maxOf { it.x }
+    val left = 2f * density
+    val right = width - 2f * density
+    val top = 4f * density
+    val bottom = height - 4f * density
+    val plotWidth = (right - left).coerceAtLeast(1f)
+    val plotHeight = (bottom - top).coerceAtLeast(1f)
+    val valueSpan = (maxValue - minValue).coerceAtLeast(1L).toFloat()
+
+    fun x(value: Long): Float = if (maxX == minX) {
+        left + plotWidth / 2f
+    } else {
+        left + (value - minX).toFloat() / (maxX - minX).toFloat() * plotWidth
+    }
+
+    fun y(value: Long): Float = bottom - (value - minValue).toFloat() / valueSpan * plotHeight
+
+    val layers = mutableListOf<ChartLayer>()
     when (chart.kind) {
         ChannelChartKind.Line, ChannelChartKind.Step -> {
             if (chart.yScaled && series.size > 1) {
-                drawScaledLines(chart, series, palette, ::x, top, bottom)
+                val scaledHeight = (bottom - top).coerceAtLeast(1f)
+                series.forEachIndexed { index, item ->
+                    val points = item.points
+                    if (points.isEmpty()) return@forEachIndexed
+                    val seriesMin = points.minOf { it.value }
+                    val seriesMax = points.maxOf { it.value }
+                    val span = (seriesMax - seriesMin).coerceAtLeast(1L).toFloat()
+                    fun scaledY(value: Long): Float = bottom - (value - seriesMin).toFloat() / span * scaledHeight
+                    if (points.size == 1) {
+                        layers += ChartLayer.Dot(Offset(x(points[0].x), scaledY(points[0].value)), index)
+                        return@forEachIndexed
+                    }
+                    val path = Path()
+                    path.moveTo(x(points.first().x), scaledY(points.first().value))
+                    for (pointIndex in 1 until points.size) {
+                        val previous = points[pointIndex - 1]
+                        val current = points[pointIndex]
+                        val px = x(current.x)
+                        if (chart.kind == ChannelChartKind.Step) {
+                            path.lineTo(px, scaledY(previous.value))
+                        }
+                        path.lineTo(px, scaledY(current.value))
+                    }
+                    layers += ChartLayer.Line(path, index)
+                }
             } else {
-                drawLines(chart, series, palette, ::x, ::y)
+                series.forEachIndexed { index, item ->
+                    val points = item.points
+                    if (points.isEmpty()) return@forEachIndexed
+                    if (points.size == 1) {
+                        layers += ChartLayer.Dot(Offset(x(points[0].x), y(points[0].value)), index)
+                        return@forEachIndexed
+                    }
+                    val path = Path()
+                    path.moveTo(x(points.first().x), y(points.first().value))
+                    for (pointIndex in 1 until points.size) {
+                        val previous = points[pointIndex - 1]
+                        val current = points[pointIndex]
+                        val px = x(current.x)
+                        if (chart.kind == ChannelChartKind.Step) {
+                            path.lineTo(px, y(previous.value))
+                        }
+                        path.lineTo(px, y(current.value))
+                    }
+                    layers += ChartLayer.Line(path, index)
+                }
             }
         }
-        ChannelChartKind.Area -> drawAreas(chart, series, palette, ::x, ::y)
-        ChannelChartKind.Bar -> drawBars(series, palette, ::y)
-    }
-}
-
-/** TDLib's y_scaled graphs compare series shapes, not absolute values, so each line fills the height. */
-private fun DrawScope.drawScaledLines(
-    chart: ChannelStatisticsChart,
-    series: List<ChannelChartSeries>,
-    palette: BeyGramPalette,
-    x: (Long) -> Float,
-    top: Float,
-    bottom: Float
-) {
-    val height = (bottom - top).coerceAtLeast(1f)
-    series.forEachIndexed { index, item ->
-        val points = item.points
-        if (points.isEmpty()) return@forEachIndexed
-        val color = seriesColor(palette, index)
-        val minValue = points.minOf { it.value }
-        val maxValue = points.maxOf { it.value }
-        val span = (maxValue - minValue).coerceAtLeast(1L).toFloat()
-        fun scaledY(value: Long): Float = bottom - (value - minValue).toFloat() / span * height
-        if (points.size == 1) {
-            drawCircle(color, radius = 2.5.dp.toPx(), center = Offset(x(points[0].x), scaledY(points[0].value)))
-            return@forEachIndexed
+        ChannelChartKind.Area -> {
+            if (series.isNotEmpty()) {
+                val base = series.first().points
+                if (base.isNotEmpty()) {
+                    val count = base.size
+                    if (chart.stacked) {
+                        val cumulative = LongArray(count)
+                        series.forEachIndexed { index, item ->
+                            val upper = LongArray(count) { pointIndex ->
+                                cumulative[pointIndex] + (item.points.getOrNull(pointIndex)?.value ?: 0L)
+                            }
+                            val area = Path()
+                            for (pointIndex in 0 until count) {
+                                val px = x(base[pointIndex].x)
+                                val py = y(upper[pointIndex])
+                                if (pointIndex == 0) area.moveTo(px, py) else area.lineTo(px, py)
+                            }
+                            for (pointIndex in count - 1 downTo 0) {
+                                area.lineTo(x(base[pointIndex].x), y(cumulative[pointIndex]))
+                            }
+                            area.close()
+                            layers += ChartLayer.Fill(area, index, 0.35f)
+                            layers += ChartLayer.Line(upperLine(base, upper, ::x, ::y), index)
+                            upper.copyInto(cumulative)
+                        }
+                    } else {
+                        val baseline = y(0L)
+                        series.forEachIndexed { index, item ->
+                            if (item.points.isEmpty()) return@forEachIndexed
+                            val area = Path()
+                            area.moveTo(x(item.points.first().x), baseline)
+                            item.points.forEach { point -> area.lineTo(x(point.x), y(point.value)) }
+                            area.lineTo(x(item.points.last().x), baseline)
+                            area.close()
+                            layers += ChartLayer.Fill(area, index, 0.18f)
+                            val line = Path()
+                            item.points.forEachIndexed { pointIndex, point ->
+                                if (pointIndex == 0) line.moveTo(x(point.x), y(point.value))
+                                else line.lineTo(x(point.x), y(point.value))
+                            }
+                            layers += ChartLayer.Line(line, index)
+                        }
+                    }
+                }
+            }
         }
-        val path = Path()
-        path.moveTo(x(points.first().x), scaledY(points.first().value))
-        for (pointIndex in 1 until points.size) {
-            val previous = points[pointIndex - 1]
-            val current = points[pointIndex]
-            val px = x(current.x)
-            if (chart.kind == ChannelChartKind.Step) {
-                path.lineTo(px, scaledY(previous.value))
+        ChannelChartKind.Bar -> {
+            val count = series.firstOrNull()?.points?.size ?: 0
+            if (count > 0) {
+                val barLeft = 2f * density
+                val barWidthTotal = width - 4f * density
+                val groupWidth = barWidthTotal / count
+                val barWidth = (groupWidth * 0.72f).coerceAtLeast(1f)
+                val positive = LongArray(count)
+                val negative = LongArray(count)
+                series.forEachIndexed { seriesIndex, item ->
+                    for (index in 0 until count) {
+                        val value = item.points.getOrNull(index)?.value ?: 0L
+                        if (value == 0L) continue
+                        val barTop: Long
+                        val barBottom: Long
+                        if (value > 0L) {
+                            barBottom = positive[index]
+                            barTop = barBottom + value
+                            positive[index] = barTop
+                        } else {
+                            barTop = negative[index]
+                            barBottom = barTop + value
+                            negative[index] = barBottom
+                        }
+                        val topY = y(max(barTop, barBottom))
+                        val bottomY = y(min(barTop, barBottom))
+                        val barHeight = (bottomY - topY).coerceAtLeast(1f)
+                        val leftEdge = barLeft + groupWidth * index + (groupWidth - barWidth) / 2f
+                        layers += ChartLayer.Bar(
+                            Rect(leftEdge, topY, leftEdge + barWidth, topY + barHeight),
+                            seriesIndex
+                        )
+                    }
+                }
             }
-            path.lineTo(px, scaledY(current.value))
-        }
-        drawPath(path, color, style = seriesStroke(index))
-    }
-}
-
-private fun DrawScope.drawLines(
-    chart: ChannelStatisticsChart,
-    series: List<ChannelChartSeries>,
-    palette: BeyGramPalette,
-    x: (Long) -> Float,
-    y: (Long) -> Float
-) {
-    series.forEachIndexed { index, item ->
-        val points = item.points
-        val color = seriesColor(palette, index)
-        if (points.size == 1) {
-            drawCircle(color, radius = 2.5.dp.toPx(), center = Offset(x(points[0].x), y(points[0].value)))
-            return@forEachIndexed
-        }
-        val path = Path()
-        path.moveTo(x(points.first().x), y(points.first().value))
-        for (pointIndex in 1 until points.size) {
-            val previous = points[pointIndex - 1]
-            val current = points[pointIndex]
-            val px = x(current.x)
-            if (chart.kind == ChannelChartKind.Step) {
-                path.lineTo(px, y(previous.value))
-            }
-            path.lineTo(px, y(current.value))
-        }
-        drawPath(path, color, style = seriesStroke(index))
-    }
-}
-
-private fun DrawScope.drawAreas(
-    chart: ChannelStatisticsChart,
-    series: List<ChannelChartSeries>,
-    palette: BeyGramPalette,
-    x: (Long) -> Float,
-    y: (Long) -> Float
-) {
-    if (series.isEmpty()) return
-    val base = series.first().points
-    if (base.isEmpty()) return
-    val count = base.size
-    if (chart.stacked) {
-        val cumulative = LongArray(count)
-        series.forEachIndexed { index, item ->
-            val color = seriesColor(palette, index)
-            val upper = LongArray(count) { pointIndex ->
-                cumulative[pointIndex] + (item.points.getOrNull(pointIndex)?.value ?: 0L)
-            }
-            val area = Path()
-            for (pointIndex in 0 until count) {
-                val px = x(base[pointIndex].x)
-                val py = y(upper[pointIndex])
-                if (pointIndex == 0) area.moveTo(px, py) else area.lineTo(px, py)
-            }
-            for (pointIndex in count - 1 downTo 0) {
-                area.lineTo(x(base[pointIndex].x), y(cumulative[pointIndex]))
-            }
-            area.close()
-            drawPath(area, color.copy(alpha = 0.35f))
-            drawPath(upperLine(base, upper, x, y), color, style = seriesStroke(index))
-            upper.copyInto(cumulative)
-        }
-    } else {
-        val baseline = y(0L)
-        series.forEachIndexed { index, item ->
-            val color = seriesColor(palette, index)
-            val area = Path()
-            area.moveTo(x(item.points.first().x), baseline)
-            item.points.forEach { point -> area.lineTo(x(point.x), y(point.value)) }
-            area.lineTo(x(item.points.last().x), baseline)
-            area.close()
-            drawPath(area, color.copy(alpha = 0.18f))
-            val line = Path()
-            item.points.forEachIndexed { pointIndex, point ->
-                if (pointIndex == 0) line.moveTo(x(point.x), y(point.value))
-                else line.lineTo(x(point.x), y(point.value))
-            }
-            drawPath(line, color, style = seriesStroke(index))
         }
     }
+    return StatisticsChartGeometry(layers)
 }
 
 private fun upperLine(
@@ -490,50 +589,6 @@ private fun upperLine(
         if (index == 0) path.moveTo(px, py) else path.lineTo(px, py)
     }
     return path
-}
-
-private fun DrawScope.drawBars(
-    series: List<ChannelChartSeries>,
-    palette: BeyGramPalette,
-    y: (Long) -> Float
-) {
-    val count = series.firstOrNull()?.points?.size ?: return
-    if (count == 0) return
-    val left = 2.dp.toPx()
-    val width = size.width - 4.dp.toPx()
-    val groupWidth = width / count
-    val barWidth = (groupWidth * 0.72f).coerceAtLeast(1f)
-    val positive = LongArray(count)
-    val negative = LongArray(count)
-    series.forEachIndexed { seriesIndex, item ->
-        val color = seriesColor(palette, seriesIndex)
-        for (index in 0 until count) {
-            val value = item.points.getOrNull(index)?.value ?: 0L
-            if (value == 0L) continue
-            val top: Long
-            val bottom: Long
-            if (value > 0L) {
-                bottom = positive[index]
-                top = bottom + value
-                positive[index] = top
-            } else {
-                top = negative[index]
-                bottom = top + value
-                negative[index] = bottom
-            }
-            val topY = y(max(top, bottom))
-            val bottomY = y(min(top, bottom))
-            val barHeight = (bottomY - topY).coerceAtLeast(1f)
-            val barLeft = left + groupWidth * index + (groupWidth - barWidth) / 2f
-            val barSize = Size(barWidth, barHeight)
-            val fill = if (seriesIndex == 0) color else color.copy(alpha = 0.35f)
-            drawRect(color = fill, topLeft = Offset(barLeft, topY), size = barSize)
-            if (seriesIndex > 0) {
-                // Later series also get a dashed edge, so they stay apart without colour.
-                drawRect(color = color, topLeft = Offset(barLeft, topY), size = barSize, style = seriesStroke(seriesIndex))
-            }
-        }
-    }
 }
 
 /** Solid line for the first series; the other series add a dash pattern so they stay apart without colour. */

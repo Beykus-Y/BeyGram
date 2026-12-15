@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
@@ -50,7 +51,9 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
     /** Chat bubbles start multi-select on long press; other callers keep their own long-press action. */
     longPressSelects: Boolean = false, onReplyClick: (MessageReply) -> Unit = {}, onPlayed: () -> Unit = {}, onRetry: () -> Unit = {}, onReply: ((Long) -> Unit)? = null, onReaction: (Long, ReactionOption) -> Unit, observeCustomEmoji: (Long) -> StateFlow<CustomEmoji?>, inlineContent: @Composable () -> Unit = {},
     onSenderClick: (() -> Unit)? = null,
-    loadQuickReactions: (suspend (Long, Long) -> Result<List<ReactionOption>>)? = null,
+    loadQuickReactions: (suspend (Long, Long) -> Result<ReactionOption?>)? = null,
+    onViewReactionParticipants: ((Long, ReactionOption) -> Unit)? = null,
+    onQuickReaction: ((Long, ReactionOption) -> Unit)? = null,
     quickReactionAcrossRow: Boolean = false,
     /** Callers pass the chat/grouping decision; the sender name itself stays available for replies, search and profiles. */
     showSenderHeader: Boolean = true,
@@ -99,7 +102,9 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
     hideForContextScene: Boolean = false,
     contextTextSelection: MessageContextTextSelection? = null,
     contextScenePassive: Boolean = false,
-    protectedSpeech: Boolean = false
+    protectedSpeech: Boolean = false,
+    localSpeech: LocalSpeechUi? = null,
+    contextBubbleMinHeight: Dp = 0.dp
 ) {
     val palette = beyGramPalette()
     val metrics = LocalBubbleMetrics.current
@@ -117,6 +122,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
     val isWave = remember(message.id, message.text, message.entities, message.isForwarded, message.senderId, waveAccountId) { waveAccountId != null && bgWaveStateOf(message) != null }
     val showText = hasText && special !is MessageSpecialContent.Contact && !isWave
     val circle = message.media?.kind == MediaKind.VideoNote
+    val hasLocalVoice = localSpeech != null && message.media?.kind == MediaKind.Voice
     // Стикер лежит без пузыря: ни цвета, ни ширины фото.
     val stickerMedia = message.media?.takeIf { it.kind == MediaKind.Sticker }
     val sticker = stickerMedia != null
@@ -161,7 +167,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
     }
     val mediaFlightModifier = composerMediaLaunchModifier(composerMediaLaunch, onComposerMediaLaunchFinished)
     val quickReaction = if (loadQuickReactions != null && !selectionMode && message.sendState == MessageSendState.Sent) {
-        rememberBubbleQuickReaction(message, loadQuickReactions, onReaction)
+        rememberBubbleQuickReaction(message, loadQuickReactions, onQuickReaction ?: onReaction)
     } else null
     Column(
         Modifier.fillMaxWidth()
@@ -178,8 +184,9 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
             Box(swipe) {
                 BubbleLayout(
                     Modifier.testTag("message-bubble:${message.id}")
+                        .then(if (contextBubbleMinHeight > 0.dp) Modifier.heightIn(min = contextBubbleMinHeight) else Modifier)
                         .widthIn(max = if (circle) androidx.compose.ui.unit.Dp.Infinity else bubbleMax)
-                        .then(if (message.media != null && !circle && !sticker)
+                        .then(if (message.media != null && !circle && !sticker && !hasLocalVoice)
                              Modifier.width(mediaSize?.width ?: if (message.media.kind == MediaKind.Audio) 280.dp else 244.dp) else Modifier)
                         .then(mediaFlightModifier).clip(shape)
                         .then(if (hideForContextScene) Modifier.alpha(0f) else Modifier)
@@ -232,9 +239,12 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                         // Media sits flush against the bubble's top and side edges; text keeps its own padding.
                         message.media?.let { original ->
                             val isSpeech = original.kind == MediaKind.Voice || original.kind == MediaKind.VideoNote
-                            val media = if (isSpeech && (protectedSpeech || message.isViewOnce)) {
+                            val protectedMedia = if (isSpeech && (protectedSpeech || message.isViewOnce)) {
                                 original.copy(isSecret = true)
                             } else original
+                            val media = if (isSpeech && localSpeech != null) {
+                                protectedMedia.copy(transcriptionText = "", transcriptionPending = null, transcriptionError = null)
+                            } else protectedMedia
                             if (media.kind == MediaKind.VideoNote) VideoNoteBubble(media, observeFile, onDownloadFile,
                                 onPlayed = onPlayed,
                                 onLongPress = if (selectionMode) onToggleSelection else onActions,
@@ -251,7 +261,8 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                                 onTranscribe = onTranscribe,
                                 onRateTranscription = onRateTranscription,
                                 speechRecognitionUi = speechRecognitionUi,
-                                autoDownloadFile = onAutoDownloadFile, outgoing = message.isOutgoing, viewOnce = message.isViewOnce)
+                                autoDownloadFile = onAutoDownloadFile, outgoing = message.isOutgoing, viewOnce = message.isViewOnce,
+                                localSpeech = localSpeech)
                             else MediaPreview(media, observeFile, onDownloadFile,
                                 onOpen = if (selectionMode) onToggleSelection else onOpen,
                                 onLongPress = if (selectionMode) onToggleSelection else onActions,
@@ -270,11 +281,13 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                                     stickerMedia?.let { stickerMedia ->
                                         { if (selectionMode) onToggleSelection() else callback(stickerMedia) }
                                     }
-                                }, selectionActive = selectionMode, mediaSize = mediaSize)
+                                }, selectionActive = selectionMode, mediaSize = mediaSize, localSpeech = localSpeech,
+                                allowSharedStillPhoto = message.mediaAlbumId == 0L && message.canBeSaved &&
+                                    !message.isViewOnce && message.selfDestruct == null)
                         }
                         message.expiredMediaKind?.let { kind -> ExpiredMediaCard(kind) }
                         // Без текста и ответа под фото нет строки: время уже стоит поверх него.
-                        if (showText || renderedSpecial != null || message.reply != null || (!overlayMeta && !compactCollection)) Column(Modifier.padding(start = metrics.textInset, end = metrics.textInset, top = bodyTopInset)) {
+                        if (showText || renderedSpecial != null || message.reply != null || (!overlayMeta && !compactCollection && !hasLocalVoice)) Column(Modifier.padding(start = metrics.textInset, end = metrics.textInset, top = bodyTopInset)) {
                             message.reply?.let { reply ->
                                 ReplyQuote(
                                     reply = reply,
@@ -316,7 +329,10 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                                     } else null
                                     val textModifier = if (lastLineMeta && message.reply != null) Modifier.fillMaxWidth() else Modifier
                                     if (contextTextSelection != null && showText) {
-                                        SelectableMessageBody(contextTextSelection, textModifier, trailingMetadata)
+                                        SelectableMessageBody(
+                                            contextTextSelection, textModifier, trailingMetadata,
+                                            observeCustomEmoji, observeFile, onDownloadFile
+                                        )
                                     } else if (trailingMetadata != null && message.entities.isEmpty()) {
                                         PlainMessageWithMeta(message.text, textModifier, trailingMetadata)
                                     } else if (showText) {
@@ -336,6 +352,7 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                                     onRetry = { onTranslationRetry?.invoke() },
                                     onCancel = { onTranslationCancel?.invoke() },
                                     onDismiss = { onTranslationDismiss?.invoke() },
+                                    passive = contextScenePassive,
                                     messageId = message.id,
                                     observeCustomEmoji = observeCustomEmoji,
                                     observeFile = observeFile,
@@ -359,8 +376,13 @@ internal fun MessageBubble(message: ChatMessage, observeFile: (Int) -> StateFlow
                         // Compact pills keep their Compose-expanded touch targets.
                         if (!selectionMode) MessageReactionChips(
                             message.reactions, observeCustomEmoji, observeFile, onDownloadFile,
+                            motionMessageId = message.id,
                             onToggle = { onReaction(message.id, it) },
-                            modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp)
+                            onViewParticipants = onViewReactionParticipants
+                                ?.takeIf { message.canViewReactionParticipants && message.selfDestruct == null }
+                                ?.let { open -> { option -> open(message.id, option) } },
+                            modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
+                            interactive = !contextScenePassive
                         )
                     }
                 },

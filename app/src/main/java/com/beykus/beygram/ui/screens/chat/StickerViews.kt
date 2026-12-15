@@ -8,9 +8,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -136,12 +140,18 @@ internal fun TgsSticker(
     playing: Boolean = true,
     iterations: Int = LottieConstants.IterateForever,
     poster: (@Composable () -> Unit)? = null,
+    retainProgressOnPause: Boolean = false,
     fallback: @Composable () -> Unit
 ) {
-    if (!playing && poster != null) {
+    val retainLoaded = if (retainProgressOnPause) {
+        var activated by remember(path) { mutableStateOf(false) }
+        if (playing && !activated) SideEffect { activated = true }
+        activated
+    } else false
+    if (!playing && poster != null && !retainLoaded) {
         Box(modifier, contentAlignment = Alignment.Center) { poster() }
     } else {
-        TgsAnimation(path, modifier, playing, iterations, poster, fallback)
+        TgsAnimation(path, modifier, playing, iterations, poster, retainProgressOnPause, fallback)
     }
 }
 
@@ -152,6 +162,7 @@ private fun TgsAnimation(
     playing: Boolean,
     iterations: Int,
     poster: (@Composable () -> Unit)?,
+    retainProgressOnPause: Boolean,
     fallback: @Composable () -> Unit
 ) {
     // produceState keeps its previous value when path changes, so the producer always asks the cache instead of trusting
@@ -165,7 +176,8 @@ private fun TgsAnimation(
         return
     }
     val composition = result.getOrNull()
-    if (composition != null) LottieSticker(composition, modifier, playing, iterations) else fallback()
+    if (composition != null) LottieSticker(composition, modifier, playing, iterations, retainProgressOnPause)
+    else fallback()
 }
 
 @Composable
@@ -173,11 +185,17 @@ private fun LottieSticker(
     composition: LottieComposition,
     modifier: Modifier,
     playing: Boolean,
-    iterations: Int
+    iterations: Int,
+    retainProgressOnPause: Boolean
 ) {
-    val progress by animateLottieCompositionAsState(composition, isPlaying = playing, restartOnPlay = true, iterations = iterations)
-    // Not playing means the first frame, so a paused sticker never keeps the frame it had when it left the screen.
-    LottieAnimation(composition = composition, progress = { if (playing) progress else 0f }, modifier = modifier)
+    val progress by animateLottieCompositionAsState(
+        composition, isPlaying = playing, restartOnPlay = !retainProgressOnPause, iterations = iterations,
+    )
+    LottieAnimation(
+        composition = composition,
+        progress = { if (playing || retainProgressOnPause) progress else 0f },
+        modifier = modifier,
+    )
 }
 
 /**
@@ -262,7 +280,7 @@ private fun CustomEmojiPoster(
     downloadFile: (Int) -> Unit,
     fallback: @Composable () -> Unit
 ) {
-    val thumbnail by remember(thumbnailFileId) { observeFile(thumbnailFileId) }.collectAsStateWithLifecycle()
+    val thumbnail by remember(thumbnailFileId, observeFile) { observeFile(thumbnailFileId) }.collectAsStateWithLifecycle()
     val thumbnailPath = thumbnail.localPath
     if (thumbnailPath == null) {
         CustomEmojiAutoDownload(
@@ -273,7 +291,14 @@ private fun CustomEmojiPoster(
         )
         fallback()
     } else {
-        LocalMediaImage(thumbnailPath, modifier, fit = true, maxDimension = maxDimensionPx, animate = false)
+        // A static emoji poster is tied to this asset: do not hold artwork from the previous path
+        // while a replacement decodes, or retain it if the replacement fails.
+        key(thumbnailFileId, thumbnailPath) {
+            LocalMediaImage(
+                thumbnailPath, modifier, fit = true, maxDimension = maxDimensionPx, animate = false,
+                failurePlaceholder = fallback,
+            )
+        }
     }
 }
 

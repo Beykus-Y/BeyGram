@@ -153,6 +153,7 @@ fun GiftsScreen(
     toggleGiftSaved: suspend (String, Boolean) -> Result<Unit> = { _, _ -> Result.failure(UnsupportedOperationException()) },
     setPinnedGifts: suspend (List<String>) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
     initialTab: GiftsScreenTab = GiftsScreenTab.Received,
+    loadUpgradeExamples: (suspend (Long) -> Result<com.beykus.beygram.domain.model.GiftUpgradeExamples>)? = null,
     loadReceivedPage: suspend (collectionId: Int, filter: ReceivedGiftFilter, sort: ReceivedGiftSort, offset: String) -> Result<ReceivedGiftsPage> =
         { _, _, _, offset -> loadMoreReceived(offset) }
 ) {
@@ -654,7 +655,7 @@ fun GiftsScreen(
                                         .errorAnnouncement()
                                 )
                             }
-                        } else if (gifts.received.isEmpty() && !loadingReceivedFilter) {
+                        } else if (gifts.received.isEmpty() && !loadingReceivedFilter && receivedNextOffset.isBlank()) {
                             item("received_empty") {
                                 Text(
                                     stringResource(R.string.gifts_received_empty),
@@ -694,6 +695,9 @@ fun GiftsScreen(
                                     }
                                 }
                             }
+                        }
+                        // A successful Save/Hide can remove the last visible row without exhausting this filter.
+                        if (!gifts.receivedUnavailable) {
                             if (receivedNextOffset.isNotBlank()) item("received_more") {
                                 TextButton(
                                     onClick = ::requestMoreReceived,
@@ -922,6 +926,7 @@ fun GiftsScreen(
         val canManageOwn = isSelf && receivedTarget != null && receivedTarget.id.isNotBlank() && !receivedTarget.wasRefunded
         GiftDetailSheet(
             target = target,
+            loadUpgradeExamples = loadUpgradeExamples.takeIf { receivedTarget?.upgradeExampleId(isSelf) != null },
             actionBusy = detailBusy,
             actionError = detailError,
             onToggleSaved = if (canManageOwn) ({
@@ -935,11 +940,12 @@ fun GiftsScreen(
                                 val nextSaved = !g.isSaved
                                 info = info?.let { current ->
                                     current.copy(
-                                        received = current.received.map { item ->
-                                            if (item.id.isNotBlank() && item.id == g.id) {
-                                                item.copy(isSaved = nextSaved)
-                                            } else {
-                                                item
+                                        received = current.received.mapNotNull { item ->
+                                            if (item.id.isBlank() || item.id != g.id) return@mapNotNull item
+                                            when {
+                                                receivedFilter == ReceivedGiftFilter.Saved && !nextSaved -> null
+                                                receivedFilter == ReceivedGiftFilter.Unsaved && nextSaved -> null
+                                                else -> item.copy(isSaved = nextSaved)
                                             }
                                         }
                                     )

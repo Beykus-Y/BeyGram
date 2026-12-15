@@ -122,6 +122,7 @@ internal fun MessageLineSpacing.labelRes(): Int = when (this) {
 @StringRes
 internal fun MessageAnimationPreset.labelRes(): Int = when (this) {
     MessageAnimationPreset.None -> R.string.theme_animations_preset_none
+    MessageAnimationPreset.Settle -> R.string.theme_animations_preset_settle
     MessageAnimationPreset.Fade -> R.string.theme_animations_preset_fade
     MessageAnimationPreset.Slide -> R.string.theme_animations_preset_slide
     MessageAnimationPreset.Spring -> R.string.theme_animations_preset_spring
@@ -138,6 +139,7 @@ internal fun MessageAnimationPreset.labelRes(): Int = when (this) {
 @StringRes
 internal fun MessageAnimationPreset.descriptionRes(): Int = when (this) {
     MessageAnimationPreset.None -> R.string.theme_animations_desc_none
+    MessageAnimationPreset.Settle -> R.string.theme_animations_desc_settle
     MessageAnimationPreset.Fade -> R.string.theme_animations_desc_fade
     MessageAnimationPreset.Slide -> R.string.theme_animations_desc_slide
     MessageAnimationPreset.Spring -> R.string.theme_animations_desc_spring

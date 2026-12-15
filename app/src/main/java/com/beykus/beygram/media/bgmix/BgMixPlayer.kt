@@ -130,18 +130,39 @@ class BgMixPlayer(private val cacheDir: File) {
     }
 
     /** Replaces the queue. Returns one native id per file, in order; 0 marks a file the decoder rejected. */
-    fun setQueue(files: List<File>): List<Long> = withHandle(emptyList<Long>()) { h ->
+    fun setQueue(files: List<File>, bpmFor: (File) -> Double? = { null }): List<Long> =
+        setQueue(files, bpmFor) { null }
+
+    internal fun setQueue(
+        files: List<File>,
+        bpmFor: (File) -> Double?,
+        sourceCuesFor: (File) -> BgMixSourceCues?,
+    ): List<Long> = withHandle(emptyList<Long>()) { h ->
         BgMixNative.nativeClearQueue(h)
-        files.map { BgMixNative.nativeAddTrack(h, it.absolutePath.toByteArray(Charsets.UTF_8)) }
+        files.map { file ->
+            BgMixNative.nativeAddTrack(
+                h,
+                file.absolutePath.toByteArray(Charsets.UTF_8),
+                bpmFor(file) ?: 0.0,
+                sourceCuesFor(file)?.toNativeArray(),
+            )
+        }
     }
 
-    /** Returns the queue item id, or 0 when the file was rejected. */
-    fun addTrack(file: File): Long {
+    /**
+     * Returns the queue item id, or 0 when the file was rejected. [bpm] is the provider's tempo hint, or null: the
+     * native analyzer searches a narrow window around it but keeps its own phase, beat grid and confidence.
+     */
+    fun addTrack(file: File, bpm: Double? = null): Long = addTrack(file, bpm, null)
+
+    internal fun addTrack(file: File, bpm: Double?, sourceCues: BgMixSourceCues?): Long {
         // The feed will retry on its next tick; never wait behind native analysis/plan work.
         if (!lock.tryLock()) return 0L
         return try {
             if (!running || handle == 0L) 0L
-            else BgMixNative.nativeAddTrack(handle, file.absolutePath.toByteArray(Charsets.UTF_8))
+            else BgMixNative.nativeAddTrack(
+                handle, file.absolutePath.toByteArray(Charsets.UTF_8), bpm ?: 0.0, sourceCues?.toNativeArray(),
+            )
         } finally {
             lock.unlock()
         }
@@ -259,20 +280,20 @@ class BgMixPlayer(private val cacheDir: File) {
         }
     }
 
-    private fun measureAudible(h: Long, at: AudioTrack): BgMixAudible? = synchronized(cursorLock) {
-        val timestamp = AudioTimestamp()
-        if (!at.getTimestamp(timestamp)) return@synchronized null
-        val ageNs = System.nanoTime() - timestamp.nanoTime
-        if (ageNs < 0L || ageNs > TIMESTAMP_MAX_AGE_NS) return@synchronized null
-        // Frames the track has presented at this moment: its timestamp, carried forward to now.
-        val presented = timestamp.framePosition + ageNs * SAMPLE_RATE / 1e9
-        if (presented < seekedAtFrames) return@synchronized null
-        val status = BgMixStatus.parse(BgMixNative.nativeStatus(h)) ?: return@synchronized null
-        val deck = status.decks.getOrNull(status.master) ?: return@synchronized null
-        BgMixAudible(
-            cursorSeconds = deck.positionSeconds,
-            bufferedSeconds = (renderedFrames - presented).coerceAtLeast(0.0) / SAMPLE_RATE,
-        )
+    private fun measureAudible(h: Long, at: AudioTrack): BgMixAudible? {
+        val (snapshot, bufferedSeconds) = synchronized(cursorLock) {
+            val timestamp = AudioTimestamp()
+            if (!at.getTimestamp(timestamp)) return null
+            val ageNs = System.nanoTime() - timestamp.nanoTime
+            if (ageNs < 0L || ageNs > TIMESTAMP_MAX_AGE_NS) return null
+            // Frames the track has presented at this moment: its timestamp, carried forward to now.
+            val presented = timestamp.framePosition + ageNs * SAMPLE_RATE / 1e9
+            if (presented < seekedAtFrames) return null
+            BgMixNative.nativeStatus(h) to ((renderedFrames - presented).coerceAtLeast(0.0) / SAMPLE_RATE)
+        }
+        // Capture cursor bytes and the frame counters together, but do not decode under the render lock.
+        val cursorSeconds = BgMixStatus.parseMasterPosition(snapshot) ?: return null
+        return BgMixAudible(cursorSeconds = cursorSeconds, bufferedSeconds = bufferedSeconds)
     }
 
     private fun transport(action: Int) {

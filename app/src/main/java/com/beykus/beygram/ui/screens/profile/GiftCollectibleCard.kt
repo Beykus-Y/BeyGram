@@ -30,7 +30,8 @@ internal fun GiftArtworkFrame(
     symbolSize: Dp = 18.dp,
     cornerRadius: Dp = 12.dp,
     staticOnly: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    artworkHidden: Boolean? = null
 ) {
     val hasBackdrop = backdropEndpoints(collectible) != null
     GiftCollectibleBackdrop(
@@ -38,7 +39,7 @@ internal fun GiftArtworkFrame(
         modifier = modifier.size(frameSize).clip(RoundedCornerShape(cornerRadius))
     ) {
         GiftPatternLayer(collectible?.symbol, hasBackdrop = hasBackdrop)
-        GiftVisualImage(visual, stickerSize, staticOnly = staticOnly) {
+        GiftVisualImage(visual, stickerSize, staticOnly = staticOnly, artworkHidden = artworkHidden) {
             Text(emoji.ifBlank { "\uD83C\uDF81" }, fontSize = stickerSize.value.sp)
         }
         collectible?.symbol?.takeIf { it.thumbnailFileId != null }?.let { symbol ->

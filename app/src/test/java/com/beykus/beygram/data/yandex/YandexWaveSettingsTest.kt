@@ -38,4 +38,13 @@ class YandexWaveSettingsTest {
         assertEquals(YandexWaveSettings.Mood.CALM, partial.mood)
         assertEquals(YandexWaveSettings.Language.DEFAULT, partial.language)
     }
+
+    @Test
+    fun serverChoiceEncodeDecodeRoundTripAndBrokenInput() {
+        val choice = mapOf("contexts" to "activity:road-trip", "moodEnergy" to "settingMoodEnergy:active")
+        val encoded = YandexWaveSettingsStore.encodeServerChoice(choice)
+        assertEquals(choice, YandexWaveSettingsStore.decodeServerChoice(encoded))
+        assertEquals(emptyMap<String, String>(), YandexWaveSettingsStore.decodeServerChoice(null))
+        assertEquals(emptyMap<String, String>(), YandexWaveSettingsStore.decodeServerChoice("{broken"))
+    }
 }

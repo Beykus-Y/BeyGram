@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
@@ -41,7 +42,7 @@ class AudioCoexistenceScreenshotTest {
         }
         compose.onNodeWithContentDescription(context.getString(R.string.player_stop)).assertExists()
         compose.onNodeWithContentDescription(
-            context.getString(R.string.coexistence_play_lane, context.getString(R.string.miniplayer_section_voice))
+            context.getString(R.string.miniplayer_play_voice)
         ).assertDoesNotExist()
     }
 
@@ -75,18 +76,46 @@ class AudioCoexistenceScreenshotTest {
             target.parentFile?.mkdirs()
             compose.onRoot().captureRoboImage(target.absolutePath)
         }
-        val musicControl = context.getString(R.string.coexistence_pause_lane, context.getString(R.string.miniplayer_section_music))
-        val voiceControl = context.getString(R.string.coexistence_pause_lane, context.getString(R.string.miniplayer_section_voice))
+        val musicControl = context.getString(R.string.miniplayer_pause_music)
+        val voiceControl = context.getString(R.string.miniplayer_pause_voice)
         compose.onNodeWithContentDescription(musicControl).performClick()
         compose.onNodeWithContentDescription(voiceControl).performClick()
-        val closeVoice = context.getString(R.string.player_stop) + ": " + context.getString(R.string.miniplayer_section_voice)
+        val closeVoice = context.getString(R.string.miniplayer_stop_voice)
         compose.onNodeWithContentDescription(closeVoice).performClick()
-        compose.onNodeWithContentDescription(context.getString(R.string.player_stop)).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.miniplayer_stop_music)).performClick()
         compose.runOnIdle {
             assertEquals(listOf("music", "voice", "close voice", "close music"), commands)
             music.value = null
         }
         compose.onNodeWithContentDescription(musicControl).assertDoesNotExist()
         compose.onNodeWithContentDescription(voiceControl).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w320dp-h640dp-xhdpi")
+    fun videoNoteAnnouncesLocalizedActionsSeparatelyFromItsShortTitle() {
+        val speech = mutableStateOf(
+            PlaybackState(PlaybackItem("circle", MediaKind.VideoNote, "", "", 30), intentPlaying = true)
+        )
+        compose.setContent {
+            BeyGramTheme {
+                SpeechTransportBar(
+                    music = null,
+                    speech = speech.value,
+                    bottomInset = false,
+                    floatingDock = false,
+                    compact = true,
+                    onOpenMusic = {},
+                    onToggleMusic = {},
+                    onToggleSpeech = { speech.value = speech.value.copy(intentPlaying = false) },
+                    onOpenSpeech = {},
+                    onCloseSpeech = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Кружок").assertExists()
+        compose.onNodeWithContentDescription("Приостановить кружок").performClick()
+        compose.onNodeWithContentDescription("Воспроизвести кружок").assertExists()
+        compose.onNodeWithContentDescription("Остановить кружок").assertExists()
     }
 }

@@ -40,13 +40,35 @@ if (-not $annotationJar) {
 
 $javac = Get-Command javac -ErrorAction SilentlyContinue
 if (-not $javac) { throw 'JDK javac is required to package tdlib-java.jar.' }
-& $javac.Source -encoding UTF-8 -classpath "$($androidJar.FullName);$($annotationJar.FullName)" -d $staging $javaFiles.FullName
+& $javac.Source -encoding UTF-8 -source 17 -target 17 -classpath "$($androidJar.FullName);$($annotationJar.FullName)" -d $staging $javaFiles.FullName
 if ($LASTEXITCODE -ne 0) { throw 'javac failed while compiling TDLib bindings.' }
 
 $jar = Get-Command jar -ErrorAction SilentlyContinue
 if (-not $jar) { throw 'JDK jar tool is required to package tdlib-java.jar.' }
-& $jar.Source --create --file (Join-Path $appLibs 'tdlib-java.jar') -C $staging .
+$jarPath = Join-Path $appLibs 'tdlib-java.jar'
+& $jar.Source --create --file $jarPath -C $staging .
 if ($LASTEXITCODE -ne 0) { throw 'jar failed while packaging TDLib bindings.' }
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::OpenRead($jarPath)
+try {
+    foreach ($entry in $zip.Entries) {
+        if (-not $entry.FullName.EndsWith('.class')) { continue }
+        $stream = $entry.Open()
+        $hdr = New-Object byte[] 8
+        $read = $stream.Read($hdr, 0, 8)
+        $stream.Dispose()
+        if ($read -lt 8 -or $hdr[0] -ne 0xCA -or $hdr[1] -ne 0xFE -or $hdr[2] -ne 0xBA -or $hdr[3] -ne 0xBE) {
+            throw "Invalid class file header in $($entry.FullName)"
+        }
+        $major = ([int]$hdr[6] -shl 8) -bor [int]$hdr[7]
+        if ($major -gt 61) {
+            throw "Bytecode major version $major (> 61 / JDK 17) in $($entry.FullName)"
+        }
+    }
+} finally {
+    $zip.Dispose()
+}
 
  $abis = Get-ChildItem $libsRoot -Directory | Where-Object {
     Test-Path (Join-Path $_.FullName 'libtdjni.so')

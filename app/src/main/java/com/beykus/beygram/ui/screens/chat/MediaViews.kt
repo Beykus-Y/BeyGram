@@ -200,10 +200,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
@@ -288,13 +292,13 @@ internal const val BUBBLE_MAX_DECODE_DIMENSION = 1536
  */
 private object DecodedImageCache {
     const val MAX_CACHED_DIMENSION = BUBBLE_MAX_DECODE_DIMENSION
-    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    private val cache = object : LruCache<Any, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+        override fun sizeOf(key: Any, value: Bitmap): Int = value.allocationByteCount
     }
 
-    fun get(key: String): Bitmap? = cache.get(key)
+    fun get(key: Any): Bitmap? = cache.get(key)
 
-    fun put(key: String, bitmap: Bitmap) {
+    fun put(key: Any, bitmap: Bitmap) {
         cache.put(key, bitmap)
     }
 }
@@ -312,6 +316,32 @@ private object MinithumbnailCache {
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private val MediaDecodeDispatcher = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(4)
+private val albumThumbnailFlights = AlbumThumbnailDecodeFlights<AlbumThumbnailKey, Bitmap?>(
+    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + MediaDecodeDispatcher)
+)
+
+private suspend fun sharedAlbumBitmap(path: String, source: AlbumThumbnailSource, dimension: Int): Bitmap? {
+    val file = File(path)
+    fun versionKey(): AlbumThumbnailKey? = runCatching {
+        val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+        if (!attrs.isRegularFile || attrs.size() <= 0) null
+        else AlbumThumbnailKey(source, path, attrs.size(), attrs.lastModifiedTime(), dimension)
+    }.getOrNull()
+    val key = versionKey() ?: return null
+    return albumThumbnailFlights.await(key) {
+        DecodedImageCache.get(key) ?: runCatching {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), imageSizeListener(dimension))
+        }.getOrNull()?.takeIf { versionKey() == key }?.also { DecodedImageCache.put(key, it) }
+    }
+}
+
+private fun imageSizeListener(maxDimension: Int) = ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
+    val longest = maxOf(info.size.width, info.size.height)
+    if (longest > maxDimension) decoder.setTargetSize(
+        (info.size.width.toLong() * maxDimension / longest).toInt().coerceAtLeast(1),
+        (info.size.height.toLong() * maxDimension / longest).toInt().coerceAtLeast(1)
+    )
+}
 
 /**
  * Decode still artwork normally. Telegram GIFs are often MP4 animations: their thumbnails can be
@@ -329,27 +359,34 @@ internal fun LocalMediaImage(
     fallbackMinithumbnail: ByteArray? = null,
     /** False decodes only the first frame, so an animated image never starts an AnimatedImageDrawable. */
     animate: Boolean = true,
+    cacheDecodedBitmap: Boolean = true,
+    /** Eligible stills share one bounded decode; every caller still receives its own drawable. */
+    sharedAlbumImage: AlbumThumbnailSource? = null,
+    /** Optional caller-specific placeholder after a terminal decode failure, instead of the generic image error. */
+    failurePlaceholder: (@Composable () -> Unit)? = null,
     /** Shown until the first decode, and under the drawable while it fades in. Null keeps the spinner. */
-    placeholder: (@Composable () -> Unit)? = null
+    placeholder: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // A still frame has its own cache key, so it can never be taken for the animated drawable.
     val cacheKey = "$path#$maxDimension#$allowVideoFrame#$fallbackVideoPath" + (if (animate) "" else "#still")
     var failed by remember(cacheKey) { mutableStateOf(false) }
-    val cacheable = maxDimension <= DecodedImageCache.MAX_CACHED_DIMENSION
+    val withinBudget = maxDimension <= DecodedImageCache.MAX_CACHED_DIMENSION
+    val share = sharedAlbumImage?.takeIf { cacheDecodedBitmap && withinBudget && !animate && !allowVideoFrame }
+    val cacheable = cacheDecodedBitmap && withinBudget && share == null
     val cached = remember(cacheKey) { if (cacheable) DecodedImageCache.get(cacheKey)?.let { BitmapDrawable(context.resources, it) } else null }
-    val loaded by produceState<Drawable?>(cached, cacheKey) {
+    val loaded by produceState<Drawable?>(cached, cacheKey, share, cacheable) {
+        if (share != null) {
+            val bitmap = withContext(MediaDecodeDispatcher) { sharedAlbumBitmap(path, share, maxDimension) }
+            failed = bitmap == null
+            value = bitmap?.let { BitmapDrawable(context.resources, it) }
+            return@produceState
+        }
         if (cached != null) { failed = false; value = cached; return@produceState }
         val result = withContext(MediaDecodeDispatcher) {
             val still = runCatching {
                 val source = ImageDecoder.createSource(File(path))
-                val sizeListener = ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
-                    val longest = maxOf(info.size.width, info.size.height)
-                    if (longest > maxDimension) decoder.setTargetSize(
-                        (info.size.width.toLong() * maxDimension / longest).toInt().coerceAtLeast(1),
-                        (info.size.height.toLong() * maxDimension / longest).toInt().coerceAtLeast(1)
-                    )
-                }
+                val sizeListener = imageSizeListener(maxDimension)
                 if (animate) ImageDecoder.decodeDrawable(source, sizeListener)
                 else BitmapDrawable(context.resources, ImageDecoder.decodeBitmap(source, sizeListener))
             }.getOrNull()
@@ -410,6 +447,7 @@ internal fun LocalMediaImage(
             failed && allowVideoFrame ->
                 Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.media_image_read_failed),
                     tint = Color.LightGray, modifier = Modifier.size(32.dp))
+            failed && failurePlaceholder != null -> failurePlaceholder()
             failed -> Text(stringResource(R.string.media_image_read_failed), color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
             placeholder == null -> CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
             else -> Unit
@@ -418,7 +456,11 @@ internal fun LocalMediaImage(
 }
 
 /** MediaMetadataRetriever is only used after still-image decoding fails, never for each visible photo. */
-private fun decodeVideoPosterFrame(path: String, maxDimension: Int): Bitmap? = runCatching {
+private fun decodeVideoPosterFrame(
+    path: String,
+    maxDimension: Int,
+    allowFullSizeFallback: Boolean = true,
+): Bitmap? = runCatching {
     val retriever = MediaMetadataRetriever()
     try {
         retriever.setDataSource(path)
@@ -427,22 +469,28 @@ private fun decodeVideoPosterFrame(path: String, maxDimension: Int): Bitmap? = r
         val (frameWidth, frameHeight) = fitVideoPosterSize(width, height, maxDimension)
         retriever.getScaledFrameAtTime(
             0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, frameWidth, frameHeight
-        ) ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        ) ?: if (allowFullSizeFallback) retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) else null
     } finally {
         retriever.release()
     }
 }.getOrNull()
 
+/** One uncached, size-bounded frame from an own finalized recording while its export is pending. */
+internal suspend fun decodePendingVideoNotePoster(path: String): ImageBitmap? =
+    withContext(MediaDecodeDispatcher) {
+        decodeVideoPosterFrame(path, maxDimension = 256, allowFullSizeFallback = false)?.asImageBitmap()
+    }
+
 /** Минипревью TDLib: крошечный JPEG, растянутый на весь кадр, поэтому выглядит размытым. Декодирование идёт вне UI-потока, результат кэшируется. */
 @Composable
-internal fun MinithumbnailImage(data: ByteArray, modifier: Modifier = Modifier) {
-    val cached = remember(data) { MinithumbnailCache.get(data) }
-    val bitmap by produceState(cached, data) {
+internal fun MinithumbnailImage(data: ByteArray, modifier: Modifier = Modifier, cacheDecodedBitmap: Boolean = true) {
+    val cached = remember(data, cacheDecodedBitmap) { if (cacheDecodedBitmap) MinithumbnailCache.get(data) else null }
+    val bitmap by produceState(cached, data, cacheDecodedBitmap) {
         // Переиспользованная строка не должна показывать минипревью предыдущего сообщения, пока идёт декодирование.
         value = cached
         if (cached != null) return@produceState
         val decoded = withContext(Dispatchers.Default) { runCatching { BitmapFactory.decodeByteArray(data, 0, data.size)?.asImageBitmap() }.getOrNull() }
-        if (decoded != null) MinithumbnailCache.put(data, decoded)
+        if (cacheDecodedBitmap && decoded != null) MinithumbnailCache.put(data, decoded)
         value = decoded
     }
     bitmap?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier) }
@@ -453,14 +501,14 @@ internal fun MinithumbnailImage(data: ByteArray, modifier: Modifier = Modifier) 
  * Blur is a no-op below API 31.
  */
 @Composable
-internal fun SoftMinithumbnail(data: ByteArray, modifier: Modifier = Modifier) {
-    MinithumbnailImage(data, modifier.blur(12.dp, BlurredEdgeTreatment.Rectangle))
+internal fun SoftMinithumbnail(data: ByteArray, modifier: Modifier = Modifier, cacheDecodedBitmap: Boolean = true) {
+    MinithumbnailImage(data, modifier.blur(12.dp, BlurredEdgeTreatment.Rectangle), cacheDecodedBitmap)
 }
 
 /** Soft minithumbnail as a [LocalMediaImage] placeholder slot, or null when there is no minithumbnail. */
-internal fun softMinithumbnailSlot(data: ByteArray?): (@Composable () -> Unit)? {
+internal fun softMinithumbnailSlot(data: ByteArray?, cacheDecodedBitmap: Boolean = true): (@Composable () -> Unit)? {
     if (data == null) return null
-    val slot: @Composable () -> Unit = { SoftMinithumbnail(data, Modifier.fillMaxSize()) }
+    val slot: @Composable () -> Unit = { SoftMinithumbnail(data, Modifier.fillMaxSize(), cacheDecodedBitmap) }
     return slot
 }
 
@@ -482,7 +530,8 @@ private fun MediaThumbnailLayer(
     media: MessageMedia,
     thumbnailPath: String?,
     modifier: Modifier,
-    fit: Boolean = false
+    fit: Boolean = false,
+    sharedImage: AlbumThumbnailSource? = null
 ) {
     val minithumbnail = media.minithumbnail
     when {
@@ -491,6 +540,7 @@ private fun MediaThumbnailLayer(
             allowVideoFrame = media.kind == MediaKind.Animation || media.kind == MediaKind.Video,
             fallbackMinithumbnail = minithumbnail,
             animate = false,
+            sharedAlbumImage = sharedImage,
             placeholder = softMinithumbnailSlot(minithumbnail)
         )
         minithumbnail != null -> SoftMinithumbnail(minithumbnail, modifier)
@@ -608,6 +658,9 @@ internal fun MediaPreview(
     /** Selection mode is on: a tap on the bubble selects the message instead of opening it. */
     selectionActive: Boolean = false,
     mediaSize: DpSize? = null,
+    localSpeech: LocalSpeechUi? = null,
+    /** True only for an ordinary saveable single photo; protected content keeps its own decode. */
+    allowSharedStillPhoto: Boolean = false,
 ) {
     // The bubble reads [file] and [thumb] without byte counters; progress is read only in deferred lambdas through the handles.
     val thumbId = media.thumbnailFileId ?: media.fileId
@@ -639,6 +692,20 @@ internal fun MediaPreview(
     val imageFile = if (concealed) null else if (media.mimeType.startsWith("image/")) file.localPath ?: thumb.localPath else if (thumbId != media.fileId) thumb.localPath else null
     // Telegram animations with no usable static thumbnail still have a video frame to display.
     val posterFile = imageFile ?: if (!concealed && media.kind == MediaKind.Animation) file.localPath else null
+    // Reuse #1690's bounded flights for an ordinary still photo: equal account/file/version/size
+    // requests share one immutable decode, including the thumbnail layer and repeated rows.
+    val sharedFileSource = chatSinglePhotoSource(
+        allowSharedStillPhoto, accountId, media.fileId, file.localPath, file, media, viewOnce
+    )
+    val sharedThumbSource = chatSinglePhotoSource(
+        allowSharedStillPhoto, accountId, thumbId, thumb.localPath, thumb, media, viewOnce
+    )
+    val sharedPosterSource = when {
+        posterFile == null -> null
+        posterFile == file.localPath -> sharedFileSource
+        posterFile == thumb.localPath -> sharedThumbSource
+        else -> null
+    }
     LaunchedEffect(thumbId, revealed, thumb.size, file.size, concealed, media.isSecret, media.isSecretChat, media.hasSpoiler, policySettings, policyNetwork) {
         if (concealed || media.isSecretChat) return@LaunchedEffect
         fun request(id: Int, kind: MediaKind, size: Long) = autoDownload(
@@ -727,7 +794,7 @@ internal fun MediaPreview(
             onTranscribe = onTranscribe,
             onRateTranscription = onRateTranscription,
             speechRecognitionUi = speechRecognitionUi,
-            growing = partialGrowing, viewOnce = viewOnce)
+            growing = partialGrowing, viewOnce = viewOnce, localSpeech = localSpeech)
         return
     }
     if (media.kind == MediaKind.VideoNote) {
@@ -738,7 +805,7 @@ internal fun MediaPreview(
             onTranscribe = onTranscribe,
             onRateTranscription = onRateTranscription,
             speechRecognitionUi = speechRecognitionUi,
-            autoDownloadFile = autoDownload, viewOnce = viewOnce)
+            autoDownloadFile = autoDownload, viewOnce = viewOnce, localSpeech = localSpeech)
         return
     }
     if (media.kind == MediaKind.Sticker) {
@@ -793,8 +860,11 @@ internal fun MediaPreview(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
-            } else if (awaitingFile) MediaThumbnailLayer(media, thumb.localPath, Modifier.fillMaxSize(), fit = fit)
-            else if (revealed && posterFile != null) LocalMediaImage(
+            } else if (awaitingFile) {
+                MediaThumbnailLayer(
+                    media, thumb.localPath, Modifier.fillMaxSize(), fit = fit, sharedImage = sharedThumbSource
+                )
+            } else if (revealed && posterFile != null) LocalMediaImage(
                 posterFile, Modifier.fillMaxSize(),
                 maxDimension = decodeDimension,
                 fit = fit,
@@ -802,9 +872,14 @@ internal fun MediaPreview(
                 fallbackVideoPath = if (posterFile != file.localPath) file.localPath else null,
                 fallbackMinithumbnail = media.minithumbnail,
                 animate = autoplay.eligible.value,
+                sharedAlbumImage = sharedPosterSource,
                 // Without a preview or minithumbnail there is nothing to hold, so the spinner stays.
                 placeholder = if (posterFile != thumb.localPath && (thumb.localPath != null || media.minithumbnail != null)) {
-                    val layer: @Composable () -> Unit = { MediaThumbnailLayer(media, thumb.localPath, Modifier.fillMaxSize(), fit = fit) }
+                    val layer: @Composable () -> Unit = {
+                        MediaThumbnailLayer(
+                            media, thumb.localPath, Modifier.fillMaxSize(), fit = fit, sharedImage = sharedThumbSource
+                        )
+                    }
                     layer
                 } else softMinithumbnailSlot(media.minithumbnail)
             )
@@ -1037,8 +1112,12 @@ internal data class MediaViewerItem(
     val media: MessageMedia,
     val viewOnce: Boolean = false,
     val chatId: Long? = null,
-    val caption: String = ""
+    val caption: String = "",
+    /** Enabled only for ordinary incoming photos in a non-expiring, unprotected chat. */
+    val livePhotoAllowed: Boolean = false
 )
+
+private val noLivePhotoFileState = MutableStateFlow(MediaFileState(0)).asStateFlow()
 
 /** Фото и видео листаются вместе, и счётчик «N из M» считает их тоже вместе. */
 internal val viewerSwipeKinds = setOf(MediaKind.Photo, MediaKind.Video)
@@ -1489,6 +1568,14 @@ private fun MediaViewerPage(
     val spoilerHidden = media.hasSpoiler && !media.isSecret && !revealed
     // Соседняя секретная страница при свайпе не грузится и ничего не показывает, даже если файл уже на диске.
     val concealed = MediaViewerPolicy.concealed(media, active) || (item.viewOnce && !active) || spoilerHidden
+    val livePhotoId = media.livePhotoVideoFileId.takeIf {
+        MediaViewerPolicy.canOfferLivePhoto(item, active, forceSecure, spoilerHidden)
+    }
+    val livePhotoFlow = remember(livePhotoId, accountId) { livePhotoId?.let(observeFile) ?: noLivePhotoFileState }
+    val livePhotoState by livePhotoFlow.collectAsStateWithLifecycle()
+    var livePhotoPlaying by remember(livePhotoId, accountId) { mutableStateOf(false) }
+    LaunchedEffect(active) { if (!active) livePhotoPlaying = false }
+    val livePhotoPath = livePhotoState.localPath
     val currentOnViewed by rememberUpdatedState(onViewed)
     // A spoiler page counts as opened only once the user reveals it, even when its file is already on disk.
     LaunchedEffect(media.fileId, file.localPath, active, spoilerHidden) {
@@ -1642,6 +1729,10 @@ private fun MediaViewerPage(
             // A viewer page must stay opaque until explicitly revealed; nothing of the real media is drawn here.
             spoilerHidden -> Unit
             concealed -> Unit
+            livePhotoPlaying && livePhotoPath != null -> LocalVideo(
+                livePhotoPath, loop = true, active = active,
+                onStarted = { currentOnViewed(item.messageId) }
+            )
             tgs -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val preview: @Composable () -> Unit = {
                     if (previewId != null) {
@@ -1725,6 +1816,36 @@ private fun MediaViewerPage(
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(formatMediaSize(file.size), color = Color.LightGray)
                 if (exportable) TextButton(onClick = { onOpenFile(path) }) { Text(stringResource(R.string.media_open_file)) }
+            }
+        }
+        if (livePhotoId != null && active) {
+            val livePhotoLabel = when {
+                livePhotoState.isDownloading -> R.string.media_live_photo_loading
+                livePhotoState.error != null -> R.string.media_live_photo_retry
+                livePhotoPlaying && livePhotoPath != null -> R.string.media_live_photo_pause
+                else -> R.string.media_live_photo_play
+            }
+            FilledTonalButton(
+                onClick = {
+                    if (livePhotoPath != null) livePhotoPlaying = !livePhotoPlaying
+                    else {
+                        livePhotoPlaying = true
+                        downloadFile(livePhotoId)
+                    }
+                },
+                enabled = !livePhotoState.isDownloading || livePhotoPath != null,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp)
+            ) {
+                if (livePhotoState.isDownloading) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        imageVector = if (livePhotoPlaying && livePhotoPath != null) Icons.Rounded.Pause else if (livePhotoState.error != null) Icons.Rounded.Replay else Icons.Rounded.PlayArrow,
+                        contentDescription = null
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(livePhotoLabel))
             }
         }
         // The mask sits on top of the page and fades out on reveal, so the revealed content shows through without a black gap.
@@ -2145,6 +2266,20 @@ private fun LocalVideo(
     var video by remember(path, loop, sourceKey) { mutableStateOf(VideoPlayerState()) }
     // Просмотр отмечается, когда файл начинает играть после нажатия или открытия. Возврат из буферизации отметку не повторяет.
     var startRequested by remember(path, loop) { mutableStateOf(false) }
+    var boost2x by remember(player) { mutableStateOf(false) }
+    val gestureScope = rememberCoroutineScope()
+    val haptic by rememberUpdatedState(androidx.compose.ui.platform.LocalHapticFeedback.current)
+    val hold = remember(player, gestureScope, lifecycle) {
+        VideoSpeedHold(
+            scope = gestureScope,
+            canBoost = { currentActive && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
+            onBoost = { enabled ->
+                boost2x = enabled
+                if (enabled) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                player.setPlaybackSpeed(if (enabled) 2.0f else 1.0f)
+            },
+        )
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -2201,6 +2336,7 @@ private fun LocalVideo(
         }
         player.prepare()
         onDispose {
+            hold.stop()
             player.removeListener(listener)
             // Сводка замеров уходит один раз на просмотр. В ней нет имени файла и содержимого.
             if (!loop && metrics.hasPlayed()) runCatching {
@@ -2221,15 +2357,21 @@ private fun LocalVideo(
         if (!player.isPlaying) startRequested = true
         player.play()
     }
-    DisposableEffect(player, lifecycle) {
+    DisposableEffect(player, lifecycle, hold) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) player.pause()
+            if (event == Lifecycle.Event.ON_STOP) {
+                hold.stop()
+                player.pause()
+            }
             // Анимация без панели управления играет сама, пока страница на экране: после возврата в приложение она продолжает.
             // Возврат не ставит отметку снова: первый запуск её уже поставил.
             if (event == Lifecycle.Event.ON_START && loop && currentActive) player.play()
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        onDispose {
+            hold.stop()
+            lifecycle.removeObserver(observer)
+        }
     }
     fun seek(fraction: Float) {
         val target = seekPositionMs(fraction, video.durationMs) ?: return
@@ -2247,6 +2389,7 @@ private fun LocalVideo(
             if (!loop) PlaybackEngine.beginInterruption(interruptionOwner)
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) play()
         } else {
+            hold.stop()
             PlaybackEngine.endInterruption(interruptionOwner)
             player.pause()
         }
@@ -2275,8 +2418,6 @@ private fun LocalVideo(
         }
     }
     else Box(Modifier.fillMaxSize()) {
-        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-        var boost2x by remember(path) { mutableStateOf(false) }
         var gestureHud by remember(path) { mutableStateOf<String?>(null) }
         val brightnessLabel = stringResource(R.string.viewer_brightness)
         val volumeLabel = stringResource(R.string.viewer_volume)
@@ -2295,23 +2436,15 @@ private fun LocalVideo(
                 .then(
                     if (!loop) {
                         Modifier
-                            .pointerInput(player, path) {
+                            .pointerInput(hold, active) {
+                                if (!active) return@pointerInput
                                 detectTapGestures(
                                     onPress = {
-                                        val holdJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
-                                            kotlinx.coroutines.delay(280L)
-                                            boost2x = true
-                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                            player.setPlaybackSpeed(2.0f)
-                                        }
+                                        val press = hold.start()
                                         try {
                                             tryAwaitRelease()
                                         } finally {
-                                            holdJob.cancel()
-                                            if (boost2x) {
-                                                boost2x = false
-                                                player.setPlaybackSpeed(1.0f)
-                                            }
+                                            hold.release(press)
                                         }
                                     }
                                 )

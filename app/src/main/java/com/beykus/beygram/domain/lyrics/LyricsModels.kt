@@ -13,6 +13,7 @@ enum class LyricsSourceId {
     YandexMusic,
     EmbeddedTags,
     LrcLib,
+    LocalSpeech,
 }
 
 /**

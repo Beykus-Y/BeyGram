@@ -33,11 +33,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.R
 import com.beykus.beygram.data.canvas.AppCanvasRepository
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
 import com.beykus.beygram.data.music.provider.MusicProviderState
 import com.beykus.beygram.data.music.provider.MusicProviders
+import com.beykus.beygram.data.music.provider.ProviderResult
+import com.beykus.beygram.data.update.UpdateChannel
+import com.beykus.beygram.data.update.updateChannelFor
+import com.beykus.beygram.data.yandex.YandexAccountSettings
 import com.beykus.beygram.data.yandex.YandexDeviceCode
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexSignInPoll
@@ -97,6 +102,16 @@ private fun YandexSignInScreen(onBack: () -> Unit) {
     // The pending code lives in the provider, so a recreated screen (rotation) shows it and resumes polling.
     var code by remember { mutableStateOf(provider.pendingSignIn()?.code) }
     var failure by remember { mutableStateOf<MusicProviderFailure?>(null) }
+    val devAccountSettings = updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
+    var accountSettings by remember { mutableStateOf<YandexAccountSettings?>(null) }
+    val signedInUid = (state as? MusicProviderState.SignedIn)?.account?.uid
+    LaunchedEffect(signedInUid, devAccountSettings) {
+        if (signedInUid != null && devAccountSettings) {
+            accountSettings = (provider.accountSettings() as? ProviderResult.Success)?.value
+        } else {
+            accountSettings = null
+        }
+    }
 
     // Polls the token endpoint at the service's interval until the user confirms, the code expires, or it fails.
     LaunchedEffect(code) {
@@ -210,6 +225,22 @@ private fun YandexSignInScreen(onBack: () -> Unit) {
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
                                 )
                             }
+                        }
+                        accountSettings?.childModEnabled?.let { childMod ->
+                            SettingsRowDivider()
+                            SettingsToggle(
+                                icon = Icons.Rounded.Tune,
+                                title = stringResource(R.string.yandex_settings_child_mode),
+                                checked = childMod,
+                                onCheckedChange = { next ->
+                                    val prev = accountSettings
+                                    accountSettings = prev?.copy(childModEnabled = next)
+                                    scope.launch {
+                                        val res = provider.setAccountSetting("childModEnabled", next.toString())
+                                        if (res is ProviderResult.Failure) accountSettings = prev
+                                    }
+                                },
+                            )
                         }
                         SettingsRowDivider()
                         SettingsLink(

@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -352,6 +353,7 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         windowResumed = true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) PlaybackEngine.setTopResumedActivity(true)
         applyWindowPrivacy()
         // A return to the app is one of the three moments the updater may check. The gate inside decides whether the
         // previous attempt is recent enough, so a rotation or a quick tab switch costs nothing.
@@ -362,8 +364,15 @@ class MainActivity : FragmentActivity() {
         // Set the flag before the system can capture the task snapshot. With the lock enabled
         // the Recents card stays blank even while the user is still inside the timeout window.
         windowResumed = false
+        PlaybackEngine.setTopResumedActivity(false)
         applyWindowPrivacy()
         super.onPause()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        PlaybackEngine.setTopResumedActivity(isTopResumedActivity)
     }
 
     override fun onStop() {

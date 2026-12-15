@@ -56,10 +56,7 @@ internal class TdBotFeatures(
         val type = request(TdApi.GetChat(chatId)).type as? TdApi.ChatTypePrivate ?: return@requestResult null
         val user = request(TdApi.GetUser(type.userId))
         if (user.type !is TdApi.UserTypeBot) return@requestResult null
-        val commands = request(TdApi.GetUserFullInfo(type.userId)).botInfo?.commands.orEmpty().mapNotNull { command ->
-            val name = command.command.trim().removePrefix("/").trim()
-            if (name.isEmpty()) null else BotCommand(name, command.description.trim())
-        }
+        val commands = filterSupportedBotCommands(request(TdApi.GetUserFullInfo(type.userId)).botInfo?.commands)
         if (commands.isEmpty()) null else BotCommandMenu(type.userId, commands)
     }
 

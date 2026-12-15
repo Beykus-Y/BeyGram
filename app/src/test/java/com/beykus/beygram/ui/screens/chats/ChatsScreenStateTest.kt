@@ -242,4 +242,17 @@ class ChatsScreenStateTest {
     @Test fun malformedPositionPayloadIsIgnored() {
         assertEquals(emptyMap<Int, ChatListScrollPosition>(), decodeChatListScrollPositions(intArrayOf(1, 2)))
     }
+    @Test fun storyVisibilityAndStableKeysFollowTheSameGate() {
+        fun keys(visible: Boolean, folder: Int? = null, query: String = "") = chatListItemKeys(
+            showStoryBar = shouldShowChatListStories(visible, folder, query),
+            showArchiveRow = false, pinnedIds = emptyList(), showLocalSearchHeader = query.isNotBlank(),
+            regularIds = listOf(1L), showFolderFooter = folder != null,
+        )
+        assertEquals(listOf("s:story_bar", "c:1"), keys(true))
+        assertEquals(listOf("c:1"), keys(false))
+        assertEquals(listOf("s:story_bar", "c:1"), keys(true))
+        assertEquals(listOf("c:1", "s:server_folder_load_more"), keys(true, folder = 7))
+        assertEquals(listOf("s:local_search_header", "c:1"), keys(true, query = "x"))
+    }
+
 }

@@ -15,6 +15,9 @@ internal object YandexConfig {
     const val CLIENT_HEADER = "YandexMusicAndroid/24024312"
     const val USER_AGENT = "okhttp/4.12.0"
 
+    /** Identity of the official Android client, sent on `POST /plays` (#1287 comment 7318596979). */
+    const val PLAYS_CLIENT_HEADER = "YandexMusicAndroid/24026501"
+
     /** Salt of the legacy download link signature (download-info XML). */
     const val DOWNLOAD_SIGN_SALT = "XGRlBW9FXlekgbPrRHuSiA"
 

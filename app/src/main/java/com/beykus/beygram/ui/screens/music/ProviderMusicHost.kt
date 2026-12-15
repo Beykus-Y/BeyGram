@@ -3,6 +3,8 @@ package com.beykus.beygram.ui.screens.music
 import android.content.Context
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.beykus.beygram.ui.screens.music.yandex.YandexMusicHost
 import com.beykus.beygram.data.music.provider.MusicProviderAccount
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
@@ -56,7 +58,8 @@ interface ProviderMusicHost {
         columns: Int,
         onPlay: ((List<ProviderTrack>, Int) -> Unit)?,
         onSignIn: () -> Unit,
-        onOpenCollection: ((String) -> Unit)?
+        onOpenCollection: ((String) -> Unit)?,
+        topInset: Dp = 0.dp,
     )
 
     /** True while the tab reloads its library from the service. */
@@ -76,6 +79,9 @@ interface ProviderMusicHost {
 
     /** Reference of the album screen of [albumId], for opening it from the player. */
     fun albumRef(albumId: String): String
+
+    /** Reference of the artist page of [artistId], for opening it from a search result. */
+    fun artistRef(artistId: String): String
 
     /** Reference of the screen of [playlist], for opening it from a link. */
     fun playlistRef(playlist: ProviderPlaylist): String

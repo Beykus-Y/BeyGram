@@ -68,6 +68,7 @@ class LyricsDiskCache(
         ttlMs: Long,
         nowMs: Long,
         expectedGeneration: Int = generation,
+        mayPublish: () -> Boolean = { true },
     ) {
         if (ttlMs <= 0L) return
         val payload = JSONObject()
@@ -81,7 +82,8 @@ class LyricsDiskCache(
         if (bytes.size > maxEntryBytes) return
 
         synchronized(lock) {
-            if (generation != expectedGeneration) return
+            // Read the caller's publication epoch inside this lock, before replacing the file.
+            if (generation != expectedGeneration || !mayPublish()) return
             rootDir.mkdirs()
             val target = entryFile(cacheKey)
             val temp = File(rootDir, target.name + ".tmp")
