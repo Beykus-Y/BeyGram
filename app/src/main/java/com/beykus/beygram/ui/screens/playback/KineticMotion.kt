@@ -23,6 +23,7 @@ internal data class KineticMotionOptions(
     val targetFps: Int = 60,
     val powerSaver: Boolean = false,
     val diagnostics: Boolean = false,
+    val direction: KineticDirection = KineticDirection.Studio,
 ) {
     val frameRate: Int get() = if (powerSaver || reducedMotion) 30 else targetFps
 }
@@ -278,7 +279,8 @@ internal fun DrawScope.drawKineticScene(
     scratch: KineticDrawScratch? = null,
 ) {
     if (globalAlpha <= 0.001f) return
-    val animated = kineticMotionActive(motion)
+    val directed = motion.direction != KineticDirection.Studio
+    val animated = kineticMotionActive(motion) && (!directed || !motion.powerSaver)
     val accentIndex = scene.glyphs.indexOfLast { it.cue.hasStartedAt(atMs) }
     val newAccentMix = if (accentEnabled && accentIndex >= 0) {
         val start = scene.glyphs[accentIndex].cue.startMs ?: atMs
@@ -289,6 +291,14 @@ internal fun DrawScope.drawKineticScene(
     if (!animated) {
         for (index in scene.glyphs.indices) {
             val glyph = scene.glyphs[index]
+            if (directed) {
+                drawDirectedGlyph(
+                    motion.direction, glyph, atMs, animated = false,
+                    highlight = accentEnabled && scene.sourceWords && index == accentIndex && glyph.cue.isVocalAt(atMs),
+                    foreground = foreground, accent = accent, alpha = globalAlpha,
+                )
+                continue
+            }
             val mix = if (accentEnabled && index == accentIndex) 1f else 0f
             val color = if (mix > 0f) accent else foreground
             if (glyph.baseRotation != 0f) {
@@ -420,7 +430,9 @@ internal fun DrawScope.drawKineticScene(
                 index == accentIndex - 1 && accentIndex >= 0 -> lerp(foreground, accent, 1f - newAccentMix)
                 else -> foreground
             }
-            val start = cue.startMs ?: atMs
+            // The new directions use one entrance for a line-only phrase. Internal visual
+            // estimates never become a precision sweep or a word-by-word highlight.
+            val start = if (directed && !scene.sourceWords) lineStartMs else cue.startMs ?: atMs
             val entry = kineticEntrance(
                 atMs,
                 start,
@@ -442,8 +454,12 @@ internal fun DrawScope.drawKineticScene(
             } else {
                 0f
             }
-            val glyphScale = minOf(emphasis[1] + musicalLift + entryOvershoot, safeRotationScale(glyph, emphasis[2]))
-            val afterEnd = cue.endMs?.let { kineticAfterEndMultiplier(atMs, it) } ?: 1f
+            val glyphScale = when (motion.direction) {
+                KineticDirection.Studio -> minOf(emphasis[1] + musicalLift + entryOvershoot, safeRotationScale(glyph, emphasis[2]))
+                KineticDirection.Ink -> 1f
+                KineticDirection.Pulse -> (0.82f + 0.16f * entry + musicalLift + entryOvershoot).coerceAtMost(1f)
+            }
+            val afterEnd = if (directed) 1f else cue.endMs?.let { kineticAfterEndMultiplier(atMs, it) } ?: 1f
             val alpha = emphasis[0] * afterEnd * globalAlpha
             val fillMix = if (scene.style.outlineWords && cue.startMs != null) {
                 kineticOutlineFillMix(atMs, cue.startMs)
@@ -478,9 +494,13 @@ internal fun DrawScope.drawKineticScene(
                 wordMotion[2] = 0f
                 wordMotion[3] = 1f
             }
-            val totalRotation = glyph.baseRotation + emphasis[2] + wordMotion[2]
+            val totalRotation = glyph.baseRotation + (if (directed) 0f else emphasis[2]) + wordMotion[2]
             val totalScale = glyphScale * wordMotion[3]
-            val entryOffset = kineticCueEntryOffset(entry, index, viewportSize)
+            val entryOffset = when (motion.direction) {
+                KineticDirection.Studio -> kineticCueEntryOffset(entry, index, viewportSize)
+                KineticDirection.Ink -> Offset(0f, (1f - entry) * glyph.layout.size.height * 0.14f)
+                KineticDirection.Pulse -> Offset.Zero
+            }
             withTransform({
                 if (totalRotation != 0f) rotate(totalRotation, glyphCenter)
                 if (totalScale != 1f) scale(totalScale, totalScale, glyphCenter)
@@ -488,7 +508,13 @@ internal fun DrawScope.drawKineticScene(
                 val offsetY = wordMotion[1] + entryOffset.y
                 if (offsetX != 0f || offsetY != 0f) translate(offsetX, offsetY)
             }) {
-                if (fillMix > 0f) {
+                if (directed) {
+                    drawDirectedGlyph(
+                        motion.direction, glyph, atMs, animated = true,
+                        highlight = accentEnabled && scene.sourceWords && index == accentIndex && vocal,
+                        foreground = foreground, accent = accent, alpha = alpha,
+                    )
+                } else if (fillMix > 0f) {
                     drawText(
                         textLayoutResult = glyph.layout,
                         color = color,

@@ -91,6 +91,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -531,7 +532,7 @@ internal fun LyricsPanel(
 }
 
 @Composable
-private fun LyricsHeader(
+internal fun LyricsHeader(
     player: MusicPlayerUi,
     providerCover: String?,
     onArtworkReady: (String, String?, android.graphics.Bitmap) -> Unit,
@@ -644,7 +645,7 @@ private fun LyricsHeader(
 }
 
 @Composable
-private fun LyricsTransportBar(player: MusicPlayerUi) {
+internal fun LyricsTransportBar(player: MusicPlayerUi) {
     val palette = beyGramPalette()
     val playIcon = when {
         player.failed || player.ended -> Icons.Rounded.Replay
@@ -771,7 +772,7 @@ private fun LyricsUnavailableReason.messageRes(): Int = when (this) {
 }
 
 @Composable
-private fun LyricsContentV2(
+internal fun LyricsContentV2(
     trackKey: String,
     accountId: String,
     motion: KineticMotionOptions,
@@ -1688,6 +1689,18 @@ private fun LyricsStyleSheet(
 
             if (config.kineticAvailable && config.kineticSelected) {
                 val options = config.kinetic
+                LyricsOptionSection(stringResource(R.string.kinetic_direction)) {
+                    KineticDirection.entries.forEach { direction ->
+                        val label = when (direction) {
+                            KineticDirection.Studio -> R.string.kinetic_direction_studio
+                            KineticDirection.Ink -> R.string.kinetic_direction_ink
+                            KineticDirection.Pulse -> R.string.kinetic_direction_pulse
+                        }
+                        LyricsStyleChip(stringResource(label), direction == options.direction) {
+                            onUpdate { it.copy(kinetic = it.kinetic.copy(direction = direction)) }
+                        }
+                    }
+                }
                 LyricsOptionSection(stringResource(R.string.bg_kinetic_title)) {
                     LyricsStyleChip(stringResource(R.string.bg_kinetic_camera), options.followCamera) {
                         onUpdate { it.copy(kinetic = options.copy(followCamera = !options.followCamera)) }
@@ -1816,6 +1829,7 @@ private fun LyricsStyleChip(text: String, selected: Boolean, onClick: () -> Unit
             .background(if (selected) palette.accent else Color.Transparent, shape)
             .border(1.dp, if (selected) palette.accent else palette.divider, shape)
             .clickable(role = Role.Button, onClick = onClick)
+            .semantics { this.selected = selected }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {

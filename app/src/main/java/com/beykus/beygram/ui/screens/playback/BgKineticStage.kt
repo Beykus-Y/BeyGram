@@ -48,6 +48,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -190,9 +192,18 @@ internal fun BgKineticStage(
             .clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
-        val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - with(density) { 28.dp.roundToPx() }).coerceAtLeast(0))
+        // Reserve once per viewport, not per phrase. No jumping when the next line is absent.
+        // The optional 2.5D camera already carries its own adjacent scenes.
+        val directed = motion.direction != KineticDirection.Studio
+        val showCaption = directed && maxHeight >= 340.dp && density.fontScale <= 1.4f &&
+            !(motion.followCamera && kineticBackdropAnimated(motion))
+        val footer = with(density) {
+            val credit = if (directed) maxOf(28.dp.roundToPx(), 22.sp.roundToPx()) else 28.dp.roundToPx()
+            credit + if (showCaption) 46.dp.roundToPx() else 0
+        }
+        val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - footer).coerceAtLeast(0))
         val viewportHeightDp = with(density) { viewport.height.toDp() }
-        val layoutOwner = remember(document, trackKey, viewport, style, measurer, gap, strokeWidthPx) { Any() }
+        val layoutOwner = remember(document, trackKey, viewport, style, measurer, gap, strokeWidthPx, motion.direction) { Any() }
         val cache = remember(layoutOwner) {
             object : LinkedHashMap<Int, KineticStageState>(5, .75f, true) {
                 override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, KineticStageState>?): Boolean = size > 4
@@ -217,6 +228,7 @@ internal fun BgKineticStage(
                 sections.sectionAt(cue.lineIndex),
                 sections.hasRefrain,
                 strokeWidthPx,
+                motion.direction,
             )
             return if (scene == null) KineticStageState.Unfit else KineticStageState.Ready(scene)
         }
@@ -404,8 +416,16 @@ internal fun BgKineticStage(
         }
         val transitionStart = lineStart?.minus(entryLeadMs)
         val transitionDuration = if (entryLeadMs > 0L) entryLeadMs else kineticTransitionDurationMs(lineDuration)
-        val nextScene = (cache[index + 1] as? KineticStageState.Ready)?.scene
-            ?.takeIf { it.index == index + 1 && cacheVersion.intValue >= 0 }
+        // Observe the prefetch completion even when the first lookup missed. A safe call
+        // inside takeIf alone cannot subscribe to updates when there is no scene yet.
+        val nextScene = if (directed) {
+            remember(layoutOwner, index, cacheVersion.intValue) {
+                (cache[index + 1] as? KineticStageState.Ready)?.scene?.takeIf { it.index == index + 1 }
+            }
+        } else {
+            (cache[index + 1] as? KineticStageState.Ready)?.scene
+                ?.takeIf { it.index == index + 1 && cacheVersion.intValue >= 0 }
+        }
         val nextVisible by remember(phrases, index, nextScene, position) {
             derivedStateOf {
                 val nextStart = phrases.phrases.getOrNull(index + 1)?.startMs
@@ -504,6 +524,24 @@ internal fun BgKineticStage(
             stringResource(R.string.lyrics_copyright, copyright)
         }
         val showPlainFallback = phrase != null && !worldMode && (displayedScene == null || displayedText == null)
+        if (showCaption && current != null && phrase != null && nextVisible) {
+            val upcoming = phrases.phrases.getOrNull(index + 1)
+            if (upcoming != null && kineticPreviewAllowed(phrase, upcoming)) {
+                Text(
+                    text = upcoming.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 17.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = viewportHeightDp)
+                        .fillMaxWidth().height(40.dp).clipToBounds()
+                        .clearAndSetSemantics { },
+                )
+            }
+        }
         if (!showPlainFallback) {
             Text(
                 text = attribution,
