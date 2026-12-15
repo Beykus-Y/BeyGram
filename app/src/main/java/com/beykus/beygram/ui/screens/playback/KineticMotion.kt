@@ -278,11 +278,13 @@ internal fun DrawScope.drawKineticScene(
     skipCarryKeys: Set<String>? = null,
     skipCarryIndices: Set<Int>? = null,
     scratch: KineticDrawScratch? = null,
+    sourceOnly: Boolean = false,
 ) {
     if (globalAlpha <= 0.001f) return
     val directed = motion.direction != KineticDirection.Studio
-    val animated = kineticMotionActive(motion) && (!directed || !motion.powerSaver)
-    val accentIndex = scene.glyphs.indexOfLast { it.cue.hasStartedAt(atMs) }
+    val cuesDriveType = !sourceOnly || scene.sourceWords
+    val animated = kineticMotionActive(motion) && (!directed || !motion.powerSaver) && cuesDriveType
+    val accentIndex = if (cuesDriveType) scene.glyphs.indexOfLast { it.cue.hasStartedAt(atMs) } else -1
     val newAccentMix = if (accentEnabled && accentIndex >= 0) {
         val start = scene.glyphs[accentIndex].cue.startMs ?: atMs
         kineticAccentMix(atMs, start)

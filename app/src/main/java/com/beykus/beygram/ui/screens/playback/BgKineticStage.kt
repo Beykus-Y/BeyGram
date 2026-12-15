@@ -130,7 +130,9 @@ internal fun BgKineticStage(
     artworkIdentity: String? = null,
 ) {
     val phrases = remember(document) { KineticPhraseTimeline(document) }
-    val earlyEntryEnabled = kineticMotionActive(motion) && !motion.powerSaver
+    // Cinema reveals the incoming phrase at its true boundary, never before its timestamp.
+    val cinema = motion.cinemaEnabled()
+    val earlyEntryEnabled = kineticMotionActive(motion) && !motion.powerSaver && !cinema
     val index by remember(phrases, position, earlyEntryEnabled) {
         derivedStateOf {
             if (earlyEntryEnabled) {
@@ -556,6 +558,10 @@ internal fun BgKineticStage(
                 )
             }
         }
+        val cinemaAllowed = cinema && density.fontScale <= 1.4f &&
+            viewport.width >= with(density) { 262.dp.roundToPx() } &&
+            viewport.height >= with(density) { 286.dp.roundToPx() }
+        val cinemaPhrase = displayedScene?.let { phrases.phrases.getOrNull(it.index) }
         val showPlainFallback = phrase != null && !worldMode && (displayedScene == null || displayedText == null)
         if (showCaption && current != null && phrase != null && nextVisible) {
             val upcoming = phrases.phrases.getOrNull(index + 1)
@@ -583,7 +589,39 @@ internal fun BgKineticStage(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
-        if (worldMode && current != null && phrase != null) {
+        if (cinemaAllowed && displayedScene != null && displayedText != null && cinemaPhrase != null) {
+            val place = worldLayout.placements.getOrNull(displayedScene.index)
+            val comingFrom = worldLayout.placements.getOrNull(displayedScene.index - 1)
+            val side = if (place != null && comingFrom != null && place.x != comingFrom.x) {
+                if (place.x < comingFrom.x) -1f else 1f
+            } else if (displayedScene.index % 2 == 0) 1f else -1f
+            val lastLine = phrases.phrases.getOrNull(displayedScene.index - 1)?.lineIndex
+            val sectionChanged = lastLine != null &&
+                sections.sectionAt(cinemaPhrase.lineIndex) != sections.sectionAt(lastLine)
+            val move = kineticCinemaMove(sectionChanged, displayedScene.index % 2 != 0)
+            Box(
+                Modifier.fillMaxWidth().height(viewportHeightDp).align(Alignment.TopCenter).clipToBounds()
+                    .testTag("bg-kinetic-canvas").semantics { text = AnnotatedString(displayedText) },
+            ) {
+                KineticCinemaShot(
+                    scene = displayedScene,
+                    outgoing = previous.takeIf { current != null && transitionEnabled },
+                    phraseStartMs = cinemaPhrase.startMs,
+                    phraseDuration = (cinemaPhrase.endMs - cinemaPhrase.startMs).coerceAtLeast(1L),
+                    move = move,
+                    side = side,
+                    viewport = viewport,
+                    position = position,
+                    options = sceneMotion,
+                    beatSignal = beatSignal,
+                    foreground = palette.textPrimary,
+                    accent = palette.accent,
+                    inGap = current == null,
+                    gapEnd = gapEnd,
+                    gapNextStart = gapNextStart,
+                )
+            }
+        } else if (worldMode && current != null && phrase != null) {
             val currentScene = current
             val currentPlacement = worldLayout.placements.getOrNull(index)
             if (currentPlacement != null) {
