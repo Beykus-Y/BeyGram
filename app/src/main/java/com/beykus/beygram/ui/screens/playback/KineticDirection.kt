@@ -18,6 +18,30 @@ internal enum class KineticDirection { Studio, Ink, Pulse }
 internal fun KineticDirection.canFollowWords(sourceWords: Boolean): Boolean =
     this == KineticDirection.Studio || sourceWords
 
+/**
+ * Bound the settled focus before interpolating the camera. The outer world layer scales
+ * about the viewport centre; its pan is also multiplied by zoom, but not by placement
+ * scale. Reserve room for both neighbouring words and the italic overhang. Since the
+ * reveal monotonically reduces zoom and offset, its intermediate poses fit as well.
+ */
+internal class KineticPhraseFrame(private val center: Offset, private val extent: Offset) {
+    private val limit = minOf(
+        center.x * 0.90f / extent.x.coerceAtLeast(1f),
+        center.y * 0.90f / extent.y.coerceAtLeast(1f),
+    ).coerceAtLeast(1f)
+
+    fun zoom(request: Float): Float = request.coerceIn(1f, limit)
+
+    fun focus(request: Offset, zoom: Float): Offset {
+        val x = (center.x * 0.96f / zoom - extent.x).coerceAtLeast(0f)
+        val y = (center.y * 0.96f / zoom - extent.y).coerceAtLeast(0f)
+        return Offset(
+            request.x.coerceIn(center.x - x, center.x + x),
+            request.y.coerceIn(center.y - y, center.y + y),
+        )
+    }
+}
+
 internal fun kineticDirectionFromPreference(value: String?): KineticDirection =
     KineticDirection.entries.firstOrNull { it.name == value } ?: KineticDirection.Studio
 

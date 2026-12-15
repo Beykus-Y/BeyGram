@@ -1,5 +1,8 @@
 package com.beykus.beygram.ui.screens.playback
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -45,6 +48,31 @@ class KineticDirectionTest {
                 for (i in 0..3) assertEquals(0f, kineticBaseRotation(composition, i, seed), 0f)
             }
         }
+    }
+
+    @Test fun directedCameraKeepsBothEndsOfThePhraseInsideTheViewport() {
+        val viewport = IntSize(624, 1000)
+        val center = Offset(312f, 500f)
+        for (scale in listOf(0.88f, 1f)) {
+            val slot = KineticWorldPlacement(750f, -360f, 4f, -20f, 2f, scale)
+            val measured = Offset(253f, 98f)
+            val frame = KineticPhraseFrame(center, measured * scale)
+            val zoom = frame.zoom(1.32f)
+            assertTrue(zoom in 1.01f..1.32f)
+            for (sign in listOf(-1f, 1f)) {
+                val focus = frame.focus(center + measured * sign, zoom)
+                assertTrue((focus.x - center.x) * sign > 0f)
+                for (reveal in listOf(0f, .5f, 1f)) {
+                    val pose = kineticWorldCameraPose(slot, null, focus, viewport, 1f, false, zoom, 1f, reveal)
+                    val layer = kineticSceneLayer(slot, pose)
+                    assertTrue(abs(layer.translationX) + measured.x * layer.scale < center.x - 8f)
+                    assertTrue(abs(layer.translationY) + measured.y * layer.scale < center.y - 8f)
+                }
+            }
+        }
+        val full = KineticPhraseFrame(center, center)
+        assertEquals(1f, full.zoom(1.3f), 0f)
+        assertEquals(center, full.focus(Offset.Zero, 1f))
     }
 
     @Test fun previewCannotBridgeAnInstrumentalOrLongPause() {

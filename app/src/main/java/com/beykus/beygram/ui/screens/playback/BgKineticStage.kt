@@ -480,19 +480,32 @@ internal fun BgKineticStage(
             viewport,
             position,
         ) {
+            val center = Offset(viewport.width / 2f, viewport.height / 2f)
+            val slot = worldLayout.placements.getOrNull(index)
+            // Measure once per layout, never during the playback-clock update.
+            val frame = if (directed && motion.followCamera && current?.sourceWords == true &&
+                slot != null && kineticCinematicComposition(current.composition)
+            ) {
+                var x = 0f
+                var y = 0f
+                for (glyph in current.glyphs) {
+                    x = maxOf(x, center.x - glyph.origin.x, glyph.origin.x + glyph.layout.size.width - center.x)
+                    y = maxOf(y, center.y - glyph.origin.y, glyph.origin.y + glyph.layout.size.height - center.y)
+                }
+                KineticPhraseFrame(center, Offset(x, y) * slot.scale)
+            } else null
             derivedStateOf {
                 val scene = current ?: return@derivedStateOf null
                 val currentPhrase = phrase ?: return@derivedStateOf null
                 val placement = worldLayout.placements.getOrNull(index) ?: return@derivedStateOf null
                 val at = position.value
-                val center = Offset(viewport.width / 2f, viewport.height / 2f)
                 val lineProgress = ((at - currentPhrase.startMs) /
                     (currentPhrase.endMs - currentPhrase.startMs).coerceAtLeast(1L).toFloat())
                     .coerceIn(0f, 1f)
                 val followWords = motion.direction.canFollowWords(scene.sourceWords) &&
                     kineticCinematicComposition(scene.composition)
                 val focus = if (followWords) kineticFocus(scene.glyphs, at, center) else center
-                val targetZoom = if (followWords) {
+                val requestedZoom = if (followWords) {
                     val activeGlyph = scene.glyphs.lastOrNull { glyph ->
                         glyph.cue.startMs?.let { at >= it } == true
                     } ?: scene.glyphs.firstOrNull()
@@ -506,6 +519,7 @@ internal fun BgKineticStage(
                     } ?: 1f
                     zoom + 0.02f * (beatSignal?.pulseAt(at) ?: 0f)
                 } else 1f
+                val targetZoom = frame?.zoom(requestedZoom) ?: requestedZoom
                 val energetic = motion.style == LyricsMotionStyle.Dynamic || beatSignal?.fast == true
                 val reveal = kineticRevealEased(lineProgress)
                 val progress = if (transitionEnabled && transitionStart != null) {
@@ -517,7 +531,7 @@ internal fun BgKineticStage(
                 kineticWorldCameraPose(
                     current = placement,
                     previous = previousPlacement,
-                    focus = focus,
+                    focus = frame?.focus(focus, targetZoom) ?: focus,
                     viewport = viewport,
                     transitionProgress = progress,
                     transitionActive = transitionEnabled && previousPlacement != null,

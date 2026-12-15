@@ -228,6 +228,9 @@ class BgKineticDirectionScreenshotTest {
             compose.runOnIdle { position.longValue = 2060 }
             awaitPhrase(first.text)
             capture("camera_" + scope + "_b")
+            compose.runOnIdle { position.longValue = 2620 }
+            awaitPhrase(first.text)
+            capture("camera_" + scope + "_c")
         }
         compose.runOnIdle {
             camera.value = false
