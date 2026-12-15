@@ -290,15 +290,15 @@ internal fun BgKineticStage(
         var lastShownScene by remember(layoutOwner) { mutableStateOf<KineticScene?>(null) }
         val lineStart = phrase?.startMs ?: current?.glyphs?.firstOrNull()?.cue?.startMs
         val lineDuration = phrase?.let { (it.endMs - it.startMs).coerceAtLeast(1L) } ?: 3_000L
-        // The outgoing scene is captured once per line, at the moment the line changes. If the new
-        // scene was not prepared yet, there is no outgoing scene at all: the new line appears as
-        // plain text and later fades in, so the old phrase can never reappear after a loading gap.
+        // The outgoing scene is captured once per boundary. If the incoming scene is still measuring,
+        // render its plain fallback immediately; when ready it uses the remaining original window.
         val previous = remember(index, layoutOwner) {
             if (index <= 0) {
                 null
             } else {
-                val currentAtChange = (cache[index] as? KineticStageState.Ready)?.scene
-                val previousAtChange = (cache[index - 1] as? KineticStageState.Ready)?.scene
+                // Keep the last actually displayed scene while the incoming layout is prepared.
+                // The playback clock still limits the handoff; a late result cannot restart it.
+                val previousAtChange = lastShownScene?.takeIf { it.index == index - 1 }
                 val previousEnd = previousAtChange?.let { scene ->
                     phrases.phrases.getOrNull(scene.index)?.endMs
                         ?: scene.glyphs.maxOfOrNull { it.cue.endMs ?: Long.MIN_VALUE }
@@ -310,7 +310,7 @@ internal fun BgKineticStage(
                     0L
                 }
                 val continuous = lastShownIndex.intValue == index - 1
-                if (currentAtChange != null && previousAtChange != null && continuous &&
+                if (previousAtChange != null && continuous &&
                     !kineticGapSuppressesTransition(gap)
                 ) {
                     previousAtChange
