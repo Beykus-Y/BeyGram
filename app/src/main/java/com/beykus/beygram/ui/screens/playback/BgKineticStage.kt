@@ -132,22 +132,7 @@ internal fun BgKineticStage(
     val phrases = remember(document) { KineticPhraseTimeline(document) }
     // Cinema reveals the incoming phrase at its true boundary, never before its timestamp.
     val cinema = motion.cinemaEnabled()
-    val earlyEntryEnabled = kineticMotionActive(motion) && !motion.powerSaver && !cinema
-    val index by remember(phrases, position, earlyEntryEnabled) {
-        derivedStateOf {
-            if (earlyEntryEnabled) {
-                kineticDisplayPhraseAt(phrases, position.value)
-            } else {
-                phrases.activePhraseAt(position.value)
-            }
-        }
-    }
-    val latestStarted by remember(phrases, position) {
-        derivedStateOf { phrases.latestStartedPhraseAt(position.value) }
-    }
-    val phrase = phrases.phrases.getOrNull(index)
     val sections = remember(document) { KineticSectionDetector.analyze(document) }
-    val section = sections.sectionAt(phrase?.lineIndex ?: -1)
     val palette = beyGramPalette()
     val tracing = BuildConfig.DEBUG && motion.diagnostics
     val density = LocalDensity.current
@@ -227,6 +212,24 @@ internal fun BgKineticStage(
         val footer = credit + if (showCaption) with(density) { 46.dp.roundToPx() } else 0
         val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - footer).coerceAtLeast(0))
         val viewportHeightDp = with(density) { viewport.height.toDp() }
+        val cinemaAllowed = cinema && density.fontScale <= 1.4f &&
+            viewport.width >= with(density) { 262.dp.roundToPx() } &&
+            viewport.height >= with(density) { 286.dp.roundToPx() }
+        val earlyEntryEnabled = kineticMotionActive(motion) && !motion.powerSaver && !cinemaAllowed
+        val index by remember(phrases, position, earlyEntryEnabled) {
+            derivedStateOf {
+                if (earlyEntryEnabled) {
+                    kineticDisplayPhraseAt(phrases, position.value)
+                } else {
+                    phrases.activePhraseAt(position.value)
+                }
+            }
+        }
+        val latestStarted by remember(phrases, position) {
+            derivedStateOf { phrases.latestStartedPhraseAt(position.value) }
+        }
+        val phrase = phrases.phrases.getOrNull(index)
+        val section = sections.sectionAt(phrase?.lineIndex ?: -1)
         val layoutOwner = remember(document, trackKey, viewport, style, measurer, gap, strokeWidthPx, motion.direction) { Any() }
         val cache = remember(layoutOwner) {
             object : LinkedHashMap<Int, KineticStageState>(5, .75f, true) {
@@ -558,9 +561,6 @@ internal fun BgKineticStage(
                 )
             }
         }
-        val cinemaAllowed = cinema && density.fontScale <= 1.4f &&
-            viewport.width >= with(density) { 262.dp.roundToPx() } &&
-            viewport.height >= with(density) { 286.dp.roundToPx() }
         val cinemaPhrase = displayedScene?.let { phrases.phrases.getOrNull(it.index) }
         val showPlainFallback = phrase != null && !worldMode && (displayedScene == null || displayedText == null)
         if (showCaption && current != null && phrase != null && nextVisible) {

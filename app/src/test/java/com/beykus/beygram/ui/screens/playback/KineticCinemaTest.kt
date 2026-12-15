@@ -28,7 +28,7 @@ class KineticCinemaTest {
         val early = sample(1090)
         assertEquals(early, sample(1090))
         assertTrue(early.outgoing in .1f..0.9f)
-        assertEquals(0f, sample(1190).outgoing, 0f)
+        assertEquals(0f, sample(1230).outgoing, 0f)
         val settled = sample(1550)
         assertEquals(sample(30_000), settled)
         assertEquals(Offset.Zero, settled.offset)

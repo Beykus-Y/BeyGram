@@ -9,8 +9,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
@@ -66,7 +69,7 @@ internal fun kineticCinemaPose(
         roll = sign * (if (lift) -6f else 6f) * turn,
         scale = 1f - .16f * turn + .075f * overshoot,
         dolly = turn,
-        outgoing = (1f - t * 3f).coerceIn(0f, 1f),
+        outgoing = (1f - t * 2.45f).coerceIn(0f, 1f),
     )
 }
 
@@ -91,6 +94,16 @@ internal fun kineticCinemaFit(
         offset = Offset(pose.offset.x.coerceIn(-limitX, limitX), pose.offset.y.coerceIn(-limitY, limitY)),
         scale = scale,
     )
+}
+
+private fun DrawScope.drawCinemaPlane(path: Path, brush: Brush, a: Offset, b: Offset, c: Offset, d: Offset) {
+    path.reset()
+    path.moveTo(a.x, a.y)
+    path.lineTo(b.x, b.y)
+    path.lineTo(c.x, c.y)
+    path.lineTo(d.x, d.y)
+    path.close()
+    drawPath(path, brush)
 }
 
 @Composable
@@ -128,36 +141,71 @@ internal fun KineticCinemaShot(
         val extent = Offset(x, y)
         derivedStateOf { kineticCinemaFit(flight.value, viewport, extent, scene.wholeLine) }
     }
-    // A far spot, midground aperture, and foreground rails travel at distinct rates.
-    // No extra lyric texture, offscreen blur, per-frame shaping, or unbounded panels.
+    // Planes do not compete with type. A soft far field, a recessed split aperture, then
+    // a nearer edge move at three distinct rates; the distant field stays continuous.
+    val stagePath = remember { Path() }
+    val tint = remember(accent, viewport) {
+        Brush.linearGradient(
+            0f to Color.Transparent,
+            .40f to accent.copy(alpha = .085f),
+            .77f to accent.copy(alpha = .24f),
+            1f to Color.Transparent,
+            start = Offset(0f, viewport.height * .15f),
+            end = Offset(viewport.width * .9f, viewport.height * .93f),
+        )
+    }
+    val atmosphere = remember(accent, viewport) {
+        Brush.radialGradient(
+            0f to accent.copy(alpha = .29f),
+            .47f to accent.copy(alpha = .12f),
+            1f to Color.Transparent,
+            center = Offset(viewport.width * .62f, viewport.height * .42f),
+            radius = viewport.height * .52f,
+        )
+    }
     Canvas(Modifier.fillMaxSize().testTag("bg-kinetic-cinema")) {
         val pose = flight.value
         val w = size.width
         val h = size.height
-        val center = Offset(w * .5f, h * .50f)
-        val far = center + Offset(pose.offset.x * -.44f, pose.offset.y * -.33f - h * .05f)
-        val middle = center + Offset(pose.offset.x * -.82f, pose.offset.y * -.75f)
-        val near = center + Offset(pose.offset.x * -1.35f, pose.offset.y * -1.16f)
-        val glow = w * (.42f + .07f * pose.dolly)
-        for (i in 8 downTo 1) {
-            drawCircle(accent.copy(alpha = .013f + (8 - i) * .004f), glow * i / 8f, far)
+        val far = Offset(pose.offset.x * -.38f, pose.offset.y * -.27f)
+        val middle = Offset(pose.offset.x * -.82f, pose.offset.y * -.64f)
+        val near = Offset(pose.offset.x * -1.32f, pose.offset.y * -1.20f)
+        val perspective = pose.roll * (.004f + pose.dolly * .006f) * h
+
+        translate(far.x, far.y) {
+            drawRect(brush = atmosphere, topLeft = Offset(-w, -h), size = this.size * 3f)
         }
-        drawCircle(accent.copy(alpha = .20f), w * .123f, far + Offset(0f, -h * .234f), style = Stroke(w * .0032f))
-        val flare = .08f + .11f * pose.dolly
-        for (sideIndex in 0..1) {
-            val v = if (sideIndex == 0) -1f else 1f
-            val end = middle + Offset(v * w * .37f, -h * .31f + v * pose.roll * h * .004f)
-            val elbow = end + Offset(-v * w * .075f, 0f)
-            val bottom = near + Offset(v * w * .49f, h * .39f)
-            drawLine(accent.copy(alpha = flare + .04f), end, elbow, w * .004f)
-            drawLine(accent.copy(alpha = flare + .04f), end, end + Offset(0f, h * .043f), w * .004f)
-            val slit = near + Offset(v * w * .39f, h * .255f)
-            drawLine(accent.copy(alpha = flare), bottom, slit, w * .004f)
-            drawLine(accent.copy(alpha = flare * .55f), slit, far + Offset(v * w * .22f, h * .12f), w * .003f)
-        }
+        // Open centre and broken edges let the brightest foreground card pass behind the line.
+        val upperLeft = Offset(-w * .27f, h * .21f + perspective) + middle
+        val upperRight = Offset(w * .92f, h * .35f - perspective) + middle
+        val upperNotch = Offset(w * .69f, h * .18f - perspective) + middle
+        val upperTop = Offset(-w * .27f, h * .06f + perspective) + middle
+        drawCinemaPlane(stagePath, tint, upperLeft, upperRight, upperNotch, upperTop)
+        val lowerLeft = Offset(w * .08f, h * .65f + perspective) + near
+        val lowerRight = Offset(w * 1.16f, h * .78f - perspective) + near
+        val lowerCorner = Offset(w * 1.16f, h * .97f - perspective) + near
+        val lowerNotch = Offset(w * .29f, h * .81f + perspective) + near
+        drawCinemaPlane(stagePath, tint, lowerLeft, lowerRight, lowerCorner, lowerNotch)
+        drawLine(accent.copy(alpha = .27f), upperLeft, upperRight, w * .0028f)
+        drawLine(accent.copy(alpha = .30f), lowerLeft, lowerRight, w * .0032f)
+        drawLine(accent.copy(alpha = .12f), lowerLeft, lowerNotch, w * .0024f)
     }
-    val shouldDrawOutgoing = remember(outgoing, flight) {
-        derivedStateOf { outgoing != null && flight.value.outgoing > 0f }
+    val verticalExtents = remember(scene, outgoing, viewport) {
+        val mid = viewport.height / 2f
+        fun radius(value: KineticScene?) = value?.glyphs?.maxOfOrNull {
+            maxOf(mid - it.origin.y, it.origin.y + it.layout.size.height - mid)
+        } ?: 0f
+        radius(scene) to radius(outgoing)
+    }
+    val shouldDrawOutgoing = remember(outgoing, flight, fit, verticalExtents, viewport) {
+        derivedStateOf {
+            val p = fit.value
+            val h = viewport.height
+            val margin = h * .012f
+            val nextTop = p.offset.y - (verticalExtents.first + viewport.width * .057f) * p.scale * 1.12f
+            val oldBottom = -h * .19f + (verticalExtents.second + viewport.width * .07f) * .79f
+            outgoing != null && flight.value.outgoing > 0f && nextTop - oldBottom > margin
+        }
     }
     if (shouldDrawOutgoing.value && outgoing != null) key(outgoing.index) {
         val scratch = remember { KineticDrawScratch() }
@@ -173,7 +221,7 @@ internal fun KineticCinemaShot(
             rotationX = -10f - 16f * progress
             rotationZ = -side * 8f * progress
             cameraDistance = farCamera
-            alpha = .28f * p.outgoing
+            alpha = .30f * p.outgoing
         }) {
             drawKineticScene(
                 scene = outgoing,
