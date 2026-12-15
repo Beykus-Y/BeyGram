@@ -338,7 +338,12 @@ private fun measureKineticCuesScene(
         glyphSafeStyle
     }
     if (cues.size > 1) {
-        for (attempt in SEGMENTED_ATTEMPTS) {
+        val attempts = when (direction) {
+            KineticDirection.Studio -> SEGMENTED_ATTEMPTS
+            KineticDirection.Ink -> INK_ATTEMPTS
+            KineticDirection.Pulse -> PULSE_ATTEMPTS
+        }
+        for (attempt in attempts) {
             measureSegmented(
                 measurer, index, cues, seed, viewport, style, gap, section, refrainAware, attempt, effectiveStyle, strokeWidthPx,
                 direction, sourceWords,
@@ -535,6 +540,10 @@ private val SEGMENTED_ATTEMPTS = listOf(
     SegmentedAttempt(0.9f, "compact"),
     SegmentedAttempt(0.82f, "dense"),
 )
+
+// Use spare space for short lines; every candidate still passes measured bounds.
+private val INK_ATTEMPTS = listOf(SegmentedAttempt(1.20f, "ink")) + SEGMENTED_ATTEMPTS
+private val PULSE_ATTEMPTS = listOf(SegmentedAttempt(1.40f, "pulse")) + SEGMENTED_ATTEMPTS
 
 private val WHOLE_LINE_ATTEMPTS = listOf(
     WholeLineAttempt(1.28f, 1, false, "hero"),

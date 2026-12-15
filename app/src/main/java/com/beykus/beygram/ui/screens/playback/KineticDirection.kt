@@ -81,11 +81,11 @@ internal fun DrawScope.drawDirectedGlyph(
     val width = glyph.layout.size.width.toFloat()
     val height = glyph.layout.size.height.toFloat()
     if (width <= 0f || height <= 0f) return
-    val ink = lerp(foreground, accent, 0.45f)
     if (!highlight) {
         drawText(glyph.layout, color = foreground, topLeft = glyph.origin, alpha = alpha)
         return
     }
+    val ink = lerp(foreground, accent, 0.45f)
     when (direction) {
         KineticDirection.Studio -> error("Studio has a separate outline pass")
         KineticDirection.Ink -> {

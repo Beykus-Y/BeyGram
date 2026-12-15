@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -184,6 +186,12 @@ internal fun BgKineticStage(
         visualSceneCoverEnabled && artworkIdentity == trackKey
     }
     val sceneArtworkImage = remember(sceneArtwork) { sceneArtwork?.asImageBitmap() }
+    val copyright = document.attribution.copyrightHolder
+    val attribution = if (copyright.isNullOrBlank()) {
+        stringResource(R.string.lyrics_source_attribution, document.attribution.sourceDisplayName)
+    } else {
+        stringResource(R.string.lyrics_copyright, copyright)
+    }
     BoxWithConstraints(
         // Draw the wash behind the padded text layer: it fills the whole scene without moving any content.
         modifier.fillMaxSize()
@@ -195,12 +203,26 @@ internal fun BgKineticStage(
         // Reserve once per viewport, not per phrase. No jumping when the next line is absent.
         // The optional 2.5D camera already carries its own adjacent scenes.
         val directed = motion.direction != KineticDirection.Studio
-        val showCaption = directed && maxHeight >= 340.dp && density.fontScale <= 1.4f &&
+        // Long provider credits can wrap. Keep a separate one-entry measurer on the UI
+        // thread; the lyric measurer belongs to the worker. Studio keeps its old geometry.
+        val minCredit = with(density) { 28.dp.roundToPx() }
+        val credit = if (directed) {
+            val creditMeasurer = rememberTextMeasurer(cacheSize = 1)
+            val creditStyle = LocalTextStyle.current.copy(fontSize = 12.sp)
+            val width = constraints.maxWidth
+            remember(attribution, creditMeasurer, creditStyle, width, minCredit) {
+                val measured = creditMeasurer.measure(
+                    text = AnnotatedString(attribution),
+                    style = creditStyle,
+                    constraints = Constraints(maxWidth = width),
+                )
+                maxOf(minCredit, measured.size.height)
+            }
+        } else minCredit
+        val showCaption = directed && density.fontScale <= 1.4f &&
+            constraints.maxHeight - credit >= with(density) { 312.dp.roundToPx() } &&
             !(motion.followCamera && kineticBackdropAnimated(motion))
-        val footer = with(density) {
-            val credit = if (directed) maxOf(28.dp.roundToPx(), 22.sp.roundToPx()) else 28.dp.roundToPx()
-            credit + if (showCaption) 46.dp.roundToPx() else 0
-        }
+        val footer = credit + if (showCaption) with(density) { 46.dp.roundToPx() } else 0
         val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - footer).coerceAtLeast(0))
         val viewportHeightDp = with(density) { viewport.height.toDp() }
         val layoutOwner = remember(document, trackKey, viewport, style, measurer, gap, strokeWidthPx, motion.direction) { Any() }
@@ -234,20 +256,22 @@ internal fun BgKineticStage(
         }
         // produceState restarts its producer on key changes but retains the old value.
         // Phrase indices are local to a document: never paint track A's phrase 0 for track B.
+        // Snapshot the request on the UI thread. A seek may change the derived index while
+        // text is measured; never publish an old layout under a newer phrase's cache key.
+        val requestedIndex = index
         val stageState by key(layoutOwner) {
             produceState<KineticStageState>(
-                initialValue = cache[index] ?: KineticStageState.Loading,
-                trackKey,
-                document,
-                index,
+                initialValue = cache[requestedIndex] ?: KineticStageState.Loading,
+                requestedIndex,
                 layoutOwner,
             ) {
-                if (cueAt(index) == null || viewport.width <= 0 || viewport.height <= 0) {
+                if (cueAt(requestedIndex) == null || viewport.width <= 0 || viewport.height <= 0) {
                     value = KineticStageState.Unfit
                     return@produceState
                 }
-                value = cache[index] ?: withContext(worker) { measure(index) }.also { cache[index] = it }
-                val next = index + 1
+                value = cache[requestedIndex] ?: withContext(worker) { measure(requestedIndex) }
+                    .also { cache[requestedIndex] = it }
+                val next = requestedIndex + 1
                 if (!cache.containsKey(next) && cueAt(next) != null) {
                     cache[next] = withContext(worker) { measure(next) }
                     cacheVersion.intValue++
@@ -415,7 +439,11 @@ internal fun BgKineticStage(
             0L
         }
         val transitionStart = lineStart?.minus(entryLeadMs)
-        val transitionDuration = if (entryLeadMs > 0L) entryLeadMs else kineticTransitionDurationMs(lineDuration)
+        val transitionDuration = when {
+            entryLeadMs > 0L -> entryLeadMs
+            directed -> minOf(kineticTransitionDurationMs(lineDuration), 240L)
+            else -> kineticTransitionDurationMs(lineDuration)
+        }
         // Observe the prefetch completion even when the first lookup missed. A safe call
         // inside takeIf alone cannot subscribe to updates when there is no scene yet.
         val nextScene = if (directed) {
@@ -517,12 +545,6 @@ internal fun BgKineticStage(
                 )
             }
         }
-        val copyright = document.attribution.copyrightHolder
-        val attribution = if (copyright.isNullOrBlank()) {
-            stringResource(R.string.lyrics_source_attribution, document.attribution.sourceDisplayName)
-        } else {
-            stringResource(R.string.lyrics_copyright, copyright)
-        }
         val showPlainFallback = phrase != null && !worldMode && (displayedScene == null || displayedText == null)
         if (showCaption && current != null && phrase != null && nextVisible) {
             val upcoming = phrases.phrases.getOrNull(index + 1)
@@ -538,7 +560,7 @@ internal fun BgKineticStage(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = viewportHeightDp)
                         .fillMaxWidth().height(40.dp).clipToBounds()
-                        .clearAndSetSemantics { },
+                        .testTag("bg-kinetic-upcoming").clearAndSetSemantics { },
                 )
             }
         }

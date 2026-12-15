@@ -91,7 +91,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -1689,17 +1689,8 @@ private fun LyricsStyleSheet(
 
             if (config.kineticAvailable && config.kineticSelected) {
                 val options = config.kinetic
-                LyricsOptionSection(stringResource(R.string.kinetic_direction)) {
-                    KineticDirection.entries.forEach { direction ->
-                        val label = when (direction) {
-                            KineticDirection.Studio -> R.string.kinetic_direction_studio
-                            KineticDirection.Ink -> R.string.kinetic_direction_ink
-                            KineticDirection.Pulse -> R.string.kinetic_direction_pulse
-                        }
-                        LyricsStyleChip(stringResource(label), direction == options.direction) {
-                            onUpdate { it.copy(kinetic = it.kinetic.copy(direction = direction)) }
-                        }
-                    }
+                KineticDirectionPicker(options.direction) { direction ->
+                    onUpdate { it.copy(kinetic = it.kinetic.copy(direction = direction)) }
                 }
                 LyricsOptionSection(stringResource(R.string.bg_kinetic_title)) {
                     LyricsStyleChip(stringResource(R.string.bg_kinetic_camera), options.followCamera) {
@@ -1819,17 +1810,44 @@ private fun LyricsOptionSection(title: String, content: @Composable () -> Unit) 
 }
 
 @Composable
-private fun LyricsStyleChip(text: String, selected: Boolean, onClick: () -> Unit) {
+internal fun KineticDirectionPicker(current: KineticDirection, onSelect: (KineticDirection) -> Unit) {
+    LyricsOptionSection(stringResource(R.string.kinetic_direction)) {
+        KineticDirection.entries.forEach { direction ->
+            val label = when (direction) {
+                KineticDirection.Studio -> R.string.kinetic_direction_studio
+                KineticDirection.Ink -> R.string.kinetic_direction_ink
+                KineticDirection.Pulse -> R.string.kinetic_direction_pulse
+            }
+            // Let the picker preview each direction without running a second animation loop.
+            val face = when (direction) {
+                KineticDirection.Studio -> KineticSceneStyle.Default.main
+                KineticDirection.Ink -> kineticArtStyle(direction, 0, KineticSection.Verse).accent
+                KineticDirection.Pulse -> kineticArtStyle(direction, 0, KineticSection.Verse).main
+            }
+            LyricsStyleChip(stringResource(label), direction == current, face) { onSelect(direction) }
+        }
+    }
+}
+
+@Composable
+private fun LyricsStyleChip(
+    text: String,
+    selected: Boolean,
+    sample: KineticTypeSpec? = null,
+    onClick: () -> Unit,
+) {
     val palette = beyGramPalette()
     val shape = styledShape(22.dp)
     Box(
         Modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = if (sample != null) 48.dp else 44.dp)
             .clip(shape)
             .background(if (selected) palette.accent else Color.Transparent, shape)
             .border(1.dp, if (selected) palette.accent else palette.divider, shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { this.selected = selected }
+            .then(
+                if (sample == null) Modifier.clickable(role = Role.Button, onClick = onClick)
+                else Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1837,7 +1855,9 @@ private fun LyricsStyleChip(text: String, selected: Boolean, onClick: () -> Unit
             text = text,
             color = if (selected) palette.onAccent else palette.textPrimary,
             fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontFamily = sample?.family,
+            fontStyle = sample?.fontStyle,
+            fontWeight = sample?.weight ?: if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1
         )
     }

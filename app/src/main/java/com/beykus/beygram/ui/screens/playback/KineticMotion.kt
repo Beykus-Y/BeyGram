@@ -411,7 +411,15 @@ internal fun DrawScope.drawKineticScene(
     val emphasis = scratch?.emphasis ?: FloatArray(3)
     val wordMotion = scratch?.wordMotion ?: FloatArray(4)
     withTransform({
-        if (extra.offset != Offset.Zero) translate(extra.offset.x, extra.offset.y)
+        if (extra.offset != Offset.Zero) {
+            // Keep the eye on the phrase rather than throwing it half a screen away.
+            val travel = when (motion.direction) {
+                KineticDirection.Studio -> 1f
+                KineticDirection.Ink -> 0.25f
+                KineticDirection.Pulse -> 0.46f
+            }
+            translate(extra.offset.x * travel, extra.offset.y * travel)
+        }
         if (extra.rotation != 0f) rotate(extra.rotation, sceneCenter)
         if (extra.scale != 1f) scale(extra.scale, extra.scale, sceneCenter)
         if (cameraRotation != 0f) rotate(cameraRotation, sceneCenter)
@@ -449,7 +457,7 @@ internal fun DrawScope.drawKineticScene(
                 0f
             }
             val holdSeconds = cue.endMs?.let { ((it - start).coerceAtLeast(0L) / 1000f) } ?: 0f
-            val musicalLift = if (vocal) {
+            val musicalLift = if (vocal && (!directed || scene.sourceWords)) {
                 0.018f * pulse + 0.012f * energy + (holdSeconds * 0.018f).coerceAtMost(0.055f)
             } else {
                 0f
@@ -488,6 +496,10 @@ internal fun DrawScope.drawKineticScene(
                     exiting = entryExiting,
                     out = wordMotion,
                 )
+                if (directed) {
+                    wordMotion[0] *= 0.35f
+                    wordMotion[1] *= 0.35f
+                }
             } else {
                 wordMotion[0] = 0f
                 wordMotion[1] = 0f
