@@ -35,11 +35,15 @@ class VoiceRecordingSendQueueTest {
             sent += it
             if (sent.size == 1) firstResult.await() else Result.success(Unit)
         }
-        queue.accept(first, previewFirst = false, send, { errors += it })
+        val draftReplies = mutableMapOf<Long, Long?>(0L to 100L, 10L to 100L, 20L to 200L)
+        val clearOriginReply: (VoiceRecordingTake) -> Unit = {
+            if (draftReplies[it.destination.topicId] == it.destination.replyId) draftReplies[it.destination.topicId] = null
+        }
+        queue.accept(first, previewFirst = false, send, clearOriginReply) { errors += it }
         runCurrent()
         assertTrue(queue.sending.value)
         assertEquals(listOf(first), sent)
-        queue.accept(second, previewFirst = false, send, { errors += it })
+        queue.accept(second, previewFirst = false, send, clearOriginReply) { errors += it }
         assertTrue(queue.previews.value.isEmpty())
 
         val outage = IllegalStateException("fixture send failure")
@@ -59,11 +63,13 @@ class VoiceRecordingSendQueueTest {
         assertFalse(queue.discard(second, otherChat))
         assertFalse(queue.discard(second, ownerFeed)) // Feed is still showing the first take.
 
-        assertTrue(queue.retry(first, ownerFirst, send, { errors += it }))
-        assertFalse(queue.retry(first, ownerFirst, send, { errors += it }))
+        // Retry from the all-messages feed, which has its own draft replying to the same message.
+        assertTrue(queue.retry(first, ownerFeed, send) { errors += it })
+        assertFalse(queue.retry(first, ownerFeed, send) { errors += it })
         runCurrent()
         assertEquals(listOf(first, first), sent)
         assertEquals(VoiceRecordingDestination("account-a", 1, 10, 100), sent.last().destination)
+        assertEquals(mapOf(0L to 100L, 10L to 100L, 20L to 200L), draftReplies)
         assertEquals(listOf(second), queue.previews.value)
         assertFalse(queue.discard(first, ownerFeed)) // A stale dialog must never delete the next take.
         assertTrue(java.io.File(first.media.path).exists())
@@ -83,12 +89,14 @@ class VoiceRecordingSendQueueTest {
         val finished = CompletableDeferred<Result<Unit>>()
         val sent = mutableListOf<VoiceRecordingTake>()
         val send: suspend (VoiceRecordingTake) -> Result<Unit> = { sent += it; finished.await() }
-        queue.accept(first, previewFirst = false, send) { throw it }
+        val automaticAccepted = mutableListOf<VoiceRecordingTake>()
+        queue.accept(first, previewFirst = false, send, { automaticAccepted += it }) { throw it }
         runCurrent()
-        queue.accept(second, previewFirst = true, send) { throw it }
+        queue.accept(second, previewFirst = true, send, { automaticAccepted += it }) { throw it }
         finished.complete(Result.success(Unit))
         runCurrent()
         assertEquals(listOf(first), sent)
+        assertEquals(listOf(first), automaticAccepted)
         assertEquals(listOf(second), queue.previews.value)
     }
 

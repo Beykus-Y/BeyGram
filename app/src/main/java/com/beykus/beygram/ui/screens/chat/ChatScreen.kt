@@ -556,11 +556,15 @@ fun ChatScreen(
     val pendingVideoNotes = remember(videoPending, videoExports, chat.id, videoClaimTopicId, accountId) { pendingVideoNotesFor(chat.id, videoPending, videoExports, videoClaimTopicId, accountId) }
     suspend fun sendVoiceTake(take: VoiceRecordingTake): Result<Unit> {
         val destination = take.destination
-        val result = conversation.sendMedia(destination.chatId, take.media, "", destination.replyId, forumTopicId = destination.topicId)
-        if (result.isSuccess && destination.replyId != null &&
+        return conversation.sendMedia(destination.chatId, take.media, "", destination.replyId, forumTopicId = destination.topicId)
+            .map { Unit }
+    }
+    fun clearReplyAfterAutomaticVoiceSend(take: VoiceRecordingTake) {
+        val destination = take.destination
+        // This callback belongs to the composer that captured the take, not the screen that retries it.
+        if (destination.accountId == accountId && destination.chatId == chat.id && destination.replyId != null &&
             composerDraftFlow.value.replyToMessageId == destination.replyId
         ) clearReply()
-        return result.map { Unit }
     }
     fun reportVoiceSendFailure(failure: Throwable) {
         error = failure.userMessage(context, R.string.chat_video_note_send_failed)
@@ -597,7 +601,11 @@ fun ChatScreen(
     fun voiceDestination() = VoiceRecordingDestination(accountId, chat.id, sendForumTopicId, replyId)
     fun capturedRecording(media: OutgoingMedia, previewFirst: Boolean, destination: VoiceRecordingDestination) {
         if (!previewFirst) noteLocalSend()
-        voiceSends.accept(VoiceRecordingTake(media, destination), previewFirst, ::sendVoiceTake, ::reportVoiceSendFailure)
+        voiceSends.accept(
+            VoiceRecordingTake(media, destination), previewFirst, ::sendVoiceTake,
+            onAutomaticSent = ::clearReplyAfterAutomaticVoiceSend,
+            onFailure = ::reportVoiceSendFailure,
+        )
     }
     val mediaLaunchController = remember(accountId, chat.id, forumTopicId) { ComposerMediaLaunchController() }
     val mediaLaunchMotion = rememberMotionSpec(MotionToken.MediaExpand)

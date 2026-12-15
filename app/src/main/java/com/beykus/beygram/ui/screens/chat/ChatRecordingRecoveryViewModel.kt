@@ -35,6 +35,7 @@ internal class VoiceRecordingSendQueue(private val scope: CoroutineScope) {
         val send: suspend (VoiceRecordingTake) -> Result<Unit>,
         val onFailure: (Throwable) -> Unit,
         val retry: Boolean = false,
+        val onAutomaticSent: (VoiceRecordingTake) -> Unit = {},
     )
 
     private val pending = ArrayDeque<Attempt>()
@@ -47,6 +48,7 @@ internal class VoiceRecordingSendQueue(private val scope: CoroutineScope) {
         take: VoiceRecordingTake,
         previewFirst: Boolean,
         send: suspend (VoiceRecordingTake) -> Result<Unit>,
+        onAutomaticSent: (VoiceRecordingTake) -> Unit,
         onFailure: (Throwable) -> Unit,
     ) {
         val destination = take.destination
@@ -55,7 +57,7 @@ internal class VoiceRecordingSendQueue(private val scope: CoroutineScope) {
             _previews.value += take
             return
         }
-        pending.addLast(Attempt(take, send, onFailure))
+        pending.addLast(Attempt(take, send, onFailure, onAutomaticSent = onAutomaticSent))
         start()
     }
 
@@ -110,7 +112,13 @@ internal class VoiceRecordingSendQueue(private val scope: CoroutineScope) {
                         attempt.onFailure(failure)
                         return@launch
                     }
-                    if (attempt.retry) _previews.value = _previews.value.filterNot { it === attempt.take }
+                    if (attempt.retry) {
+                        // A recovered send can be triggered by the all-messages feed or another
+                        // composer instance. Completion never edits that composer's draft.
+                        _previews.value = _previews.value.filterNot { it === attempt.take }
+                    } else {
+                        attempt.onAutomaticSent(attempt.take)
+                    }
                 }
             } finally {
                 _sending.value = false
