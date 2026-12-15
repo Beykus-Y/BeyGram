@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -19,6 +20,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.sin
 
 internal fun KineticMotionOptions.cinemaEnabled(): Boolean =
@@ -39,7 +41,6 @@ internal data class KineticCinemaPose(
     val roll: Float,
     val scale: Float,
     val dolly: Float,
-    val outgoing: Float,
 )
 
 /** One bounded shot from the real phrase clock. No wall-time easing, extrapolated beats, or timers. */
@@ -53,7 +54,7 @@ internal fun kineticCinemaPose(
 ): KineticCinemaPose {
     val duration = minOf(move.durationMs, (lineDuration / 2L).coerceAtLeast(1L))
     val t = ((atMs - startMs) / duration.toFloat()).coerceIn(0f, 1f)
-    if (t >= 1f) return KineticCinemaPose(Offset.Zero, 0f, 0f, 0f, 1f, 0f, 0f)
+    if (t >= 1f) return KineticCinemaPose(Offset.Zero, 0f, 0f, 0f, 1f, 0f)
     val ease = t * t * (3f - 2f * t)
     val turn = 1f - ease
     val overshoot = sin(PI * ease).toFloat().coerceAtLeast(0f)
@@ -69,7 +70,6 @@ internal fun kineticCinemaPose(
         roll = sign * (if (lift) -6f else 6f) * turn,
         scale = 1f - .16f * turn + .075f * overshoot,
         dolly = turn,
-        outgoing = (1f - t * 2.45f).coerceIn(0f, 1f),
     )
 }
 
@@ -96,6 +96,121 @@ internal fun kineticCinemaFit(
     )
 }
 
+internal fun kineticCinemaContinuous(before: Long, at: Long): Boolean =
+    at - before in 1L..180L
+
+/** Bound shaped glyphs, including base rotation and ink overhang, relative to the stage pivot. */
+private fun KineticScene.departureExtent(viewport: IntSize): Offset {
+    val cx = viewport.width / 2f
+    val cy = viewport.height / 2f
+    var x = 0f
+    var y = 0f
+    for (glyph in glyphs) {
+        val w = glyph.layout.size.width / 2f
+        val h = glyph.layout.size.height / 2f
+        val slant = sin(abs(glyph.baseRotation) * (PI / 180)).toFloat()
+        x = maxOf(x, abs(glyph.center.x - cx) + w + h * slant)
+        y = maxOf(y, abs(glyph.center.y - cy) + h + w * slant)
+    }
+    return Offset(x + 5f, y + 5f)
+}
+
+/** A conservative projected Y radius. Perspective can only enlarge the nearest corner by
+ * d / (d - z), with z bounded by the rectangle's radius times the sum of the two depth tilts.
+ * Use the same camera distance here and on the composited layer.
+ */
+internal fun kineticCinemaProjectedY(
+    extent: Offset,
+    scale: Float,
+    roll: Float,
+    yaw: Float,
+    pitch: Float,
+    camera: Float,
+): Float {
+    fun tilt(angle: Float) = sin(abs(angle) * (PI / 180)).toFloat()
+    val depth = hypot(extent.x, extent.y) * scale * (tilt(yaw) + tilt(pitch)).coerceAtMost(1f)
+    val cross = tilt(roll) + tilt(yaw) * tilt(pitch)
+    return (extent.y + extent.x * cross) * scale * camera / (camera - depth).coerceAtLeast(camera * .5f)
+}
+
+internal class KineticCinemaExit(
+    private val stage: IntSize,
+    private val extent: Offset,
+    private val initialScale: Float,
+    private val move: KineticCinemaMove,
+    side: Float,
+    lineDuration: Long,
+) {
+    val duration = minOf(move.durationMs, lineDuration / 2L)
+    val cameraDistance = maxOf(stage.width, stage.height) * 4f
+    private val lift = move == KineticCinemaMove.Lift
+    private val sign = if (side < 0f) -1f else 1f
+    private val overshootY = kineticCinemaProjectedY(extent, initialScale, 13f, 28f, 30f, cameraDistance)
+    private val endY = -stage.height * .5f - overshootY - 5f
+
+    fun sample(elapsed: Long): KineticCinemaPose {
+        val t = (elapsed / duration.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+        if (t <= 0f) return KineticCinemaPose(Offset.Zero, 0f, 0f, 0f, initialScale, 0f)
+        // The first slope is deliberately non-zero: the old card starts leaving immediately.
+        val rise = t * (1.35f - .35f * t)
+        val arc = t * (2f - t) * (1f - .22f * t)
+        return KineticCinemaPose(
+            offset = Offset(-sign * stage.width * (if (lift) .095f else .31f) * arc, endY * rise),
+            yaw = -sign * (if (lift) 16f else 28f) * rise,
+            pitch = -(if (lift) 30f else 11f) * rise,
+            roll = -sign * (if (lift) 5f else 13f) * rise,
+            scale = initialScale * (1f - .24f * rise),
+            dolly = 0f,
+        )
+    }
+
+    fun bottom(pose: KineticCinemaPose): Float =
+        stage.height / 2f + pose.offset.y +
+            kineticCinemaProjectedY(extent, pose.scale, pose.roll, pose.yaw, pose.pitch, cameraDistance)
+
+    fun incoming(
+        desired: KineticCinemaPose,
+        next: Offset,
+        oldBottom: Float,
+    ): KineticCinemaPose {
+        val halfHeight = stage.height / 2f
+        val nextRadius = kineticCinemaProjectedY(
+            next, desired.scale, desired.roll, desired.yaw, desired.pitch, cameraDistance,
+        )
+        val top = maxOf(stage.height * .036f, oldBottom + stage.height * .027f)
+        val bottom = stage.height * .964f
+        val radius = minOf(nextRadius, (bottom - top).coerceAtLeast(0f) / 2f)
+        val minCenter = top + radius
+        val maxCenter = maxOf(minCenter, bottom - radius)
+        return desired.copy(
+            offset = desired.offset.copy(
+                y = (halfHeight + desired.offset.y).coerceIn(minCenter, maxCenter) - halfHeight,
+            ),
+            scale = desired.scale * (radius / nextRadius.coerceAtLeast(1f)),
+        )
+    }
+}
+
+/** Decide once, before mounting either card. Large/full-line pairs use the readable single-card cut. */
+internal fun kineticCinemaExitPlan(
+    stage: IntSize,
+    previous: Offset,
+    next: Offset,
+    previousScale: Float,
+    move: KineticCinemaMove,
+    side: Float,
+    lineDuration: Long,
+): KineticCinemaExit? {
+    if (stage.width <= 0 || stage.height <= 0 || lineDuration < 720L) return null
+    val plan = KineticCinemaExit(stage, previous, previousScale, move, side, lineDuration)
+    val limit = stage.height * .437f
+    // At the first frame the previous card is flat and the new card enters at 84%.
+    // Require room for at least 87% of that entrance size; later frames gain space
+    // as the outgoing card rises. A larger line uses the readable single-card cut.
+    val nextRadius = kineticCinemaProjectedY(next, .84f, 6f, 33f, 23f, plan.cameraDistance)
+    return plan.takeIf { previous.y * previousScale + nextRadius * 1.74f + stage.height * .027f <= limit }
+}
+
 private fun DrawScope.drawCinemaPlane(path: Path, brush: Brush, a: Offset, b: Offset, c: Offset, d: Offset) {
     path.reset()
     path.moveTo(a.x, a.y)
@@ -110,6 +225,7 @@ private fun DrawScope.drawCinemaPlane(path: Path, brush: Brush, a: Offset, b: Of
 internal fun KineticCinemaShot(
     scene: KineticScene,
     outgoing: KineticScene?,
+    outgoingEndMs: Long?,
     phraseStartMs: Long,
     phraseDuration: Long,
     move: KineticCinemaMove,
@@ -190,47 +306,50 @@ internal fun KineticCinemaShot(
         drawLine(accent.copy(alpha = .30f), lowerLeft, lowerRight, w * .0032f)
         drawLine(accent.copy(alpha = .12f), lowerLeft, lowerNotch, w * .0024f)
     }
-    val verticalExtents = remember(scene, outgoing, viewport) {
-        val mid = viewport.height / 2f
-        fun radius(value: KineticScene?) = value?.glyphs?.maxOfOrNull {
-            maxOf(mid - it.origin.y, it.origin.y + it.layout.size.height - mid)
-        } ?: 0f
-        radius(scene) to radius(outgoing)
-    }
-    val shouldDrawOutgoing = remember(outgoing, flight, fit, verticalExtents, viewport) {
-        derivedStateOf {
-            val p = fit.value
-            val h = viewport.height
-            val margin = h * .012f
-            val nextTop = p.offset.y - (verticalExtents.first + viewport.width * .057f) * p.scale * 1.12f
-            val oldBottom = -h * .19f + (verticalExtents.second + viewport.width * .07f) * .79f
-            outgoing != null && flight.value.outgoing > 0f && nextTop - oldBottom > margin
+    val nextExtent = remember(scene, viewport) { scene.departureExtent(viewport) }
+    val exit = remember(scene, outgoing, nextExtent, viewport, move, side, phraseDuration, outgoingEndMs) {
+        if (scene.wholeLine || outgoing == null || outgoing.wholeLine || outgoingEndMs == null) null
+        else {
+            val extent = outgoing.departureExtent(viewport)
+            val neutral = kineticCinemaPose(1L, 0L, 1L, viewport, move, side)
+            val scale = kineticCinemaFit(neutral, viewport, extent, wholeLine = false).scale
+            kineticCinemaExitPlan(viewport, extent, nextExtent, scale, move, side, phraseDuration)
         }
     }
-    if (shouldDrawOutgoing.value && outgoing != null) key(outgoing.index) {
+    val exitPose = remember(exit, position, phraseStartMs) {
+        derivedStateOf {
+            val at = position.value
+            if (exit == null || at < phraseStartMs) null else exit.sample(at - phraseStartMs)
+        }
+    }
+    val hasOutgoing by remember(exitPose, exit) {
+        derivedStateOf { exit != null && exitPose.value?.let { exit.bottom(it) > 0f } == true }
+    }
+    if (hasOutgoing && outgoing != null && exit != null && outgoingEndMs != null) key(outgoing.index) {
         val scratch = remember { KineticDrawScratch() }
-        Canvas(Modifier.fillMaxSize().graphicsLayer {
-            val p = flight.value
-            val progress = 1f - p.outgoing
-            translationX = -side * viewport.width * (.14f + progress * .08f)
-            translationY = -viewport.height * (.19f + progress * .14f)
-            val scale = .68f - .20f * progress
-            scaleX = scale
-            scaleY = scale
-            rotationY = -side * (27f + 22f * progress)
-            rotationX = -10f - 16f * progress
-            rotationZ = -side * 8f * progress
-            cameraDistance = farCamera
-            alpha = .30f * p.outgoing
+        Canvas(Modifier.fillMaxSize().testTag("bg-kinetic-cinema-outgoing").graphicsLayer {
+            val pose = exitPose.value
+            if (pose != null) {
+                translationX = pose.offset.x
+                translationY = pose.offset.y
+                scaleX = pose.scale
+                scaleY = pose.scale
+                rotationY = pose.yaw
+                rotationX = pose.pitch
+                rotationZ = pose.roll
+                cameraDistance = exit.cameraDistance
+            }
         }) {
+            // Freeze the old phrase's actual final sung frame, including accurate word accents.
+            // Advancing its cue clock while it departs dims the letters before geometric clearance.
             drawKineticScene(
                 scene = outgoing,
-                atMs = position.value,
+                atMs = outgoingEndMs - 1L,
                 motion = options,
-                beatSignal = null,
+                beatSignal = beatSignal,
                 foreground = foreground,
                 accent = accent,
-                accentEnabled = false,
+                accentEnabled = true,
                 scratch = scratch,
                 sourceOnly = true,
             )
@@ -239,7 +358,11 @@ internal fun KineticCinemaShot(
     key(scene.index) {
         val scratch = remember { KineticDrawScratch() }
         Canvas(Modifier.fillMaxSize().graphicsLayer {
-            val pose = fit.value
+            val desired = fit.value
+            val oldBottom = exitPose.value?.let { exit?.bottom(it) }
+            val pose = if (exit != null && oldBottom != null && oldBottom > 0f) {
+                exit.incoming(desired, nextExtent, oldBottom)
+            } else desired
             translationX = pose.offset.x
             translationY = pose.offset.y
             rotationY = pose.yaw

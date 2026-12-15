@@ -142,6 +142,39 @@ class BgKineticCinemaScreenshotTest {
                 save(label + "_" + frame.toString().padStart(3, '0'))
             }
         }
+        fun assertOutgoing(visible: Boolean) {
+            val node = compose.onNode(hasTestTag("bg-kinetic-cinema-outgoing"), useUnmergedTree = true)
+            if (visible) node.assertExists() else node.assertDoesNotExist()
+        }
+        for ((start, from, to) in listOf(
+            Triple(2_650L, lyrics[0].text, lyrics[1].text),
+            Triple(4_600L, lyrics[1].text, lyrics[2].text),
+        )) {
+            compose.runOnIdle { position.longValue = start - 65L }
+            waitForCurrent(from)
+            compose.runOnIdle { position.longValue = start + 35L }
+            waitForCurrent(to)
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("bg-kinetic-cinema-outgoing"), useUnmergedTree = true)
+                    .fetchSemanticsNodes().size == 1
+            }
+            assertOutgoing(true)
+            if (capture) for (frame in 0..28) {
+                compose.runOnIdle { position.longValue = start + 35L + frame * 25L }
+                compose.waitForIdle()
+                save("exit_" + start + "_" + frame.toString().padStart(2, '0'))
+            } else {
+                compose.runOnIdle { position.longValue = start + 720L }
+                compose.waitForIdle()
+            }
+            assertOutgoing(false)
+        }
+        // An adjacent jump can arrive within the cinematic window without being continuous.
+        compose.runOnIdle { position.longValue = 1_100L }
+        waitForCurrent(lyrics.first().text)
+        compose.runOnIdle { position.longValue = 2_715L }
+        waitForCurrent(lyrics[1].text)
+        assertOutgoing(false)
         for (at in listOf(4_690L, 1_107L, 6_663L, 2_730L)) {
             compose.runOnIdle { position.longValue = at }
             waitForCurrent(lyrics.last { it.startMs!! <= at }.text)

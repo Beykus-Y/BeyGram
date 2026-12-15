@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -206,8 +207,12 @@ class BgKineticTransitionScreenshotTest {
         waitForCanvas()
         compose.runOnIdle { position.longValue = 3_220 }
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Hold the night sky").fetchSemanticsNodes().isNotEmpty()
+            // The accessibility text alone also matches the asynchronous plain fallback.
+            // Compare the golden only after the actual measured kinetic canvas displays it.
+            compose.onAllNodes(hasText("Hold the night sky") and hasTestTag("bg-kinetic-canvas"))
+                .fetchSemanticsNodes().size == 1
         }
+        compose.waitForIdle()
         capture("bg_kinetic_carry.png")
     }
 
