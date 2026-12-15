@@ -50,6 +50,7 @@ internal fun kineticCinemaPose(
 ): KineticCinemaPose {
     val duration = minOf(move.durationMs, (lineDuration / 2L).coerceAtLeast(1L))
     val t = ((atMs - startMs) / duration.toFloat()).coerceIn(0f, 1f)
+    if (t >= 1f) return KineticCinemaPose(Offset.Zero, 0f, 0f, 0f, 1f, 0f, 0f)
     val ease = t * t * (3f - 2f * t)
     val turn = 1f - ease
     val overshoot = sin(PI * ease).toFloat().coerceAtLeast(0f)
