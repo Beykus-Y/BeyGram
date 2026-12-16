@@ -219,7 +219,7 @@ private fun PatternsSection(
             modifier = Modifier.padding(horizontal = 4.dp)
         )
         Text(
-            stringResource(R.string.wallpaper_curated_subtitle),
+            stringResource(R.string.wallpaper_curated_subtitle, WallpaperPresets.size),
             color = palette.textSecondary,
             fontSize = 12.sp,
             lineHeight = 17.sp,

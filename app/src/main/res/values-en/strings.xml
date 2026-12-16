@@ -362,7 +362,7 @@
     <string name="folder_save_not_applied">The changes were not applied. You can save them again.</string>
     <string name="folder_delete_unconfirmed">Deletion could not be confirmed. Go back to the folder list and check the result before trying again.</string>
     <string name="wallpaper_curated_title">Pattern wallpapers</string>
-    <string name="wallpaper_curated_subtitle">16 original BeyGram patterns. Colors adapt to your theme.</string>
+    <string name="wallpaper_curated_subtitle">%1$d original BeyGram patterns. Colors adapt to your theme.</string>
     <string name="wallpaper_preview_input">Message…</string>
     <string name="wallpaper_preset_lavender_flow">Lavender Flow</string>
     <string name="wallpaper_preset_arctic_blue">Arctic Blue</string>

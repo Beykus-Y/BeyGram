@@ -362,7 +362,7 @@
     <string name="folder_save_not_applied">Les modifications n’ont pas été appliquées. Vous pouvez les enregistrer à nouveau.</string>
     <string name="folder_delete_unconfirmed">La suppression n’a pas pu être confirmée. Revenez à la liste des dossiers et vérifiez le résultat avant de réessayer.</string>
     <string name="wallpaper_curated_title">Fonds d’écran à motifs</string>
-    <string name="wallpaper_curated_subtitle">16 motifs BeyGram originaux. Les couleurs s’adaptent à votre thème.</string>
+    <string name="wallpaper_curated_subtitle">%1$d motifs BeyGram originaux. Les couleurs s’adaptent à votre thème.</string>
     <string name="wallpaper_preview_input">Message…</string>
     <string name="wallpaper_preset_lavender_flow">Flux de lavande</string>
     <string name="wallpaper_preset_arctic_blue">Bleu arctique</string>

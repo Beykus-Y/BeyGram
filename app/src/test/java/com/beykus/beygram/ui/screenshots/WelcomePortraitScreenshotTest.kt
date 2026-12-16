@@ -30,6 +30,7 @@ import com.beykus.beygram.ui.screens.auth.LoginPhoneScreen
 import com.beykus.beygram.domain.model.TelegramConnectionState
 import com.beykus.beygram.navigation.AppRoute
 import com.beykus.beygram.data.appearance.WelcomeHistory
+import com.beykus.beygram.data.appearance.WallpaperPresets
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import org.robolectric.RuntimeEnvironment
@@ -264,6 +265,9 @@ class WelcomePortraitScreenshotTest {
             assertEquals(previous, saved)
             assertEquals(ChatWallpaper.Preset("first-light"), draft.wallpaper)
         }
+        val subtitle = app.getString(R.string.wallpaper_curated_subtitle, WallpaperPresets.size)
+        check(subtitle.contains(WallpaperPresets.size.toString()))
+        compose.onNodeWithText(subtitle).assertIsDisplayed()
         capture("wallpaper-draft")
         compose.onNodeWithText(app.getString(R.string.theme_editor_cancel)).performClick()
         compose.runOnIdle {

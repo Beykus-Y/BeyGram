@@ -360,7 +360,7 @@
     <string name="folder_save_not_applied">Los cambios no se aplicaron. Puedes guardarlos de nuevo.</string>
     <string name="folder_delete_unconfirmed">No se pudo confirmar la eliminación. Vuelve a la lista de carpetas y comprueba el resultado antes de intentarlo de nuevo.</string>
     <string name="wallpaper_curated_title">Fondos con patrón</string>
-    <string name="wallpaper_curated_subtitle">16 patrones originales de BeyGram. Los colores se adaptan a tu tema.</string>
+    <string name="wallpaper_curated_subtitle">%1$d patrones originales de BeyGram. Los colores se adaptan a tu tema.</string>
     <string name="wallpaper_preview_input">Mensaje…</string>
     <string name="wallpaper_preset_lavender_flow">Flujo de lavanda</string>
     <string name="wallpaper_preset_arctic_blue">Azul ártico</string>
