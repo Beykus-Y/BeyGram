@@ -44,9 +44,13 @@ internal fun ScenicWallpaper(preset: WallpaperPresetSpec, intensity: Int, modifi
             floatArrayOf(0f,.56f, .19f,.60f, .29f,.65f, .51f,.69f, .67f,.75f, .90f,.64f, 1f,.63f)
         ).map { ridge ->
             Path().apply {
-                moveTo(0f, h)
+                // Close outside the viewport: the AMOLED outline must not frame the chat.
+                val bleed = unit * .01f
+                moveTo(-bleed, h + bleed)
+                lineTo(-bleed, h * ridge[1])
                 for (i in ridge.indices step 2) lineTo(w * ridge[i], h * ridge[i + 1])
-                lineTo(w, h)
+                lineTo(w + bleed, h * ridge.last())
+                lineTo(w + bleed, h + bleed)
                 close()
             }
         } else emptyList()
@@ -97,7 +101,7 @@ internal fun ScenicWallpaper(preset: WallpaperPresetSpec, intensity: Int, modifi
         val stars = List(25) { i ->
             Offset(w * ((19 + i * 41) % 97) / 97f, h * ((12 + i * 23) % 31) / 100f)
         }
-        val ridgeInk = if (dark && !black) Color(0xFF0C0D27) else ink
+        val ridgeInk = if (dark && !black) Color(0xFF211F43) else ink
         onDrawBehind {
             drawRect(sky)
             if (amount > 0f && unit > 0f) {
@@ -108,11 +112,13 @@ internal fun ScenicWallpaper(preset: WallpaperPresetSpec, intensity: Int, modifi
                         drawCircle(Color.White, unit * (if (index % 5 == 0) .0035f else .0017f), p, alpha = amount)
                     }
                     layers.forEachIndexed { index, path ->
-                        if (!black) drawPath(path, ridgeInk, alpha = (.21f + .13f * index) * amount)
+                        // Occlude the sun and more distant ridges even on a black canvas.
+                        if (black) drawPath(path, Color.Black)
+                        else drawPath(path, ridgeInk, alpha = (.21f + .13f * index) * amount)
                         if (black || dark) drawPath(path, ink, alpha = amount * (if (black) .49f else .23f),
                             style = Stroke(unit * .002f))
                     }
-                    if (pines != null) drawPath(pines, Color(0xFF080B2D), alpha = amount * .45f)
+                    if (pines != null) drawPath(pines, Color(0xFF060822), alpha = amount * (if (dark) .65f else .45f))
                 } else {
                     ribbons.forEachIndexed { index, path ->
                         drawPath(path, ribbon, alpha = amount * (if (index % 5 == 0) .58f else .25f),

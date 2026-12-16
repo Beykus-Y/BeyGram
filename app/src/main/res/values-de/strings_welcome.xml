@@ -1,7 +1,7 @@
 <resources>
     <string name="wallpaper_preset_first_light">Morgenrot</string>
     <string name="wallpaper_preset_silk_tide">Seide</string>
-    <string name="welcome_intro">Melde dich mit deinem Telegram-Konto an.</string>
+    <string name="welcome_intro">Melde dich mit deinem Telegram-Konto an.</string>
     <string name="welcome_news">Neu in BeyGram</string>
     <string name="welcome_teaser">Zwei neue Chat-Hintergründe</string>
     <string name="welcome_first_story">Morgengipfel im hellen Modus, Dämmerung im dunklen. Die Landschaft folgt dem Design der App.</string>

@@ -39,6 +39,8 @@ import com.beykus.beygram.data.appearance.ChatWallpaper
 import com.beykus.beygram.data.appearance.ThemeMode
 import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
 import com.beykus.beygram.ui.screens.theme.AppearanceChatPreview
+import com.beykus.beygram.ui.screens.theme.AppearancePage
+import com.beykus.beygram.ui.screens.theme.ThemeSettingsScreen
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
@@ -228,6 +230,53 @@ class WelcomePortraitScreenshotTest {
         compose.onNodeWithTag("welcome-close").performClick()
         compose.onNodeWithTag("welcome-open").assertDoesNotExist()
         compose.runOnIdle { check(!history.hasNews) }
+    }
+
+    @Test fun tryOnlyChangesTheEditorDraftUntilExplicitApply() {
+        val app = RuntimeEnvironment.getApplication()
+        val previous = AppearanceConfig(wallpaper = ChatWallpaper.Solid(0xffdae5f4.toInt()))
+        var saved by mutableStateOf(previous)
+        var draft by mutableStateOf(previous)
+        var saves = 0
+        compose.setContent {
+            var inEditor by remember { mutableStateOf(false) }
+            BeyGramTheme(darkTheme = false, tokens = LightTokens) {
+                Box(Modifier.fillMaxSize().testTag("viewport")) {
+                    if (inEditor) {
+                        ThemeSettingsScreen(
+                            saved = saved, draft = draft, onDraftChange = { draft = it },
+                            onSave = { saves++; saved = it; draft = it }, onBack = { inEditor = false },
+                            manageWallpaperFiles = false, initialPageName = AppearancePage.Wallpapers.name
+                        )
+                    } else {
+                        WelcomeTour(onClose = {}) { action ->
+                            draft = saved.copy(wallpaper = (action as WelcomeAction.TryWallpaper).wallpaper)
+                            inEditor = true
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("welcome-try").performClick()
+        compose.onNodeWithText(app.getString(R.string.theme_apply)).assertIsEnabled()
+        compose.runOnIdle {
+            assertEquals(0, saves)
+            assertEquals(previous, saved)
+            assertEquals(ChatWallpaper.Preset("first-light"), draft.wallpaper)
+        }
+        capture("wallpaper-draft")
+        compose.onNodeWithText(app.getString(R.string.theme_editor_cancel)).performClick()
+        compose.runOnIdle {
+            assertEquals(previous, draft)
+            assertEquals(0, saves)
+        }
+        compose.onNodeWithContentDescription(app.getString(R.string.wallpaper_preset_silk_tide))
+            .performScrollTo().performClick()
+        compose.onNodeWithText(app.getString(R.string.theme_apply)).assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(1, saves)
+            assertEquals(previous.copy(wallpaper = ChatWallpaper.Preset("silk-tide")), saved)
+        }
     }
 
     @Test fun textOnlyEditionNeedsNeitherAPresetNorAnAction() {
