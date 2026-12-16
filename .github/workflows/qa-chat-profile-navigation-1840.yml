@@ -1,0 +1,267 @@
+name: Verify chat-header profile navigation on Android 14
+on:
+  push:
+    branches: ['qa/1840-chat-profile-navigation']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    env:
+      SDK: '34'
+    timeout-minutes: 16
+    steps:
+      - name: Fetch only the exact successful in-repo pull request debug artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: 75819150a025f404a550af4ceb12e18c493aacb7
+          EXPECTED_MERGE: 1f9fb06fb1258714098416ca9a9c1c520c4dcf8a
+          RUN_ID: '49864919594'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p proof
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/actions/runs/$RUN_ID" > run.json
+          jq -e --arg head "$EXPECTED_HEAD" '.head_sha == $head and .event == "pull_request" and .conclusion == "success" and .workflow_id == 386697537 and .head_repository.full_name == "Beykus-Y/BeyGram"' run.json >/dev/null
+          gh api "$api/actions/runs/$RUN_ID/artifacts" > artifacts.json
+          name="beygram-dev-debug-$EXPECTED_MERGE"
+          data="$(jq -er --arg name "$name" '[.artifacts[] | select(.name==$name and (.expired|not))] | if length==1 then .[0] else error("wrong artifact count") end' artifacts.json)"
+          id="$(jq -er '.id' <<<"$data")"
+          digest="$(jq -er '.digest' <<<"$data")"
+          gh api "$api/actions/artifacts/$id/zip" > debug.zip
+          [[ "$digest" == "sha256:$(sha256sum debug.zip | cut -d' ' -f1)" ]]
+          unzip -p debug.zip BeyGram-dev-debug.apk > BeyGram-dev-debug.apk
+          test -s BeyGram-dev-debug.apk
+          printf 'head=%s\nmerge=%s\nrun=%s\nartifact=%s\ndigest=%s\n' "$EXPECTED_HEAD" "$EXPECTED_MERGE" "$RUN_ID" "$id" "$digest" > proof/source.txt
+          sha256sum BeyGram-dev-debug.apk | tee -a proof/source.txt
+      - name: Open real chat header/profile/member screens on an offline fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-$SDK;google_apis;x86_64"
+          test -c /dev/kvm
+          # Standard ephemeral Ubuntu hosted runner; only grant the runner user access to KVM for this VM.
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          "$sdk/sdkmanager" --install emulator platform-tools "$image"
+          emulator -accel-check
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          timeout 45 "$sdk/avdmanager" create avd --name wallpaper --package "$image" --device pixel_2 </dev/null
+          test -s "$ANDROID_AVD_HOME/wallpaper.ini"
+          emulator -avd wallpaper -no-window -no-audio -no-snapshot -no-boot-anim \
+            -accel on -gpu swiftshader_indirect -port 5554 > "$RUNNER_TEMP/emulator.txt" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          export ANDROID_SERIAL=emulator-5554
+          if ! timeout 300 bash -c '
+              while kill -0 "$1" 2>/dev/null; do
+                if [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; then exit 0; fi
+                sleep 3
+              done
+              exit 1
+            ' qa-boot "$pid"; then
+            tail -n 40 "$RUNNER_TEMP/emulator.txt"
+            exit 1
+          fi
+          actual="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+          echo "api=$actual" | tee -a proof/source.txt
+          test "$SDK" = "$actual"
+          guest_abis="$(adb shell getprop ro.product.cpu.abilist | tr -d '\r')"
+          echo "guest_abis=$guest_abis" | tee -a proof/source.txt
+          [[ ",$guest_abis," == *",arm64-v8a,"* ]]
+          # No external network or real credentials on the test guest.
+          adb root
+          timeout 30 adb wait-for-device
+          test "$(adb shell id -u | tr -d '\r')" = 0
+          adb shell 'iptables -I OUTPUT 1 ! -o lo -j REJECT && ip6tables -I OUTPUT 1 ! -o lo -j REJECT'
+          adb shell 'iptables -C OUTPUT ! -o lo -j REJECT && ip6tables -C OUTPUT ! -o lo -j REJECT'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell wm size 720x1560
+          adb shell wm density 320
+          adb shell settings put system screen_off_timeout 600000
+          adb shell settings put global animator_duration_scale 1
+          adb shell dumpsys SurfaceFlinger > "$RUNNER_TEMP/surfaceflinger.txt"
+          grep -m1 '^GLES:' "$RUNNER_TEMP/surfaceflinger.txt" | tee -a proof/source.txt
+          grep -im1 'SwiftShader' "$RUNNER_TEMP/surfaceflinger.txt" | tee -a proof/source.txt
+          printf 'fixture=synthetic chat and profile records; no Telegram account or network\n' >> proof/source.txt
+          adb install -t BeyGram-dev-debug.apk
+          adb shell pm path com.beykus.beygram.dev
+          adb shell getprop ro.product.cpu.abi >> proof/source.txt
+          pkg=com.beykus.beygram.dev
+          component="$pkg/com.beykus.beygram.ChatProfilePreviewHarnessActivity"
+          capture_diagnostics() {
+            echo "Preview or screen capture failed: $1" >&2
+            timeout 10 adb shell dumpsys activity activities > proof/failure-activities.txt 2>&1 || true
+            timeout 10 adb shell dumpsys window > proof/failure-windows.txt 2>&1 || true
+            timeout 10 adb logcat -d -s 'AndroidRuntime:E' '*:S' > proof/failure-android-runtime.txt 2>&1 || true
+            tail -n 50 proof/failure-android-runtime.txt >&2
+            grep -Ei 'resumedActivity|mCurrentFocus|mFocusedApp' proof/failure-activities.txt proof/failure-windows.txt >&2 || true
+          }
+          dump() {
+            local label="$1"
+            timeout 18 adb shell uiautomator dump /sdcard/beygram-window.xml > /dev/null
+            timeout 10 adb exec-out cat /sdcard/beygram-window.xml > "proof/$label.xml"
+            test -s "proof/$label.xml"
+          }
+          find_node() {
+            python3 - "$@" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          path, options = sys.argv[1], sys.argv[2:]
+          for n in ET.parse(path).iter('node'):
+              text = n.get('text', '')
+              desc = n.get('content-desc', '')
+              if not any(text == target or desc == target or any(part.strip() == target for part in re.split(r'[,\\n]', text)) for target in options):
+                  continue
+              x1,y1,x2,y2 = map(int,re.findall(r'[0-9]+',n.get('bounds','')))
+              if x2 > x1 and y2 > y1:
+                  print((x1+x2)//2, (y1+y2)//2)
+                  break
+          else:
+              sys.exit(1)
+          PY
+          }
+          locate() {
+            local label="$1"
+            shift
+            local point=""
+            for attempt in 0 1 2 3; do
+              dump "$label"
+              if point="$(find_node "proof/$label.xml" "$@")"; then
+                printf '%s\n' "$point"
+                return 0
+              fi
+              adb shell input swipe 380 1230 380 500 350
+              sleep 1
+            done
+            capture_diagnostics "$label missing: $*" >&2
+            return 1
+          }
+          start() {
+            local kind="$1" mode="$2"
+            adb shell am force-stop "$pkg"
+            timeout 30 adb shell am start -W -n "$component" --es kind "$kind" --es mode "$mode"
+            sleep 4
+            if ! timeout 25 bash -c '
+              while true; do
+                if timeout 5 adb shell dumpsys activity activities > "$RUNNER_TEMP/preview-activities.txt" 2>&1 &&
+                    grep -Ei "(topResumedActivity|mResumedActivity|mTopResumedActivity)[[:space:]]*[:=]" "$RUNNER_TEMP/preview-activities.txt" |
+                    grep -F "$1 " >/dev/null; then
+                  grep -F "$1 " "$RUNNER_TEMP/preview-activities.txt" >> proof/resumed-activity.txt
+                  exit 0
+                fi
+                sleep 1
+              done
+            ' qa-preview "$component"; then
+              capture_diagnostics "No resumed QA activity for $kind $mode"
+              return 1
+            fi
+          }
+          shot() {
+            if ! timeout 15 adb exec-out screencap -p > "proof/$1.png" || ! test -s "proof/$1.png"; then
+              capture_diagnostics "capture $1"
+              return 1
+            fi
+          }
+          tap() {
+            local x y
+            read -r x y <<< "$1"
+            test -n "$x" && test -n "$y"
+            adb shell input tap "$x" "$y"
+            sleep 1.4
+          }
+          proof_return() {
+            local kind="$1" mode="$2" title="$3"
+            shift 3
+            start "$kind" "$mode"
+            local open return
+            open="$(locate "$kind-chat" "$title")"
+            shot "$kind-chat"
+            tap "$open"
+            return="$(locate "$kind-profile" "$@")"
+            shot "$kind-profile"
+            tap "$return"
+            dump "$kind-return"
+            find_node "proof/$kind-return.xml" "$title"
+            find_node "proof/$kind-return.xml" "Сообщение"
+            shot "$kind-return"
+            printf '%s opened from chat title and returned through primary action\n' "$kind" | tee -a proof/assertions.txt
+          }
+          proof_return peer Light "Лена Волкова" "Open chat" "Перейти в чат"
+          proof_return channel Amoled "Новости Маяка" "Open channel" "Перейти в канал"
+          start group Dark
+          open="$(locate group-chat 'Команда «Маяк»')"
+          shot group-chat
+          tap "$open"
+          return="$(locate group-profile "Open chat" "Перейти в чат")"
+          shot group-profile
+          full="$(locate group-members-link "All members · 42" "Все участники · 42")"
+          tap "$full"
+          more="$(locate group-more "Load more members" "Загрузить ещё участников")"
+          shot group-members-sparse
+          tap "$more"
+          locate group-result "Маша Смирнова"
+          shot group-members-after-page-two
+          adb shell input keyevent KEYCODE_BACK
+          sleep 1.5
+          locate group-return-from-members "Open chat" "Перейти в чат"
+          shot group-return-from-members
+          echo "group empty preview -> legitimate full list -> empty projected page -> explicit next page -> member -> Back" | tee -a proof/assertions.txt
+          # Actual unedited screenrecord, with waits deliberately before the first gesture.
+          start group Dark
+          timeout 28 adb shell screenrecord --bit-rate 5000000 --time-limit 13 /sdcard/profile-return.mp4 > proof/screenrecord.txt 2>&1 &
+          capture=$!
+          sleep 2.5
+          tap "$open"
+          sleep 2.0
+          tap "$return"
+          wait "$capture"
+          adb pull /sdcard/profile-return.mp4 proof/profile-return.mp4
+          test -s proof/profile-return.mp4
+          dump group-video-return
+          find_node proof/group-video-return.xml 'Команда «Маяк»'
+          find_node proof/group-video-return.xml "Сообщение"
+          # Compact / larger font while using the genuine channel profile (full native resolution).
+          adb shell wm density 360
+          adb shell settings put system font_scale 1.65
+          start channel Light
+          tap "$(locate compact-chat 'Новости Маяка')"
+          locate compact-profile "Open channel" "Перейти в канал"
+          shot compact-profile
+          # Permission-negative: a hidden member list must not expose the new full-list action.
+          adb shell wm density 320
+          adb shell settings put system font_scale 1.0
+          start hidden Dark
+          tap "$(locate hidden-chat 'Команда «Маяк»')"
+          locate hidden-profile "Member list is hidden" "Список участников скрыт"
+          if find_node proof/hidden-profile.xml "All members · 42" "Все участники · 42" "All members" "Все участники"; then
+            echo "Denied group exposed full members action" >&2
+            exit 1
+          fi
+          shot hidden-profile
+          echo "permission denied -> no full-list route; compact large font retains a discoverable return target" | tee -a proof/assertions.txt
+          python3 - <<'PY'
+          import struct
+          from pathlib import Path
+          paths = list(Path("proof").glob("*.png"))
+          assert len(paths) >= 13, len(paths)
+          for p in paths:
+              data = p.read_bytes()
+              assert data[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", data[16:24]) == (720,1560), p
+              assert len(data) > 4000, p
+          PY
+      - name: Keep untouched full-screen frames and route assertions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-profile-api34-75819150
+          path: proof/
+          retention-days: 7
+          if-no-files-found: error
