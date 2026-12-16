@@ -443,7 +443,8 @@ internal fun DictationInlineReview(
     val canInsert = !ui.sendingVoice && ui.reviewedText.isNotBlank()
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("dictation_review")) {
         val fontScale = LocalDensity.current.fontScale
-        val showLabels = maxWidth >= 310.dp && fontScale <= 1.15f
+        val labelWidth = if (externalVoiceSend) 224.dp else 310.dp
+        val showLabels = maxWidth >= labelWidth && fontScale <= 1.15f
         // A multiline refusal/status can use the space that normally fits the two rows.
         // Keep the editor and retry reachable even just above the normal size threshold.
         val scrollWhenConstrained = maxHeight.value.isFinite() &&
@@ -600,7 +601,7 @@ internal fun DictationVoiceRecordingDock(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).testTag("dictation_voice_status").statusAnnouncement(),
                 )
-                if (ui.phase == DictationPhase.Finalizing) {
+                if (ui.phase == DictationPhase.Finalizing && !(externalVoiceSend && ui.sendingVoice)) {
                     CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), color = palette.accent, strokeWidth = 2.dp)
                 }
             }
@@ -776,7 +777,10 @@ internal fun DictationPrimaryVoiceSend(ui: DictationUiState, blocked: Boolean = 
     Box(
         Modifier.size(ComposerButtonSize).testTag("dictation_primary_send_voice")
             .clickable(enabled = enabled, role = Role.Button, onClick = onSendVoice)
-            .semantics(mergeDescendants = true) { contentDescription = label },
+            .semantics(mergeDescendants = true) {
+                contentDescription = label
+                if (!enabled) disabled()
+            },
         contentAlignment = Alignment.Center,
     ) {
         SendControlFace(busy = ui.sendingVoice, canSend = enabled, editing = false)

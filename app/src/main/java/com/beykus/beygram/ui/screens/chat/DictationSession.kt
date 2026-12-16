@@ -290,12 +290,13 @@ internal class DictationSession(
     }
 
     fun sendVoice() {
+        if (!mutableUi.value.canSendVoice) return
         when (mutableUi.value.phase) {
             DictationPhase.Listening, DictationPhase.Paused -> {
                 paused.set(false)
                 voiceRequested.set(true)
                 finishRequested.set(true)
-                mutableUi.value = mutableUi.value.copy(phase = DictationPhase.Finalizing, level = 0f)
+                mutableUi.value = mutableUi.value.copy(phase = DictationPhase.Finalizing, level = 0f, sendingVoice = true)
             }
             DictationPhase.Failed, DictationPhase.Reviewing -> if (rawAudio != null) encodeAndSend()
             else -> Unit
@@ -563,6 +564,7 @@ internal class DictationSession(
             level = 0f,
             failure = message,
             hasVoice = keepVoice && rawAudio != null,
+            sendingVoice = false,
         )
         clearRecordingPolicy(token)
     }

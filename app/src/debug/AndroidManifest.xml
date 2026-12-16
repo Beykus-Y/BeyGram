@@ -6,5 +6,11 @@
             android:exported="true"
             android:label="BeyGram Appearance Harness"
             android:theme="@style/Theme.BeyGram" />
+        <activity
+            android:name=".DictationPreviewHarnessActivity"
+            android:exported="true"
+            android:label="BeyGram Dictation Harness"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.BeyGram" />
     </application>
 </manifest>
