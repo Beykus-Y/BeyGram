@@ -169,7 +169,7 @@ internal fun ChatTimelineList(
                     )
                 }
                 if (listItem.unreadSeparator) {
-                    UnreadMessagesSeparator()
+                    UnreadMessagesSeparator(contrastBacked = true)
                 } else if (listItem.pendingVideoNote != null) {
                     PendingVideoNoteBubble(listItem.pendingVideoNote)
                 } else if (listItem.mediaAlbumId != 0L) {

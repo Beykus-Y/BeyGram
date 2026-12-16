@@ -144,6 +144,7 @@ private class GpuVideoNoteCaptureSession(
     val resourcesReleased: CountDownLatch get() = resourceRelease.latch
     @Volatile private var completedCaptureTiming: GpuCaptureTiming? = null
     override val captureTiming: GpuCaptureTiming? get() = completedCaptureTiming
+    override val captureTerminated: Boolean get() = synchronized(this) { capture?.isDone == true }
     @Volatile override var captureOriginNs: Long? = null
         private set
     @Volatile override var captureFailedBeforeOrigin: Boolean = false
@@ -237,6 +238,9 @@ private class GpuVideoNoteCaptureSession(
                         cancelled = { cancelled.get() }, stopRequested = { stopRequested.get() },
                         onCaptureOrigin = { captureOriginNs = it })
                     resourceRelease.closeAndConfirm { camera.close() }
+                    if (completedCaptureTiming?.cameraInterrupted == true) {
+                        verifyGpuInterruptedTrackSpans(output)
+                    }
                     runBlocking { VideoNoteProcessor(context).inspectGpuOutput(output) }
                 } catch (failure: Exception) {
                     if (captureOriginNs == null) captureFailedBeforeOrigin = true

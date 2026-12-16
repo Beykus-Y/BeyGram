@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_note_gpu_interrupted_preview">L’enregistrement a été interrompu. La partie récupérée est disponible en aperçu et n’a pas été envoyée.</string>
+</resources>

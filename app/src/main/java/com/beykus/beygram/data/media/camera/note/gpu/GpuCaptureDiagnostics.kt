@@ -7,6 +7,7 @@ import java.util.Locale
 internal interface GpuCaptureTimingSource {
     val captureOriginNs: Long?
     val captureFailedBeforeOrigin: Boolean
+    val captureTerminated: Boolean get() = false
     val captureTiming: GpuCaptureTiming?
 }
 
@@ -16,7 +17,8 @@ internal fun GpuCaptureTiming.toDiagnosticEntry(): String {
     return "gpu_capture_timing video_frames=$videoFrames discarded_frames=$discardedFrames " +
         "audio_start_offset_ms=${millis(audioStartOffsetNs)} " +
         "audio_clock_drift_ms=${millis(audioClockDriftNs)} " +
-        "audio_end_offset_ms=${millis(audioEndOffsetNs)}"
+        "audio_end_offset_ms=${millis(audioEndOffsetNs)}" +
+        if (cameraInterrupted) " end=camera_interrupted" else ""
 }
 
 /** Per-take report lifecycle. State transitions and their report writes are serialized together. */

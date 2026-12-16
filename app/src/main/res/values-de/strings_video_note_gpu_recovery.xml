@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_note_gpu_interrupted_preview">Die Aufnahme wurde unterbrochen. Der gerettete Teil ist zur Vorschau bereit und wurde nicht gesendet.</string>
+</resources>

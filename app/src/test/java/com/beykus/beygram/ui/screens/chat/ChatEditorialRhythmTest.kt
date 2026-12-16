@@ -76,6 +76,21 @@ class ChatEditorialRhythmTest {
         }
     }
 
+    @Test
+    fun unreadInkKeepsTextContrastOnAnOpaqueThemeBackingWithoutConsultingWallpaper() {
+        val themes = listOf(
+            Triple(Color(0xFF6A4FDC), Color(0xFF1E1B18), Color(0xD0FCFAF9)),
+            Triple(Color(0xFF7F69C0), Color(0xFFF3EDF8), Color(0x882C223A)),
+            Triple(Color(0xFF5E4A99), Color(0xFFF3EFEA), Color(0x00000000))
+        )
+        themes.forEach { (accent, primary, surface) ->
+            val (ink, backing) = chatUnreadLabelColors(accent, primary, surface)
+            assertEquals(surface.copy(alpha = 1f), backing)
+            assertTrue(nominalContrast(ink, backing) >= 4.5f)
+            if (nominalContrast(accent, backing) >= 4.5f) assertEquals(accent, ink)
+        }
+    }
+
     private fun nominalContrast(fg: Color, bg: Color): Float {
         val a = fg.compositeOver(bg).luminance()
         val b = bg.luminance()

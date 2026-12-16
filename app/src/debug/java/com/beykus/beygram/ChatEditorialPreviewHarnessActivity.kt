@@ -191,7 +191,7 @@ class ChatEditorialPreviewHarnessActivity : ComponentActivity() {
                                     if (variant == "editorial") ChatEditorialDateLabel(marker)
                                     else LegacyDateFixture(marker)
                                 }
-                                if (unread) UnreadMessagesSeparator()
+                                if (unread) UnreadMessagesSeparator(contrastBacked = variant == "editorial")
                                 MessageBubble(
                                     message = message, observeFile = { if (it == 81) media else emptyMedia }, onDownloadFile = {},
                                     isRead = message.isOutgoing, onOpen = {}, onReaction = { _, _ -> },

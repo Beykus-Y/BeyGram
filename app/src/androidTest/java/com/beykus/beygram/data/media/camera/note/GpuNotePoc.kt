@@ -101,7 +101,7 @@ internal object GpuNotePoc {
         val deadline = SystemClock.elapsedRealtime() + CODEC_TIMEOUT_MS
         while (true) {
             checkCancellation(cancelled)
-            preview.failure.get()?.let { throw it }
+            preview.observedProducerLoss()?.let { throw it }
             if (preview.geometry.get() != null && input.nextTimestamp() != null) return
             check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for a real preview frame" }
             Thread.sleep(2)
@@ -226,7 +226,7 @@ internal object GpuNotePoc {
         // Bounded grace lets already captured buffers drain through the producer after cutoff.
         while (SystemClock.elapsedRealtimeNanos() < end + 100_000_000L) {
             checkCancellation(cancelled)
-            preview.failure.get()?.let { throw it }
+            preview.observedProducerLoss()?.let { throw it }
             mux.drain()
             val now = SystemClock.elapsedRealtimeNanos()
             val timestamp = input.nextTimestamp()

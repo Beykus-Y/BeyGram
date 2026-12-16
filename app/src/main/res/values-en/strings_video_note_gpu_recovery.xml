@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_note_gpu_interrupted_preview">Recording was interrupted. The recovered part is ready to preview and hasn’t been sent.</string>
+</resources>
