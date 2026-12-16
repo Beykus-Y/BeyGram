@@ -45,6 +45,7 @@ import com.beykus.beygram.ui.theme.DarkTokens
 import com.beykus.beygram.ui.theme.LightTokens
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -134,6 +135,10 @@ class CameraFocusScreenshotTest(
         compose.runOnIdle { assertEquals("A drag to the drawn bottom endpoint reaches min EV", -3, exposure.intValue) }
         exposureNode.performSemanticsAction(SemanticsActions.SetProgress) { setProgress ->
             assertEquals(true, setProgress(3f))
+        }
+        compose.runOnIdle { assertEquals(3, exposure.intValue) }
+        exposureNode.performSemanticsAction(SemanticsActions.SetProgress) { request ->
+            assertFalse(request(Float.NaN))
         }
         compose.runOnIdle { assertEquals(3, exposure.intValue) }
         compose.onNodeWithContentDescription("Reset exposure").performClick()

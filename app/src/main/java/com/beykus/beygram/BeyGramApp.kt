@@ -2894,73 +2894,77 @@ internal fun BeyGramAppContent(
                 chatShowcaseGifts = emptyList()
             }
         }
-        ProfileScreen(info, false, repository::observeFile, repository::downloadFile, onOpenMessageEntity = openMessageEntity,
-            onBack = { routeName = AppRoute.Chat.name }, onRefresh = { repository.refreshChatInfo(selectedChatId) },
-            profileTransition = chatProfileTarget,
-            accountId = selectedAccountId,
-            onMembers = { routeName = AppRoute.ChatMembers.name }, onOpenUser = { userId -> openUserProfile(userId, AppRoute.ChatInfo) },
-            onManage = { routeName = AppRoute.ChatManagement.name },
-            chatLibrary = if (selectedChat == null || chatInfoSecure) null else ChatLibraryLink(selectedAccountId, openChatMusic),
-            onStatistics = if (canOpenGroupStatistics(info.info)) {
-                {
-                    statisticsReturnRouteName = AppRoute.ChatInfo.name
-                    statisticsHeaderTitleRes = R.string.group_statistics_title
-                    routeName = AppRoute.ChannelStatistics.name
-                }
-            } else null,
-            onEdit = { routeName = AppRoute.MyProfile.name }, setPhoto = repository::setMyProfilePhoto,
-            loadProfilePhotos = repository::loadProfilePhotos, deleteMyProfilePhoto = repository::deleteMyProfilePhoto,
-            setPreviousProfilePhoto = repository::setPreviousProfilePhoto,
-            onSetBlocked = { blocked ->
-                repository.setPrivateChatBlocked(selectedChatId, blocked)
-                    .onSuccess { repository.refreshChatInfo(selectedChatId) }
-            },
-            onReportSpam = { repository.reportSpam(selectedChatId) },
-            onDelete = { repository.deleteChatForSelf(selectedChatId) },
-            onDeleted = { routeName = AppRoute.Chats.name },
-            onOpenLinkedChannel = { channelId ->
-                selectedChatId = channelId
-                chatBackRouteName = AppRoute.Chats.name
-                routeName = AppRoute.Chat.name
-            },
-            lastSeenStyle = lastSeenStyle,
-            sharedMessages = { kind, fromMessageId, newer ->
-                // A retained music queue keeps paging its original chat, even after navigation.
-                mediaRepository.sharedMessages(mediaChatId, kind, fromMessageId, newer)
-            },
-            confirmExport = { messageId -> repository.messageCapabilities(selectedChatId, messageId).getOrNull()?.canSave == true },
-            messageRights = { messageId -> repository.messageCapabilities(selectedChatId, messageId).getOrNull() },
-            forwardMessage = { messageId, toChatId -> mediaRepository.forwardMessage(mediaChatId, messageId, toChatId) }, chats = chats + forwardArchivedChats,
-            recipientRepository = mediaRepository,
-            loadForwardTopics = { mediaRepository.forumTopics(it) },
-            forwardToTopic = { messageId, toChatId, topicId ->
-                mediaRepository.forwardMessage(mediaChatId, messageId, toChatId, messageThreadId = topicId)
-            },
-            onContentOpened = { messageId -> repository.openMessageContent(selectedChatId, messageId) },
-            onOpenMessage = { messageId, topicId ->
-                if (topicId > 0L) {
-                    selectedTopicChatId = selectedChatId
-                    selectedForumTopicId = topicId
-                    trustedForumTopicId = topicId
-                }
-                chatFocusMessageId = messageId
-                routeName = AppRoute.Chat.name
-            },
-            onGifts = { profileId, self, title -> openGifts(profileId, self, title, AppRoute.ChatInfo) },
-            onSendGift = { profileId, title -> openGiftShop(profileId, title, AppRoute.ChatInfo) },
-            autoDownloadFile = repository::autoDownloadFile,
-            protectedContent = chatInfoSecure,
-            startSecretChat = repository::createSecretChat,
-            onSecretChatOpened = { chatId ->
-                selectedChatId = chatId
-                chatBackRouteName = AppRoute.Chats.name
-                routeName = AppRoute.Chat.name
-            },
-            profileGifts = chatShowcaseGifts)
+        // The layout slot can host another peer in two-pane mode; its collapse and media state must not follow it.
+        key(selectedAccountId, repository, selectedChatId) {
+            ProfileScreen(info, false, repository::observeFile, repository::downloadFile, onOpenMessageEntity = openMessageEntity,
+                onBack = { routeName = AppRoute.Chat.name }, onRefresh = { repository.refreshChatInfo(selectedChatId) },
+                profileTransition = chatProfileTarget,
+                accountId = selectedAccountId,
+                onMembers = { routeName = AppRoute.ChatMembers.name }, onOpenUser = { userId -> openUserProfile(userId, AppRoute.ChatInfo) },
+                onManage = { routeName = AppRoute.ChatManagement.name },
+                chatLibrary = if (selectedChat == null || chatInfoSecure) null else ChatLibraryLink(selectedAccountId, openChatMusic),
+                onStatistics = if (canOpenGroupStatistics(info.info)) {
+                    {
+                        statisticsReturnRouteName = AppRoute.ChatInfo.name
+                        statisticsHeaderTitleRes = R.string.group_statistics_title
+                        routeName = AppRoute.ChannelStatistics.name
+                    }
+                } else null,
+                onEdit = { routeName = AppRoute.MyProfile.name }, setPhoto = repository::setMyProfilePhoto,
+                loadProfilePhotos = repository::loadProfilePhotos, deleteMyProfilePhoto = repository::deleteMyProfilePhoto,
+                setPreviousProfilePhoto = repository::setPreviousProfilePhoto,
+                onSetBlocked = { blocked ->
+                    repository.setPrivateChatBlocked(selectedChatId, blocked)
+                        .onSuccess { repository.refreshChatInfo(selectedChatId) }
+                },
+                onReportSpam = { repository.reportSpam(selectedChatId) },
+                onDelete = { repository.deleteChatForSelf(selectedChatId) },
+                onDeleted = { routeName = AppRoute.Chats.name },
+                onOpenLinkedChannel = { channelId ->
+                    selectedChatId = channelId
+                    chatBackRouteName = AppRoute.Chats.name
+                    routeName = AppRoute.Chat.name
+                },
+                lastSeenStyle = lastSeenStyle,
+                sharedMessages = { kind, fromMessageId, newer ->
+                    // A retained music queue keeps paging its original chat, even after navigation.
+                    mediaRepository.sharedMessages(mediaChatId, kind, fromMessageId, newer)
+                },
+                confirmExport = { messageId -> repository.messageCapabilities(selectedChatId, messageId).getOrNull()?.canSave == true },
+                messageRights = { messageId -> repository.messageCapabilities(selectedChatId, messageId).getOrNull() },
+                forwardMessage = { messageId, toChatId -> mediaRepository.forwardMessage(mediaChatId, messageId, toChatId) }, chats = chats + forwardArchivedChats,
+                recipientRepository = mediaRepository,
+                loadForwardTopics = { mediaRepository.forumTopics(it) },
+                forwardToTopic = { messageId, toChatId, topicId ->
+                    mediaRepository.forwardMessage(mediaChatId, messageId, toChatId, messageThreadId = topicId)
+                },
+                onContentOpened = { messageId -> repository.openMessageContent(selectedChatId, messageId) },
+                onOpenMessage = { messageId, topicId ->
+                    if (topicId > 0L) {
+                        selectedTopicChatId = selectedChatId
+                        selectedForumTopicId = topicId
+                        trustedForumTopicId = topicId
+                    }
+                    chatFocusMessageId = messageId
+                    routeName = AppRoute.Chat.name
+                },
+                onGifts = { profileId, self, title -> openGifts(profileId, self, title, AppRoute.ChatInfo) },
+                onSendGift = { profileId, title -> openGiftShop(profileId, title, AppRoute.ChatInfo) },
+                autoDownloadFile = repository::autoDownloadFile,
+                protectedContent = chatInfoSecure,
+                startSecretChat = repository::createSecretChat,
+                onSecretChatOpened = { chatId ->
+                    selectedChatId = chatId
+                    chatBackRouteName = AppRoute.Chats.name
+                    routeName = AppRoute.Chat.name
+                },
+                profileGifts = chatShowcaseGifts,
+                showChatReturnAction = true)
+        }
     }
 
     val chatMembersRoute: @Composable () -> Unit = {
-        key(selectedChatId) {
+        key(selectedAccountId, repository, selectedChatId) {
             ChatMembersScreen(loadPage = { offset, limit -> repository.loadChatMembers(selectedChatId, offset, limit) },
                 observeFile = repository::observeFile, downloadFile = repository::downloadFile,
                 onOpenUser = { userId -> openUserProfile(userId, AppRoute.ChatMembers) },

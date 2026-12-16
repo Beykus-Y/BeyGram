@@ -1,5 +1,8 @@
 package com.beykus.beygram.data.media
 
+import java.util.concurrent.CancellationException
+import kotlin.math.roundToInt
+
 /** Photo or video preview mode of the in-app camera. Not persisted: every visit starts in photo mode. */
 internal enum class CameraCaptureMode { Photo, Video }
 
@@ -52,6 +55,32 @@ internal class CameraExposurePreference {
     fun restoreIndex(camera: Any, currentRange: IntRange): Int? =
         selected[camera]?.let { cameraExposureIndexForBinding(true, currentRange, it) }
 }
+
+/**
+ * Optional OEM camera controls can disappear between a tap and the CameraX call (disconnect, rebind or
+ * permission revocation). Recovery here is local to AF/AE; a required capture failure still reaches its owner.
+ */
+internal inline fun <T> cameraFocusOperationOrNull(onUnavailable: (RuntimeException) -> Unit, operation: () -> T): T? =
+    try {
+        operation()
+    } catch (failure: RuntimeException) {
+        if (failure is CancellationException) throw failure
+        when (failure) {
+            is IllegalArgumentException, is IllegalStateException, is SecurityException,
+            is UnsupportedOperationException -> {
+                onUnavailable(failure)
+                null
+            }
+            else -> throw failure
+        }
+    }
+
+internal fun cameraExposureProgressIndex(requested: Float, range: IntRange): Int? =
+    if (!requested.isFinite() || range.first >= range.last) null else requested.roundToInt().coerceIn(range)
+
+/** Bound accessibility step count without overflowing an OEM-reported integer range. */
+internal fun cameraExposureProgressSteps(range: IntRange): Int =
+    (range.last.toLong() - range.first - 1).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
 
 /** Clamps a pinch gesture to the range CameraX reports for the currently bound lens. */
 internal fun cameraZoomTarget(current: Float, scale: Float, min: Float?, max: Float?): Float {
@@ -117,7 +146,11 @@ internal fun cameraZoomRebindAllowed(
     standardPhotoMode: Boolean,
 ): Boolean = !front && ready && !captureBusy && (mode == CameraCaptureMode.Video || standardPhotoMode)
 
-/** These are verified range points, not labels for physical lenses. */
+/**
+ * Shortcuts are disclosed anchors: the minimum CameraX ratio, the default 1× and known
+ * alternate native points. Digital magnification remains continuously available via slider
+ * and pinch, but a large digital range alone must not create apparent 2×/3× lens choices.
+ */
 internal fun cameraZoomShortcuts(
     min: Float,
     max: Float,
@@ -131,7 +164,7 @@ internal fun cameraZoomShortcuts(
         .sorted()
     // Keep the main 1× anchor. For other labels, prefer the actual native point over a
     // rounded duplicate: choosing the generic 2× instead of 2.04× can miss the lens handoff.
-    return (listOf(1f) + native + listOf(min, 2f, 3f))
+    return (listOf(1f) + native + min)
         .filter { it in range }
         .distinctBy { kotlin.math.round(it.toDouble() * 10) }
         .sorted()

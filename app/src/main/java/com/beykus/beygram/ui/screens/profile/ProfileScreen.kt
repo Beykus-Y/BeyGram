@@ -163,7 +163,8 @@ fun ProfileScreen(
     recipientRepository: TelegramRepository? = null,
     /** The shared-element transition back to the chat (#999); null keeps the plain navigation. */
     profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null,
-    profileGifts: List<com.beykus.beygram.domain.model.ReceivedGiftItem> = emptyList()
+    profileGifts: List<com.beykus.beygram.domain.model.ReceivedGiftItem> = emptyList(),
+    showChatReturnAction: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -238,7 +239,7 @@ fun ProfileScreen(
         onContentOpened = onContentOpened, onOpenMessage = onOpenMessage, onManage = onManage, autoDownloadFile = autoDownloadFile,
         chatLibrary = chatLibrary, onOpenMessageEntity = onOpenMessageEntity,
         loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository,
-        profileTransition = profileTransition
+        profileTransition = profileTransition, showChatReturnAction = showChatReturnAction && !isOwnProfile,
     ) else if (pendingPhoto == null) {
         // The identity block collapses with the real scroll offset: the avatar shrinks into the
         // compact toolbar identity and the title swaps in place of the static screen label (#999).
@@ -390,16 +391,17 @@ fun ProfileScreen(
         }
         val compactTitle = state.info?.profileTitleText()
         val compactStatus = state.info?.let { info -> info.profileSubtitleLine(lastSeenStyle) }
+        val returnFromProfile: () -> Unit = {
+            if (!saving && !preparing) {
+                if (sceneC && revealActive) closeProfilePhoto()
+                else profileTransition?.back() ?: onBack()
+            }
+        }
         val toolbarComposable: @Composable () -> Unit = {
             val toolbarTint = if (sceneC) lerp(palette.textPrimary, Color.White, immersiveMix) else palette.textPrimary
             ProfileToolbar(
                 if (isOwnProfile) stringResource(R.string.profile_title_own) else stringResource(R.string.profile_title_chat),
-                {
-                    if (!saving && !preparing) {
-                        if (sceneC && revealActive) closeProfilePhoto()
-                        else profileTransition?.back() ?: onBack()
-                    }
-                },
+                returnFromProfile,
                 collapse = if (state.info != null) collapse else null,
                 compactTitle = compactTitle,
                 compactStatus = compactStatus,
@@ -677,6 +679,10 @@ fun ProfileScreen(
                         ),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                    if (showChatReturnAction && !isOwnProfile) {
+                        Spacer(Modifier.height(14.dp))
+                        ChatProfileReturnAction(info.kind, enabled = !preparing && !saving, onClick = returnFromProfile)
+                    }
                     if (info.profileAudios.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
                         ProfileMusicBar(
@@ -749,7 +755,10 @@ fun ProfileScreen(
                             onClick = { onSendGift?.invoke(info.id, info.title) ?: onGifts(info.id, false, info.title) },
                             shape = styledShape(14.dp),
                             modifier = Modifier.heightIn(min = 48.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = palette.accentSoft, contentColor = palette.accentInk)
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (showChatReturnAction) palette.surface2 else palette.accentSoft,
+                                contentColor = if (showChatReturnAction) palette.textPrimary else palette.accentInk,
+                            )
                         ) {
                             Icon(Icons.Rounded.CardGiftcard, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.size(8.dp))
@@ -805,7 +814,7 @@ fun ProfileScreen(
                     }
                 }
                 if (info.administrators.isNotEmpty()) AdministratorsSection(info.administrators, onOpenUser)
-                if (info.canListMembers && info.memberPreview.isNotEmpty()) MembersSection(info, observeFile, downloadFile, onMembers, onOpenUser)
+                if (info.canListMembers) MembersSection(info, observeFile, downloadFile, onMembers, onOpenUser)
                 chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
                 if (sharedMessages != null) SharedMediaSection(info.id, info.sharedCounts, sharedMessages, observeFile, downloadFile, confirmExport, messageRights, forwardMessage, chats, onContentOpened, onOpenMessage, autoDownloadFile = autoDownloadFile, protectedContent = protectedContent, onOpenMessageEntity = onOpenMessageEntity, loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository)
             }
@@ -1240,9 +1249,7 @@ private fun MembersSection(info: ProfileInfo, observeFile: (Int) -> StateFlow<Me
             if (index > 0) HorizontalDivider(color = palette.divider, modifier = Modifier.padding(start = 82.dp))
             MemberRow(member, observeFile, downloadFile) { onOpenUser(member.userId) }
         }
-        TextButton(onClick = onMembers, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.profile_members_all, info.memberCount ?: info.memberPreview.size), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        }
+        ProfileMembersLink(info.memberCount, onMembers)
     }
 }
 
