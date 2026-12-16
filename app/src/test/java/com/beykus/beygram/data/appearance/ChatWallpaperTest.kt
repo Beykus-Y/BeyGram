@@ -29,16 +29,17 @@ class ChatWallpaperTest {
     }
 
 
-    @Test fun eighteenStablePresetsHaveUniqueIdsAndBothBrightnessPalettes() {
-        org.junit.Assert.assertEquals(18, WallpaperPresets.size)
-        org.junit.Assert.assertEquals(18, WallpaperPresets.map { it.id }.distinct().size)
+    @Test fun twentyStablePresetsHaveUniqueIdsAndBothBrightnessPalettes() {
+        org.junit.Assert.assertEquals(20, WallpaperPresets.size)
+        org.junit.Assert.assertEquals(20, WallpaperPresets.map { it.id }.distinct().size)
         assertEquals(
-            listOf("first-light", "silk-tide", "lavender-flow", "arctic-blue", "mint-air",
+            listOf("first-light", "silk-tide", "polar-lights", "lagoon", "lavender-flow", "arctic-blue", "mint-air",
                 "sunset-peach", "soft-rose", "blue-notes", "graphite-wave", "forest-whisper",
                 "deep-night", "violet-mesh", "ocean-current", "amber-glow", "sky-paper",
                 "terracotta-dust", "silver-mist", "emerald-tide"),
             WallpaperPresets.map { it.id }
         )
+        assertEquals(listOf("polar-lights", "lagoon"), WallpaperPresets.filter { it.procedural }.map { it.id })
         WallpaperPresets.forEach { preset ->
             org.junit.Assert.assertNotNull(wallpaperPreset(preset.id))
             org.junit.Assert.assertEquals(3, preset.colors(dark = false, amoled = false).size)

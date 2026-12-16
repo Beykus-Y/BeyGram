@@ -13,4 +13,8 @@
     <string name="welcome_silk_a">Das Meer ist heute ruhig</string>
     <string name="welcome_silk_b">Perfekt für einen Spaziergang</string>
     <string name="welcome_again">Von vorn</string>
+    <string name="wallpaper_preset_polar_lights">Polarlicht · live</string>
+    <string name="wallpaper_preset_lagoon">Lagune · live</string>
+    <string name="wallpaper_live_hint">Öffne die Vollbildvorschau, um die Bewegung zu sehen. Bei aktivem Energiesparmodus oder deaktivierten Animationen bleibt der Hintergrund still.</string>
+    <string name="wallpaper_still_hint">Hier bleibt der Hintergrund still. Die Animation benötigt Android 13 oder höher.</string>
 </resources>

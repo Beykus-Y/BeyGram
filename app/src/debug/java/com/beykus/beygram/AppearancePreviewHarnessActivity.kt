@@ -21,6 +21,9 @@ import com.beykus.beygram.data.appearance.AppearanceSettingsStore
 import kotlinx.coroutines.launch
 import com.beykus.beygram.data.appearance.AppearanceConfig
 import com.beykus.beygram.data.appearance.ChatWallpaper
+import com.beykus.beygram.data.appearance.wallpaperPreset
+import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
+import com.beykus.beygram.ui.accessibility.rememberSystemReducedMotion
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.appearance.MessageAnimationConfig
@@ -73,12 +76,14 @@ class AppearancePreviewHarnessActivity : ComponentActivity() {
             )
             lifecycleScope.launch { AppearanceSettingsStore(applicationContext).save(persisted) }
         }
+        // Scope visual QA input to this synthetic draft; never save intent-supplied wallpaper IDs.
+        val previewId = intent.getStringExtra("wallpaper")?.let(::wallpaperPreset)?.id ?: "lavender-flow"
         setContent {
             val initial = remember {
                 AppearanceConfig(
                     preset = preset,
                     mode = mode,
-                    wallpaper = ChatWallpaper.Preset("lavender-flow", ChatWallpaper.DEFAULT_PATTERN_INTENSITY),
+                    wallpaper = ChatWallpaper.Preset(previewId, ChatWallpaper.DEFAULT_PATTERN_INTENSITY),
                     messageAnimations = MessageAnimationConfig(
                         linkedDirections = true,
                         shared = MessageAnimationDirection(MessageAnimationPreset.Flow)
@@ -107,6 +112,7 @@ class AppearancePreviewHarnessActivity : ComponentActivity() {
                 messageLineSpacing = saved.messageLineSpacing
             ) {
                 CompositionLocalProvider(
+                    LocalSystemReducedMotion provides rememberSystemReducedMotion(),
                     LocalBubbleMetrics provides bubbleMetricsFor(
                         saved.bubbleStyle, saved.density, saved.bubbleCornerRadiusDp, design.bubbles
                     )

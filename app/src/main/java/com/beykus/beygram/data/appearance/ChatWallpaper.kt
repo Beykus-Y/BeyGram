@@ -9,7 +9,7 @@ sealed interface ChatWallpaper {
     data class Solid(val color: Int) : ChatWallpaper
     data class Gradient(val top: Int, val bottom: Int) : ChatWallpaper
 
-    /** A built-in, resolution-independent vector wallpaper. */
+    /** A built-in, resolution-independent vector or procedural wallpaper. */
     data class Preset(val id: String, val intensityPercent: Int = DEFAULT_PATTERN_INTENSITY) : ChatWallpaper
 
     /**

@@ -33,13 +33,13 @@ private const val OLD_SYSTEM_EXTRA_DIM_PERCENT = 15
 
 /** Draws the wallpaper behind the messages. With [ChatWallpaper.None], or while a picture loads, the theme background shows. */
 @Composable
-internal fun ChatWallpaperLayer(wallpaper: ChatWallpaper, modifier: Modifier = Modifier.fillMaxSize()) {
+internal fun ChatWallpaperLayer(wallpaper: ChatWallpaper, modifier: Modifier = Modifier.fillMaxSize(), animate: Boolean = true) {
     when (wallpaper) {
         ChatWallpaper.None -> Unit
         is ChatWallpaper.Solid -> Box(modifier.background(Color(wallpaper.color)))
         is ChatWallpaper.Gradient -> Box(modifier.background(Brush.verticalGradient(listOf(Color(wallpaper.top), Color(wallpaper.bottom)))))
         is ChatWallpaper.Preset -> wallpaperPreset(wallpaper.id)?.let { preset ->
-            PatternWallpaper(preset, wallpaper.intensityPercent, modifier)
+            PatternWallpaper(preset, wallpaper.intensityPercent, modifier, animate = animate)
         }
         is ChatWallpaper.Photo -> {
             val context = LocalContext.current

@@ -13,4 +13,8 @@
     <string name="welcome_silk_a">Море сегодня тихое</string>
     <string name="welcome_silk_b">Идеально для прогулки</string>
     <string name="welcome_again">Сначала</string>
+    <string name="wallpaper_preset_polar_lights">Сияние · живой</string>
+    <string name="wallpaper_preset_lagoon">Лагуна · живой</string>
+    <string name="wallpaper_live_hint">Откройте на весь экран, чтобы увидеть движение. При экономии заряда или отключённых анимациях фон остаётся неподвижным.</string>
+    <string name="wallpaper_still_hint">На этом устройстве фон неподвижен. Анимация доступна с Android 13.</string>
 </resources>

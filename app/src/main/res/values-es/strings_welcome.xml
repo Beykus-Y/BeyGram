@@ -13,4 +13,8 @@
     <string name="welcome_silk_a">Hoy el mar está en calma</string>
     <string name="welcome_silk_b">Perfecto para pasear</string>
     <string name="welcome_again">Volver al inicio</string>
+    <string name="wallpaper_preset_polar_lights">Aurora · animado</string>
+    <string name="wallpaper_preset_lagoon">Laguna · animado</string>
+    <string name="wallpaper_live_hint">Abre la vista previa a pantalla completa para ver el movimiento. El fondo se detiene al ahorrar batería o desactivar las animaciones.</string>
+    <string name="wallpaper_still_hint">Este dispositivo muestra un fondo estático. La animación requiere Android 13 o posterior.</string>
 </resources>

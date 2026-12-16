@@ -19,15 +19,20 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 /**
- * A deterministic vector wallpaper, also used by the picker tiles and chat preview.
- * No photo assets, allocations per frame or random-dependent positions.
+ * A preset wallpaper, also used by the picker tiles and chat preview.
+ * Only chat and full-screen preview explicitly opt into a clock for procedural motifs.
  */
 @Composable
 internal fun PatternWallpaper(
     preset: WallpaperPresetSpec,
     intensityPercent: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animate: Boolean = false
 ) {
+    if (preset.procedural) {
+        ProceduralWallpaper(preset, intensityPercent, animate, modifier)
+        return
+    }
     val themeBg = LocalBeyGramTokens.current.bg
     val amoled = themeBg == Color.Black
     val dark = amoled || themeBg.luminance() < 0.25f
@@ -74,7 +79,7 @@ private fun DrawScope.drawWallpaperMotif(motif: WallpaperMotif, ink: Color) {
     val rows = ceil(size.height / cell).toInt() + 1
     val thin = 1.35.dp.toPx()
     when (motif) {
-        WallpaperMotif.Alpine, WallpaperMotif.Silk -> return // full-frame, not tiled
+        WallpaperMotif.Alpine, WallpaperMotif.Silk, WallpaperMotif.Aurora, WallpaperMotif.Lagoon -> return // full-frame, not tiled
         WallpaperMotif.Waves -> {
             for (row in 0..rows * 2) {
                 val y = row * cell * 0.57f

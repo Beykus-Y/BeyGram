@@ -146,7 +146,7 @@ class WelcomePortraitScreenshotTest {
                 }
             }
         }
-        for (scene in listOf("first-light", "silk-tide")) {
+        for (scene in listOf("first-light", "silk-tide", "polar-lights", "lagoon")) {
             for (mode in listOf(ThemeMode.Light, ThemeMode.Dark, ThemeMode.Amoled)) {
                 compose.runOnIdle {
                     draft.value = AppearanceConfig(mode = mode, wallpaper = ChatWallpaper.Preset(scene))
@@ -280,6 +280,37 @@ class WelcomePortraitScreenshotTest {
         compose.runOnIdle {
             assertEquals(1, saves)
             assertEquals(previous.copy(wallpaper = ChatWallpaper.Preset("silk-tide")), saved)
+        }
+    }
+
+    @Test fun livePresetsUseTheExistingDraftAndApplyFlow() {
+        val app = RuntimeEnvironment.getApplication()
+        val previous = AppearanceConfig(wallpaper = ChatWallpaper.Preset("first-light", 17))
+        var saved by mutableStateOf(previous)
+        var draft by mutableStateOf(previous)
+        var saves = 0
+        compose.setContent {
+            BeyGramTheme(darkTheme = false, tokens = LightTokens) {
+                ThemeSettingsScreen(
+                    saved = saved, draft = draft, onDraftChange = { draft = it },
+                    onSave = { saves++; saved = it; draft = it }, onBack = {},
+                    manageWallpaperFiles = false, initialPageName = AppearancePage.Wallpapers.name
+                )
+            }
+        }
+        compose.onNodeWithContentDescription(app.getString(R.string.wallpaper_preset_polar_lights))
+            .performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(previous, saved)
+            assertEquals(ChatWallpaper.Preset("polar-lights", 17), draft.wallpaper)
+        }
+        compose.onNodeWithText(app.getString(R.string.wallpaper_live_hint)).assertExists()
+        compose.onNodeWithContentDescription(app.getString(R.string.wallpaper_preset_lagoon))
+            .performScrollTo().performClick()
+        compose.onNodeWithText(app.getString(R.string.theme_apply)).assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(1, saves)
+            assertEquals(previous.copy(wallpaper = ChatWallpaper.Preset("lagoon", 17)), saved)
         }
     }
 
