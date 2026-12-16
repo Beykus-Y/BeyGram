@@ -49,6 +49,23 @@ class GpuNotePocTest {
     }
 
     @Test
+    fun interruptedProductionWriterFinalizesOnlyTheAlreadyMaskedPrefix() = withOutput { output ->
+        // Simulate CameraX loss after two seconds, with a four-second requested test pattern.
+        // The pixels/PCM are synthetic; the production codecs, EOS, muxer and inspector are real.
+        val frames = 2 * GpuVideoNoteFormat.FPS
+        val interrupted = GpuVideoNoteWriter.encodeTestPattern(
+            output, 4_000L, ::testTone, simulateCameraLossAfterFrames = frames
+        )
+        assertTrue(interrupted)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val result = runBlocking { VideoNoteProcessor(context).inspectGpuOutput(output) }
+        assertTrue("Unexpected salvaged duration ${result.durationMs}", result.durationMs in 1_950L..2_100L)
+        assertTrue(result.maskVerified && result.firstVideoSampleIsSync)
+        val report = checkPocTracks(output, frames)
+        checkPocMask(output, listOf(0L, 1_000_000L, report.video.lastUs), synthetic = true)
+    }
+
+    @Test
     fun oesProducerCropRotationAndMirrorAreEncoded() = withOutput { output ->
         GpuNotePoc.recordOesFixture(output)
         checkPocTracks(output, GpuNotePoc.FPS)

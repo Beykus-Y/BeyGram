@@ -39,6 +39,7 @@ internal class GpuCameraPreviewSource(
         .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY).build()
     private val returned = CountDownLatch(1)
     private val provided = AtomicBoolean()
+    private val closing = AtomicBoolean()
     val geometry = AtomicReference<GpuCameraGeometry>()
     val failure = AtomicReference<Exception>()
 
@@ -71,9 +72,9 @@ internal class GpuCameraPreviewSource(
                 request.provideSurface(input.surface, executor) { result ->
                     request.clearTransformationInfoListener()
                     returned.countDown()
-                    if (result.resultCode != androidx.camera.core.SurfaceRequest.Result.RESULT_SURFACE_USED_SUCCESSFULLY) {
-                        fail(IllegalStateException("CameraX surface result ${result.resultCode}"))
-                    }
+                    // Even a successful return ends CameraX's use of this Surface.
+                    // An unrequested return must not keep pretending to record until the duration cap.
+                    if (!closing.get()) fail(IllegalStateException("CameraX returned the GPU surface (${result.resultCode})"))
                 }
             }
         }
@@ -82,6 +83,7 @@ internal class GpuCameraPreviewSource(
     }
 
     override fun close() {
+        closing.set(true)
         onMain(timeoutMs = TimeUnit.SECONDS.toMillis(10)) {
             preview.setSurfaceProvider(null)
             provider.unbind(preview)
