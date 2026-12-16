@@ -102,20 +102,43 @@ jobs:
           adb shell getprop ro.product.cpu.abi >> proof/source.txt
           pkg=com.beykus.beygram.dev
           component="$pkg/com.beykus.beygram.AppearancePreviewHarnessActivity"
+          capture_diagnostics() {
+            echo "Preview or screen capture failed: $1" >&2
+            timeout 10 adb shell dumpsys activity activities > proof/failure-activities.txt 2>&1 || true
+            timeout 10 adb shell dumpsys window > proof/failure-windows.txt 2>&1 || true
+            timeout 10 adb logcat -d -s 'AndroidRuntime:E' '*:S' > proof/failure-android-runtime.txt 2>&1 || true
+            tail -n 50 proof/failure-android-runtime.txt >&2
+            grep -Ei 'resumedActivity|mCurrentFocus|mFocusedApp' proof/failure-activities.txt proof/failure-windows.txt >&2 || true
+          }
           start() {
             printf '%s %s %s\n' "$1" "$2" "$3" >> proof/scenes.txt
             adb shell am force-stop "$pkg"
-            adb shell am start -W -n "$component" --es page "$1" --es mode "$2" --es wallpaper "$3"
+            if ! timeout 30 adb shell am start -W -n "$component" --es page "$1" --es mode "$2" --es wallpaper "$3"; then
+              capture_diagnostics "start $1 $2 $3"
+              return 1
+            fi
             sleep 5
-            adb shell dumpsys window windows > "$RUNNER_TEMP/window.txt"
-            if ! grep -E "mCurrentFocus=.*AppearancePreviewHarnessActivity" "$RUNNER_TEMP/window.txt" >/dev/null; then
-              adb logcat -d -s 'AndroidRuntime:E' '*:S' | tail -50
-              exit 1
+            if ! timeout 25 bash -c '
+              while true; do
+                if timeout 5 adb shell dumpsys activity activities > "$RUNNER_TEMP/preview-activities.txt" 2>&1 &&
+                    grep -Ei "(topResumedActivity|mResumedActivity|mTopResumedActivity)[[:space:]]*[:=]" "$RUNNER_TEMP/preview-activities.txt" |
+                    grep -F "$1 " >/dev/null; then
+                  grep -Ei "(topResumedActivity|mResumedActivity|mTopResumedActivity)[[:space:]]*[:=]" "$RUNNER_TEMP/preview-activities.txt" |
+                    grep -F "$1 " >> proof/resumed-activity.txt
+                  exit 0
+                fi
+                sleep 1
+              done
+            ' qa-preview "$component"; then
+              capture_diagnostics "resume $1 $2 $3; expected $component"
+              return 1
             fi
           }
           shot() {
-            adb exec-out screencap -p > "proof/$1.png"
-            test -s "proof/$1.png"
+            if ! timeout 15 adb exec-out screencap -p > "proof/$1.png" || ! test -s "proof/$1.png"; then
+              capture_diagnostics "capture $1"
+              return 1
+            fi
           }
           pair() {
             shot "$1-before"
