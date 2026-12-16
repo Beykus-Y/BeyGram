@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,7 @@ import com.beykus.beygram.ui.screens.chat.MessageBubble
 import com.beykus.beygram.ui.screens.chat.chatBottomInsets
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.LightTokens
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Full-window debug-only visual fixture. No account, microphone, recognition or TDLib. */
@@ -103,6 +105,16 @@ class DictationPreviewHarnessActivity : ComponentActivity() {
                     else -> DictationUiState()
                 }
             )
+        }
+        // Synthetic clock/meter only; no microphone, media permission or model download.
+        LaunchedEffect(state.phase) {
+            var step = 0
+            while (state.phase == DictationPhase.Listening) {
+                delay(240)
+                if (state.phase != DictationPhase.Listening) break
+                val meter = listOf(0.27f, 0.53f, 0.78f, 0.46f, 0.66f)
+                state = state.copy(elapsedMs = state.elapsedMs + 240, level = meter[step++ % meter.size])
+            }
         }
         var focus by remember(scenario) { mutableStateOf(scenario == "review-keyboard") }
         var draft by remember { mutableStateOf("") }
