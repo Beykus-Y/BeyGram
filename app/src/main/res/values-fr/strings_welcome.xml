@@ -1,7 +1,7 @@
 <resources>
     <string name="wallpaper_preset_first_light">Aube</string>
     <string name="wallpaper_preset_silk_tide">Soie</string>
-    <string name="welcome_intro">Connectez-vous avec votre compte Telegram. Choisissez un fond de discussion dans Apparence.</string>
+    <string name="welcome_intro">Connectez-vous avec votre compte Telegram pour retrouver vos discussions.</string>
     <string name="welcome_news">Nouveautés de BeyGram</string>
     <string name="welcome_teaser">Deux nouveaux fonds de discussion</string>
     <string name="welcome_first_story">Sommets à l’aube en mode clair, crépuscule en mode sombre. Le paysage suit le thème de l’application.</string>

@@ -65,7 +65,8 @@ fun StartScreen(
     var scene by rememberSaveable { mutableStateOf("first-light") }
     val motion = rememberMotionSpec(MotionToken.PickerSwitch)
     BoxWithConstraints(Modifier.fillMaxSize().background(palette.screen)) {
-        val heroHeight = (maxHeight * .48f).coerceIn(152.dp, 440.dp)
+        // Leave room for both actions on short displays. Large type can still scroll.
+        val heroHeight = minOf(maxHeight * .5f, maxHeight - 360.dp).coerceIn(132.dp, 440.dp)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -75,7 +76,7 @@ fun StartScreen(
                     ScenicWallpaper(requireNotNull(wallpaperPreset(id)), ChatWallpaper.MAX_PATTERN_INTENSITY, Modifier.fillMaxSize())
                 }
                 Image(painterResource(R.drawable.app_logo), null,
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp).size((heroHeight * .28f).coerceAtMost(104.dp)))
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = heroHeight * .055f).size((heroHeight * .28f).coerceAtMost(104.dp)))
             }
             Column(
                 Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))

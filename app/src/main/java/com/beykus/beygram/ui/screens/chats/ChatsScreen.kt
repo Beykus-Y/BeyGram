@@ -936,10 +936,10 @@ fun ChatsScreen(
             )
         ) {
             // Stories live on the main chat list only, not in search results or a server folder.
-            if (showWelcome && welcome != null) {
+            if (showWelcome) {
                 item(key = "welcome") { welcome() }
             }
-            if (showUpdateOffer && updateBanner != null) {
+            if (showUpdateOffer) {
                 item(key = "update_banner") {
                     UpdateAvailableBanner(
                         model = updateBanner,

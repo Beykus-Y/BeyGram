@@ -1,11 +1,11 @@
 <resources>
     <string name="wallpaper_preset_first_light">Рассвет</string>
     <string name="wallpaper_preset_silk_tide">Шёлк</string>
-    <string name="welcome_intro">Войдите с аккаунтом Telegram. Фон для чатов можно выбрать в настройках оформления.</string>
+    <string name="welcome_intro">Войдите с аккаунтом Telegram, чтобы продолжить общение.</string>
     <string name="welcome_news">Что нового в BeyGram</string>
     <string name="welcome_teaser">Два новых фона для чатов</string>
-    <string name="welcome_first_story">В светлой теме над горами встаёт солнце, а в тёмной сгущаются сумерки. Фон подстраивается под тему приложения.</string>
-    <string name="welcome_second_story">Лёгкие линии на мягком градиенте. В настройках фона можно изменить интенсивность узора или оставить только цвет.</string>
+    <string name="welcome_first_story">Днём в горах светло, а в тёмной теме загораются звёзды. Фон меняется вместе с темой.</string>
+    <string name="welcome_second_story">Тонкие линии на мягком градиенте. В настройках можно приглушить узор или убрать его совсем.</string>
     <string name="welcome_try">Примерить фон</string>
     <string name="welcome_other">Дальше</string>
     <string name="welcome_sample_a">Встречаем рассвет?</string>

@@ -50,6 +50,41 @@ internal fun ScenicWallpaper(preset: WallpaperPresetSpec, intensity: Int, modifi
                 close()
             }
         } else emptyList()
+        // Two asymmetric groups of fir trees frame the foreground, clear of the wordmark.
+        // Build once per size; keep the AMOLED variant as linework over pure black.
+        val pines = if (!alpine || black) null else Path().apply {
+            moveTo(0f, .8f * h)
+            lineTo(.44f * w, h)
+            lineTo(0f, h)
+            close()
+            moveTo(w, .8f * h)
+            lineTo(w, h)
+            lineTo(.60f * w, h)
+            close()
+            for (i in 0..28) {
+                val edge = (i % 15) / 15f
+                val x = w * if (i < 15) .39f * edge else 1f - .35f * edge
+                val ground = h * (.82f + .16f * edge)
+                val height = (.06f + (i * 13 % 9) * .014f) * unit
+                val top = ground - height
+                moveTo(x, top)
+                for (tier in 1..3) {
+                    val y = top + height * (.15f + tier * .28f)
+                    val half = height * (.06f + .045f * tier)
+                    lineTo(x + half, y)
+                    lineTo(x + half * .46f, y - .025f * height)
+                }
+                lineTo(x + .05f * height, h)
+                lineTo(x - .05f * height, h)
+                for (tier in 3 downTo 1) {
+                    val y = top + height * (.15f + tier * .28f)
+                    val half = height * (.06f + .045f * tier)
+                    lineTo(x - half * .46f, y - .025f * height)
+                    lineTo(x - half, y)
+                }
+                close()
+            }
+        }
         val ribbons = if (alpine) emptyList() else List(30) { i ->
             val t = i / 29f
             Path().apply {
@@ -69,14 +104,15 @@ internal fun ScenicWallpaper(preset: WallpaperPresetSpec, intensity: Int, modifi
                 if (alpine) {
                     if (!black) drawRect(halo)
                     drawCircle(Color(0xFFFFF1CC), unit * .11f, sun, alpha = amount)
-                    stars.forEachIndexed { index, p ->
+                    if (dark) stars.forEachIndexed { index, p ->
                         drawCircle(Color.White, unit * (if (index % 5 == 0) .0035f else .0017f), p, alpha = amount)
                     }
                     layers.forEachIndexed { index, path ->
                         if (!black) drawPath(path, ridgeInk, alpha = (.21f + .13f * index) * amount)
-                        drawPath(path, ink, alpha = amount * (if (black) .49f else .23f),
+                        if (black || dark) drawPath(path, ink, alpha = amount * (if (black) .49f else .23f),
                             style = Stroke(unit * .002f))
                     }
+                    if (pines != null) drawPath(pines, Color(0xFF080B2D), alpha = amount * .45f)
                 } else {
                     ribbons.forEachIndexed { index, path ->
                         drawPath(path, ribbon, alpha = amount * (if (index % 5 == 0) .58f else .25f),

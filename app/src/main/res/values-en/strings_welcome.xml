@@ -1,7 +1,7 @@
 <resources>
     <string name="wallpaper_preset_first_light">First light</string>
     <string name="wallpaper_preset_silk_tide">Silk</string>
-    <string name="welcome_intro">Sign in with your Telegram account. Pick a chat background in Appearance.</string>
+    <string name="welcome_intro">Sign in with your Telegram account to pick up where you left off.</string>
     <string name="welcome_news">What’s new in BeyGram</string>
     <string name="welcome_teaser">Two new chat backgrounds</string>
     <string name="welcome_first_story">Sunrise peaks in light mode, twilight in dark mode. The landscape follows your app theme.</string>

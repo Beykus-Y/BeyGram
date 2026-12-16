@@ -14,6 +14,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import com.beykus.beygram.R
 import com.beykus.beygram.ui.screens.start.*
+import com.beykus.beygram.ui.screens.chats.ChatsScreen
+import com.beykus.beygram.ui.components.BeyGramModalHostProvider
+import com.beykus.beygram.ui.components.BeyGramSheet
+import com.beykus.beygram.ui.components.rememberBeyGramModalHost
+import com.beykus.beygram.ui.design.rememberDesign
+import com.beykus.beygram.domain.UiText
+import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.TelegramChatFolders
+import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.data.appearance.DesignStyle
+import com.beykus.beygram.data.appearance.GlassQuality
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.beykus.beygram.ui.screens.auth.LoginPhoneScreen
 import com.beykus.beygram.domain.model.TelegramConnectionState
 import com.beykus.beygram.navigation.AppRoute
@@ -69,6 +81,8 @@ class WelcomePortraitScreenshotTest {
             }
         }
         compose.onNodeWithTag("start-first-light").assertIsSelected()
+        compose.onNodeWithTag("start-login").assertIsDisplayed()
+        compose.onNodeWithTag("start-proxy").assertIsDisplayed()
         capture("$size-dawn")
         compose.onNodeWithTag("start-silk-tide").performClick().assertIsSelected()
         capture("$size-silk")
@@ -106,9 +120,7 @@ class WelcomePortraitScreenshotTest {
             }
         }
         compose.onNodeWithTag("welcome-open").performClick()
-        capture("tour-dawn")
         compose.onNodeWithTag("welcome-other").performClick()
-        capture("tour-silk")
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithTag("welcome-try").performClick()
         compose.runOnIdle { assertEquals("silk-tide", preview) }
@@ -157,6 +169,65 @@ class WelcomePortraitScreenshotTest {
         compose.runOnIdle { loading.value = false }
         compose.onNodeWithTag("start-login").assertDoesNotExist()
         compose.onNodeWithTag("start-proxy").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun fullInboxEntryAndHostedTour() {
+        val history = WelcomeHistory(
+            RuntimeEnvironment.getApplication().getSharedPreferences("entry-test", android.content.Context.MODE_PRIVATE),
+            100, 200
+        )
+        val chats = listOf("Избранное", "Студия", "Лена", "Дом", "Прогулки").mapIndexed { index, name ->
+            ChatPreview(
+                id = 100L + index, title = name, initials = name.take(1),
+                lastMessage = UiText.Raw(listOf("Фото", "Встреча в пятницу", "До завтра!", "Голосовое сообщение", "Маршрут на выходные")[index]),
+                lastMessageTime = "10:2$index", unreadCount = index % 2, avatarColorArgb = 0xff7560ce
+            )
+        }
+        compose.setContent {
+            var showEntry by remember { mutableStateOf(history.hasNews) }
+            var open by remember { mutableStateOf(false) }
+            val host = rememberBeyGramModalHost()
+            val design = rememberDesign(AppearanceConfig(designStyle = DesignStyle.LiquidGlass, glassQuality = GlassQuality.High))
+            BeyGramTheme(darkTheme = true, tokens = DarkTokens, design = design) {
+                Box(Modifier.fillMaxSize().background(DarkTokens.bg).testTag("viewport")) {
+                    BeyGramModalHostProvider(host = host) {
+                        if (open) BeyGramSheet(onDismissRequest = { open = false }) {
+                            WelcomeTour(onClose = { open = false }) { error("Preview was not requested") }
+                        }
+                        ChatsScreen(
+                            chats = chats, archivedChats = emptyList(), folderSnapshot = TelegramChatFolders(initialized = true),
+                            folderChats = emptyMap(), folderLoadStates = emptyMap(), connectionState = TelegramConnectionState.Connected,
+                            accountId = "test", onFolderLoadMore = {}, onPinFolderChat = { _, _, _ -> Result.success(Unit) },
+                            onLoadFolder = { Result.failure(IllegalStateException()) }, onSaveFolder = { Result.success(1) },
+                            onDeleteFolder = { Result.success(Unit) }, onReorderFolders = { _, _ -> Result.success(Unit) },
+                            myProfile = null, observeFile = { MutableStateFlow(MediaFileState(it)) }, downloadFile = {},
+                            onMyProfile = {}, onArchiveClick = {}, onMarkRead = { true }, onMarkUnread = { Result.success(Unit) },
+                            onArchive = { true }, onPinChat = { _, _ -> Result.success(Unit) }, onMuteChat = { _, _ -> Result.success(Unit) },
+                            onDeleteChat = { Result.success(Unit) }, onNewChat = {}, archiveHidden = false,
+                            onArchiveHiddenChange = {}, onChatClick = {},
+                            welcome = if (showEntry) {
+                                {
+                                    WelcomeEntry(
+                                        onOpen = { history.acknowledge(); showEntry = false; open = true },
+                                        onDismiss = { history.acknowledge(); showEntry = false }
+                                    )
+                                }
+                            } else null
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("welcome-open").assertIsDisplayed()
+        capture("inbox")
+        compose.onNodeWithTag("welcome-open").performClick()
+        compose.onNodeWithTag("beyGramGlassSheet").assertIsDisplayed()
+        capture("tour-dawn")
+        compose.onNodeWithTag("welcome-other").assertIsDisplayed().performClick()
+        capture("tour-silk")
+        compose.onNodeWithTag("welcome-close").performClick()
+        compose.onNodeWithTag("welcome-open").assertDoesNotExist()
+        compose.runOnIdle { check(!history.hasNews) }
     }
 
     @Test fun textOnlyEditionNeedsNeitherAPresetNorAnAction() {
@@ -217,6 +288,8 @@ class WelcomePortraitScreenshotTest {
         compose.onNodeWithTag("viewport").captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        check(bounds.outWidth > 0 && bounds.outHeight > bounds.outWidth)
+        val compact = name.startsWith("compact-")
+        assertEquals(if (compact) 640 else 720, bounds.outWidth)
+        assertEquals(if (compact) 1136 else 1560, bounds.outHeight)
     }
 }
