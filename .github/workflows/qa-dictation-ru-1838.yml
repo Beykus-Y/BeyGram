@@ -1,0 +1,301 @@
+name: Verify Russian dictation on a clean API 34 emulator
+on:
+  push:
+    branches: ['qa/1838-dictation-proof']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    env:
+      SDK: 34
+    timeout-minutes: 18
+    steps:
+      - name: Fetch only the exact successful in-repo pull request debug artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: 5c3cc2ddd9aff27fc3192d23c1c3e818cb5f021a
+          EXPECTED_MERGE: 5061d6f4a8d379dc3274fcc1ee6ef0ce65e46a27
+          RUN_ID: '49749318046'
+          EXPECTED_BASE: 57f9e912aa29e3c455c0c3ca683982401ef4cdef
+          EXPECTED_TREE: 4adb0d028d4a72f3f85fd8954c58657fa8eba6b0
+          EXPECTED_ARTIFACT_ID: '16977516314'
+          EXPECTED_ARTIFACT_DIGEST: 'sha256:a3a03ee0686795bfc5736ab65337e10c90ebf55f5e0d1a15209a14dce23a75bb'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p proof
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/actions/runs/$RUN_ID" > run.json
+          jq -e --arg head "$EXPECTED_HEAD" '.head_sha == $head and .event == "pull_request" and .conclusion == "success" and .workflow_id == 386697537 and .head_repository.full_name == "Beykus-Y/BeyGram"' run.json >/dev/null
+          gh api "$api/git/commits/$EXPECTED_MERGE" > checkout.json
+          jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --arg tree "$EXPECTED_TREE" '
+            .tree.sha == $tree and [.parents[].sha] == [$base,$head]
+          ' checkout.json >/dev/null
+          gh api "$api/actions/runs/$RUN_ID/artifacts" > artifacts.json
+          name="beygram-dev-debug-$EXPECTED_MERGE"
+          data="$(jq -er --arg name "$name" '[.artifacts[] | select(.name==$name and (.expired|not))] | if length==1 then .[0] else error("wrong artifact count") end' artifacts.json)"
+          id="$(jq -er '.id' <<<"$data")"
+          digest="$(jq -er '.digest' <<<"$data")"
+          test "$id" = "$EXPECTED_ARTIFACT_ID"
+          test "$digest" = "$EXPECTED_ARTIFACT_DIGEST"
+          gh api "$api/actions/artifacts/$id/zip" > debug.zip
+          [[ "$digest" == "sha256:$(sha256sum debug.zip | cut -d' ' -f1)" ]]
+          unzip -p debug.zip BeyGram-dev-debug.apk > BeyGram-dev-debug.apk
+          test -s BeyGram-dev-debug.apk
+          printf 'head=%s\nmerge=%s\nrun=%s\nartifact=%s\ndigest=%s\n' "$EXPECTED_HEAD" "$EXPECTED_MERGE" "$RUN_ID" "$id" "$digest" > proof/source.txt
+          printf 'base=%s\ntree=%s\nfixture=synthetic chat and recording state; no real microphone, user data or TDLib account\n' "$EXPECTED_BASE" "$EXPECTED_TREE" >> proof/source.txt
+          sha256sum BeyGram-dev-debug.apk | tee -a proof/source.txt
+      - name: Capture and drive the production dictation UI with synthetic fixture data
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c 'from PIL import Image, ImageChops' || python3 -m pip install --only-binary=:all: Pillow==11.3.0
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-$SDK;google_apis;x86_64"
+          test -c /dev/kvm
+          # Standard ephemeral Ubuntu hosted runner; only grant the runner user access to KVM for this VM.
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          "$sdk/sdkmanager" --install emulator platform-tools "$image"
+          emulator -accel-check
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          timeout 45 "$sdk/avdmanager" create avd --name wallpaper --package "$image" --device pixel_2 </dev/null
+          test -s "$ANDROID_AVD_HOME/wallpaper.ini"
+          emulator -avd wallpaper -no-window -no-audio -no-snapshot -no-boot-anim \
+            -accel on -gpu swiftshader_indirect -port 5554 > "$RUNNER_TEMP/emulator.txt" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          export ANDROID_SERIAL=emulator-5554
+          if ! timeout 300 bash -c '
+              while kill -0 "$1" 2>/dev/null; do
+                if [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; then exit 0; fi
+                sleep 3
+              done
+              exit 1
+            ' qa-boot "$pid"; then
+            tail -n 40 "$RUNNER_TEMP/emulator.txt"
+            exit 1
+          fi
+          actual="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+          echo "api=$actual" | tee -a proof/source.txt
+          test "$SDK" = "$actual"
+          guest_abis="$(adb shell getprop ro.product.cpu.abilist | tr -d '\r')"
+          echo "guest_abis=$guest_abis" | tee -a proof/source.txt
+          [[ ",$guest_abis," == *",arm64-v8a,"* ]]
+          # No external network or real credentials on the test guest.
+          adb root
+          timeout 30 adb wait-for-device
+          test "$(adb shell id -u | tr -d '\r')" = 0
+          adb shell 'iptables -I OUTPUT 1 ! -o lo -j REJECT && ip6tables -I OUTPUT 1 ! -o lo -j REJECT'
+          adb shell 'iptables -C OUTPUT ! -o lo -j REJECT && ip6tables -C OUTPUT ! -o lo -j REJECT'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell wm size 720x1560
+          adb shell wm density 320
+          adb shell settings put system screen_off_timeout 600000
+          adb shell settings put global animator_duration_scale 1
+          adb shell dumpsys SurfaceFlinger > "$RUNNER_TEMP/surfaceflinger.txt"
+          grep -m1 '^GLES:' "$RUNNER_TEMP/surfaceflinger.txt" | tee -a proof/source.txt
+          grep -im1 'SwiftShader' "$RUNNER_TEMP/surfaceflinger.txt" | tee -a proof/source.txt
+          adb install -t BeyGram-dev-debug.apk
+          adb shell pm path com.beykus.beygram.dev
+          adb shell getprop ro.product.cpu.abi >> proof/source.txt
+          pkg=com.beykus.beygram.dev
+          component="$pkg/com.beykus.beygram.DictationPreviewHarnessActivity"
+          capture_diagnostics() {
+            echo "Preview or screen capture failed: $1" >&2
+            timeout 10 adb shell dumpsys activity activities > proof/failure-activities.txt 2>&1 || true
+            timeout 10 adb shell dumpsys window > proof/failure-windows.txt 2>&1 || true
+            timeout 10 adb logcat -d -s 'AndroidRuntime:E' '*:S' > proof/failure-android-runtime.txt 2>&1 || true
+            tail -n 50 proof/failure-android-runtime.txt >&2
+            grep -Ei 'resumedActivity|mCurrentFocus|mFocusedApp' proof/failure-activities.txt proof/failure-windows.txt >&2 || true
+          }
+          start() {
+            printf '%s\n' "$1" >> proof/scenes.txt
+            adb shell am force-stop "$pkg"
+            if ! timeout 30 adb shell am start -W -n "$component" --es scenario "$1"; then
+              capture_diagnostics "start $1"
+              return 1
+            fi
+            sleep 5
+            if ! timeout 25 bash -c '
+              while true; do
+                if timeout 5 adb shell dumpsys activity activities > "$RUNNER_TEMP/preview-activities.txt" 2>&1 &&
+                    grep -Ei "(topResumedActivity|mResumedActivity|mTopResumedActivity)[[:space:]]*[:=]" "$RUNNER_TEMP/preview-activities.txt" |
+                    grep -F "$1 " >/dev/null; then
+                  grep -Ei "(topResumedActivity|mResumedActivity|mTopResumedActivity)[[:space:]]*[:=]" "$RUNNER_TEMP/preview-activities.txt" |
+                    grep -F "$1 " >> proof/resumed-activity.txt
+                  exit 0
+                fi
+                sleep 1
+              done
+            ' qa-preview "$component"; then
+              capture_diagnostics "resume $1; expected $component"
+              return 1
+            fi
+          }
+          shot() {
+            if ! timeout 15 adb exec-out screencap -p > "proof/$1.png" || ! test -s "proof/$1.png"; then
+              capture_diagnostics "capture $1"
+              return 1
+            fi
+          }
+          dump_ui() {
+            local name="$1" path
+            path="/sdcard/dictation-$name.xml"
+            if ! timeout 16 adb shell uiautomator dump "$path" > /dev/null ||
+               ! timeout 10 adb exec-out cat "$path" > "proof/$name.xml" ||
+               ! test -s "proof/$name.xml"; then
+              capture_diagnostics "UI hierarchy $name"
+              return 1
+            fi
+          }
+          action() {
+            python3 - "proof/$1.xml" "$2" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          key = sys.argv[2]
+          labels = {
+              'send': ('Отправить голосовое',),
+              'edit': ('Править текст',),
+              'start': ('Надиктовать сообщение. Текст останется черновиком','Надиктовать сообщение'),
+              'draft': ('В черновик','Вставить в черновик'),
+          }[key]
+          parents = {child:parent for parent in root.iter() for child in parent}
+          targets = set()
+          for n in root.iter('node'):
+              values={n.get('text','').strip(),n.get('content-desc','').strip()}
+              if not set(labels) & values or n.get('package') != 'com.beykus.beygram.dev':
+                  continue
+              p=n
+              while p is not None and p.get('clickable') != 'true':
+                  p=parents.get(p)
+              if p is None or p.get('enabled') != 'true':
+                  continue
+              dims=tuple(map(int,re.findall(r'\d+',p.get('bounds',''))))
+              if len(dims) == 4 and dims[2]>dims[0] and dims[3]>dims[1]:
+                  targets.add(dims)
+          assert len(targets)==1, (key, labels,sorted(targets))
+          a,b,c,d=targets.pop()
+          assert 0<=a<c<=720 and 0<=b<d<=1560, (a,b,c,d)
+          if key=='send':
+              assert (a+c)//2 >= 600 and (b+d)//2 >= 1020 and c-a <= 180, ('right send',a,b,c,d)
+          print((a+c)//2,(b+d)//2)
+          PY
+          }
+          logs() { timeout 10 adb logcat -d -s 'BeyGramDictationProof:I' 'AndroidRuntime:E' '*:S' > "proof/$1-actions.txt"; }
+          start idle
+          shot idle
+          dump_ui idle
+          ! grep -F 'Модель готова' proof/idle.xml || { echo "Unexpected model readiness banner"; exit 1; }
+          action idle start > proof/idle-start-target.txt
+          read -r start_x start_y < proof/idle-start-target.txt
+          adb logcat -c
+          adb shell input tap "$start_x" "$start_y"
+          sleep 1
+          shot idle-after-start
+          logs start
+
+          start listening
+          shot listening
+          sleep 1
+          shot listening-later
+
+          start paused
+          shot paused
+          dump_ui paused
+          action paused edit > proof/edit-target.txt
+          action paused send > proof/send-target.txt
+          read -r edit_x edit_y < proof/edit-target.txt
+          adb logcat -c
+          adb shell input tap "$edit_x" "$edit_y"
+          sleep 2
+          shot review-after-edit
+          logs edit
+
+          start review
+          shot review
+          dump_ui review
+          action review draft > proof/review-draft-target.txt
+          action review send > proof/review-send-target.txt
+
+          start review-keyboard
+          for i in 1 2 3 4; do
+            timeout 8 adb shell dumpsys input_method > proof/review-keyboard-ime.txt 2>&1 || true
+            if grep -Ei '(^|[[:space:]])(mInputShown|mIsInputViewShown)=true' proof/review-keyboard-ime.txt > proof/keyboard-verified.txt; then break; fi
+            sleep 1
+          done
+          if test -s proof/keyboard-verified.txt; then
+            shot review-keyboard
+          else
+            printf '%s\n' 'IME visibility not verified in the isolated fixture; no keyboard acceptance claim.' > proof/keyboard-verified.txt
+            shot review-keyboard-unverified
+          fi
+
+          start paused
+          dump_ui paused-send
+          action paused-send send > proof/actual-send-target.txt
+          read -r send_x send_y < proof/actual-send-target.txt
+          adb shell settings put system show_touches 1
+          adb logcat -c
+          timeout 18 adb shell screenrecord --bit-rate 5000000 --time-limit 8 /sdcard/right-send.mp4 > proof/screenrecord.txt 2>&1 &
+          rec_pid=$!
+          sleep 2
+          kill -0 "$rec_pid"
+          adb shell input tap "$send_x" "$send_y"
+          sleep 2
+          shot after-send
+          wait "$rec_pid"
+          adb pull /sdcard/right-send.mp4 proof/right-send.mp4
+          adb shell settings put system show_touches 0
+          test -s proof/right-send.mp4
+          logs send
+          ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -show_entries format=duration -of json proof/right-send.mp4 > proof/video.json
+
+          python3 - <<'PY'
+          from PIL import Image, ImageChops
+          from pathlib import Path
+          import json,re
+          out=Path('proof')
+          frames={p.stem for p in out.glob('*.png')}
+          want={'idle','idle-after-start','listening','listening-later','paused','review','review-after-edit','after-send'}
+          assert want<=frames,(want,frames)
+          assert len(frames & {'review-keyboard','review-keyboard-unverified'})==1, frames
+          for p in out.glob('*.png'):
+              with Image.open(p) as im:
+                  im.load()
+                  assert im.size==(720,1560),(p.name,im.size)
+          with Image.open(out/'listening.png') as a, Image.open(out/'listening-later.png') as b:
+              roi=(0,1020,720,1500)
+              changed=ImageChops.difference(a.convert('RGB').crop(roi),b.convert('RGB').crop(roi)).getbbox()
+              assert changed, 'No visible change between the two listening composer captures'
+          results=[]
+          for event,scene in [('start','idle'),('edit','paused'),('send','paused')]:
+              log=(out/f'{event}-actions.txt').read_text()
+              rows=re.findall(r'DictationProof scenario=(\S+) event=(\S+) count=(\d+)',log)
+              assert rows==[(scene,event,'1')], (event, rows)
+              assert 'FATAL EXCEPTION' not in log
+              results.append(f'{scene} / {event}: exactly one callback')
+          v=json.loads((out/'video.json').read_text())
+          vs=v['streams'][0]
+          assert vs['codec_name']=='h264' and (vs['width'],vs['height'])==(720,1560),vs
+          assert 5<=float(v['format']['duration'])<=13,v
+          results.append(f'Validated {len(frames)} full emulator frames; {v["format"]["duration"]}s H.264 recording')
+          results.append('No real media or account: exact debug fixture only.')
+          (out/'assertions.txt').write_text('\n'.join(results)+'\n')
+          print('\n'.join(results))
+          PY
+      - name: Retain untouched full-screen captures, clip and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dictation-ru-api34-5c3cc2dd
+          path: proof/
+          retention-days: 7
+          if-no-files-found: error
