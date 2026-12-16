@@ -1,26 +1,39 @@
 package com.beykus.beygram.ui.screenshots
 
 import android.app.Application
-import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RoborazziOptions
+import com.github.takahirom.roborazzi.RoborazziTaskType
+import com.github.takahirom.roborazzi.captureRoboImage
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import com.beykus.beygram.ui.screens.start.WelcomeEntry
-import com.beykus.beygram.ui.screens.start.WelcomeTour
+import com.beykus.beygram.R
+import com.beykus.beygram.ui.screens.start.*
+import com.beykus.beygram.ui.screens.auth.LoginPhoneScreen
+import com.beykus.beygram.domain.model.TelegramConnectionState
+import com.beykus.beygram.navigation.AppRoute
+import com.beykus.beygram.data.appearance.WelcomeHistory
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import org.robolectric.RuntimeEnvironment
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.mutableStateOf
+import com.beykus.beygram.data.appearance.AppearanceConfig
+import com.beykus.beygram.data.appearance.ChatWallpaper
+import com.beykus.beygram.data.appearance.ThemeMode
+import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
+import com.beykus.beygram.ui.screens.theme.AppearanceChatPreview
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.beykus.beygram.data.tdlib.TdLibReadiness
 import com.beykus.beygram.data.tdlib.TdLibRuntimeStatus
 import com.beykus.beygram.domain.model.AuthState
-import com.beykus.beygram.ui.screens.start.StartScreen
 import com.beykus.beygram.ui.theme.*
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -82,7 +95,9 @@ class WelcomePortraitScreenshotTest {
                 Box(Modifier.fillMaxSize().background(DarkTokens.bg).testTag("viewport")) {
                     if (showing.value) {
                         Box(Modifier.align(Alignment.BottomCenter).verticalScroll(rememberScrollState())) {
-                            WelcomeTour(onClose = { showing.value = false }, onTry = { preview = it })
+                            WelcomeTour(onClose = { showing.value = false }) {
+                                preview = (it as WelcomeAction.TryWallpaper).wallpaper.id
+                            }
                         }
                     } else {
                         WelcomeEntry(onOpen = { showing.value = true }, onDismiss = {})
@@ -104,12 +119,104 @@ class WelcomePortraitScreenshotTest {
         compose.runOnIdle { assertEquals("first-light", preview) }
     }
 
+    @Test fun actualAppearancePreviewKeepsBothThemesReadableInChat() {
+        val draft = mutableStateOf(AppearanceConfig())
+        compose.setContent {
+            CompositionLocalProvider(LocalSystemReducedMotion provides true) {
+                Box(Modifier.fillMaxSize().testTag("viewport")) {
+                    AppearanceChatPreview(
+                        config = draft.value, compact = false, animate = false, replayKey = 0,
+                        systemDark = false, modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+        for (scene in listOf("first-light", "silk-tide")) {
+            for (mode in listOf(ThemeMode.Light, ThemeMode.Dark, ThemeMode.Amoled)) {
+                compose.runOnIdle {
+                    draft.value = AppearanceConfig(mode = mode, wallpaper = ChatWallpaper.Preset(scene))
+                }
+                capture("preview-$scene-$mode")
+            }
+        }
+    }
+
+    @Test fun restorationDoesNotOfferLoginAndMissingBindingsExposeOnlyRecovery() {
+        val loading = mutableStateOf(true)
+        val ready = TdLibReadiness(true, TdLibRuntimeStatus.Available, TdLibRuntimeStatus.Available)
+        compose.setContent {
+            BeyGramTheme {
+                StartScreen(
+                    if (loading.value) ready else ready.copy(credentialsConfigured = false),
+                    AuthState.Loading, {}, { error("Unavailable") }
+                )
+            }
+        }
+        compose.onNodeWithTag("start-login").assertDoesNotExist()
+        compose.onNodeWithTag("start-proxy").assertDoesNotExist()
+        compose.runOnIdle { loading.value = false }
+        compose.onNodeWithTag("start-login").assertDoesNotExist()
+        compose.onNodeWithTag("start-proxy").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun textOnlyEditionNeedsNeitherAPresetNorAnAction() {
+        var closed = false
+        val plain = WelcomeStory(42, R.string.welcome_news, listOf(WelcomePage(R.string.app_name, R.string.auth_phone_title)))
+        compose.setContent {
+            BeyGramTheme {
+                WelcomeTour(onClose = { closed = true }, story = plain) { error("No action") }
+            }
+        }
+        compose.onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.auth_phone_title)).assertIsDisplayed()
+        compose.onNodeWithTag("welcome-other").assertDoesNotExist()
+        compose.onNodeWithTag("welcome-try").assertDoesNotExist()
+        compose.onNodeWithTag("welcome-close").performClick()
+        compose.runOnIdle { check(closed) }
+    }
+
+    @Test fun waitingForPhoneBackSurvivesRecreationWithoutRearmingSeenEdition() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences("navigation-test", android.content.Context.MODE_PRIVATE)
+        val history = WelcomeHistory(prefs, 100, 100)
+        val ready = TdLibReadiness(true, TdLibRuntimeStatus.Available, TdLibRuntimeStatus.Available)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            var route by rememberSaveable { mutableStateOf(AppRoute.Start) }
+            val intro = rememberWelcomeNavigation(history, "test")
+            LaunchedEffect(route) { if (intro.redirectToPhone(route)) route = AppRoute.LoginPhone }
+            BeyGramTheme {
+                if (route == AppRoute.Start) {
+                    StartScreen(ready, AuthState.WaitingForPhone, {}) { route = intro.continueToPhone() }
+                } else {
+                    LoginPhoneScreen(
+                        authState = AuthState.WaitingForPhone, connectionState = TelegramConnectionState.Connected,
+                        onBack = { route = intro.backToStart() }, onContinue = {}, onReconnect = {},
+                        onProxySettings = {}, onQrLogin = {}, onCancelQrLogin = {}
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("start-login").performScrollTo().performClick()
+        compose.onNodeWithContentDescription(app.getString(R.string.common_back)).performClick()
+        compose.onNodeWithTag("start-login").assertExists()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("start-login").performScrollTo().performClick()
+        compose.onNodeWithText(app.getString(R.string.auth_phone_title)).assertIsDisplayed()
+        compose.runOnIdle {
+            check(!history.needsIntroduction && !history.hasNews)
+            check(!WelcomeHistory(prefs, 100, 250).hasNews)
+        }
+    }
+
+    // Review-only image, scoped to this file under build/. Never record over a checked-in golden.
+    @OptIn(ExperimentalRoborazziApi::class)
     private fun capture(name: String) {
         compose.waitForIdle()
-        val frame = compose.onNodeWithTag("viewport").captureToImage().asAndroidBitmap()
-        check(frame.width > 0 && frame.height > frame.width)
         val file = File("build/outputs/roborazzi/review/welcome-$name.png")
         file.parentFile?.mkdirs()
-        file.outputStream().use { check(frame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        compose.onNodeWithTag("viewport").captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        check(bounds.outWidth > 0 && bounds.outHeight > bounds.outWidth)
     }
 }

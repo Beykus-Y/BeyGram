@@ -7,9 +7,10 @@
     <string name="welcome_first_story">Morgengipfel im hellen Modus, Dämmerung im dunklen. Die Landschaft folgt dem Design der App.</string>
     <string name="welcome_second_story">Feine Linien auf einem sanften Farbverlauf. Passe die Musterstärke an oder blende das Muster aus.</string>
     <string name="welcome_try">Ausprobieren</string>
-    <string name="welcome_other">Anderer Hintergrund</string>
+    <string name="welcome_other">Weiter</string>
     <string name="welcome_sample_a">Zum Sonnenaufgang?</string>
     <string name="welcome_sample_b">Bin schon oben!</string>
     <string name="welcome_silk_a">Das Meer ist heute ruhig</string>
     <string name="welcome_silk_b">Perfekt für einen Spaziergang</string>
+    <string name="welcome_again">Von vorn</string>
 </resources>

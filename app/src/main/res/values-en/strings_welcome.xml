@@ -7,9 +7,10 @@
     <string name="welcome_first_story">Sunrise peaks in light mode, twilight in dark mode. The landscape follows your app theme.</string>
     <string name="welcome_second_story">Fine lines over a soft gradient. Adjust the pattern intensity or turn it down to leave just the color.</string>
     <string name="welcome_try">Try background</string>
-    <string name="welcome_other">Other background</string>
+    <string name="welcome_other">Next</string>
     <string name="welcome_sample_a">Catch the sunrise?</string>
     <string name="welcome_sample_b">Already at the top!</string>
     <string name="welcome_silk_a">The sea is calm today</string>
     <string name="welcome_silk_b">Perfect for a walk</string>
+    <string name="welcome_again">Start over</string>
 </resources>

@@ -103,6 +103,7 @@ fun LoginPhoneScreen(
         qrMode = false
         onCancelQrLogin()
     }
+    BackHandler(enabled = !qrMode && authState == AuthState.WaitingForPhone) { onBack() }
     BackHandler(enabled = qrMode) { leaveQr() }
 
     AuthScaffold(

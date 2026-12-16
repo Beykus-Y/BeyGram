@@ -7,9 +7,10 @@
     <string name="welcome_first_story">Montañas al amanecer en modo claro y al anochecer en modo oscuro. El paisaje se adapta al tema de la app.</string>
     <string name="welcome_second_story">Líneas finas sobre un degradado suave. Ajusta la intensidad del patrón o déjala a cero para ver solo el color.</string>
     <string name="welcome_try">Probar fondo</string>
-    <string name="welcome_other">Otro fondo</string>
+    <string name="welcome_other">Siguiente</string>
     <string name="welcome_sample_a">¿Vemos el amanecer?</string>
     <string name="welcome_sample_b">¡Ya estoy en la cima!</string>
     <string name="welcome_silk_a">Hoy el mar está en calma</string>
     <string name="welcome_silk_b">Perfecto para pasear</string>
+    <string name="welcome_again">Volver al inicio</string>
 </resources>

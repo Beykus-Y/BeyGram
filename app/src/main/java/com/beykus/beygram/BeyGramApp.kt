@@ -233,6 +233,8 @@ import com.beykus.beygram.ui.screens.settings.StableUpdatesScreen
 import com.beykus.beygram.ui.screens.start.StartScreen
 import com.beykus.beygram.ui.screens.start.WelcomeEntry
 import com.beykus.beygram.ui.screens.start.WelcomeTour
+import com.beykus.beygram.ui.screens.start.WelcomeAction
+import com.beykus.beygram.ui.screens.start.rememberWelcomeNavigation
 import com.beykus.beygram.data.appearance.WelcomeHistory
 import com.beykus.beygram.ui.screens.profile.ChannelStatisticsScreen
 import com.beykus.beygram.ui.screens.profile.ChatMembersScreen
@@ -505,6 +507,7 @@ internal fun BeyGramAppContent(
     val updateUiState by updateCoordinator.state.collectAsStateWithLifecycle()
     val updateNoticeStore = remember(context) { UpdateNoticeStore(context) }
     val welcome = remember(context) { WelcomeHistory.open(context) }
+    val welcomeNav = rememberWelcomeNavigation(welcome, selectedAccountId)
     var newsAvailable by remember(welcome) { mutableStateOf(welcome.hasNews) }
     var tourOpen by rememberSaveable(selectedAccountId) { mutableStateOf(false) }
     val dismissNews = {
@@ -1898,7 +1901,7 @@ internal fun BeyGramAppContent(
             is AuthState.WaitingForPhone -> {
                 // Stay on the first-run screen until the user chooses Sign in. QR, code, 2FA and
                 // restored sessions below always win; no timer or re-authorization is required.
-                if (currentRoute == AppRoute.Start && !welcome.needsIntroduction) {
+                if (welcomeNav.redirectToPhone(currentRoute)) {
                     routeName = AppRoute.LoginPhone.name
                 }
             }
@@ -1918,7 +1921,7 @@ internal fun BeyGramAppContent(
                 routeName = AppRoute.LoginPassword.name
             }
             is AuthState.Ready -> {
-                welcome.finishIntroduction()
+                welcomeNav.finish()
                 if (currentRoute in listOf(AppRoute.Start, AppRoute.LoginPhone, AppRoute.LoginCode, AppRoute.LoginPassword)) routeName = AppRoute.Chats.name
             }
             else -> Unit // Idle, Loading, Error — навигацию не трогаем
@@ -3205,11 +3208,15 @@ GlobalSearchScreen(
             BeyGramModalHostProvider(host = modalHost) {
             if (tourOpen && canShowTour) {
                 com.beykus.beygram.ui.components.BeyGramSheet(onDismissRequest = { tourOpen = false }) {
-                    WelcomeTour(onClose = { tourOpen = false }) { id ->
+                    WelcomeTour(onClose = { tourOpen = false }) { action ->
                         tourOpen = false
-                        appearanceDraft = appearance.copy(wallpaper = com.beykus.beygram.data.appearance.ChatWallpaper.Preset(id))
-                        appearanceReturnRouteName = route.name
-                        routeName = AppRoute.Appearance.name
+                        when (action) {
+                            is WelcomeAction.TryWallpaper -> {
+                                appearanceDraft = appearance.copy(wallpaper = action.wallpaper)
+                                appearanceReturnRouteName = route.name
+                                routeName = AppRoute.Appearance.name
+                            }
+                        }
                     }
                 }
             }
@@ -3409,11 +3416,10 @@ GlobalSearchScreen(
                             authState = authState,
                             onProxySettings = { openProxy(AppRoute.Start) },
                             onStartClick = {
-                                welcome.finishIntroduction()
                                 if (authState != AuthState.WaitingForPhone) repository.startAuthorization()
                                 // Явно переходим на экран телефона, не дожидаясь LaunchedEffect
                                 // (startAuthorization не всегда меняет authState синхронно в real impl)
-                                routeName = AppRoute.LoginPhone.name
+                                routeName = welcomeNav.continueToPhone().name
                             }
                         )
 
@@ -3424,7 +3430,7 @@ GlobalSearchScreen(
                             onProxySettings = { openProxy(AppRoute.LoginPhone) },
                             onBack = {
                                 repository.resetError()
-                                routeName = AppRoute.Start.name
+                                routeName = welcomeNav.backToStart().name
                             },
                             onContinue = { submittedPhone ->
                                 phone = submittedPhone

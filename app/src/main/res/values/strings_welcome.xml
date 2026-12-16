@@ -7,9 +7,10 @@
     <string name="welcome_first_story">В светлой теме над горами встаёт солнце, а в тёмной сгущаются сумерки. Фон подстраивается под тему приложения.</string>
     <string name="welcome_second_story">Лёгкие линии на мягком градиенте. В настройках фона можно изменить интенсивность узора или оставить только цвет.</string>
     <string name="welcome_try">Примерить фон</string>
-    <string name="welcome_other">Другой фон</string>
+    <string name="welcome_other">Дальше</string>
     <string name="welcome_sample_a">Встречаем рассвет?</string>
     <string name="welcome_sample_b">Я уже на вершине!</string>
     <string name="welcome_silk_a">Море сегодня тихое</string>
     <string name="welcome_silk_b">Идеально для прогулки</string>
+    <string name="welcome_again">Сначала</string>
 </resources>
