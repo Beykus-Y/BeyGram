@@ -74,7 +74,7 @@ fun ChatMembersScreen(
     }
     LaunchedEffect(Unit) { loadNext() }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }.collect { last ->
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull { it.key is Long }?.index }.collect { last ->
             if (error == null && last != null && last >= members.size - MEMBERS_PREFETCH) loadNext()
         }
     }
