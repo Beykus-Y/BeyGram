@@ -55,7 +55,7 @@ class ChatProfileEntryUiTest {
             }
         }
         compose.onNodeWithTag("chat_profile_all_members").assertDoesNotExist()
-        val back = compose.onNodeWithText(ctx.getString(R.string.profile_action_return_channel))
+        val back = compose.onNodeWithText("Перейти в канал")
         back.performScrollTo().assertIsDisplayed().performTouchInput { click() }
         compose.runOnIdle {
             assertEquals(1, returns)
@@ -85,10 +85,33 @@ class ChatProfileEntryUiTest {
                 )
             }
         }
-        compose.onNodeWithTag("chat_profile_return").assertIsDisplayed()
+        compose.onNodeWithText("Перейти в чат").assertIsDisplayed()
         compose.onNodeWithText(ctx.getString(R.string.profile_members_all, 42))
             .assertIsDisplayed().performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, opens) }
+    }
+
+    @Test
+    fun peerReturnIsAvailableOnlyInTheChatProfileEntryAndIsARealTouchTarget() {
+        val chatOrigin = mutableStateOf(false)
+        var returns = 0
+        compose.setContent {
+            BeyGramTheme {
+                ProfileScreen(
+                    state = ProfileState(ProfileInfo(1L, "Test Peer", ProfileKind.Person)),
+                    isOwnProfile = false,
+                    observeFile = ::file, downloadFile = {},
+                    onBack = { returns++ }, onRefresh = {}, onEdit = {},
+                    setPhoto = { error("Not an own profile") },
+                    lastSeenStyle = LastSeenStyle.Relative,
+                    showChatReturnAction = chatOrigin.value,
+                )
+            }
+        }
+        compose.onNodeWithTag("chat_profile_return").assertDoesNotExist()
+        compose.runOnIdle { chatOrigin.value = true }
+        compose.onNodeWithText("Перейти в чат").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, returns) }
     }
 
     @Test
