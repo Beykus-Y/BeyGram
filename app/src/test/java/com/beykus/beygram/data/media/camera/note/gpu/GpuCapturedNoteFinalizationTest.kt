@@ -49,6 +49,29 @@ class GpuCapturedNoteFinalizationTest {
         }
     }
 
+    @Test fun firstLossIsRetainedAndIntentionalTeardownCannotCreateALateLoss() {
+        val fence = GpuProducerLossFence()
+        val first = IllegalStateException("surface returned")
+        assertTrue(fence.observeLoss(first))
+        assertFalse(fence.observeLoss(IllegalStateException("later return")))
+        assertSame(first, fence.beginIntentionalClose())
+        assertFalse(fence.observeLoss(IllegalStateException("expected teardown")))
+        assertSame(first, fence.observedLoss())
+
+        val ordinary = GpuProducerLossFence()
+        assertEquals(null, ordinary.beginIntentionalClose())
+        assertFalse(ordinary.observeLoss(IllegalStateException("ordinary close callback")))
+        assertEquals(null, ordinary.observedLoss())
+    }
+
+    @Test fun longAudioCannotCoverSubSecondVideoOrLargeStartEndSkew() {
+        assertFalse(gpuRecoverySpansAreUsable(GpuRecoverySampleSpan(0, 900_000), GpuRecoverySampleSpan(0, 1_050_000)))
+        assertFalse(gpuRecoverySpansAreUsable(GpuRecoverySampleSpan(0, 1_900_000), GpuRecoverySampleSpan(150_000, 1_900_000)))
+        assertFalse(gpuRecoverySpansAreUsable(GpuRecoverySampleSpan(0, 1_900_000), GpuRecoverySampleSpan(0, 2_020_000)))
+        assertFalse(gpuRecoverySpansAreUsable(GpuRecoverySampleSpan(0, 1_900_000), null))
+        assertTrue(gpuRecoverySpansAreUsable(GpuRecoverySampleSpan(0, 1_966_666), GpuRecoverySampleSpan(11_000, 1_996_000)))
+    }
+
     @Test fun codecOrMuxFailureIsNotPromotedToARecoveredClip() {
         val muxFailure = IllegalStateException("no EOS")
         val thrown = assertThrows(IllegalStateException::class.java) {

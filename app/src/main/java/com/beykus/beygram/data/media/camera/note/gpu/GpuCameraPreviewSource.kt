@@ -39,9 +39,10 @@ internal class GpuCameraPreviewSource(
         .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY).build()
     private val returned = CountDownLatch(1)
     private val provided = AtomicBoolean()
-    private val closing = AtomicBoolean()
+    private val producerLoss = GpuProducerLossFence()
     val geometry = AtomicReference<GpuCameraGeometry>()
-    val failure = AtomicReference<Exception>()
+    fun observedProducerLoss(): Exception? = producerLoss.observedLoss()
+    fun beginIntentionalClose(): Exception? = producerLoss.beginIntentionalClose()
 
     fun open() = onMain {
         val cameraInfo = provider.getCameraInfo(selector)
@@ -52,8 +53,8 @@ internal class GpuCameraPreviewSource(
         }
         preview.setSurfaceProvider(executor) { request ->
             if (!provided.compareAndSet(false, true)) {
-                request.willNotProvideSurface()
                 fail(IllegalStateException("CameraX replaced the GPU input surface"))
+                request.willNotProvideSurface()
             } else {
                 val size = request.resolution
                 input.texture.setDefaultBufferSize(size.width, size.height)
@@ -70,11 +71,17 @@ internal class GpuCameraPreviewSource(
                     }
                 }
                 request.provideSurface(input.surface, executor) { result ->
-                    request.clearTransformationInfoListener()
-                    returned.countDown()
-                    // Even a successful return ends CameraX's use of this Surface.
-                    // An unrequested return must not keep pretending to record until the duration cap.
-                    if (!closing.get()) fail(IllegalStateException("CameraX returned the GPU surface (${result.resultCode})"))
+                    // Even a successful return ends CameraX's use of this Surface. Publish the
+                    // event before other callback work, fenced against intentional closure.
+                    try {
+                        fail(IllegalStateException("CameraX returned the GPU surface (${result.resultCode})"))
+                    } finally {
+                        try {
+                            request.clearTransformationInfoListener()
+                        } finally {
+                            returned.countDown()
+                        }
+                    }
                 }
             }
         }
@@ -83,7 +90,7 @@ internal class GpuCameraPreviewSource(
     }
 
     override fun close() {
-        closing.set(true)
+        beginIntentionalClose()
         onMain(timeoutMs = TimeUnit.SECONDS.toMillis(10)) {
             preview.setSurfaceProvider(null)
             provider.unbind(preview)
@@ -99,7 +106,7 @@ internal class GpuCameraPreviewSource(
     }
 
     private fun fail(problem: Exception) {
-        if (failure.compareAndSet(null, problem)) onSurfaceLost?.invoke()
+        if (producerLoss.observeLoss(problem)) onSurfaceLost?.invoke()
     }
 
     private fun operationTimeoutMs(): Long = deadlineElapsedRealtimeMs?.let {

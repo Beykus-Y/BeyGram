@@ -2,6 +2,8 @@ package com.beykus.beygram.ui.screens.chat
 
 import com.beykus.beygram.data.media.camera.note.gpu.GpuCaptureTiming
 import com.beykus.beygram.data.media.camera.note.gpu.GpuCaptureTimingSource
+import com.beykus.beygram.data.media.camera.note.gpu.GpuProducerLossFence
+import com.beykus.beygram.data.media.camera.note.gpu.finishCapturedGpuNote
 import com.beykus.beygram.data.media.camera.note.gpu.isCurrentGpuVideoNoteLifecycleCallback
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -132,6 +134,21 @@ class GpuVideoNoteOriginWatchTest {
         assertTrue(gpuVideoNoteNeedsPreview(previewRequested = false, cameraInterrupted = true))
         assertTrue(gpuVideoNoteNeedsPreview(previewRequested = true, cameraInterrupted = false))
         assertEquals(false, gpuVideoNoteNeedsPreview(previewRequested = false, cameraInterrupted = false))
+    }
+
+    @Test
+    fun lossDuringEosForcesPreviewEvenWhenUserRequestedAutomaticSend() {
+        val fence = GpuProducerLossFence()
+        val interrupted = finishCapturedGpuNote(
+            hasTimestampedVideo = true, hasTimestampedAudio = true,
+            cameraLoss = fence.observedLoss(), cancelled = { false },
+            sealCameraProducer = fence::beginIntentionalClose,
+        ) {
+            // The producer reports loss while the encoder is draining, after the last poll.
+            assertTrue(fence.observeLoss(IllegalStateException("producer returned at EOS")))
+        }
+        assertTrue(interrupted)
+        assertTrue(gpuVideoNoteNeedsPreview(previewRequested = false, cameraInterrupted = interrupted))
     }
 
     private class Fixture(private val scope: TestScope) {

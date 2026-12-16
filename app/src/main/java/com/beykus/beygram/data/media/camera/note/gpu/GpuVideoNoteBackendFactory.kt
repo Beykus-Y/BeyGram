@@ -238,6 +238,9 @@ private class GpuVideoNoteCaptureSession(
                         cancelled = { cancelled.get() }, stopRequested = { stopRequested.get() },
                         onCaptureOrigin = { captureOriginNs = it })
                     resourceRelease.closeAndConfirm { camera.close() }
+                    if (completedCaptureTiming?.cameraInterrupted == true) {
+                        verifyGpuInterruptedTrackSpans(output)
+                    }
                     runBlocking { VideoNoteProcessor(context).inspectGpuOutput(output) }
                 } catch (failure: Exception) {
                     if (captureOriginNs == null) captureFailedBeforeOrigin = true

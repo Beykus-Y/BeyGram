@@ -10,6 +10,7 @@ import com.beykus.beygram.data.media.VIDEO_NOTE_MAX_MS
 import com.beykus.beygram.data.media.VideoNoteProcessor
 import com.beykus.beygram.data.media.camera.note.gpu.GPU_VIDEO_NOTE_MAX_CAPTURE_MS
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteWriter
+import com.beykus.beygram.data.media.camera.note.gpu.verifyGpuInterruptedTrackSpans
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -57,6 +58,7 @@ class GpuNotePocTest {
             output, 4_000L, ::testTone, simulateCameraLossAfterFrames = frames
         )
         assertTrue(interrupted)
+        verifyGpuInterruptedTrackSpans(output)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val result = runBlocking { VideoNoteProcessor(context).inspectGpuOutput(output) }
         assertTrue("Unexpected salvaged duration ${result.durationMs}", result.durationMs in 1_950L..2_100L)

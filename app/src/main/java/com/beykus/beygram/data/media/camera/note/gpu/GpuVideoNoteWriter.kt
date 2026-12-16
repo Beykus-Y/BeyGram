@@ -144,7 +144,7 @@ internal object GpuVideoNoteWriter {
                 val preview = checkNotNull(camera.preview)
                 val input = checkNotNull(camera.input)
                 val gl = checkNotNull(camera.maskedSurface)
-                check(preview.failure.get() == null) { "CameraX Surface was lost before the take started" }
+                check(preview.observedProducerLoss() == null) { "CameraX Surface was lost before the take started" }
                 check(!stopRequested()) { "GPU video note was cancelled before microphone start" }
                 val firstFrameNs = awaitPreparedFrame(input, preview, cancelled)
                 check(!stopRequested()) { "GPU video note was cancelled before microphone start" }
@@ -178,7 +178,7 @@ internal object GpuVideoNoteWriter {
         val deadline = SystemClock.elapsedRealtime() + CODEC_TIMEOUT_MS
         while (true) {
             checkCancellation(cancelled)
-            preview.failure.get()?.let { throw it }
+            preview.observedProducerLoss()?.let { throw it }
             if (preview.geometry.get() != null) {
                 input.nextTimestamp()?.let { timestamp ->
                     check(timestamp > 0) { "Prepared CameraX Surface returned an invalid frame timestamp" }
@@ -194,7 +194,7 @@ internal object GpuVideoNoteWriter {
         val deadline = SystemClock.elapsedRealtime() + CODEC_TIMEOUT_MS
         while (true) {
             checkCancellation(cancelled)
-            preview.failure.get()?.let { throw it }
+            preview.observedProducerLoss()?.let { throw it }
             if (preview.geometry.get() != null && input.nextTimestamp() != null) return
             check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for a real preview frame" }
             Thread.sleep(2)
@@ -340,14 +340,14 @@ internal object GpuVideoNoteWriter {
             val now = SystemClock.elapsedRealtimeNanos()
             if (stopRequested() && stoppedAt == Long.MAX_VALUE) stoppedAt = now
             val captureEnd = minOf(end, stoppedAt)
-            if (now >= captureEnd + 100_000_000L) break
-            val failure = preview.failure.get()
+            val failure = preview.observedProducerLoss()
             if (failure != null) {
                 // Stored AVC frames have already been masked; stop taking new frames/PCM,
                 // then try the same bounded EOS/mux validation on the data already queued.
                 cameraLoss = failure
                 break
             }
+            if (now >= captureEnd + 100_000_000L) break
             mux.drain()
             val timestamp = input.nextTimestamp()
             val geometry = preview.geometry.get()
@@ -401,6 +401,9 @@ internal object GpuVideoNoteWriter {
             hasTimestampedAudio = audioFirst >= 0 && audioEnd > audioFirst,
             cameraLoss = cameraLoss,
             cancelled = cancelled,
+            // Capture loss recorded during bounded EOS and atomically fence the subsequent
+            // CameraX unbind/normal return before finalization can be treated as ordinary send.
+            sealCameraProducer = preview::beginIntentionalClose,
         ) { finish(mux, video, audio, audioEnd / 1000L, cancelled) }
         return GpuCaptureTiming(frames, dropped, audioFirst - videoFirst, mic.clockDriftNs,
             audioEnd - videoLast - 1_000_000_000L / FPS, cameraInterrupted)
@@ -472,6 +475,7 @@ internal fun finishCapturedGpuNote(
     hasTimestampedAudio: Boolean,
     cameraLoss: Exception?,
     cancelled: () -> Boolean,
+    sealCameraProducer: () -> Exception? = { null },
     finalize: () -> Unit,
 ): Boolean {
     if (cancelled()) throw CancellationException("GPU video note take cancelled")
@@ -479,8 +483,9 @@ internal fun finishCapturedGpuNote(
         throw cameraLoss ?: IllegalStateException("Preview or microphone produced no timestamped data")
     }
     finalize()
+    val sealedLoss = sealCameraProducer()
     if (cancelled()) throw CancellationException("GPU video note take cancelled")
-    return cameraLoss != null
+    return cameraLoss != null || sealedLoss != null
 }
 
 private class GpuMp4Writer(output: File, video: MediaCodec, audio: MediaCodec) : AutoCloseable {
