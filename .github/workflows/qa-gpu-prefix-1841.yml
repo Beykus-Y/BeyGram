@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
           submodules: false
       - name: Confirm checkout and create proof directory
@@ -24,11 +24,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "260f4c2b212b0d129dcbe30d8c83b9795e570488"
-          test "$(git rev-parse HEAD^^)" = "8bc9630f40fcea4b7bc70fbb4415beeb6be57f18"
-          test "$(git rev-parse HEAD^^^{tree})" = "2f83da6a5404550e34d45658489322f586d7542b"
+          test "$(git rev-parse HEAD^)" = "d9d41e3a9c5b0c06577fe509d0194d83e3e3bf0d"
+          test "$(git rev-parse HEAD^^)" = "260f4c2b212b0d129dcbe30d8c83b9795e570488"
+          test "$(git rev-parse HEAD^^^)" = "8bc9630f40fcea4b7bc70fbb4415beeb6be57f18"
+          test "$(git rev-parse HEAD^^^^{tree})" = "2f83da6a5404550e34d45658489322f586d7542b"
           mkdir -p proof
-          git rev-parse HEAD HEAD^ HEAD^^ HEAD^^^{tree} > proof/test-checkout.txt
+          git rev-parse HEAD HEAD^ HEAD^^ HEAD^^^ HEAD^^^^{tree} > proof/test-checkout.txt
       - name: Fetch only the exact successful in-repo pull request debug artifact
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,7 +92,34 @@ jobs:
             --out "$GITHUB_WORKSPACE/Test.apk" "$work/aligned.apk"
           "$tools_dir/apksigner" verify "$GITHUB_WORKSPACE/Test.apk"
           "$tools_dir/aapt" dump badging "$GITHUB_WORKSPACE/Test.apk" > proof/test-badging.txt
-          grep -F "instrumentation: name='com.beykus.gpuprefixproof.PrefixProof' targetPackage='com.beykus.beygram.dev'" proof/test-badging.txt
+          # Badging lists package metadata but omits instrumentation on this SDK version.
+          "$tools_dir/aapt" dump xmltree "$GITHUB_WORKSPACE/Test.apk" AndroidManifest.xml > proof/test-manifest-xmltree.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          lines = Path('proof/test-manifest-xmltree.txt').read_text().splitlines()
+          nodes = []
+          for n,line in enumerate(lines):
+              found = re.match(r'^(\s*)E:\s+([^\s(]+)', line)
+              if found:
+                  nodes.append((n,len(found[1]),found[2]))
+          runners = [(n,d) for n,d,e in nodes if e == 'instrumentation']
+          assert len(runners) == 1, ('instrumentation element count',runners)
+          n,d = runners[0]
+          parents = [(idx,dep,name) for idx,dep,name in nodes if idx < n and dep < d]
+          assert parents and parents[-1][2] == 'manifest', 'instrumentation is not a manifest child'
+          end = next((i for i,_,_ in nodes if i > n), len(lines))
+          attrs = {}
+          for line in lines[n+1:end]:
+              found = re.match(r'^\s+A:\s+android:(name|targetPackage)(?:\(0x[0-9a-fA-F]+\))?="([^"]+)"(?: \(Raw: "[^"]*"\))?\s*$', line)
+              if not found:
+                  continue
+              key,value = found.groups()
+              assert key not in attrs, ('duplicate instrumentation attribute',key)
+              attrs[key] = value
+          assert attrs == {'name':'com.beykus.gpuprefixproof.PrefixProof','targetPackage':'com.beykus.beygram.dev'}, attrs
+          print('One exact instrumentation declaration (verified compiled XML):',attrs)
+          PY
           sha256sum Test.apk >> proof/source.txt
       - name: Run one exact production codec scenario in the offline API 34 emulator
         shell: bash
