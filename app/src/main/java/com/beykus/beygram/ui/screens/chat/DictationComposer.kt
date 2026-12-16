@@ -432,6 +432,7 @@ internal fun DictationInlineReview(
     onAccept: () -> Unit,
     onSendVoice: () -> Unit,
     onCancel: () -> Unit,
+    externalVoiceSend: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val type = androidx.compose.material3.MaterialTheme.typography
@@ -478,9 +479,9 @@ internal fun DictationInlineReview(
                         enabled = canInsert, tint = palette.accent, onClick = onAccept,
                     )
                 }
-                if (ui.sendingVoice) {
+                if (!externalVoiceSend && ui.sendingVoice) {
                     CircularProgressIndicator(Modifier.size(18.dp).testTag("dictation_finalizing"), strokeWidth = 2.dp)
-                } else if (ui.hasVoice) {
+                } else if (!externalVoiceSend && ui.hasVoice) {
                     DictationSendVoiceButton(
                         label = voiceLabel, enabled = ui.canSendVoice, onClick = onSendVoice,
                         tag = "dictation_review_send_voice",
@@ -528,6 +529,7 @@ internal fun DictationVoiceRecordingDock(
     canceling: Boolean = false,
     onSendVoice: (() -> Unit)? = null,
     inlineTranscript: Boolean = false,
+    externalVoiceSend: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -553,7 +555,7 @@ internal fun DictationVoiceRecordingDock(
         // A labelled text action needs more room as the user's font grows. Below that room, keep the same 48 dp action
         // as an icon with an explicit accessibility label instead of clipping/overlapping the pause and cancel controls.
         val compactTextAction = maxWidth < DictationVoiceTextActionMin * fontScale
-        val inlineVoice = inlineTranscript && maxWidth >= 224.dp &&
+        val inlineVoice = !externalVoiceSend && inlineTranscript && maxWidth >= 224.dp &&
             onSendVoice != null && (ui.canSendVoice || ui.sendingVoice)
         val showUseTextIcon = compactTextAction || (inlineVoice && maxWidth < 282.dp * fontScale)
         val canUseText = ui.canFinish || ui.canInsertPartial
@@ -751,7 +753,7 @@ internal fun DictationVoiceRecordingDock(
                     }
                 }
             }
-            if (onSendVoice != null && !inlineVoice && (ui.canSendVoice || ui.sendingVoice)) {
+            if (!externalVoiceSend && onSendVoice != null && !inlineVoice && (ui.canSendVoice || ui.sendingVoice)) {
                 MaterialTextButton(
                     onClick = onSendVoice,
                     enabled = ui.canSendVoice,
@@ -763,6 +765,21 @@ internal fun DictationVoiceRecordingDock(
                 }
             }
         }
+    }
+}
+
+/** The ordinary right-hand Send location, explicitly bound to recorded voice, never draft text. */
+@Composable
+internal fun DictationPrimaryVoiceSend(ui: DictationUiState, blocked: Boolean = false, onSendVoice: () -> Unit) {
+    val label = stringResource(R.string.bg_speech_send_voice)
+    val enabled = ui.canSendVoice && !blocked
+    Box(
+        Modifier.size(ComposerButtonSize).testTag("dictation_primary_send_voice")
+            .clickable(enabled = enabled, role = Role.Button, onClick = onSendVoice)
+            .semantics(mergeDescendants = true) { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        SendControlFace(busy = ui.sendingVoice, canSend = enabled, editing = false)
     }
 }
 

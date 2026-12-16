@@ -341,6 +341,7 @@ internal fun ChatComposerSection(
             Unit
         }
     }
+    val dictationSetupStatus = dictation.entryStatus?.takeUnless { it == R.string.bg_speech_model_ready }
     val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({ replyHeader?.invoke() })
     val fieldText = editDraft?.text ?: draft
     val fieldEntities = editDraft?.entities ?: draftEntities
@@ -445,8 +446,8 @@ internal fun ChatComposerSection(
             }
         }
     }
-    if (dictationAction != null && !recordingActive) {
-        DictationComposerEntry(dictation.entryStatus, onClick = dictationAction)
+    if (dictationAction != null && !recordingActive && dictationSetupStatus != null) {
+        DictationComposerEntry(dictationSetupStatus, onClick = dictationAction)
     }
     val embeddedAttachments = !editing && attachments.active && !attachments.menuOpen && !stickerPanelOpen
     AttachmentComposerContainer(embeddedAttachments) {
@@ -485,6 +486,7 @@ internal fun ChatComposerSection(
                         onAccept = { dictation.acceptText() },
                         onSendVoice = dictation.sendVoice,
                         onCancel = dictation.cancel,
+                        externalVoiceSend = true,
                     )
                 } else DictationVoiceRecordingDock(
                     ui = dictationUi,
@@ -500,6 +502,7 @@ internal fun ChatComposerSection(
                     canceling = recordingCanceling,
                     onSendVoice = dictation.sendVoice,
                     inlineTranscript = true,
+                    externalVoiceSend = true,
                 )
             }
         }
@@ -516,32 +519,39 @@ internal fun ChatComposerSection(
             embedded = embeddedAttachments,
             trailingAction = if (!editing && !attachments.active) {
                 {
-                    StickerPanelEntryButton(
-                        open = stickerPanelOpen,
-                        enabled = !busy && !attachments.active,
-                        onClick = {
-                            if (stickerPanelOpen) {
-                                setStickerPanelOpen(false)
-                                onReplyFocusRequest()
-                            } else if (!busy && !attachments.active) {
-                                attachments.menuOpen = false
-                                val keyboardHeight = imeInsets.getBottom(imeDensity)
-                                if (keyboardHeight > 0) {
-                                    val replacementHeight = chatKeyboardReplacementHeight(keyboardHeight, bottomSystemInsets.getBottom(imeDensity))
-                                    setStickerPanelKeyboardHeight(with(imeDensity) { replacementHeight.toDp().value })
-                                }
-                                setStickerPanelOpen(true)
-                            }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (dictationAction != null && dictationSetupStatus == null) {
+                            DictationEntryAction(enabled = true, onClick = dictationAction)
                         }
-                    )
+                        StickerPanelEntryButton(
+                            open = stickerPanelOpen,
+                            enabled = !busy && !attachments.active,
+                            onClick = {
+                                if (stickerPanelOpen) {
+                                    setStickerPanelOpen(false)
+                                    onReplyFocusRequest()
+                                } else if (!busy && !attachments.active) {
+                                    attachments.menuOpen = false
+                                    val keyboardHeight = imeInsets.getBottom(imeDensity)
+                                    if (keyboardHeight > 0) {
+                                        val replacementHeight = chatKeyboardReplacementHeight(keyboardHeight, bottomSystemInsets.getBottom(imeDensity))
+                                        setStickerPanelKeyboardHeight(with(imeDensity) { replacementHeight.toDp().value })
+                                    }
+                                    setStickerPanelOpen(true)
+                                }
+                            }
+                        )
+                    }
                 }
             } else null)
         }
-        if (!dictationReview) Spacer(Modifier.width(8.dp))
-        // Keep the same pointer-input node mounted while recording. Removing the button here
-        // cancels its gesture coroutine immediately after onStart changes active to true.
-        if (dictationReview) {
-            // The temporary inline text editor owns its actions. Nothing here sends text.
+        Spacer(Modifier.width(8.dp))
+        // Keep the original pointer-input node mounted from hold start through release. Only
+        // a hands-free, released or reviewing take shows the separate right-hand Send.
+        if (dictationActive && (dictationLocked || dictationReview)) {
+            DictationPrimaryVoiceSend(ui = dictationUi, blocked = busy || recordingCanceling) {
+                if (dictation.ui.value.canSendVoice && !dictationCancelingState.value) dictation.sendVoice()
+            }
         } else if (recordingActive && recordingLocked && !dictationActive) Box(
             Modifier.size(ComposerButtonSize)
                 .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button) {
@@ -556,8 +566,7 @@ internal fun ChatComposerSection(
             mode = recordingMode,
             active = recordingActive,
             canceling = recordingCanceling,
-            // Keep the pointerInput node alive from onStart (Preparing) through the current hold/release gesture;
-            // the dictation face is only a recording indicator. Sending is a separate labelled dock action.
+            // While held, this face remains a recording indicator and keeps the original gesture alive.
             enabled = !sending && !busy && (!dictationActive || !dictationUi.sendingVoice),
             activeDescription = if (dictationActive) stringResource(R.string.bg_speech_dictation) else null,
             activeIcon = if (dictationActive) Icons.Rounded.GraphicEq else null,
