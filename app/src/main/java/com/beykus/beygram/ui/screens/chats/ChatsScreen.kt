@@ -304,7 +304,8 @@ fun ChatsScreen(
      */
     updateBanner: UpdateBannerState? = null,
     onUpdateBannerOpen: () -> Unit = {},
-    onUpdateBannerSnooze: () -> Unit = {}
+    onUpdateBannerSnooze: () -> Unit = {},
+    welcome: (@Composable () -> Unit)? = null
 ) {
     val query = state.query
     // After upgrading from the local text field, never leave the list filtered by a stale saved query.
@@ -619,19 +620,23 @@ fun ChatsScreen(
     // Серверная папка: якорь первой строки, автоподгрузка страниц и ключи строк (ChatsListPaging.kt, ChatsScreenState.kt).
     val storiesVisible by remember(context) { ChatListStorySettingsStore.getInstance(context) }.visible.collectAsStateWithLifecycle()
     val showStoryBar = shouldShowChatListStories(storiesVisible, activeFolderId, query)
+    val showUpdateOffer = activeFolderId == null && query.isBlank() && updateBanner != null
+    val showWelcome = activeFolderId == null && query.isBlank() && welcome != null && !showUpdateOffer
     val showArchiveRow = archiveAvailable && !archiveHidden
     val showLocalSearchHeader = query.isNotBlank()
     val showFolderFooter = activeFolderId != null
     val hasFolderRows = pinnedChats.isNotEmpty() || regularChats.isNotEmpty()
     // Ключи в порядке LazyColumn ниже: по ним ищется строка-якорь и проверяются изменения списка.
-    val chatListKeys = remember(showStoryBar, showArchiveRow, showLocalSearchHeader, showFolderFooter, pinnedChats, regularChats) {
+    val chatListKeys = remember(showUpdateOffer, showWelcome, showStoryBar, showArchiveRow, showLocalSearchHeader, showFolderFooter, pinnedChats, regularChats) {
         chatListItemKeys(
             showStoryBar,
             showArchiveRow,
             pinnedChats.map { it.id },
             showLocalSearchHeader,
             regularChats.map { it.id },
-            showFolderFooter
+            showFolderFooter,
+            showUpdateOffer = showUpdateOffer,
+            showWelcome = showWelcome
         )
     }
     val folderPagingStalled = ServerFolderAutoPaging(listState, activeFolderId, displayedChats.size, folderLoad, onFolderLoadMore)
@@ -931,7 +936,10 @@ fun ChatsScreen(
             )
         ) {
             // Stories live on the main chat list only, not in search results or a server folder.
-            if (activeFolderId == null && query.isBlank() && updateBanner != null) {
+            if (showWelcome && welcome != null) {
+                item(key = "welcome") { welcome() }
+            }
+            if (showUpdateOffer && updateBanner != null) {
                 item(key = "update_banner") {
                     UpdateAvailableBanner(
                         model = updateBanner,

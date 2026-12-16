@@ -5,6 +5,17 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ChatsScreenStateTest {
+    @Test fun welcomeAndUpdateOfferRespectRestoredChatAnchor() {
+        val anchor = ChatListScrollPosition(0, 7, encodeChatListKey(93L))
+        fun keys(news: Boolean, offer: Boolean) = chatListItemKeys(
+            false, false, emptyList(), false, listOf(93L), false,
+            showUpdateOffer = offer, showWelcome = news
+        )
+        assertEquals(1, resolveChatListAnchorIndex(keys(true, false), anchor))
+        assertEquals(1, resolveChatListAnchorIndex(keys(false, true), anchor))
+        assertEquals(0, resolveChatListAnchorIndex(keys(false, false), anchor))
+    }
+
     @Test fun saverKeepsSearchSelectedFolderAndScrollPosition() {
         val state = ChatsScreenState(
             query = "bey",

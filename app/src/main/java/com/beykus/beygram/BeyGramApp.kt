@@ -231,6 +231,9 @@ import com.beykus.beygram.ui.screens.settings.ActiveSessionsScreen
 import com.beykus.beygram.ui.screens.settings.LanguageScreen
 import com.beykus.beygram.ui.screens.settings.StableUpdatesScreen
 import com.beykus.beygram.ui.screens.start.StartScreen
+import com.beykus.beygram.ui.screens.start.WelcomeEntry
+import com.beykus.beygram.ui.screens.start.WelcomeTour
+import com.beykus.beygram.data.appearance.WelcomeHistory
 import com.beykus.beygram.ui.screens.profile.ChannelStatisticsScreen
 import com.beykus.beygram.ui.screens.profile.ChatMembersScreen
 import com.beykus.beygram.ui.screens.profile.GiftFileAccess
@@ -501,6 +504,17 @@ internal fun BeyGramAppContent(
     val updateCoordinator = remember(context) { UpdateCoordinator.get(context) }
     val updateUiState by updateCoordinator.state.collectAsStateWithLifecycle()
     val updateNoticeStore = remember(context) { UpdateNoticeStore(context) }
+    val welcome = remember(context) { WelcomeHistory.open(context) }
+    var newsAvailable by remember(welcome) { mutableStateOf(welcome.hasNews) }
+    var tourOpen by rememberSaveable(selectedAccountId) { mutableStateOf(false) }
+    val dismissNews = {
+        welcome.acknowledge()
+        newsAvailable = false
+    }
+    val openTour = {
+        dismissNews()
+        tourOpen = true
+    }
     var updateSnoozeRevision by remember { mutableIntStateOf(0) }
     // The installed version decides whether an offer is still an offer; it changes only after an install.
     val installedUpdateCode = remember(updateUiState.status) {
@@ -1832,6 +1846,11 @@ internal fun BeyGramAppContent(
         )
     }
     val routeMove = routeHistory.visit(route)
+    val canShowTour = !locked && authState == AuthState.Ready &&
+        (route == AppRoute.Chats || route == AppRoute.Updates) &&
+        incomingShare == null && notificationRequest == null && pendingDeepLink == null &&
+        !openUpdates && !accountSwitcherVisible && deepLinkInvite == null && deepLinkProxy == null
+    LaunchedEffect(canShowTour) { if (!canShowTour) tourOpen = false }
     val selectTwoPaneTab: (MainTab) -> Unit = { tab ->
         if (tab != MainTab.Chats && route != MainTab.Chats.route) {
             routeHistory.prepareTabSwitch(MainTab.Chats.route)
@@ -1877,8 +1896,9 @@ internal fun BeyGramAppContent(
         val currentRoute = route
         when (authState) {
             is AuthState.WaitingForPhone -> {
-                // Попадаем сюда только если были на начальном экране или пришли из ошибки
-                if (currentRoute == AppRoute.Start || currentRoute == AppRoute.LoginPhone) {
+                // Stay on the first-run screen until the user chooses Sign in. QR, code, 2FA and
+                // restored sessions below always win; no timer or re-authorization is required.
+                if (currentRoute == AppRoute.Start && !welcome.needsIntroduction) {
                     routeName = AppRoute.LoginPhone.name
                 }
             }
@@ -1898,6 +1918,7 @@ internal fun BeyGramAppContent(
                 routeName = AppRoute.LoginPassword.name
             }
             is AuthState.Ready -> {
+                welcome.finishIntroduction()
                 if (currentRoute in listOf(AppRoute.Start, AppRoute.LoginPhone, AppRoute.LoginCode, AppRoute.LoginPassword)) routeName = AppRoute.Chats.name
             }
             else -> Unit // Idle, Loading, Error — навигацию не трогаем
@@ -2044,6 +2065,9 @@ internal fun BeyGramAppContent(
                 chatBackRouteName = AppRoute.Chats.name
                 routeName = AppRoute.Chat.name
             },
+            welcome = if (newsAvailable && canShowTour && route == AppRoute.Chats) {
+                { WelcomeEntry(onOpen = openTour, onDismiss = dismissNews) }
+            } else null,
             updateBanner = updateBanner,
             onUpdateBannerOpen = { routeName = AppRoute.Updates.name },
             onUpdateBannerSnooze = {
@@ -3179,6 +3203,16 @@ GlobalSearchScreen(
             // of the previous one instead of drawing them with the new account's state.
             val modalHost = remember(selectedAccountId) { BeyGramModalHost() }
             BeyGramModalHostProvider(host = modalHost) {
+            if (tourOpen && canShowTour) {
+                com.beykus.beygram.ui.components.BeyGramSheet(onDismissRequest = { tourOpen = false }) {
+                    WelcomeTour(onClose = { tourOpen = false }) { id ->
+                        tourOpen = false
+                        appearanceDraft = appearance.copy(wallpaper = com.beykus.beygram.data.appearance.ChatWallpaper.Preset(id))
+                        appearanceReturnRouteName = route.name
+                        routeName = AppRoute.Appearance.name
+                    }
+                }
+            }
             Column(Modifier.fillMaxSize()) {
                 val externalPlayerBar = route !in playerBarHostRoutes
                 val externalPlayerBarVisible = externalPlayerBar &&
@@ -3375,7 +3409,8 @@ GlobalSearchScreen(
                             authState = authState,
                             onProxySettings = { openProxy(AppRoute.Start) },
                             onStartClick = {
-                                repository.startAuthorization()
+                                welcome.finishIntroduction()
+                                if (authState != AuthState.WaitingForPhone) repository.startAuthorization()
                                 // Явно переходим на экран телефона, не дожидаясь LaunchedEffect
                                 // (startAuthorization не всегда меняет authState синхронно в real impl)
                                 routeName = AppRoute.LoginPhone.name
@@ -3661,6 +3696,9 @@ GlobalSearchScreen(
                             }
                         }
                         AppRoute.Appearance -> ThemeSettingsScreen(
+                            initialPageName = if (appearanceReturnRouteName == AppRoute.Chats.name ||
+                                appearanceReturnRouteName == AppRoute.Updates.name
+                            ) com.beykus.beygram.ui.screens.theme.AppearancePage.Wallpapers.name else "",
                             saved = appearance,
                             draft = appearanceDraft ?: appearance,
                             onDraftChange = { appearanceDraft = it },
@@ -3911,7 +3949,10 @@ GlobalSearchScreen(
                                 routeName = AppRoute.Chat.name
                             }
                         )
-                        AppRoute.Updates -> StableUpdatesScreen(onBack = { routeName = AppRoute.Settings.name })
+                        AppRoute.Updates -> StableUpdatesScreen(
+                            onBack = { routeName = AppRoute.Settings.name },
+                            onReplayWelcome = if (canShowTour) openTour else null
+                        )
                         AppRoute.Diagnostics -> DiagnosticsScreen(
                             connectionState = connectionState,
                             repository = repository,

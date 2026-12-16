@@ -3,6 +3,13 @@ package com.beykus.beygram.ui.screenshots
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import com.beykus.beygram.ui.screens.start.WelcomeEntry
+import com.beykus.beygram.ui.screens.start.WelcomeTour
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -64,6 +71,37 @@ class WelcomePortraitScreenshotTest {
             assertEquals(1, logins)
             assertEquals(1, proxies)
         }
+    }
+
+    @Test fun tourCanCloseReplayAndPreviewWithoutCommittingASelection() {
+        val showing = mutableStateOf(false)
+        var preview: String? = null
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            BeyGramTheme(darkTheme = true, tokens = DarkTokens) {
+                Box(Modifier.fillMaxSize().background(DarkTokens.bg).testTag("viewport")) {
+                    if (showing.value) {
+                        Box(Modifier.align(Alignment.BottomCenter).verticalScroll(rememberScrollState())) {
+                            WelcomeTour(onClose = { showing.value = false }, onTry = { preview = it })
+                        }
+                    } else {
+                        WelcomeEntry(onOpen = { showing.value = true }, onDismiss = {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("welcome-open").performClick()
+        capture("tour-dawn")
+        compose.onNodeWithTag("welcome-other").performClick()
+        capture("tour-silk")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("welcome-try").performClick()
+        compose.runOnIdle { assertEquals("silk-tide", preview) }
+        compose.onNodeWithTag("welcome-close").performClick()
+        compose.onNodeWithTag("welcome-try").assertDoesNotExist()
+        compose.onNodeWithTag("welcome-open").performClick()
+        compose.onNodeWithTag("welcome-try").performClick()
+        compose.runOnIdle { assertEquals("first-light", preview) }
     }
 
     private fun capture(name: String) {
