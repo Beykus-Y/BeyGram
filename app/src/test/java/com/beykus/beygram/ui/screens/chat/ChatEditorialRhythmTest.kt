@@ -25,10 +25,21 @@ class ChatEditorialRhythmTest {
         assertTrue(chatEditorialSameTurn(second.copy(isOutgoing = true), first.copy(isOutgoing = true)))
         assertFalse(chatEditorialSameTurn(first, second))
         assertFalse(chatEditorialSameTurn(second.copy(dateSeconds = first.dateSeconds + 91), first))
-        assertEquals(2.dp, chatEditorialGap(4.dp, true))
-        assertEquals(3.2.dp, chatEditorialGap(8.dp, true))
-        assertEquals(4.8.dp, chatEditorialGap(12.dp, true))
-        assertEquals(8.dp, chatEditorialGap(8.dp, false))
+        assertEquals(ChatEditorialCadence.SameTurn, chatEditorialCadence(second, first, boundary = false))
+        assertEquals(ChatEditorialCadence.Neutral, chatEditorialCadence(second, first, boundary = true))
+        assertEquals(ChatEditorialCadence.NewSpeaker, chatEditorialCadence(second.copy(senderId = 43L), first, boundary = false))
+        assertEquals(ChatEditorialCadence.Neutral, chatEditorialCadence(second.copy(senderId = 43L), first, boundary = true))
+        assertEquals(ChatEditorialCadence.Neutral, chatEditorialCadence(second.copy(senderId = 0L), first, boundary = false))
+        assertEquals(ChatEditorialCadence.Neutral, chatEditorialCadence(second.copy(forumTopicId = 17L), first, boundary = false))
+        assertEquals(ChatEditorialCadence.Neutral, chatEditorialCadence(second.copy(effectId = 15L), first, boundary = false))
+        listOf(4.dp, 8.dp, 12.dp).forEach { base ->
+            assertTrue(chatEditorialGap(base, ChatEditorialCadence.SameTurn) < base)
+            assertEquals(base, chatEditorialGap(base, ChatEditorialCadence.Neutral))
+            assertTrue(chatEditorialGap(base, ChatEditorialCadence.NewSpeaker) > base)
+        }
+        assertEquals(2.dp, chatEditorialGap(4.dp, ChatEditorialCadence.SameTurn))
+        assertEquals(12.dp, chatEditorialGap(8.dp, ChatEditorialCadence.NewSpeaker))
+        assertEquals(17.dp, chatEditorialGap(12.dp, ChatEditorialCadence.NewSpeaker))
     }
 
     @Test

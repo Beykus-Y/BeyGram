@@ -149,13 +149,13 @@ internal fun ChatTimelineList(
             val older = messageListItems.getOrNull(index + 1)
             val newerMessage = listItem.messages.singleOrNull()
             val olderMessage = older?.messages?.singleOrNull()
-            val sameTurn = newerMessage != null && olderMessage != null &&
-                !daySeparators.containsKey(listItem.key) && !feedTopicHeaders.containsKey(listItem.key) &&
-                !listItem.unreadSeparator && older?.unreadSeparator == false &&
-                chatEditorialSameTurn(newerMessage, olderMessage)
-            // Reverse layout: the internal top edge is the chronological gap to the older row.
-            // Keep the existing lazy keys/indices and the old gap on every non-grouped boundary.
-            val gap = if (older != null || hasHistoryAccessory) chatEditorialGap(metrics.itemSpacing, sameTurn) else 0.dp
+            val cadence = if (newerMessage == null || olderMessage == null) ChatEditorialCadence.Neutral else {
+                val boundary = daySeparators.containsKey(listItem.key) || feedTopicHeaders.containsKey(listItem.key) ||
+                    listItem.unreadSeparator || older?.unreadSeparator != false
+                chatEditorialCadence(newerMessage, olderMessage, boundary)
+            }
+            // Reverse layout: use the row's top edge for its older neighbor; do not change keys or indices.
+            val gap = if (older != null || hasHistoryAccessory) chatEditorialGap(metrics.itemSpacing, cadence) else 0.dp
             ChatScreenColumn(Modifier.fillMaxWidth().padding(top = gap)) {
                 daySeparators[listItem.key]?.let { ChatHistoryDateSeparator(it) }
                 feedTopicHeaders[listItem.key]?.let { topicId ->

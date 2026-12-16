@@ -75,6 +75,7 @@ import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.design.glassBackdropSource
 import com.beykus.beygram.ui.design.recordsGlassBackdrop
 import com.beykus.beygram.ui.design.rememberGlassBackdrop
+import com.beykus.beygram.ui.screens.chat.ChatEditorialCadence
 import com.beykus.beygram.ui.screens.chat.ChatEditorialDateLabel
 import com.beykus.beygram.ui.screens.chat.ChatTopBar
 import com.beykus.beygram.ui.screens.chat.ChatWallpaperLayer
@@ -86,8 +87,9 @@ import com.beykus.beygram.ui.screens.chat.MessageBubble
 import com.beykus.beygram.ui.screens.chat.SendControlFace
 import com.beykus.beygram.ui.screens.chat.bubbleMetricsFor
 import com.beykus.beygram.ui.screens.chat.chatBottomInsets
+import com.beykus.beygram.ui.screens.chat.UnreadMessagesSeparator
+import com.beykus.beygram.ui.screens.chat.chatEditorialCadence
 import com.beykus.beygram.ui.screens.chat.chatEditorialGap
-import com.beykus.beygram.ui.screens.chat.chatEditorialSameTurn
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.tokensFor
 import java.io.File
@@ -123,7 +125,7 @@ class ChatEditorialPreviewHarnessActivity : ComponentActivity() {
         val keyboard = intent.getBooleanExtra("keyboard", false)
         val config = AppearanceConfig(mode = mode, wallpaper = wallpaper)
         val design = designFor(style, GlassQuality.Balanced)
-        val illustration = sampleImage()
+        val illustration = if (intent.getStringExtra("scenario") == "media") sampleImage() else null
         setContent {
             BeyGramTheme(darkTheme = dark, tokens = tokensFor(config, systemDark = false), design = design) {
                 CompositionLocalProvider(
@@ -138,7 +140,7 @@ class ChatEditorialPreviewHarnessActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun PreviewConversation(wallpaper: ChatWallpaper, variant: String, keyboard: Boolean, photo: File) {
+    private fun PreviewConversation(wallpaper: ChatWallpaper, variant: String, keyboard: Boolean, photo: File?) {
         val palette = beyGramPalette()
         val metrics = LocalBubbleMetrics.current
         val design = LocalDesignSystem.current
@@ -148,10 +150,11 @@ class ChatEditorialPreviewHarnessActivity : ComponentActivity() {
         val cursor = remember { ComposerCursor() }
         val emptyMedia = remember { MutableStateFlow(MediaFileState(0)) }
         val media = remember(photo) {
-            MutableStateFlow(MediaFileState(81, size = photo.length(), localPath = photo.path, downloadedBytes = photo.length()))
+            val size = photo?.length() ?: 0L
+            MutableStateFlow(MediaFileState(81, size = size, localPath = photo?.path, downloadedBytes = size))
         }
         val noEmoji = remember { MutableStateFlow<CustomEmoji?>(null) }
-        val rows = remember { messages.asReversed() }
+        val rows = remember(photo) { (if (photo != null) mediaMessages else messages).asReversed() }
         CompositionLocalProvider(LocalGlassBackdrop provides (glass ?: defaultBackdrop)) {
             Box(Modifier.fillMaxSize().background(palette.screen)) {
                 Box(Modifier.fillMaxSize().let { if (glass != null) it.glassBackdropSource(glass) else it }) {
@@ -179,15 +182,16 @@ class ChatEditorialPreviewHarnessActivity : ComponentActivity() {
                                 4L -> "Сегодня"
                                 else -> null
                             }
-                            val gap = if (older == null) 0.dp else chatEditorialGap(
-                                metrics.itemSpacing,
-                                variant == "editorial" && marker == null && chatEditorialSameTurn(message, older),
-                            )
+                            val unread = message.id == 6L && photo == null
+                            val cadence = if (older == null || variant != "editorial") ChatEditorialCadence.Neutral else
+                                chatEditorialCadence(message, older, boundary = marker != null || unread)
+                            val gap = if (older == null) 0.dp else chatEditorialGap(metrics.itemSpacing, cadence)
                             Column(Modifier.fillMaxWidth().padding(top = gap)) {
                                 if (marker != null) {
                                     if (variant == "editorial") ChatEditorialDateLabel(marker)
                                     else LegacyDateFixture(marker)
                                 }
+                                if (unread) UnreadMessagesSeparator()
                                 MessageBubble(
                                     message = message, observeFile = { if (it == 81) media else emptyMedia }, onDownloadFile = {},
                                     isRead = message.isOutgoing, onOpen = {}, onReaction = { _, _ -> },
@@ -275,16 +279,26 @@ class ChatEditorialPreviewHarnessActivity : ComponentActivity() {
         id = id, chatId = chat.id, text = text, time = "10:${20 + id}", isOutgoing = outgoing,
         dateSeconds = date, senderId = if (outgoing) 1L else 2L,
     )
+    // Keep both dates, all three text turns, and the unread boundary on the 360dp portrait viewport.
+    // A separate intentionally denser scenario exercises a real cached JPEG, caption, and reply.
     private val messages = listOf(
-        row(1, "Оставим площадку над бухтой?", false, 1_700_000_000L),
-        row(2, "Да, и камеру лучше поставить чуть левее.", true, 1_700_000_032L),
-        row(3, "Тогда в кадр целиком войдёт берег.", true, 1_700_000_070L),
-        row(4, "Глянь этот ракурс. В тихую погоду цвет воды видно даже после заката.", false, 1_700_086_410L)
-            .copy(media = MessageMedia(MediaKind.Photo, 81, width = 760, height = 420)),
-        row(5, "Хорошо, сниму в таком же свете.", true, 1_700_086_452L)
-            .copy(reply = MessageReply(chat.id, 4L, UiText.Raw("Глянь этот ракурс."), senderName = "Лена")),
-        row(6, "На верхней тропе есть место для штатива.", false, 1_700_086_510L),
-        row(7, "И дорожку к воде тоже оставим 🌊", false, 1_700_086_547L),
-        row(8, "Свет на закате точно пригодится.", true, 1_700_086_600L),
+        row(1, "Снимем бухту?", false, 1_700_000_000L),
+        row(2, "И лес у воды.", false, 1_700_000_026L),
+        row(3, "Договорились.", true, 1_700_000_069L),
+        row(4, "Встречаемся у маяка.", true, 1_700_086_410L),
+        row(5, "Камеру беру.", true, 1_700_086_452L),
+        row(6, "Я уже на берегу.", false, 1_700_086_510L),
+        row(7, "Свет отличный 🌊", false, 1_700_086_547L),
+    )
+
+    private val mediaMessages = listOf(
+        row(4, "Тот самый закат.", false, 1_700_086_410L)
+            .copy(media = MessageMedia(MediaKind.Photo, 81, fileName = "editorial-preview-coast.jpg",
+                mimeType = "image/jpeg", width = 760, height = 420)),
+        row(5, "Сниму и в тумане.", true, 1_700_086_452L)
+            .copy(reply = MessageReply(chat.id, 4L, UiText.Raw("Тот самый закат."), senderName = "Лена")),
+        row(6, "Готово, я на тропе.", false, 1_700_086_510L),
+        row(7, "Маяк уже видно.", false, 1_700_086_547L),
+        row(8, "Отличный кадр.", true, 1_700_086_600L),
     )
 }

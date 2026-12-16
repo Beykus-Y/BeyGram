@@ -17,7 +17,8 @@ import androidx.compose.ui.unit.Density
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.ui.design.designFor
-import com.beykus.beygram.ui.screens.chat.CameraCaptureController
+import com.beykus.beygram.data.media.cameraZoomRange
+import com.beykus.beygram.data.media.cameraZoomShortcuts
 import com.beykus.beygram.ui.screens.chat.CameraZoomControls
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.LightTokens
@@ -47,9 +48,9 @@ class CameraChoiceSemanticsTest {
                     design = designFor(DesignStyle.LiquidGlass, GlassQuality.Balanced),
                 ) {
                     CameraZoomControls(
-                        ratios = listOf(0.6f, 1f, 2f),
+                        ratios = cameraZoomShortcuts(0.6f, 6f, listOf(requireNotNull(cameraZoomRange(3f, 1f, 2f)))),
                         current = ratio.floatValue,
-                        range = 0.6f..2.4f,
+                        range = 0.6f..6f,
                         onSetZoom = { ratio.floatValue = it },
                         onZoomBy = {},
                         onSelect = { ratio.floatValue = it },
@@ -61,6 +62,8 @@ class CameraChoiceSemanticsTest {
         val anchor = compose.onNodeWithContentDescription("Zoom controls").assertIsDisplayed()
         anchor.performClick()
         compose.onNodeWithContentDescription("1.0×").assertIsSelected()
+        compose.onNodeWithContentDescription("3.0×").assertIsDisplayed()
+        compose.onNodeWithContentDescription("2.0×").assertDoesNotExist()
         compose.onNodeWithContentDescription("0.5×").assertDoesNotExist()
         compose.onNodeWithContentDescription("Camera 2").assertDoesNotExist()
         compose.onNodeWithText("Available cameras").assertDoesNotExist()

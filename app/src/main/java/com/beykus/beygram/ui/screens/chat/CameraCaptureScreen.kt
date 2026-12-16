@@ -512,7 +512,7 @@ private fun CameraChrome(
                 }
                 if (!recording) {
                     CameraModeSwitch(controller.mode, controller::selectMode)
-                    CameraCaptureSummary(controller)
+                    if (!settingsExpanded) CameraCaptureSummary(controller)
                     Spacer(Modifier.height(6.dp))
                 } else {
                     Text(
@@ -922,8 +922,12 @@ internal fun CameraZoomControls(
     onZoomBy: (Float) -> Unit,
     onSelect: (Float) -> Unit,
 ) {
-    val currentLabel = stringResource(R.string.recorder_zoom_value, current)
-    val adjustableRange = range?.takeIf { it.endInclusive > it.start }
+    val adjustableRange = range?.takeIf {
+        it.start.isFinite() && it.endInclusive.isFinite() && it.start > 0f && it.endInclusive > it.start
+    }
+    val observed = current.takeIf { it.isFinite() && it > 0f } ?: 1f
+    val currentScale = adjustableRange?.let { observed.coerceIn(it.start, it.endInclusive) } ?: observed
+    val currentLabel = stringResource(R.string.recorder_zoom_value, currentScale)
     val hasOptions = adjustableRange != null
     val description = stringResource(R.string.camera_zoom_menu)
     val zoomIn = stringResource(R.string.camera_zoom_in)
@@ -937,7 +941,7 @@ internal fun CameraZoomControls(
 
     Box {
         Row(
-            Modifier.width(124.dp).defaultMinSize(minHeight = 48.dp)
+            Modifier.widthIn(min = 88.dp, max = 132.dp).defaultMinSize(minHeight = 48.dp)
                 .clip(shape).background(background)
                 .then(if (hasOptions) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
                 .pointerInput(Unit) {
@@ -982,7 +986,7 @@ internal fun CameraZoomControls(
                 CameraZoomMenuHeader(description)
                 // Convert to the active camera only in the controller, not in the viewfinder.
                 Slider(
-                    value = current.coerceIn(adjustableRange.start, adjustableRange.endInclusive),
+                    value = currentScale,
                     onValueChange = onSetZoom,
                     valueRange = adjustableRange,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -995,7 +999,7 @@ internal fun CameraZoomControls(
                     ratios.forEach { ratio ->
                         val label = stringResource(R.string.recorder_zoom_value, ratio)
                         // The formatted label is rounded; it must not select a different continuous zoom value.
-                        CameraZoomMenuOption(label, selected = abs(current - ratio) <= 0.0001f) {
+                        CameraZoomMenuOption(label, selected = abs(currentScale - ratio) <= 0.0001f) {
                             expanded = false
                             onSelect(ratio)
                         }

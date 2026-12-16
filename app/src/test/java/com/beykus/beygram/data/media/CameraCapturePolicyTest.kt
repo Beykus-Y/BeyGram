@@ -5,6 +5,9 @@ import com.beykus.beygram.data.media.camera.selectCameraSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import java.util.concurrent.CancellationException
 import org.junit.Test
 
 class CameraCapturePolicyTest {
@@ -67,8 +70,9 @@ class CameraCapturePolicyTest {
 
     @Test
     fun zoomShortcutsFollowTheCapabilitiesOfTheBoundCamera() {
-        assertEquals(listOf(0.5f, 1f, 2f, 3f), cameraZoomShortcuts(0.5f, 8f))
-        assertEquals(listOf(0.6f, 1f, 2f), cameraZoomShortcuts(0.6f, 2.8f))
+        assertEquals(listOf(0.5f, 1f), cameraZoomShortcuts(0.5f, 8f))
+        assertEquals(listOf(0.6f, 1f), cameraZoomShortcuts(0.6f, 2.8f))
+        assertEquals(listOf(1f), cameraZoomShortcuts(1f, 100f))
         assertEquals(emptyList<Float>(), cameraZoomShortcuts(1f, 1f))
     }
 
@@ -81,7 +85,7 @@ class CameraCapturePolicyTest {
         assertTrue(alternates.all { cameraZoomCanJoin(base, it) })
 
         val presets = cameraZoomShortcuts(1f, 5f, alternates)
-        assertEquals(listOf(1f, 2.04f, 3f), presets)
+        assertEquals(listOf(1f, 2.04f), presets)
         assertEquals(-1, cameraZoomAlternateIndex(base, alternates, presets[0]))
         assertEquals(-1, cameraZoomAlternateIndex(base, alternates, 2f))
         assertEquals(1, cameraZoomAlternateIndex(base, alternates, presets[1]))
@@ -91,9 +95,12 @@ class CameraCapturePolicyTest {
     fun shortcutsDoNotPullInAnUnavailableNativePoint() {
         val tele = requireNotNull(cameraZoomRange(2.04f, 1f, 2f))
         val croppedTele = requireNotNull(cameraZoomRange(2.04f, 1.1f, 2f))
-        assertEquals(listOf(1f, 2f, 3f), cameraZoomShortcuts(1f, 5f))
-        assertEquals(listOf(1f, 2f), cameraZoomShortcuts(1f, 2.02f, listOf(tele)))
-        assertEquals(listOf(1f, 2f, 3f), cameraZoomShortcuts(1f, 5f, listOf(croppedTele)))
+        assertEquals(listOf(1f), cameraZoomShortcuts(1f, 5f))
+        assertEquals(listOf(1f), cameraZoomShortcuts(1f, 2.02f, listOf(tele)))
+        assertEquals(listOf(1f), cameraZoomShortcuts(1f, 5f, listOf(croppedTele)))
+        val wide = requireNotNull(cameraZoomRange(0.6f, 1f, 2f))
+        val nativeTele = requireNotNull(cameraZoomRange(3f, 1f, 2f))
+        assertEquals(listOf(0.6f, 1f, 3f), cameraZoomShortcuts(0.6f, 6f, listOf(wide, nativeTele)))
     }
 
     @Test
@@ -156,6 +163,37 @@ class CameraCapturePolicyTest {
         assertEquals(-2, cameraExposureIndexForBinding(true, -2..2, preferredIndex = -7))
         assertEquals(null, cameraExposureIndexForBinding(false, -3..3, preferredIndex = 2))
         assertEquals(null, cameraExposureIndexForBinding(true, 2..2, preferredIndex = 2))
+    }
+
+    @Test
+    fun invalidatedOptionalCameraOperationDegradesWithoutMaskingCancellationOrProgrammingFailure() {
+        val failures = mutableListOf<RuntimeException>()
+        assertEquals(2, cameraFocusOperationOrNull(failures::add) { 2 })
+        val disconnected = IllegalStateException("camera closed before applying EV")
+        val invalidRequest = IllegalArgumentException("exposure range moved")
+        val revoked = SecurityException("permission revoked at metering time")
+        val unsupported = UnsupportedOperationException("device refused optional metering")
+        for (error in listOf(disconnected, invalidRequest, revoked, unsupported)) {
+            assertNull(cameraFocusOperationOrNull<Int>(failures::add) { throw error })
+        }
+        assertEquals(listOf(disconnected, invalidRequest, revoked, unsupported), failures)
+        assertThrows(CancellationException::class.java) {
+            cameraFocusOperationOrNull<Int>(failures::add) { throw CancellationException() }
+        }
+        assertThrows(NullPointerException::class.java) {
+            cameraFocusOperationOrNull<Int>(failures::add) { throw NullPointerException() }
+        }
+    }
+
+    @Test
+    fun exposureAccessibilityRejectsNonFiniteInputAndStaysInsidePhysicalBounds() {
+        assertNull(cameraExposureProgressIndex(Float.NaN, -3..3))
+        assertNull(cameraExposureProgressIndex(Float.POSITIVE_INFINITY, -3..3))
+        assertNull(cameraExposureProgressIndex(0f, 2..2))
+        assertEquals(3, cameraExposureProgressIndex(32f, -3..3))
+        assertEquals(-3, cameraExposureProgressIndex(-32f, -3..3))
+        assertEquals(5, cameraExposureProgressSteps(-3..3))
+        assertEquals(Int.MAX_VALUE, cameraExposureProgressSteps(Int.MIN_VALUE..Int.MAX_VALUE))
     }
 
     @Test

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -126,30 +129,43 @@ internal fun ChatHistoryDateSeparator(day: LocalDate) {
     ChatEditorialDateLabel(label)
 }
 
-/** A date is a chapter marker, not a notification. Hairlines are decorative and never add focus stops. */
+/** Matte, non-interactive date chapter; still a single readable label at large fonts. */
 @Composable
 internal fun ChatEditorialDateLabel(label: String) {
     val palette = beyGramPalette()
-    val onWallpaper = LocalChatWallpaper.current != ChatWallpaper.None
-    val shape = styledShape(18.dp)
-    val color = chatEditorialLegibleColor(palette.textSecondary, palette.textPrimary, palette.surface, 4.5f)
-    val stroke = if (onWallpaper) palette.textSecondary.copy(alpha = 0.22f) else palette.divider
+    val shape = styledShape(17.dp)
+    val face = lerp(palette.surface.copy(alpha = 1f), palette.accent.copy(alpha = 1f), 0.07f)
+    val ink = chatEditorialLegibleColor(palette.textPrimary, palette.textSecondary, face, 4.5f)
+    val marker = chatEditorialLegibleColor(palette.accent, palette.textPrimary, face, 3f)
+    val rail = palette.textSecondary.copy(alpha = if (LocalChatWallpaper.current == ChatWallpaper.None) 0.27f else 0.38f)
     val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-        val withRules = maxWidth >= 280.dp && fontScale <= 1.3f
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        val withRails = maxWidth >= 310.dp && fontScale <= 1.3f
         Row(
-            Modifier.widthIn(max = 320.dp).then(if (withRules) Modifier.fillMaxWidth(0.82f) else Modifier)
+            Modifier.widthIn(max = 360.dp).then(if (withRails) Modifier.fillMaxWidth(0.92f) else Modifier)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (withRules) Spacer(Modifier.weight(1f).height(1.dp).background(stroke))
-            Text(
-                label, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 8.dp).clip(shape).background(palette.surface)
-                    .border(1.dp, stroke, shape).padding(horizontal = 12.dp, vertical = 5.dp),
-            )
-            if (withRules) Spacer(Modifier.weight(1f).height(1.dp).background(stroke))
+            if (withRails) {
+                Spacer(Modifier.weight(1f).height(1.dp).background(rail))
+                Spacer(Modifier.width(10.dp))
+            }
+            Row(
+                Modifier.clip(shape).background(face).border(1.dp, marker.copy(alpha = 0.35f), shape)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (withRails) {
+                    // Pure decoration: no icon semantics and no additional focus stops.
+                    Spacer(Modifier.size(5.dp).clip(RoundedCornerShape(percent = 50)).background(marker))
+                    Spacer(Modifier.width(7.dp))
+                }
+                Text(label, color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            }
+            if (withRails) {
+                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.weight(1f).height(1.dp).background(rail))
+            }
         }
     }
 }
