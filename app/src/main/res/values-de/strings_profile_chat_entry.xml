@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_action_return_chat">Zurück zum Chat</string>
+    <string name="profile_action_return_channel">Zurück zum Kanal</string>
+    <string name="profile_members_all_unknown">Alle Mitglieder</string>
+    <string name="profile_members_empty">Keine Mitglieder verfügbar</string>
+    <string name="profile_members_load_more">Weitere Mitglieder laden</string>
+</resources>

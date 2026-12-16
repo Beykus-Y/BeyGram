@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,6 +55,7 @@ fun ChatMembersScreen(
     var nextOffset by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val hasMore = total?.let { nextOffset < it } ?: false
     fun loadNext() {
         if (loading || total?.let { nextOffset >= it } == true) return
         loading = true
@@ -61,7 +63,7 @@ fun ChatMembersScreen(
         scope.launch {
             loadPage(nextOffset, MEMBERS_PAGE)
                 .onSuccess { page ->
-                    members = members + page.members
+                    members = (members + page.members).distinctBy(ProfileMember::userId)
                     nextOffset += page.fetched
                     // Пустая страница означает конец списка, даже если TDLib назвал другое число.
                     total = if (page.fetched == 0) nextOffset else page.total
@@ -73,7 +75,7 @@ fun ChatMembersScreen(
     LaunchedEffect(Unit) { loadNext() }
     LaunchedEffect(listState) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }.collect { last ->
-            if (last != null && last >= members.size - MEMBERS_PREFETCH) loadNext()
+            if (error == null && last != null && last >= members.size - MEMBERS_PREFETCH) loadNext()
         }
     }
     BackHandler(onBack = onBack)
@@ -96,9 +98,22 @@ fun ChatMembersScreen(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(styledShape(20.dp)).background(palette.surface),
             state = listState, contentPadding = PaddingValues(vertical = 4.dp)
         ) {
-            itemsIndexed(members) { index, member ->
+            itemsIndexed(members, key = { _, member -> member.userId }) { index, member ->
                 if (index > 0) HorizontalDivider(color = palette.divider, modifier = Modifier.padding(start = 82.dp))
                 MemberRow(member, observeFile, downloadFile) { onOpenUser(member.userId) }
+            }
+            if (members.isEmpty() && total != null && !loading && error == null && !hasMore) item(key = "empty") {
+                Text(
+                    stringResource(R.string.profile_members_empty),
+                    color = palette.textSecondary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                )
+            }
+            if (hasMore && !loading && error == null) item(key = "more") {
+                TextButton(
+                    onClick = ::loadNext,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("profile_members_load_more"),
+                ) { Text(stringResource(R.string.profile_members_load_more)) }
             }
         }
     }

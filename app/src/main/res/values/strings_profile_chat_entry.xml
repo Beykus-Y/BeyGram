@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_action_return_chat">Вернуться в чат</string>
+    <string name="profile_action_return_channel">Вернуться в канал</string>
+    <string name="profile_members_all_unknown">Все участники</string>
+    <string name="profile_members_empty">Нет доступных участников</string>
+    <string name="profile_members_load_more">Загрузить ещё участников</string>
+</resources>
