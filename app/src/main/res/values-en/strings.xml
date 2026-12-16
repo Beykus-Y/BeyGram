@@ -1217,4 +1217,6 @@
     <string name="settings_chat_list_stories">Stories in chat list</string>
     <string name="settings_chat_list_stories_detail">Show the stories row above chats</string>
     <string name="message_edit_target_unavailable">Message unavailable. Save is paused.</string>
+    <string name="profile_group_about">About the group</string>
+    <string name="profile_group_hide_details">Hide details</string>
 </resources>

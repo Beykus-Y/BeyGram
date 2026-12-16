@@ -143,7 +143,7 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                     onBack = { route = "chat" }, onRefresh = {}, onEdit = {},
                     setPhoto = { error("Synthetic profile never uploads media") },
                     lastSeenStyle = LastSeenStyle.Relative, accountId = "offline-profile-sample",
-                    onMembers = { route = "members" }, onOpenUser = {},
+                    onMembers = { route = "members" },
                     profileTransition = target, showChatReturnAction = true,
                 )
                 "members" -> ChatMembersScreen(
