@@ -1,0 +1,20 @@
+<resources>
+    <string name="wallpaper_preset_first_light">Aube</string>
+    <string name="wallpaper_preset_silk_tide">Soie</string>
+    <string name="welcome_intro">Connectez-vous avec votre compte Telegram pour retrouver vos discussions.</string>
+    <string name="welcome_news">Nouveautés de BeyGram</string>
+    <string name="welcome_teaser">Deux nouveaux fonds de discussion</string>
+    <string name="welcome_first_story">Sommets à l’aube en mode clair, crépuscule en mode sombre. Le paysage suit le thème de l’application.</string>
+    <string name="welcome_second_story">De fines lignes sur un dégradé doux. Réglez l’intensité du motif ou masquez-le pour ne garder que la couleur.</string>
+    <string name="welcome_try">Essayer ce fond</string>
+    <string name="welcome_other">Suivant</string>
+    <string name="welcome_sample_a">On regarde le lever du soleil ?</string>
+    <string name="welcome_sample_b">Déjà au sommet !</string>
+    <string name="welcome_silk_a">La mer est calme aujourd’hui</string>
+    <string name="welcome_silk_b">Idéal pour une balade</string>
+    <string name="welcome_again">Recommencer</string>
+    <string name="wallpaper_preset_polar_lights">Aurore · animé</string>
+    <string name="wallpaper_preset_lagoon">Lagon · animé</string>
+    <string name="wallpaper_live_hint">Ouvrez l’aperçu en plein écran pour voir le mouvement. Le fond reste fixe en économie d’énergie ou si les animations sont désactivées.</string>
+    <string name="wallpaper_still_hint">Ce fond reste fixe sur cet appareil. L’animation nécessite Android 13 ou une version ultérieure.</string>
+</resources>

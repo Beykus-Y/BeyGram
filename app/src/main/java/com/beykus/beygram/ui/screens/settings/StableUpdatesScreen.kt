@@ -114,7 +114,11 @@ private class StatusLineContent(
  * next action, then the release notes. The card's stage is [updateCardModel]; this file only draws it.
  */
 @Composable
-fun StableUpdatesScreen(onBack: () -> Unit, model: StableUpdatesViewModel = viewModel()) {
+fun StableUpdatesScreen(
+    onBack: () -> Unit,
+    model: StableUpdatesViewModel = viewModel(),
+    onReplayWelcome: (() -> Unit)? = null
+) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
     val uiState by model.state.collectAsStateWithLifecycle()
@@ -153,6 +157,11 @@ fun StableUpdatesScreen(onBack: () -> Unit, model: StableUpdatesViewModel = view
         ) {
             Spacer(Modifier.height(chrome.top))
             UpdateStatusCard(model, uiState, card, isDevBeta)
+            if (onReplayWelcome != null) {
+                OutlinedButton(onClick = onReplayWelcome, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.welcome_news))
+                }
+            }
             SettingsGroup(stringResource(R.string.updates_group_auto_check)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                     AutoCheckRow(

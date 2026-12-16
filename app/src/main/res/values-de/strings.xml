@@ -342,7 +342,7 @@
     <string name="folder_save_not_applied">Die Änderungen wurden nicht übernommen. Sie können sie erneut speichern.</string>
     <string name="folder_delete_unconfirmed">Das Löschen konnte nicht bestätigt werden. Kehren Sie zur Ordnerliste zurück und prüfen Sie das Ergebnis, bevor Sie es erneut versuchen.</string>
     <string name="wallpaper_curated_title">Muster-Hintergründe</string>
-    <string name="wallpaper_curated_subtitle">16 originale BeyGram-Muster. Die Farben passen sich Ihrem Design an.</string>
+    <string name="wallpaper_curated_subtitle">%1$d originale BeyGram-Muster. Die Farben passen sich Ihrem Design an.</string>
     <string name="wallpaper_preview_input">Nachricht…</string>
     <string name="wallpaper_preset_lavender_flow">Lavendelfluss</string>
     <string name="wallpaper_preset_arctic_blue">Arktisches Blau</string>
