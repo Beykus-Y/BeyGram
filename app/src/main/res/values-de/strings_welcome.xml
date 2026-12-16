@@ -1,0 +1,5 @@
+<resources>
+    <string name="wallpaper_preset_first_light">Morgenrot</string>
+    <string name="wallpaper_preset_silk_tide">Seide</string>
+    <string name="welcome_intro">Melde dich mit deinem Telegram-Konto an. Wähle einen Chat-Hintergrund unter Darstellung.</string>
+</resources>

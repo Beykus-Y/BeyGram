@@ -1,0 +1,89 @@
+package com.beykus.beygram.ui.screens.chat
+
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import com.beykus.beygram.data.appearance.ChatWallpaper
+import com.beykus.beygram.data.appearance.WallpaperMotif
+import com.beykus.beygram.data.appearance.WallpaperPresetSpec
+import com.beykus.beygram.ui.theme.LocalBeyGramTokens
+
+/** The same artwork fits a picker tile, an entire chat or the opening illustration.
+ * No bitmap, network dependency or frame clock. Cache geometry at the target size. */
+@Composable
+internal fun ScenicWallpaper(preset: WallpaperPresetSpec, intensity: Int, modifier: Modifier) {
+    val background = LocalBeyGramTokens.current.bg
+    val black = background == Color.Black
+    val dark = background.luminance() < 0.25f
+    val alpine = preset.motif == WallpaperMotif.Alpine
+    val colors = preset.colors(dark, black).map { Color(it) }
+    val amount = intensity.coerceIn(0, ChatWallpaper.MAX_PATTERN_INTENSITY) /
+        ChatWallpaper.MAX_PATTERN_INTENSITY.toFloat()
+    Spacer(modifier.drawWithCache {
+        val w = size.width
+        val h = size.height
+        val unit = size.minDimension
+        val sky = Brush.verticalGradient(colors)
+        val ink = Color(preset.patternInk(dark))
+        val sun = Offset(.68f * w, .36f * h)
+        val halo = Brush.radialGradient(
+            listOf(Color(0xFFFFC989).copy(alpha = .8f * amount), Color.Transparent),
+            center = sun, radius = (unit * .5f).coerceAtLeast(1f)
+        )
+        val layers = if (alpine) listOf(
+            floatArrayOf(0f,.45f, .14f,.38f, .19f,.42f, .26f,.39f, .53f,.52f, .75f,.41f, .83f,.46f, 1f,.35f),
+            floatArrayOf(0f,.54f, .13f,.46f, .21f,.49f, .39f,.35f, .54f,.46f, .58f,.45f, .73f,.56f, 1f,.49f),
+            floatArrayOf(0f,.51f, .11f,.54f, .16f,.53f, .42f,.65f, .51f,.64f, .79f,.50f, .88f,.51f, 1f,.44f),
+            floatArrayOf(0f,.56f, .19f,.60f, .29f,.65f, .51f,.69f, .67f,.75f, .90f,.64f, 1f,.63f)
+        ).map { ridge ->
+            Path().apply {
+                moveTo(0f, h)
+                for (i in ridge.indices step 2) lineTo(w * ridge[i], h * ridge[i + 1])
+                lineTo(w, h)
+                close()
+            }
+        } else emptyList()
+        val ribbons = if (alpine) emptyList() else List(30) { i ->
+            val t = i / 29f
+            Path().apply {
+                moveTo(-.1f * w, (.1f + .66f * t) * h)
+                cubicTo(.32f * w, (.06f + .93f * t) * h,
+                    .58f * w, (.95f - .84f * t) * h, 1.1f * w, (.77f - .55f * t) * h)
+            }
+        }
+        val ribbon = Brush.linearGradient(listOf(ink, if (dark) Color(0xFF9B99FF) else Color(0xFF278D8E), ink))
+        val stars = List(25) { i ->
+            Offset(w * ((19 + i * 41) % 97) / 97f, h * ((12 + i * 23) % 31) / 100f)
+        }
+        val ridgeInk = if (dark && !black) Color(0xFF0C0D27) else ink
+        onDrawBehind {
+            drawRect(sky)
+            if (amount > 0f && unit > 0f) {
+                if (alpine) {
+                    if (!black) drawRect(halo)
+                    drawCircle(Color(0xFFFFF1CC), unit * .11f, sun, alpha = amount)
+                    stars.forEachIndexed { index, p ->
+                        drawCircle(Color.White, unit * (if (index % 5 == 0) .0035f else .0017f), p, alpha = amount)
+                    }
+                    layers.forEachIndexed { index, path ->
+                        if (!black) drawPath(path, ridgeInk, alpha = (.21f + .13f * index) * amount)
+                        drawPath(path, ink, alpha = amount * (if (black) .49f else .23f),
+                            style = Stroke(unit * .002f))
+                    }
+                } else {
+                    ribbons.forEachIndexed { index, path ->
+                        drawPath(path, ribbon, alpha = amount * (if (index % 5 == 0) .58f else .25f),
+                            style = Stroke(unit * (.0013f + .0007f * (index % 5))))
+                    }
+                }
+            }
+        }
+    })
+}

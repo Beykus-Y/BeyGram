@@ -1,0 +1,5 @@
+<resources>
+    <string name="wallpaper_preset_first_light">Amanecer</string>
+    <string name="wallpaper_preset_silk_tide">Seda</string>
+    <string name="welcome_intro">Inicia sesión con tu cuenta de Telegram. Elige un fondo de chat en Apariencia.</string>
+</resources>

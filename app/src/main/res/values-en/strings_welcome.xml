@@ -1,0 +1,5 @@
+<resources>
+    <string name="wallpaper_preset_first_light">First light</string>
+    <string name="wallpaper_preset_silk_tide">Silk</string>
+    <string name="welcome_intro">Sign in with your Telegram account. Pick a chat background in Appearance.</string>
+</resources>

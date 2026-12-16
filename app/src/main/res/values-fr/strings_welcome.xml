@@ -1,0 +1,5 @@
+<resources>
+    <string name="wallpaper_preset_first_light">Aube</string>
+    <string name="wallpaper_preset_silk_tide">Soie</string>
+    <string name="welcome_intro">Connectez-vous avec votre compte Telegram. Choisissez un fond de discussion dans Apparence.</string>
+</resources>

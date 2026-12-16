@@ -173,6 +173,8 @@ internal fun MessageAnimationEasing.labelRes(): Int = when (this) {
 
 @StringRes
 internal fun wallpaperPresetNameRes(id: String): Int = when (id) {
+    "first-light" -> R.string.wallpaper_preset_first_light
+    "silk-tide" -> R.string.wallpaper_preset_silk_tide
     "lavender-flow" -> R.string.wallpaper_preset_lavender_flow
     "arctic-blue" -> R.string.wallpaper_preset_arctic_blue
     "mint-air" -> R.string.wallpaper_preset_mint_air

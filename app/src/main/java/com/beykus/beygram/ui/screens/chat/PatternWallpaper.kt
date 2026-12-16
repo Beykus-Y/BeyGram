@@ -34,6 +34,10 @@ internal fun PatternWallpaper(
     val colors = preset.colors(dark, amoled).map(::Color)
     val ink = Color(preset.patternInk(dark))
     val strength = (intensityPercent.coerceIn(0, 45) / 100f * 0.72f).coerceAtMost(0.33f)
+    if (preset.motif == WallpaperMotif.Alpine || preset.motif == WallpaperMotif.Silk) {
+        ScenicWallpaper(preset, intensityPercent, modifier)
+        return
+    }
     Canvas(modifier) {
         drawRect(
             brush = Brush.linearGradient(
@@ -70,6 +74,7 @@ private fun DrawScope.drawWallpaperMotif(motif: WallpaperMotif, ink: Color) {
     val rows = ceil(size.height / cell).toInt() + 1
     val thin = 1.35.dp.toPx()
     when (motif) {
+        WallpaperMotif.Alpine, WallpaperMotif.Silk -> return // full-frame, not tiled
         WallpaperMotif.Waves -> {
             for (row in 0..rows * 2) {
                 val y = row * cell * 0.57f

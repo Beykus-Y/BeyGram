@@ -1,7 +1,7 @@
 package com.beykus.beygram.data.appearance
 
 /** Original, built-in wallpapers rendered entirely in Compose; no images or network requests. */
-enum class WallpaperMotif { Waves, Dots, Orbits, Doodles, Leaves, Arches, Grid, Confetti }
+enum class WallpaperMotif { Waves, Dots, Orbits, Doodles, Leaves, Arches, Grid, Confetti, Alpine, Silk }
 
 data class WallpaperPresetSpec(
     val id: String,
@@ -39,6 +39,10 @@ private fun spec(
 
 /** Stable identifiers are persisted via `ChatWallpaper.Preset`. Never reorder by changing the IDs. */
 val WallpaperPresets: List<WallpaperPresetSpec> = listOf(
+    spec("first-light", WallpaperMotif.Alpine,
+        0xFFAFBDFF, 0xFFFFDED0, 0xFFB7B6ED, 0xFF131736, 0xFF574063, 0xFF141634, 0xFF403681, 0xFFCAB6FF),
+    spec("silk-tide", WallpaperMotif.Silk,
+        0xFFD8FAEE, 0xFFBDEBF4, 0xFFE0DCFF, 0xFF091D2B, 0xFF103640, 0xFF211F43, 0xFF275691, 0xFF85F5E0),
     spec("lavender-flow", WallpaperMotif.Waves,
         0xFFF9F4FF, 0xFFF1E7FF, 0xFFE8E4FF, 0xFF18132B, 0xFF272040, 0xFF19172F, 0xFF6A4FBB, 0xFFC5ACFF),
     spec("arctic-blue", WallpaperMotif.Arches,

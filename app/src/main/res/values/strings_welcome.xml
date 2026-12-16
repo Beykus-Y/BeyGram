@@ -1,0 +1,5 @@
+<resources>
+    <string name="wallpaper_preset_first_light">Рассвет</string>
+    <string name="wallpaper_preset_silk_tide">Шёлк</string>
+    <string name="welcome_intro">Войдите с аккаунтом Telegram. Фон для чатов можно выбрать в настройках оформления.</string>
+</resources>
