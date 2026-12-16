@@ -19,7 +19,7 @@ internal class PocPreviewSource(
     }
     private val source = GpuCameraPreviewSource(instrumentation.targetContext, owner, input, facing, rotation)
     val geometry = source.geometry
-    val failure = source.failure
+    fun observedProducerLoss(): Exception? = source.observedProducerLoss()
 
     fun open() = onMain {
         (owner.lifecycle as LifecycleRegistry).currentState = Lifecycle.State.STARTED

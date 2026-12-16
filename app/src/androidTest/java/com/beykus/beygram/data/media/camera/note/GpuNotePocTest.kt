@@ -10,6 +10,7 @@ import com.beykus.beygram.data.media.VIDEO_NOTE_MAX_MS
 import com.beykus.beygram.data.media.VideoNoteProcessor
 import com.beykus.beygram.data.media.camera.note.gpu.GPU_VIDEO_NOTE_MAX_CAPTURE_MS
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNoteWriter
+import com.beykus.beygram.data.media.camera.note.gpu.verifyGpuInterruptedTrackSpans
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -46,6 +47,24 @@ class GpuNotePocTest {
         assertFalse("Cancelled capture left a partial MP4", output.exists())
         GpuVideoNoteWriter.encodeTestPattern(output, 1_000L, ::testTone)
         checkPocTracks(output, GpuNotePoc.FPS)
+    }
+
+    @Test
+    fun interruptedProductionWriterFinalizesOnlyTheAlreadyMaskedPrefix() = withOutput { output ->
+        // Simulate CameraX loss after two seconds, with a four-second requested test pattern.
+        // The pixels/PCM are synthetic; the production codecs, EOS, muxer and inspector are real.
+        val frames = 2 * GpuVideoNoteFormat.FPS
+        val interrupted = GpuVideoNoteWriter.encodeTestPattern(
+            output, 4_000L, ::testTone, simulateCameraLossAfterFrames = frames
+        )
+        assertTrue(interrupted)
+        verifyGpuInterruptedTrackSpans(output)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val result = runBlocking { VideoNoteProcessor(context).inspectGpuOutput(output) }
+        assertTrue("Unexpected salvaged duration ${result.durationMs}", result.durationMs in 1_950L..2_100L)
+        assertTrue(result.maskVerified && result.firstVideoSampleIsSync)
+        val report = checkPocTracks(output, frames)
+        checkPocMask(output, listOf(0L, 1_000_000L, report.video.lastUs), synthetic = true)
     }
 
     @Test

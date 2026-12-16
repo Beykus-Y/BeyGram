@@ -193,6 +193,31 @@ internal suspend fun watchGpuVideoNoteOrigin(
     }
 }
 
+/** Post-origin worker completion may happen well before the duration cap (camera loss or codec failure). */
+internal suspend fun watchGpuVideoNoteCompletion(
+    timing: GpuCaptureTimingSource,
+    originNs: Long,
+    limitMs: Long,
+    nowNs: () -> Long,
+    ownsTake: () -> Boolean,
+    onElapsed: (Long) -> Unit,
+    onFinish: () -> Unit,
+) {
+    while (ownsTake()) {
+        currentCoroutineContext().ensureActive()
+        val elapsed = gpuVideoNoteElapsedMs(originNs, nowNs(), limitMs)
+        onElapsed(elapsed)
+        if (timing.captureTerminated || elapsed >= limitMs) {
+            onFinish()
+            return
+        }
+        delay(100L)
+    }
+}
+
+internal fun gpuVideoNoteNeedsPreview(previewRequested: Boolean, cameraInterrupted: Boolean): Boolean =
+    previewRequested || cameraInterrupted
+
 /** Кадр обрезается по кругу при обработке (маска в VideoNoteProcessor), поэтому запись кружков включена. */
 internal const val VIDEO_NOTE_RECORDING_ENABLED = true
 
@@ -1108,12 +1133,11 @@ internal class VideoNoteRecorder(
                         null
                     } else {
                         val result = selection.session.stop()
-                        if (current.settings.diagnosticsEnabled) {
-                            (selection.session as? GpuCaptureTimingSource)?.captureTiming?.let { timing ->
-                                VideoNoteDiagnostics.append(current.sessionName, timing.toDiagnosticEntry())
-                            }
+                        val timing = (selection.session as? GpuCaptureTimingSource)?.captureTiming
+                        if (current.settings.diagnosticsEnabled && timing != null) {
+                            VideoNoteDiagnostics.append(current.sessionName, timing.toDiagnosticEntry())
                         }
-                        result
+                        result to (timing?.cameraInterrupted == true)
                     }
                 }
             }
@@ -1141,8 +1165,8 @@ internal class VideoNoteRecorder(
                     return@withContext
                 }
                 outcome.fold(
-                    onSuccess = { result ->
-                        if (result == null || !shouldDeliverGpuVideoNoteResult(
+                    onSuccess = { capture ->
+                        if (capture == null || !shouldDeliverGpuVideoNoteResult(
                                 cancelRequested = cancel,
                                 discarded = current.discard,
                                 stillCurrent = stillCurrent
@@ -1150,6 +1174,7 @@ internal class VideoNoteRecorder(
                             finishGpuDiagnostic(current, cancelled = true, failed = false)
                             current.file.parentFile?.deleteRecursively()
                         } else {
+                            val (result, cameraInterrupted) = capture
                             val valid = result.isValidFor(current.file, minimumDurationMs = MIN_DURATION_SECONDS * 1000L)
                             if (!valid) {
                                 finishGpuDiagnostic(current, cancelled = false, failed = true)
@@ -1157,8 +1182,11 @@ internal class VideoNoteRecorder(
                                 onError(context.getString(R.string.recorder_save_failed))
                             } else {
                                 current.gpuResult = result
+                                // No auto-send for a partial take, even if the original gesture was tap-and-send.
+                                val preview = gpuVideoNoteNeedsPreview(current.previewFirst, cameraInterrupted)
                                 onTakeReady(current.file, current.settings, current.sessionName,
-                                    current.previewFirst, current.destination, result)
+                                    preview, current.destination, result)
+                                if (cameraInterrupted) onError(context.getString(R.string.video_note_gpu_interrupted_preview))
                             }
                         }
                     },
@@ -1342,7 +1370,7 @@ internal class VideoNoteRecorder(
                 },
                 onOrigin = { origin ->
                     started = true
-                    startClock(gpuOriginNs = origin)
+                    startGpuClock(currentAttempt, current, timing, origin)
                     recordStarted()
                 },
                 onStartupFailure = {
@@ -1356,17 +1384,33 @@ internal class VideoNoteRecorder(
         }
     }
 
-    /** Legacy starts at CameraX's Start event; GPU starts at the writer's first captured BOOTTIME frame. */
-    private fun startClock(gpuOriginNs: Long? = null) {
+    /** GPU starts at the writer's first captured BOOTTIME frame and shares the same cutoff. */
+    private fun startGpuClock(currentAttempt: Int, current: VideoTake, timing: GpuCaptureTimingSource, originNs: Long) {
+        timer?.cancel()
+        val limit = maxDurationMs
+        timer = scope.launch {
+            watchGpuVideoNoteCompletion(
+                timing = timing,
+                originNs = originNs,
+                limitMs = limit,
+                nowNs = SystemClock::elapsedRealtimeNanos,
+                ownsTake = {
+                    active && !current.discard && !current.gpuFinalizationStarted &&
+                        isCurrentGpuVideoNoteLifecycleCallback(currentAttempt, attempt, current, take)
+                },
+                onElapsed = { elapsedMs = it },
+                onFinish = { stop(preview = locked || canceling) },
+            )
+        }
+    }
+
+    /** Legacy starts at CameraX's Start event. */
+    private fun startClock() {
         startedAt = SystemClock.elapsedRealtime()
         timer?.cancel()
         timer = scope.launch {
             while (active) {
-                elapsedMs = if (gpuOriginNs == null) {
-                    SystemClock.elapsedRealtime() - startedAt
-                } else {
-                    gpuVideoNoteElapsedMs(gpuOriginNs, SystemClock.elapsedRealtimeNanos(), maxDurationMs)
-                }
+                elapsedMs = SystemClock.elapsedRealtime() - startedAt
                 if (elapsedMs >= maxDurationMs) {
                     stop(preview = locked)
                     break
