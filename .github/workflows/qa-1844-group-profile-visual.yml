@@ -1,0 +1,446 @@
+name: Verify the group profile attachments and member roles on Android 14
+on:
+  push:
+    branches: ['qa/1844-group-profile-visual']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SDK: '34'
+      BASELINE_PRODUCT: '7a64009c4c46e22485c3aa6368da3c7103697af5'
+      CANDIDATE_PRODUCT: '0157ece1ddad20968e6a44d6f677ab7bf3317f1d'
+      CANDIDATE_MERGE: '14970c1d35feb47618728bf9e2602fff70f19eef'
+      CANDIDATE_RUN: '49891711280'
+      FIXTURE_PATH: 'app/src/debug/java/com/beykus/beygram/ChatProfilePreviewHarnessActivity.kt'
+    steps:
+      - name: Check out only the exact unmodified baseline product sources
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE_PRODUCT }}
+          path: baseline
+          submodules: false
+          persist-credentials: false
+      - name: Pin the exact before and after sources and copy their shared fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p proof
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE_PRODUCT"
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/actions/runs/$CANDIDATE_RUN" > run.json
+          jq -e --arg head "$CANDIDATE_PRODUCT" '.head_sha == $head and .event == "pull_request" and (.conclusion == null or .conclusion == "success") and .workflow_id == 386697537 and .head_repository.full_name == "Beykus-Y/BeyGram"' run.json >/dev/null
+          gh api "$api/git/commits/$CANDIDATE_MERGE" > merge.json
+          gh api "$api/git/commits/$CANDIDATE_PRODUCT" > candidate.json
+          jq -e --arg base "$BASELINE_PRODUCT" --arg head "$CANDIDATE_PRODUCT" '.parents | map(.sha) == [$base, $head]' merge.json >/dev/null
+          test "$(jq -er .tree.sha merge.json)" = "$(jq -er .tree.sha candidate.json)"
+          printf 'before_product=%s\nafter_product=%s\nafter_merge=%s\nafter_run=%s\n' "$BASELINE_PRODUCT" "$CANDIDATE_PRODUCT" "$CANDIDATE_MERGE" "$CANDIDATE_RUN" > proof/source.txt
+          gh api -H 'Accept: application/vnd.github.raw+json' "$api/contents/$FIXTURE_PATH?ref=$CANDIDATE_PRODUCT" > candidate-fixture.kt
+          blob="$(gh api "$api/contents/$FIXTURE_PATH?ref=$CANDIDATE_PRODUCT" --jq '.sha')"
+          test "$(git -C baseline hash-object "$GITHUB_WORKSPACE/candidate-fixture.kt")" = "$blob"
+          sha256sum candidate-fixture.kt >> proof/source.txt
+          # Only this debug file is overlaid. The old UI receives the same owner and admin records
+          # through its former duplicate-admin input as well as through the real members fixture list.
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          path=Path('baseline')/os.environ['FIXTURE_PATH']
+          s=Path('candidate-fixture.kt').read_text()
+          needle='                    memberPreview = if (withAttachments && canList) demoMembers else emptyList(),'
+          assert s.count(needle) == 1
+          compatibility=(
+              '\n                    administratorCount = if (withAttachments && canList) 2 else null,'
+              '\n                    administrators = if (withAttachments && canList) demoMembers.take(2).map { member ->'
+              '\n                        com.beykus.beygram.domain.model.ProfileAdmin(member.userId, member.name,'
+              '\n                            member.role == ProfileMemberRole.Owner, member.tag)'
+              '\n                    } else emptyList(),'
+          )
+          path.write_text(s.replace(needle, needle + compatibility))
+          PY
+          test "$(git -C baseline diff --name-only)" = "$FIXTURE_PATH"
+          git -C baseline diff --check
+          sha256sum "baseline/$FIXTURE_PATH" >> proof/source.txt
+          printf 'before_product_changes=none; both APKs use identical fixture facts; baseline debug adapter projects same staff into former duplicate field\n' >> proof/source.txt
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Restore public Gradle dependencies only
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: true
+          gradle-home-cache-excludes: caches/build-cache-1
+      - name: Install exact compile platform and existing build toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdk" --licenses > "$RUNNER_TEMP/licenses.txt" 2>&1 || true
+          "$sdk" --install "platforms;android-36.1"
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup target add --toolchain 1.95.0 aarch64-linux-android
+          ndk="$(sed -n 's/.*ndkVersion = "\([^"]*\)".*/\1/p' baseline/app/build.gradle.kts | head -n 1)"
+          test -n "$ndk"
+          echo "BG_PROFILE_NDK=$ndk" >> "$GITHUB_ENV"
+      - name: Restore free runner Android OpenSSL dependency
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/beygram-openssl
+          key: beygram-openssl-${{ hashFiles('baseline/scripts/build-openssl-android.sh') }}-ndk${{ env.BG_PROFILE_NDK }}-arm64-v8a-${{ runner.os }}
+      - name: Build the baseline debug-only APK without account credentials
+        env:
+          BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
+        working-directory: baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon -PallowMissingTelegramCredentials=true -PdiagnosticsApiBaseUrl= :app:assembleDevDebug
+          mapfile -t apks < <(find app/build/outputs/apk/dev/debug -maxdepth 1 -name '*.apk')
+          [[ "${#apks[@]}" = 1 ]]
+          cp "${apks[0]}" ../BeyGram-baseline-debug.apk
+          (cd ..; sha256sum BeyGram-baseline-debug.apk >> proof/source.txt)
+      - name: Install candidate only after exact ordinary CI passes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          # Baseline compilation can run independently; no candidate APK execution before normal CI success.
+          for attempt in {1..7}; do
+            gh api "$api/actions/runs/$CANDIDATE_RUN" > run.json
+            state="$(jq -er .status run.json)"
+            [[ "$state" != "completed" ]] || break
+            [[ "$attempt" = 7 ]] || sleep 20
+          done
+          jq -e --arg head "$CANDIDATE_PRODUCT" '.head_sha == $head and .event == "pull_request" and .status == "completed" and .conclusion == "success" and .workflow_id == 386697537 and .head_repository.full_name == "Beykus-Y/BeyGram"' run.json >/dev/null
+          name="beygram-dev-debug-$CANDIDATE_MERGE"
+          gh api "$api/actions/runs/$CANDIDATE_RUN/artifacts" > artifacts.json
+          data="$(jq -er --arg name "$name" '[.artifacts[] | select(.name==$name and (.expired|not))] | if length==1 then .[0] else error("wrong artifact count") end' artifacts.json)"
+          id="$(jq -er .id <<<"$data")"
+          digest="$(jq -er .digest <<<"$data")"
+          gh api "$api/actions/artifacts/$id/zip" > candidate.zip
+          [[ "$digest" == "sha256:$(sha256sum candidate.zip | cut -d' ' -f1)" ]]
+          unzip -p candidate.zip BeyGram-dev-debug.apk > BeyGram-dev-debug.apk
+          test -s BeyGram-dev-debug.apk
+          printf 'after_artifact=%s\nafter_zip_digest=%s\n' "$id" "$digest" >> proof/source.txt
+          sha256sum BeyGram-dev-debug.apk >> proof/source.txt
+      - name: Prove the same offline group before and after
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-$SDK;google_apis;x86_64"
+          test -c /dev/kvm
+          # Standard ephemeral Ubuntu hosted runner; only grant the runner user access to KVM for this VM.
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          "$sdk/sdkmanager" --install emulator platform-tools "$image"
+          emulator -accel-check
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          timeout 45 "$sdk/avdmanager" create avd --name wallpaper --package "$image" --device pixel_2 </dev/null
+          test -s "$ANDROID_AVD_HOME/wallpaper.ini"
+          emulator -avd wallpaper -no-window -no-audio -no-snapshot -no-boot-anim \
+            -accel on -gpu swiftshader_indirect -port 5554 > "$RUNNER_TEMP/emulator.txt" 2>&1 &
+          pid=$!
+          finish() {
+            timeout 15 adb logcat -d -s 'BGProfileFixture:I' 'AndroidRuntime:E' '*:S' > proof/android-log.txt || true
+            cp "$RUNNER_TEMP/emulator.txt" proof/emulator.txt || true
+            kill "$pid" 2>/dev/null || true
+          }
+          trap finish EXIT
+          export ANDROID_SERIAL=emulator-5554
+          if ! timeout 300 bash -c '
+              while kill -0 "$1" 2>/dev/null; do
+                if [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; then exit 0; fi
+                sleep 3
+              done
+              exit 1
+            ' qa-boot "$pid"; then
+            tail -n 40 "$RUNNER_TEMP/emulator.txt"
+            exit 1
+          fi
+          actual="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+          echo "api=$actual" | tee -a proof/source.txt
+          test "$SDK" = "$actual"
+          guest_abis="$(adb shell getprop ro.product.cpu.abilist | tr -d '\r')"
+          echo "guest_abis=$guest_abis" | tee -a proof/source.txt
+          [[ ",$guest_abis," == *",arm64-v8a,"* ]]
+          # No external network or real credentials on the test guest.
+          adb root
+          timeout 30 adb wait-for-device
+          test "$(adb shell id -u | tr -d '\r')" = 0
+          adb shell 'iptables -I OUTPUT 1 ! -o lo -j REJECT && ip6tables -I OUTPUT 1 ! -o lo -j REJECT'
+          adb shell 'iptables -C OUTPUT ! -o lo -j REJECT && ip6tables -C OUTPUT ! -o lo -j REJECT'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          width=720 height=1560
+          adb shell settings put system font_scale 1.0
+          adb shell wm size 720x1560
+          adb shell wm density 320
+          adb shell settings put system screen_off_timeout 600000
+          adb shell settings put global animator_duration_scale 1
+          adb shell dumpsys SurfaceFlinger > "$RUNNER_TEMP/surfaceflinger.txt"
+          grep -m1 '^GLES:' "$RUNNER_TEMP/surfaceflinger.txt" | tee -a proof/source.txt
+          grep -im1 'SwiftShader' "$RUNNER_TEMP/surfaceflinger.txt" | tee -a proof/source.txt
+          printf 'fixture=synthetic chat/profile, drawn document thumbnail and invalid demo domain; no Telegram account or network\n' >> proof/source.txt
+          adb shell getprop ro.product.cpu.abi >> proof/source.txt
+          pkg=com.beykus.beygram.dev
+          component="$pkg/com.beykus.beygram.ChatProfilePreviewHarnessActivity"
+          capture_diagnostics() {
+            echo "Preview or screen capture failed: $1" >&2
+            timeout 10 adb shell dumpsys activity activities > proof/failure-activities.txt 2>&1 || true
+            timeout 10 adb shell dumpsys window > proof/failure-windows.txt 2>&1 || true
+            timeout 10 adb logcat -d -s 'AndroidRuntime:E' '*:S' > proof/failure-android-runtime.txt 2>&1 || true
+            tail -n 50 proof/failure-android-runtime.txt >&2
+            grep -Ei 'resumedActivity|mCurrentFocus|mFocusedApp' proof/failure-activities.txt proof/failure-windows.txt >&2 || true
+          }
+          dump() {
+            local label="$1"
+            timeout 18 adb shell uiautomator dump /sdcard/beygram-window.xml > /dev/null
+            timeout 10 adb exec-out cat /sdcard/beygram-window.xml > "proof/$label.xml"
+            test -s "proof/$label.xml"
+          }
+          find_node() {
+            python3 - "$@" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          path, options = sys.argv[1], sys.argv[2:]
+          for n in ET.parse(path).iter('node'):
+              text = n.get('text', '')
+              desc = n.get('content-desc', '')
+              if not any(text == target or desc == target or any(part.strip() == target for part in re.split(r'[,\\n]', text)) for target in options):
+                  continue
+              x1,y1,x2,y2 = map(int,re.findall(r'[0-9]+',n.get('bounds','')))
+              if x2 > x1 and y2 > y1:
+                  print((x1+x2)//2, (y1+y2)//2)
+                  break
+          else:
+              sys.exit(1)
+          PY
+          }
+          locate() {
+            local label="$1"
+            shift
+            local point=""
+            for attempt in 0 1 2 3; do
+              dump "$label"
+              if point="$(find_node "proof/$label.xml" "$@")"; then
+                printf '%s\n' "$point"
+                return 0
+              fi
+              adb shell input swipe "$((width / 2))" "$((height * 4 / 5))" "$((width / 2))" "$((height / 3))" 350
+              sleep 1
+            done
+            capture_diagnostics "$label missing: $*" >&2
+            return 1
+          }
+          start() {
+            local kind="$1" mode="$2"
+            adb shell am force-stop "$pkg"
+            timeout 30 adb shell am start -W -n "$component" --es kind "$kind" --es mode "$mode" --ez attachments true
+            sleep 4
+            if ! timeout 25 bash -c '
+              while true; do
+                if timeout 5 adb shell dumpsys activity activities > "$RUNNER_TEMP/preview-activities.txt" 2>&1 &&
+                    grep -Ei "(topResumedActivity|mResumedActivity|mTopResumedActivity)[[:space:]]*[:=]" "$RUNNER_TEMP/preview-activities.txt" |
+                    grep -F "$1 " >/dev/null; then
+                  grep -F "$1 " "$RUNNER_TEMP/preview-activities.txt" >> proof/resumed-activity.txt
+                  exit 0
+                fi
+                sleep 1
+              done
+            ' qa-preview "$component"; then
+              capture_diagnostics "No resumed QA activity for $kind $mode"
+              return 1
+            fi
+          }
+          shot() {
+            if ! timeout 15 adb exec-out screencap -p > "proof/$1.png" || ! test -s "proof/$1.png"; then
+              capture_diagnostics "capture $1"
+              return 1
+            fi
+          }
+          tap() {
+            local x y
+            read -r x y <<< "$1"
+            test -n "$x" && test -n "$y"
+            adb shell input tap "$x" "$y"
+            sleep 1.4
+          }
+          title='Команда «Маяк»'
+          open_group() {
+            local label="$1"
+            tap "$(locate "$label-chat" "$title")"
+            # Inspect the first settled viewport without scrolling it.
+            dump "$label"
+            find_node "proof/$label.xml" 'Перейти в чат'
+            shot "$label"
+          }
+          assert_absent() {
+            local label="$1"; shift
+            if find_node "proof/$label.xml" "$@" >/dev/null; then
+              echo "Unexpected visible control for $label: $*" >&2
+              return 1
+            fi
+          }
+          adb install -t BeyGram-baseline-debug.apk
+          adb shell pm path "$pkg"
+          start group Dark
+          open_group before-group
+          find_node proof/before-group.xml 'Тип'
+          # This proves the old search targets were below the initial viewport.
+          assert_absent before-group 'Медиа' 'Файлы' 'Ссылки'
+          adb shell input swipe 360 1210 360 438 390
+          sleep 1
+          dump before-scrolled
+          shot before-scrolled
+          find_node proof/before-scrolled.xml 'АДМИНИСТРАТОРЫ'
+          adb uninstall "$pkg"
+          adb install -t BeyGram-dev-debug.apk
+          adb shell pm path "$pkg"
+          start group Dark
+          adb logcat -c
+          open_group after-group
+          find_node proof/after-group.xml 'Медиа'
+          find_node proof/after-group.xml 'Файлы'
+          find_node proof/after-group.xml 'Ссылки'
+          find_node proof/after-group.xml 'Все участники · 42'
+          assert_absent after-group 'АДМИНИСТРАТОРЫ' 'Тип' 'Анна Орлова' 'Максим Петров'
+          if adb logcat -d -s 'BGProfileFixture:I' '*:S' | grep -Fq 'attachment kind='; then
+            echo "A shared-message search started before a tab tap" >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import re
+          import xml.etree.ElementTree as ET
+          def top(label):
+              for n in ET.parse('proof/after-group.xml').iter('node'):
+                  text=n.get('text','')
+                  if label == text or label in [t.strip() for t in re.split(r'[,\n]',text)]:
+                      return int(re.findall(r'\d+',n.get('bounds'))[1])
+              raise AssertionError(label)
+          assert max(top(s) for s in ('Медиа','Файлы','Ссылки')) < top('Все участники · 42')
+          PY
+          tap "$(find_node proof/after-group.xml 'Медиа')"
+          sleep 1
+          dump after-photo
+          shot after-photo
+          adb logcat -d -s 'BGProfileFixture:I' '*:S' > proof/tab-sequence.txt
+          grep -F 'attachment kind=Media anchor=0 newer=false' proof/tab-sequence.txt
+          if grep -Eq 'attachment kind=(Files|Links|Voice|Music)' proof/tab-sequence.txt; then
+            echo "Tapping Media also queried an unselected tab" >&2; exit 1
+          fi
+          tap "$(locate after-before-files 'Файлы')"
+          locate after-files 'План Маяка.pdf'
+          shot after-files
+          tap "$(locate after-before-links 'Ссылки')"
+          locate after-links 'https://example.invalid/lighthouse'
+          shot after-links
+          adb logcat -d -s 'BGProfileFixture:I' '*:S' > proof/tab-sequence.txt
+          grep -F 'attachment kind=Files anchor=0 newer=false' proof/tab-sequence.txt
+          grep -F 'attachment kind=Links anchor=0 newer=false' proof/tab-sequence.txt
+          if grep -Eq 'attachment kind=(Voice|Music)' proof/tab-sequence.txt; then
+            echo "An unselected audio tab was queried" >&2; exit 1
+          fi
+          tap "$(locate after-about-action 'О группе')"
+          locate after-about 'Обсуждаем дизайн, релизы и идеи для следующей недели.'
+          shot after-about
+          assert_absent after-about 'Тип' 'АДМИНИСТРАТОРЫ'
+          adb shell input swipe 360 500 360 1320 370
+          sleep 1
+          tap "$(locate after-members-action 'Все участники · 42')"
+          dump after-members
+          find_node proof/after-members.xml 'Анна Орлова'
+          find_node proof/after-members.xml 'Владелец'
+          find_node proof/after-members.xml 'Максим Петров'
+          find_node proof/after-members.xml 'Администратор'
+          find_node proof/after-members.xml 'Модератор'
+          find_node proof/after-members.xml 'Маша Смирнова'
+          find_node proof/after-members.xml 'Саша'
+          shot after-members
+          python3 - <<'PY'
+          import re
+          import xml.etree.ElementTree as ET
+          doc=ET.parse('proof/after-members.xml')
+          def row(name):
+              candidates=[]
+              for n in doc.iter('node'):
+                  if n.get('clickable') != 'true':
+                      continue
+                  labels=[a for child in n.iter('node') for a in re.split(r'[,\n]',child.get('text','') + ',' + child.get('content-desc','')) if a.strip()]
+                  if not any(a.strip() == name for a in labels): continue
+                  x1,y1,x2,y2=map(int,re.findall(r'\d+',n.get('bounds')))
+                  candidates.append(((x2-x1)*(y2-y1),set(t.strip() for t in labels)))
+              assert candidates, name
+              return min(candidates,key=lambda p:p[0])[1]
+          staff={'Владелец','Администратор'}
+          assert row('Анна Орлова') & staff == {'Владелец'}
+          assert row('Максим Петров') & staff == {'Администратор'}
+          assert 'Модератор' in row('Максим Петров')
+          assert not (row('Маша Смирнова') & staff or row('Саша') & staff)
+          PY
+          adb shell input keyevent KEYCODE_BACK
+          sleep 1.6
+          tap "$(locate after-return-action 'Перейти в чат')"
+          dump after-return
+          find_node proof/after-return.xml "$title"
+          find_node proof/after-return.xml 'Сообщение'
+          assert_absent after-return 'Перейти в чат'
+          shot after-return
+          start hidden Light
+          adb logcat -c
+          open_group after-permission-denied
+          find_node proof/after-permission-denied.xml 'Список участников скрыт'
+          assert_absent after-permission-denied 'Все участники · 42' 'Участники' 'Анна Орлова' 'Максим Петров' 'АДМИНИСТРАТОРЫ'
+          if adb logcat -d -s 'BGProfileFixture:I' '*:S' | grep -Fq 'members offset='; then
+            echo "Permission-denied fixture queried members" >&2
+            exit 1
+          fi
+          width=640 height=1136
+          adb shell settings put system font_scale 1.65
+          adb shell wm size "${width}x${height}"
+          start group Light
+          open_group after-compact
+          find_node proof/after-compact.xml 'Медиа'
+          tap "$(locate after-compact-members-action 'Все участники · 42')"
+          dump after-compact-members
+          find_node proof/after-compact-members.xml 'Владелец'
+          find_node proof/after-compact-members.xml 'Администратор'
+          shot after-compact-members
+          python3 - <<'PY'
+          from pathlib import Path
+          import struct
+          expected = {'before-group', 'before-scrolled', 'after-group', 'after-photo', 'after-files',
+                      'after-links', 'after-about', 'after-members', 'after-return', 'after-permission-denied',
+                      'after-compact', 'after-compact-members'}
+          found = {p.stem for p in Path('proof').glob('*.png')}
+          assert found == expected, (found - expected, expected - found)
+          for stem in sorted(expected):
+              raw = (Path('proof')/(stem+'.png')).read_bytes()
+              assert raw[:8] == b'\x89PNG\r\n\x1a\n' and len(raw) > 25000, stem
+              expected_size = (640,1136) if stem.startswith('after-compact') else (720,1560)
+              assert struct.unpack('>II',raw[16:24]) == expected_size, stem
+              print(stem, expected_size)
+          PY
+          adb logcat -d -s 'AndroidRuntime:E' '*:S' > proof/trace.txt
+          if grep -Eq 'FATAL EXCEPTION|ANR in' proof/trace.txt; then
+            cat proof/trace.txt >&2; exit 1
+          fi
+      - name: Upload original full-screen PNGs, touch assertions and source identity
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: group-profile-before-after-api34
+          path: proof/
+          if-no-files-found: error
+          retention-days: 7
