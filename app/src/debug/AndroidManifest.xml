@@ -12,5 +12,10 @@
             android:label="BeyGram Dictation Harness"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.BeyGram" />
+        <activity
+            android:name=".CameraCapturePreviewHarnessActivity"
+            android:exported="true"
+            android:label="BeyGram Camera Capture Harness"
+            android:theme="@style/Theme.BeyGram" />
     </application>
 </manifest>
