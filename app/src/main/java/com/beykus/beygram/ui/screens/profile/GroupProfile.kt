@@ -112,7 +112,8 @@ internal fun GroupProfileScreen(
     forwardToTopic: (suspend (Long, Long, Long) -> Result<Unit>)? = null,
     recipientRepository: TelegramRepository? = null,
     /** The shared-element transition back to the chat (#999); null keeps the plain navigation. */
-    profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null
+    profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null,
+    showChatReturnAction: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -245,6 +246,10 @@ internal fun GroupProfileScreen(
                         }) {
                             ProfileBadges(info)
                         }
+                    }
+                    if (showChatReturnAction) {
+                        Spacer(Modifier.height(14.dp))
+                        ChatProfileReturnAction(info.kind, onClick = onBack)
                     }
                 }
             }
@@ -379,24 +384,16 @@ private fun GroupTabRow(tabs: List<GroupTab>, selected: GroupTab, countText: (Gr
 private fun GroupMembers(info: ProfileInfo, isLoading: Boolean, observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit, onMembers: () -> Unit, onOpenUser: (Long) -> Unit) {
     val palette = beyGramPalette()
     if (!info.canListMembers) {
-        Text(stringResource(R.string.profile_members_hidden), color = palette.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp))
+        if (!isLoading) Text(stringResource(R.string.profile_members_hidden), color = palette.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp))
         return
     }
-    // Пока превью не пришло, показываем загрузку, а не одну кнопку «Все участники». Пустое превью без загрузки ничего не рисует.
-    if (info.memberPreview.isEmpty()) {
-        if (isLoading) Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(28.dp), color = palette.accent, strokeWidth = 2.dp)
-        }
-        return
-    }
+    // The preview may be empty even when TDLib allows the paged list. Keep the action reachable.
     Column(Modifier.padding(horizontal = 16.dp).clip(styledShape(20.dp)).background(palette.surface).padding(vertical = 4.dp)) {
         info.memberPreview.forEachIndexed { index, member ->
             if (index > 0) HorizontalDivider(color = palette.divider, modifier = Modifier.padding(start = 82.dp))
             MemberRow(member, observeFile, downloadFile) { onOpenUser(member.userId) }
         }
-        TextButton(onClick = onMembers, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.profile_members_all, info.memberCount ?: info.memberPreview.size), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        }
+        ProfileMembersLink(info.memberCount, onMembers)
     }
 }
 

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_action_return_chat">Ouvrir le chat</string>
+    <string name="profile_action_return_channel">Ouvrir le canal</string>
+    <string name="profile_members_all_unknown">Tous les membres</string>
+    <string name="profile_members_empty">Aucun membre disponible</string>
+    <string name="profile_members_load_more">Charger plus de membres</string>
+</resources>
