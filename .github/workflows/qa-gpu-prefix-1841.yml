@@ -10,22 +10,25 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       SDK: 34
-    timeout-minutes: 33
+    timeout-minutes: 15
     steps:
-      - name: Check out the exact PR head without external credentials or submodules
+      - name: Check out isolated Java companion and verify product ancestor
         uses: actions/checkout@v4
         with:
-          ref: 8bc9630f40fcea4b7bc70fbb4415beeb6be57f18
+          ref: ${{ github.sha }}
+          fetch-depth: 3
           persist-credentials: false
           submodules: false
       - name: Confirm checkout and create proof directory
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "8bc9630f40fcea4b7bc70fbb4415beeb6be57f18"
-          test "$(git rev-parse HEAD^{tree})" = "2f83da6a5404550e34d45658489322f586d7542b"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "260f4c2b212b0d129dcbe30d8c83b9795e570488"
+          test "$(git rev-parse HEAD^^)" = "8bc9630f40fcea4b7bc70fbb4415beeb6be57f18"
+          test "$(git rev-parse HEAD^^^{tree})" = "2f83da6a5404550e34d45658489322f586d7542b"
           mkdir -p proof
-          git rev-parse HEAD HEAD^{tree} > proof/test-checkout.txt
+          git rev-parse HEAD HEAD^ HEAD^^ HEAD^^^{tree} > proof/test-checkout.txt
       - name: Fetch only the exact successful in-repo pull request debug artifact
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,46 +53,47 @@ jobs:
           data="$(jq -er --arg name "$name" '[.artifacts[] | select(.name==$name and (.expired|not))] | if length==1 then .[0] else error("wrong artifact count") end' artifacts.json)"
           id="$(jq -er '.id' <<<"$data")"
           digest="$(jq -er '.digest' <<<"$data")"
-          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$id" = "17034792670"
+          test "$digest" = "sha256:d68197516a6fe0f464aa981a9509076327c5065bd2fefda4f6b8cb4181b0eaa8"
           gh api "$api/actions/artifacts/$id/zip" > debug.zip
           [[ "$digest" == "sha256:$(sha256sum debug.zip | cut -d' ' -f1)" ]]
           unzip -p debug.zip BeyGram-dev-debug.apk > BeyGram-dev-debug.apk
           test -s BeyGram-dev-debug.apk
           printf 'head=%s\nmerge=%s\nrun=%s\nartifact=%s\ndigest=%s\n' "$EXPECTED_HEAD" "$EXPECTED_MERGE" "$RUN_ID" "$id" "$digest" > proof/source.txt
           sha256sum BeyGram-dev-debug.apk | tee -a proof/source.txt
-      - name: Set up JDK 17 for instrumentation APK compilation only
+      - name: Set up JDK 17 for Java-only test companion
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
-      - name: Restore public Gradle dependencies
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
-        with:
-          cache-read-only: true
-      - name: Build only the compatible instrumentation test APK
+      - name: Build only standalone Java instrumentation with preinstalled SDK tools
         shell: bash
         run: |
           set -euo pipefail
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$sdk/sdkmanager" --install "platforms;android-36.1"
-          printf 'telegramApiId=0\ntelegramApiHash=\n' > secrets.properties
-          ./gradlew --no-daemon -PallowMissingTelegramCredentials=true :app:assembleDevDebugAndroidTest --dry-run > proof/test-task-graph.txt
-          if grep -Eq '^:app:(assemble|package|bundle|install)(DevDebug|ProdRelease)([[:space:]]|$)' proof/test-task-graph.txt; then
-            cat proof/test-task-graph.txt
-            echo "Refusing to rebuild a product APK; only the separate test APK is in scope."
-            exit 1
-          fi
-          ./gradlew --no-daemon -PallowMissingTelegramCredentials=true :app:assembleDevDebugAndroidTest
-          test ! -f app/build/outputs/apk/dev/debug/app-dev-debug.apk
-          mapfile -t test_apks < <(find app/build/outputs/apk/androidTest -name '*.apk' -type f)
-          test "${#test_apks[@]}" -eq 1
-          cp "${test_apks[0]}" Test.apk
+          tools_dir="$(find "$ANDROID_HOME/build-tools" -type f -name d8 -printf '%h\n' | sort -V | tail -n 1)"
+          platform="$(find "$ANDROID_HOME/platforms" -type f -name android.jar | sort -V | tail -n 1)"
+          test -n "$tools_dir" && test -s "$platform"
+          for tool in aapt d8 zipalign apksigner; do test -x "$tools_dir/$tool"; done
+          work="$RUNNER_TEMP/gpu-prefix-companion"
+          qa="$GITHUB_WORKSPACE/.github/qa/gpu-prefix-1841"
+          mkdir -p "$work/classes" "$work/dex" "$work/pkg"
+          javac -source 8 -target 8 -classpath "$platform" -d "$work/classes" "$qa/PrefixProof.java"
+          jar cf "$work/companion.jar" -C "$work/classes" .
+          "$tools_dir/d8" --lib "$platform" --min-api 29 --output "$work/dex" "$work/companion.jar"
+          "$tools_dir/aapt" package -f -M "$qa/AndroidManifest.xml" -I "$platform" -F "$work/pkg/unsigned.apk"
+          cp "$work/dex/classes.dex" "$work/pkg/"
+          (cd "$work/pkg"; "$tools_dir/aapt" add unsigned.apk classes.dex)
+          "$tools_dir/zipalign" -p -f 4 "$work/pkg/unsigned.apk" "$work/aligned.apk"
+          # Ephemeral companion certificate only. Neither the exact app APK nor any user key is modified.
+          keytool -genkeypair -alias test -keyalg RSA -keysize 2048 -dname "CN=Isolated Synthetic GPU Proof" \
+            -validity 2 -storetype PKCS12 -keystore "$work/qa.p12" -storepass android -keypass android
+          "$tools_dir/apksigner" sign --ks "$work/qa.p12" --ks-key-alias test --ks-pass pass:android \
+            --out "$GITHUB_WORKSPACE/Test.apk" "$work/aligned.apk"
+          "$tools_dir/apksigner" verify "$GITHUB_WORKSPACE/Test.apk"
+          "$tools_dir/aapt" dump badging "$GITHUB_WORKSPACE/Test.apk" > proof/test-badging.txt
+          grep -F "instrumentation: name='com.beykus.gpuprefixproof.PrefixProof' targetPackage='com.beykus.beygram.dev'" proof/test-badging.txt
           sha256sum Test.apk >> proof/source.txt
-          aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
-          test -x "$aapt"
-          "$aapt" dump badging Test.apk > proof/test-badging.txt
-          grep -F "instrumentation: name='androidx.test.runner.AndroidJUnitRunner' targetPackage='com.beykus.beygram.dev'" proof/test-badging.txt
-      - name: Run only the offline synthetic interrupted-prefix instrumentation
+      - name: Run one exact production codec scenario in the offline API 34 emulator
         shell: bash
         run: |
           set -euo pipefail
@@ -102,7 +106,7 @@ jobs:
             sudo chgrp "$(id -gn)" /dev/kvm
             sudo chmod g+rw /dev/kvm
           fi
-          "$sdk/sdkmanager" --install emulator platform-tools "$image"
+          "$sdk/sdkmanager" --install emulator platform-tools "$image" </dev/null
           emulator -accel-check
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
           mkdir -p "$ANDROID_AVD_HOME"
@@ -146,27 +150,29 @@ jobs:
           grep -im1 'SwiftShader' "$RUNNER_TEMP/surfaceflinger.txt" | tee -a proof/source.txt
           test "$(adb shell getprop ro.debuggable | tr -d '\r')" = 1
           adb install -t BeyGram-dev-debug.apk
+          mapfile -t installed < <(adb shell pm path com.beykus.beygram.dev | tr -d '\r' | sed -n 's/^package://p')
+          test "${#installed[@]}" -eq 1
+          device_apk_sha="$(adb shell sha256sum "${installed[0]}" | awk '{print $1}')"
+          printf 'installed_app_sha256=%s\n' "$device_apk_sha" >> proof/source.txt
+          test "$device_apk_sha" = "383ddb03dd0ad5db91add4c5eb9c51041f2841ee4e001a743074a60c9a66a0a4"
+          test "$(sha256sum BeyGram-dev-debug.apk | awk '{print $1}')" = "$device_apk_sha"
           adb install -t Test.apk
-          adb shell pm path com.beykus.beygram.dev
-          adb shell getprop ro.product.cpu.abi >> proof/source.txt
           adb shell pm list instrumentation > proof/instrumentations.txt
-          grep -F 'com.beykus.beygram.dev.test/androidx.test.runner.AndroidJUnitRunner (target=com.beykus.beygram.dev)' proof/instrumentations.txt
-          test_class='com.beykus.beygram.data.media.camera.note.GpuNotePocTest#interruptedProductionWriterFinalizesOnlyTheAlreadyMaskedPrefix'
-          # Stock Android 14 userdebug emulator supports adb-root instrumentation with its
-          # separate debug test certificate; do not re-sign or rewrite the pinned app APK.
+          grep -F 'com.beykus.gpuprefixproof/com.beykus.gpuprefixproof.PrefixProof (target=com.beykus.beygram.dev)' proof/instrumentations.txt
+          # Stock userdebug emulator instrumentation runs against the original app despite
+          # the separately compiled companion's ephemeral debug certificate.
           adb logcat -c
-          timeout 160 adb shell am instrument -w -r -e class "$test_class" \
-            com.beykus.beygram.dev.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee proof/instrumentation.txt
-          grep -Fx 'INSTRUMENTATION_STATUS: test=interruptedProductionWriterFinalizesOnlyTheAlreadyMaskedPrefix' proof/instrumentation.txt
-          grep -Fx 'INSTRUMENTATION_STATUS_CODE: 0' proof/instrumentation.txt
+          timeout 180 adb shell am instrument -w -r com.beykus.gpuprefixproof/com.beykus.gpuprefixproof.PrefixProof \
+            | tr -d '\r' | tee proof/instrumentation.txt
           grep -Fx 'INSTRUMENTATION_CODE: -1' proof/instrumentation.txt
-          if grep -E 'INSTRUMENTATION_FAILED|FAILURES!!!|INSTRUMENTATION_STATUS_CODE: -[12]|Process crashed' proof/instrumentation.txt; then exit 1; fi
-          printf '%s\n' 'Exact unmodified app APK deployed; one synthetic interrupted-prefix case, device camera and microphone not opened.' > proof/result.txt
-      - name: Keep source and test receipts
+          test "$(grep -Ec '^INSTRUMENTATION_RESULT: proof=BEYGRAM_GPU_PREFIX_PASS requested_ms=4000 video_frames=60 duration_ms=' proof/instrumentation.txt)" -eq 1
+          if grep -E 'BEYGRAM_GPU_PREFIX_FAIL|INSTRUMENTATION_FAILED|Process crashed' proof/instrumentation.txt; then exit 1; fi
+          grep -Fx 'INSTRUMENTATION_RESULT: scope=production symbols in exact app; synthetic frames/PCM; no camera, mic or Telegram account' proof/instrumentation.txt
+      - name: Retain exact artifact and codec proof receipts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gpu-prefix-api34-8bc9630f
+          name: gpu-prefix-api34-java-8bc9630f
           path: proof/
           retention-days: 7
           if-no-files-found: error

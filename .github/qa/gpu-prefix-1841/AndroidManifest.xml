@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.beykus.gpuprefixproof"
+    android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
+    <application android:debuggable="true" android:testOnly="true" android:label="Isolated GPU prefix proof" />
+    <instrumentation android:name="com.beykus.gpuprefixproof.PrefixProof"
+        android:targetPackage="com.beykus.beygram.dev" android:label="One synthetic GPU prefix test" />
+</manifest>
