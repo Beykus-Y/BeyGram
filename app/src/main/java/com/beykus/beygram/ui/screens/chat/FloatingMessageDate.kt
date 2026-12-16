@@ -6,6 +6,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
@@ -16,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -25,6 +32,7 @@ import com.beykus.beygram.data.appearance.ChatWallpaper
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.GlassPanel
 import com.beykus.beygram.ui.design.LocalDesignSystem
+import com.beykus.beygram.ui.design.styledShape
 import com.beykus.beygram.ui.design.usesGlassPanels
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -111,18 +119,38 @@ internal fun chatDaySeparators(
 
 @Composable
 internal fun ChatHistoryDateSeparator(day: LocalDate) {
-    val palette = beyGramPalette()
     val context = LocalContext.current
-    val shape = RoundedCornerShape(50)
-    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-        Text(
-            formatFloatingDay(context, day, LocalDate.now(), stringResource(R.string.chat_date_today), stringResource(R.string.chat_date_yesterday)),
-            color = palette.textSecondary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.clip(shape).background(palette.surface)
-                .border(1.dp, palette.divider, shape).padding(horizontal = 12.dp, vertical = 4.dp),
-        )
+    val label = formatFloatingDay(
+        context, day, LocalDate.now(), stringResource(R.string.chat_date_today), stringResource(R.string.chat_date_yesterday)
+    )
+    ChatEditorialDateLabel(label)
+}
+
+/** A date is a chapter marker, not a notification. Hairlines are decorative and never add focus stops. */
+@Composable
+internal fun ChatEditorialDateLabel(label: String) {
+    val palette = beyGramPalette()
+    val onWallpaper = LocalChatWallpaper.current != ChatWallpaper.None
+    val shape = styledShape(18.dp)
+    val color = chatEditorialLegibleColor(palette.textSecondary, palette.textPrimary, palette.surface, 4.5f)
+    val stroke = if (onWallpaper) palette.textSecondary.copy(alpha = 0.22f) else palette.divider
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+        val withRules = maxWidth >= 280.dp && fontScale <= 1.3f
+        Row(
+            Modifier.widthIn(max = 320.dp).then(if (withRules) Modifier.fillMaxWidth(0.82f) else Modifier)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (withRules) Spacer(Modifier.weight(1f).height(1.dp).background(stroke))
+            Text(
+                label, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp).clip(shape).background(palette.surface)
+                    .border(1.dp, stroke, shape).padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+            if (withRules) Spacer(Modifier.weight(1f).height(1.dp).background(stroke))
+        }
     }
 }
 
