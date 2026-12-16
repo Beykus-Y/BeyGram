@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
           submodules: false
       - name: Confirm checkout and create proof directory
@@ -24,12 +24,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "d9d41e3a9c5b0c06577fe509d0194d83e3e3bf0d"
-          test "$(git rev-parse HEAD^^)" = "260f4c2b212b0d129dcbe30d8c83b9795e570488"
-          test "$(git rev-parse HEAD^^^)" = "8bc9630f40fcea4b7bc70fbb4415beeb6be57f18"
-          test "$(git rev-parse HEAD^^^^{tree})" = "2f83da6a5404550e34d45658489322f586d7542b"
+          test "$(git rev-parse HEAD^)" = "f73a6a46e894ded0ce707f316d7d3b8b0eae9198"
+          test "$(git rev-parse HEAD^^)" = "d9d41e3a9c5b0c06577fe509d0194d83e3e3bf0d"
+          test "$(git rev-parse HEAD^^^)" = "260f4c2b212b0d129dcbe30d8c83b9795e570488"
+          test "$(git rev-parse HEAD~4)" = "8bc9630f40fcea4b7bc70fbb4415beeb6be57f18"
+          test "$(git rev-parse HEAD~4^{tree})" = "2f83da6a5404550e34d45658489322f586d7542b"
           mkdir -p proof
-          git rev-parse HEAD HEAD^ HEAD^^ HEAD^^^ HEAD^^^^{tree} > proof/test-checkout.txt
+          git rev-parse HEAD HEAD^ HEAD^^ HEAD^^^ HEAD~4 HEAD~4^{tree} > proof/test-checkout.txt
       - name: Fetch only the exact successful in-repo pull request debug artifact
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,13 +186,43 @@ jobs:
           test "$device_apk_sha" = "383ddb03dd0ad5db91add4c5eb9c51041f2841ee4e001a743074a60c9a66a0a4"
           test "$(sha256sum BeyGram-dev-debug.apk | awk '{print $1}')" = "$device_apk_sha"
           adb install -t Test.apk
-          adb shell pm list instrumentation > proof/instrumentations.txt
-          grep -F 'com.beykus.gpuprefixproof/com.beykus.gpuprefixproof.PrefixProof (target=com.beykus.beygram.dev)' proof/instrumentations.txt
+          timeout 20 adb shell pm list instrumentation > proof/instrumentations.txt
+          component="$(python3 - proof/instrumentations.txt <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          part = r"[A-Za-z_$][A-Za-z0-9_$]*"
+          qualified = part + r"(?:\." + part + r")*"
+          registered = re.compile(
+              rf"instrumentation:({qualified})/(\.?{qualified}) \(target=({qualified})\)"
+          )
+          expected_package = "com.beykus.gpuprefixproof"
+          expected_runner = expected_package + ".PrefixProof"
+          expected_target = "com.beykus.beygram.dev"
+          matches = []
+          for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+              match = registered.fullmatch(line)
+              if match is None:
+                  raise SystemExit(f"Malformed instrumentation registration: {line!r}")
+              package, component, target = match.groups()
+              runner = package + component if component.startswith(".") else component
+              if (package, runner, target) == (expected_package, expected_runner, expected_target):
+                  matches.append(f"{package}/{runner}")
+          if len(matches) != 1:
+              raise SystemExit(f"Expected exactly one registered prefix proof, found {len(matches)}")
+          print(matches[0])
+          PY
+          )"
+          printf 'runner=%s\n' "$component" | tee -a proof/source.txt
           # Stock userdebug emulator instrumentation runs against the original app despite
           # the separately compiled companion's ephemeral debug certificate.
           adb logcat -c
-          timeout 180 adb shell am instrument -w -r com.beykus.gpuprefixproof/com.beykus.gpuprefixproof.PrefixProof \
-            | tr -d '\r' | tee proof/instrumentation.txt
+          instrument_status=0
+          timeout 180 adb shell am instrument -w -r "$component" \
+            | tr -d '\r' | tee proof/instrumentation.txt || instrument_status=$?
+          timeout 20 adb logcat -d -t 600 > proof/guest-logcat.txt 2>&1 || true
+          test "$instrument_status" -eq 0
           grep -Fx 'INSTRUMENTATION_CODE: -1' proof/instrumentation.txt
           test "$(grep -Ec '^INSTRUMENTATION_RESULT: proof=BEYGRAM_GPU_PREFIX_PASS requested_ms=4000 video_frames=60 duration_ms=' proof/instrumentation.txt)" -eq 1
           if grep -E 'BEYGRAM_GPU_PREFIX_FAIL|INSTRUMENTATION_FAILED|Process crashed' proof/instrumentation.txt; then exit 1; fi
