@@ -1629,6 +1629,7 @@ fun ChatScreen(
             onJumpUnread = ::jumpToFirstUnread,
             onScheduled = { scheduledMessagesOpen = true },
             onChatSettings = { chatSettingsOpen = true },
+            onDictationSettings = dictation.openSettings,
             onStatistics = onStatistics,
             onExport = { exportOpen = true },
             onPinnedHeaderMeasured = { pinnedChrome.liveHeader = it },

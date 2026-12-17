@@ -10,6 +10,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -22,6 +23,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -41,6 +45,7 @@ import com.beykus.beygram.playback.CoexistenceAction
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.security.AppLockManager
 import com.beykus.beygram.ui.components.BeyGramDialog
+import com.beykus.beygram.ui.screens.settings.SpeechSettingsScreen
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -137,7 +142,12 @@ internal fun rememberComposerDictation(
     onDictationActive: () -> Unit,
 ): ChatDictation {
     var captureUnavailable by remember(owner.accountId, owner.chatId, owner.topicId) { mutableStateOf(false) }
+    // Changing language recreates only the idle capture session, not this window or the chat draft.
+    val speechSettingsOpen = remember(owner.accountId, owner.chatId, owner.topicId) { mutableStateOf(false) }
     LaunchedEffect(featureEnabled) { captureUnavailable = false }
+    LaunchedEffect(composerAvailable, microphoneBusy) {
+        if (!composerAvailable || microphoneBusy) speechSettingsOpen.value = false
+    }
     val session = rememberChatDictation(
         service = service,
         language = language,
@@ -148,6 +158,7 @@ internal fun rememberComposerDictation(
         microphoneBusy = microphoneBusy,
         secure = secure,
         composerAvailable = composerAvailable,
+        speechSettingsOpen = speechSettingsOpen,
         onPermissionDenied = { onError(R.string.voice_recorder_permission_denied) },
         onCaptureUnavailable = {
             captureUnavailable = true
@@ -179,6 +190,19 @@ internal fun rememberComposerDictation(
             onVoice(it)
         },
     )
+    if (speechSettingsOpen.value && composerAvailable && !microphoneBusy) {
+        val close = { speechSettingsOpen.value = false }
+        Dialog(
+            onDismissRequest = close,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+            ),
+        ) {
+            SpeechSettingsScreen(onBack = close, openLanguageOnEntry = true, secure = secure)
+        }
+    }
     val dictationMicActive = session.ui.value.phase == DictationPhase.Listening
     LaunchedEffect(session.ui.value.isActive) {
         if (session.ui.value.isActive) onDictationActive()
@@ -205,7 +229,11 @@ internal class ChatDictation(
     val insertPartial: () -> Unit,
     val editText: (String) -> Unit = {},
     val acceptText: () -> Boolean = { false },
+    val openSettings: (() -> Unit)? = null,
 )
+
+internal fun mayOpenDictationSettings(ui: DictationUiState, setupOpen: Boolean, permissionPending: Boolean): Boolean =
+    !ui.isActive && !setupOpen && !permissionPending
 
 internal class DictationChatBack(
     val back: () -> Unit,
@@ -319,6 +347,7 @@ internal fun rememberChatDictation(
     onVoice: (OutgoingMedia) -> Unit,
     canHandOffVoice: () -> Boolean = { true },
     composerAvailable: Boolean = true,
+    speechSettingsOpen: MutableState<Boolean>,
 ): ChatDictation = key(accountId, chatId, topicId, language) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -365,8 +394,10 @@ internal fun rememberChatDictation(
     var permissionPending by remember { mutableStateOf(false) }
     var pendingVoiceNoteStart by remember { mutableStateOf(false) }
     var modelReady by remember(session) { mutableStateOf(false) }
-    LaunchedEffect(session, enabled) {
-        if (enabled) {
+    LaunchedEffect(session, enabled, speechSettingsOpen.value) {
+        if (enabled && !speechSettingsOpen.value) {
+            // Matching language does not prove that the model stayed installed after visiting settings.
+            modelReady = false
             modelReady = session.inspectSetup() == null
         }
     }
@@ -403,6 +434,7 @@ internal fun rememberChatDictation(
                 captureConditions.set(captureConditions.get().copy(foreground = false))
                 permissionPending = false
                 pendingVoiceNoteStart = false
+                speechSettingsOpen.value = false
                 permissionRequest.cancel()
                 if (session.ui.value.phase == DictationPhase.Preparing || !session.ui.value.isActive) abandonTarget()
                 session.stopForLifecycle()
@@ -417,7 +449,7 @@ internal fun rememberChatDictation(
         }
     }
     fun requestMicrophone(voiceNote: Boolean = false) {
-        if (!canCapture() || permissionPending) return
+        if (!canCapture() || permissionPending || speechSettingsOpen.value) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             if (voiceNote) session.startVoiceNote() else session.startPreparedCapture()
         } else {
@@ -454,11 +486,22 @@ internal fun rememberChatDictation(
         )
     }
     fun requestVoiceNote() {
-        if (session.ui.value.isActive || setup != null || !canCapture() || permissionPending) return
+        if (session.ui.value.isActive || setup != null || !canCapture() || permissionPending || speechSettingsOpen.value) return
         onStartRequested()
         requestMicrophone(voiceNote = true)
     }
     val startVoiceNote: (() -> Unit)? = if (enabled && composerAvailable && modelReady) ::requestVoiceNote else null
+    val openSettings: (() -> Unit)? = if (
+        enabled && composerAvailable && !microphoneBusy && !speechSettingsOpen.value &&
+        mayOpenDictationSettings(ui, setup != null, permissionPending)
+    ) {
+        {
+            // Recheck the live session because a popup callback can outlast the idle snapshot.
+            if (canCapture() && mayOpenDictationSettings(session.ui.value, session.setup.value != null, permissionPending)) {
+                speechSettingsOpen.value = true
+            }
+        }
+    } else null
     ChatDictation(
         ui = session.ui,
         startVoiceNote = startVoiceNote,
@@ -473,5 +516,6 @@ internal fun rememberChatDictation(
         insertPartial = session::reviewPartial,
         editText = session::editReviewedText,
         acceptText = session::acceptReviewedText,
+        openSettings = openSettings,
     )
 }
