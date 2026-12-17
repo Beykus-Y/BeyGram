@@ -80,6 +80,7 @@ import com.beykus.beygram.ui.motion.staticToolbarTitleAlpha
 import com.beykus.beygram.ui.motion.windowProgress
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.data.media.OutgoingMediaImporter
@@ -149,8 +150,8 @@ fun ProfileScreen(
     autoDownloadFile: ((AutoDownloadRequest) -> Unit)? = null,
     /** Creates a device-specific E2E chat for a regular user; null hides the profile entry. */
     startSecretChat: (suspend (Long) -> Result<Long>)? = null,
-    /** Chat-level no-forwards restriction: music stays out of public playlists and MediaSession. */
-    protectedContent: Boolean = false,
+    /** Null means the originating chat is not known yet; never opt into unrestricted profile surfaces from it. */
+    protectedContent: Boolean? = null,
     onSecretChatOpened: (Long) -> Unit = {},
     /** The chat's library tracks, shown as a row when there are some. Null hides the row. */
     chatLibrary: ChatLibraryLink? = null,
@@ -165,6 +166,7 @@ fun ProfileScreen(
     profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null,
     profileGifts: List<com.beykus.beygram.domain.model.ReceivedGiftItem> = emptyList(),
     showChatReturnAction: Boolean = false,
+    chatHorizonEnabled: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -240,6 +242,7 @@ fun ProfileScreen(
         chatLibrary = chatLibrary, onOpenMessageEntity = onOpenMessageEntity,
         loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository,
         profileTransition = profileTransition, showChatReturnAction = showChatReturnAction && !isOwnProfile,
+        protectedContent = protectedContent, chatHorizonEnabled = chatHorizonEnabled && !isOwnProfile,
     ) else if (pendingPhoto == null) {
         // The identity block collapses with the real scroll offset: the avatar shrinks into the
         // compact toolbar identity and the title swaps in place of the static screen label (#999).
@@ -454,7 +457,8 @@ fun ProfileScreen(
         var toolbarHeightPx by remember { mutableIntStateOf(0) }
         val scrollBody: @Composable () -> Unit = {
             state.info?.let { info ->
-                val identityModifier = if (sceneC) {
+                val horizon = useChatProfileHorizon(chatHorizonEnabled, protectedContent, isOwnProfile || info.isSelf, sceneC)
+                val identityModifier = if (sceneC || horizon) {
                     Modifier.fillMaxWidth()
                 } else Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
                 Column(
@@ -462,7 +466,7 @@ fun ProfileScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     val avatarAtRest by remember { derivedStateOf { collapse.value <= 0f } }
-                    val avatarSlot: @Composable () -> Unit = {
+                    val avatarSlot: @Composable (Dp) -> Unit = { avatarSize ->
                     if (sceneC) {
                         val expandedLabel = stringResource(R.string.a11y_profile_photo_expanded_state)
                         val closeLabel = stringResource(R.string.a11y_profile_photo_collapse)
@@ -554,7 +558,7 @@ fun ProfileScreen(
                         },
                         contentAlignment = Alignment.Center
                     ) {
-                        TelegramAvatar(info.initials, palette.accent, 112.dp, info.photo, observeFile, downloadFile,
+                        TelegramAvatar(info.initials, palette.accent, avatarSize, info.photo, observeFile, downloadFile,
                             Modifier.clearAndSetSemantics {})
                     }
                     }
@@ -653,14 +657,25 @@ fun ProfileScreen(
                             pullDownPx = { stretch.distancePx },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            avatarSlot(); titleSlot(); statusSlot(); badgesSlot()
+                            avatarSlot(112.dp); titleSlot(); statusSlot(); badgesSlot()
                         }
+                    } else if (horizon) {
+                        val actionSlot: (@Composable () -> Unit)? = if (showChatReturnAction && !isOwnProfile) {
+                            { ChatProfileReturnAction(info.kind, enabled = !preparing && !saving, onClick = returnFromProfile) }
+                        } else null
+                        ChatProfileFrame(
+                            avatar = avatarSlot, title = titleSlot,
+                            status = statusSlot.takeUnless { compactStatus.isNullOrBlank() },
+                            badges = badgesSlot.takeIf { info.isVerified || info.isPremium },
+                            primaryAction = actionSlot,
+                            onIdentityHeightPx = { identityHeightPx = it },
+                        )
                     } else {
                         Column(
                             Modifier.fillMaxWidth().onSizeChanged { identityHeightPx = it.height },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            avatarSlot()
+                            avatarSlot(112.dp)
                             Spacer(Modifier.height(16.dp))
                             titleSlot()
                             if (!compactStatus.isNullOrBlank()) {
@@ -675,11 +690,12 @@ fun ProfileScreen(
                     Column(
                         Modifier.fillMaxWidth().then(
                             if (sceneC) Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                            else if (horizon) Modifier.padding(horizontal = 20.dp)
                             else Modifier
                         ),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                    if (showChatReturnAction && !isOwnProfile) {
+                    if (!horizon && showChatReturnAction && !isOwnProfile) {
                         Spacer(Modifier.height(14.dp))
                         ChatProfileReturnAction(info.kind, enabled = !preparing && !saving, onClick = returnFromProfile)
                     }
@@ -815,7 +831,7 @@ fun ProfileScreen(
                 }
                 if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
                 chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
-                if (sharedMessages != null) SharedMediaSection(info.id, info.sharedCounts, sharedMessages, observeFile, downloadFile, confirmExport, messageRights, forwardMessage, chats, onContentOpened, onOpenMessage, autoDownloadFile = autoDownloadFile, protectedContent = protectedContent, onOpenMessageEntity = onOpenMessageEntity, loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository)
+                if (sharedMessages != null) SharedMediaSection(info.id, info.sharedCounts, sharedMessages, observeFile, downloadFile, confirmExport, messageRights, forwardMessage, chats, onContentOpened, onOpenMessage, autoDownloadFile = autoDownloadFile, protectedContent = protectedContent != false, onOpenMessageEntity = onOpenMessageEntity, loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository)
             }
             // Hidden tabs are local navigation, not profile data. Keep their escape hatch available
             // when the profile is still loading or when its network refresh could not fill in info.

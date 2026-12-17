@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
@@ -106,8 +107,11 @@ internal fun GroupProfileScreen(
     /** The shared-element transition back to the chat (#999); null keeps the plain navigation. */
     profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null,
     showChatReturnAction: Boolean = false,
+    protectedContent: Boolean? = null,
+    chatHorizonEnabled: Boolean = false,
 ) {
     val palette = beyGramPalette()
+    val horizon = useChatProfileHorizon(chatHorizonEnabled, protectedContent, own = info.isSelf, photoScene = false)
     val design = LocalDesignSystem.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -160,10 +164,7 @@ internal fun GroupProfileScreen(
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(bottom = 28.dp)) {
             item(key = "header") {
-                Column(
-                    Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height }.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+                val avatarSlot: @Composable (Dp) -> Unit = { avatarSize ->
                     Box(
                         Modifier
                             .graphicsLayer {
@@ -190,61 +191,88 @@ internal fun GroupProfileScreen(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        TelegramAvatar(info.initials, palette.accent, 112.dp, info.photo, observeFile, downloadFile,
+                        TelegramAvatar(info.initials, palette.accent, avatarSize, info.photo, observeFile, downloadFile,
                             Modifier.clearAndSetSemantics {})
                     }
-                    Spacer(Modifier.height(16.dp))
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(title, color = palette.textPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .graphicsLayer {
-                                    alpha = expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady) *
-                                        (profileTransition?.headerVisibility() ?: 1f)
+                }
+                val titleSlot: @Composable () -> Unit = {
+                    Text(title, color = palette.textPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                alpha = expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady) *
+                                    (profileTransition?.headerVisibility() ?: 1f)
+                            }
+                            .onGloballyPositioned { coordinates ->
+                                val bounds = coordinates.boundsInWindow()
+                                val scrollOffset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
+                                val zeroBounds = bounds.translate(0f, scrollOffset)
+                                if (listState.firstVisibleItemIndex == 0) collapseGeometry.expandedTitleAtZero = zeroBounds
+                                if (profileTransition != null && transitionFingerprint != null) {
+                                    val visualBounds = collapseGeometry.compactTitle?.let { compact ->
+                                        if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
+                                    } ?: bounds
+                                    profileTransition.reportTitle(visualBounds, transitionFingerprint)
                                 }
-                                .onGloballyPositioned { coordinates ->
-                                    val bounds = coordinates.boundsInWindow()
-                                    val scrollOffset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
-                                    val zeroBounds = bounds.translate(0f, scrollOffset)
-                                    if (listState.firstVisibleItemIndex == 0) collapseGeometry.expandedTitleAtZero = zeroBounds
-                                    if (profileTransition != null && transitionFingerprint != null) {
-                                        val visualBounds = collapseGeometry.compactTitle?.let { compact ->
-                                            if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
-                                        } ?: bounds
-                                        profileTransition.reportTitle(visualBounds, transitionFingerprint)
-                                    }
+                            }
+                            .semantics { heading() })
+                }
+                val statusSlot: @Composable () -> Unit = {
+                    Box(
+                        Modifier
+                            .graphicsLayer {
+                                alpha = expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady) *
+                                    (profileTransition?.headerVisibility() ?: 1f)
+                            }
+                            .onGloballyPositioned { coordinates ->
+                                val bounds = coordinates.boundsInWindow()
+                                val scrollOffset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
+                                val zeroBounds = bounds.translate(0f, scrollOffset)
+                                if (listState.firstVisibleItemIndex == 0) collapseGeometry.expandedStatusAtZero = zeroBounds
+                                if (profileTransition != null && transitionFingerprint != null) {
+                                    val visualBounds = collapseGeometry.compactStatus?.let { compact ->
+                                        if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
+                                    } ?: bounds
+                                    profileTransition.reportStatus(visualBounds, transitionFingerprint)
                                 }
-                                .semantics { heading() })
-                        Spacer(Modifier.height(4.dp))
-                        Box(
-                            Modifier
-                                .graphicsLayer {
-                                    alpha = expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady) *
-                                        (profileTransition?.headerVisibility() ?: 1f)
-                                }
-                                .onGloballyPositioned { coordinates ->
-                                    val bounds = coordinates.boundsInWindow()
-                                    val scrollOffset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
-                                    val zeroBounds = bounds.translate(0f, scrollOffset)
-                                    if (listState.firstVisibleItemIndex == 0) collapseGeometry.expandedStatusAtZero = zeroBounds
-                                    if (profileTransition != null && transitionFingerprint != null) {
-                                        val visualBounds = collapseGeometry.compactStatus?.let { compact ->
-                                            if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
-                                        } ?: bounds
-                                        profileTransition.reportStatus(visualBounds, transitionFingerprint)
-                                    }
-                                }
-                        ) {
-                            ProfileSubtitle(info, lastSeenStyle)
-                        }
-                        Box(Modifier.graphicsLayer {
-                            alpha = expandedBadgesAlpha(collapse.value) * (profileTransition?.headerVisibility() ?: 1f)
-                        }) {
-                            ProfileBadges(info)
-                        }
+                            }
+                    ) {
+                        ProfileSubtitle(info, lastSeenStyle)
                     }
-                    if (showChatReturnAction) {
-                        Spacer(Modifier.height(14.dp))
-                        ChatProfileReturnAction(info.kind, onClick = onBack)
+                }
+                val badgeSlot: @Composable () -> Unit = {
+                    Box(Modifier.graphicsLayer {
+                        alpha = expandedBadgesAlpha(collapse.value) * (profileTransition?.headerVisibility() ?: 1f)
+                    }) {
+                        ProfileBadges(info)
+                    }
+                }
+                val actionSlot: (@Composable () -> Unit)? =
+                    if (showChatReturnAction) ({ ChatProfileReturnAction(info.kind, onClick = onBack) }) else null
+                val header = Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height }
+                if (horizon) {
+                    ChatProfileFrame(
+                        avatar = avatarSlot, title = titleSlot,
+                        status = statusSlot.takeIf { compactStatus.isNotBlank() },
+                        badges = badgeSlot.takeIf { info.isVerified || info.isPremium },
+                        primaryAction = actionSlot, modifier = header,
+                    )
+                } else {
+                    Column(
+                        header.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        avatarSlot(112.dp)
+                        Spacer(Modifier.height(16.dp))
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            titleSlot()
+                            Spacer(Modifier.height(4.dp))
+                            statusSlot()
+                            badgeSlot()
+                        }
+                        if (actionSlot != null) {
+                            Spacer(Modifier.height(14.dp))
+                            actionSlot()
+                        }
                     }
                 }
             }

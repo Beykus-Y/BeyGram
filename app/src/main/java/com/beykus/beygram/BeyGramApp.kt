@@ -2833,7 +2833,8 @@ internal fun BeyGramAppContent(
         val forwardArchivedChats by repository.archivedChats.collectAsStateWithLifecycle()
         val selectedChat by remember(repository, selectedChatId) { repository.observeChat(selectedChatId) }.collectAsStateWithLifecycle()
         // Chat information includes shared media; a protected chat must stay out of screenshots here too.
-        val chatInfoSecure = selectedChat?.let { it.isSecret || it.hasProtectedContent } == true
+        val chatInfoProtection = selectedChat?.let { it.isSecret || it.hasProtectedContent }
+        val chatInfoSecure = chatInfoProtection == true
         DisposableEffect(chatInfoSecure) {
             if (chatInfoSecure) changeSecureScreenClaims(1)
             onDispose { if (chatInfoSecure) changeSecureScreenClaims(-1) }
@@ -2951,7 +2952,7 @@ internal fun BeyGramAppContent(
                 onGifts = { profileId, self, title -> openGifts(profileId, self, title, AppRoute.ChatInfo) },
                 onSendGift = { profileId, title -> openGiftShop(profileId, title, AppRoute.ChatInfo) },
                 autoDownloadFile = repository::autoDownloadFile,
-                protectedContent = chatInfoSecure,
+                protectedContent = chatInfoProtection,
                 startSecretChat = repository::createSecretChat,
                 onSecretChatOpened = { chatId ->
                     selectedChatId = chatId
@@ -2959,7 +2960,8 @@ internal fun BeyGramAppContent(
                     routeName = AppRoute.Chat.name
                 },
                 profileGifts = chatShowcaseGifts,
-                showChatReturnAction = true)
+                showChatReturnAction = true,
+                chatHorizonEnabled = true)
         }
     }
 
