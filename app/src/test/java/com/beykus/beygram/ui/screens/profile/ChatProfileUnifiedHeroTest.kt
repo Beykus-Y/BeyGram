@@ -282,6 +282,89 @@ class ChatProfileUnifiedHeroTest {
     }
 
     @Test
+    fun narrowProfileAboutDisclosureDisappearsAtTheBottomClipAndRestoresItsAction() {
+        val app = RuntimeEnvironment.getApplication()
+        val more = app.getString(R.string.search_show_more)
+        val less = app.getString(R.string.music_show_less)
+        val appearance = AppearanceConfig(mode = ThemeMode.Amoled, designStyle = DesignStyle.LiquidGlass)
+        val profile = person.copy(
+            bio = (1..5).joinToString("\n") { "Biography line $it" },
+            phone = "+12025550146",
+            address = (1..26).joinToString("\n") { "Profile details row $it" },
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 2f)) {
+                BeyGramTheme(darkTheme = true, tokens = tokensFor(appearance, systemDark = false), design = rememberDesign(appearance)) {
+                    Box(Modifier.width(320.dp).height(400.dp)) {
+                        ProfileScreen(
+                            state = ProfileState(profile), isOwnProfile = false,
+                            observeFile = { MutableStateFlow(MediaFileState(id = it)) }, downloadFile = {},
+                            onBack = {}, onRefresh = {}, onEdit = {}, setPhoto = { Result.success(Unit) },
+                            lastSeenStyle = LastSeenStyle.Relative, accountId = "about-clip-fixture",
+                            protectedContent = false, chatHorizonEnabled = true, showChatReturnAction = true,
+                        )
+                    }
+                }
+            }
+        }
+        val scroll = compose.onNode(hasScrollAction())
+        fun offset(): Float = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        fun move(dy: Float) {
+            val before = offset()
+            scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
+            compose.waitUntil(5_000) { if (dy > 0) offset() > before else offset() < before }
+            compose.waitForIdle()
+        }
+        fun clickable(label: String) = hasText(label) and hasClickAction()
+        fun reveal(label: String) {
+            val match = clickable(label)
+            repeat(24) {
+                val viewport = scroll.fetchSemanticsNode().boundsInRoot
+                val bounds = compose.onAllNodes(match).fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+                if (bounds != null && bounds.width >= 48f && bounds.height >= 48f &&
+                    bounds.top >= viewport.top && bounds.bottom <= viewport.bottom
+                ) return
+                move(24f)
+            }
+            error("The actual disclosure never became fully reachable: $label")
+        }
+
+        reveal(more)
+        val show = compose.onNode(clickable(more))
+        val full = show.assertIsDisplayed().fetchSemanticsNode()
+        val staleClick = checkNotNull(full.config[SemanticsActions.OnClick].action)
+        val fullBounds = full.boundsInRoot
+        val edge = scroll.fetchSemanticsNode().boundsInRoot.bottom
+        val before = offset()
+        // Return toward the portrait by just enough to clip the lower half of the same visible button.
+        val travel = edge - fullBounds.top - fullBounds.height / 2f
+        assertTrue("Fixture can reach a partial bottom crop", travel > 0f && before >= travel)
+        move(-travel)
+        assertEquals(before - travel, offset(), 2f)
+        val expectedTop = fullBounds.top + (before - offset())
+        assertTrue(expectedTop < edge && expectedTop + fullBounds.height > edge)
+        compose.onNode(hasText(more) and (
+            hasClickAction() or SemanticsMatcher.keyIsDefined(SemanticsProperties.Focused)
+        )).assertDoesNotExist()
+        // An event cached before clipping must not toggle the now-hidden action.
+        compose.runOnIdle { staleClick() }
+
+        move(before - offset())
+        val restored = show.assertHasClickAction().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(restored.width >= 48f && restored.height >= 48f && restored.bottom <= edge)
+        val collapsedDocumentTop = restored.top + offset()
+        show.performClick()
+        reveal(less)
+        val collapse = compose.onNode(clickable(less)).assertIsDisplayed()
+        assertTrue(collapse.fetchSemanticsNode().boundsInRoot.top + offset() > collapsedDocumentTop + 24f)
+        collapse.performClick()
+        val returnTravel = before - offset()
+        if (kotlin.math.abs(returnTravel) >= 1f) move(returnTravel)
+        assertEquals(collapsedDocumentTop, show.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top + offset(), 2f)
+        compose.onNode(clickable(less)).assertDoesNotExist()
+    }
+
+    @Test
     fun longIntroKeepsFollowingActionsNearbyByDefaultAndExpandsOnRequest() {
         val app = RuntimeEnvironment.getApplication()
         // Explicit paragraphs make overflow independent of host font widths; short Phone must not add another action.

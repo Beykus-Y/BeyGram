@@ -1388,7 +1388,18 @@ internal fun ChatProfileIntroDetails(rows: List<ProfileDetailRow>) {
                         )
                     }
                     if (truncated || expanded) {
-                        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        val visibility = rememberHorizonControlVisibility()
+                        val colors = ButtonDefaults.textButtonColors()
+                        TextButton(
+                            onClick = visibility.guard { expanded = !expanded },
+                            enabled = visibility.interactive,
+                            modifier = Modifier.heightIn(min = 48.dp).then(visibility.modifier),
+                            // The partial edge is still painted with its original ink, just not actionable.
+                            colors = if (visibility.interactive) colors else colors.copy(
+                                disabledContainerColor = colors.containerColor,
+                                disabledContentColor = colors.contentColor,
+                            ),
+                        ) {
                             Text(stringResource(if (expanded) R.string.music_show_less else R.string.search_show_more))
                         }
                     }
