@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="recorder_light_unavailable">El flash no está disponible para esta cámara</string>
     <string name="recorder_torch_on">Activar el flash de la cámara</string>
@@ -1049,6 +1049,7 @@
     <string name="audio_details_section_title">Detalles del audio</string>
     <string name="audio_details_source_telegram">Telegram</string>
     <string name="audio_details_source_yandex">Yandex Music</string>
+    <string name="audio_details_source_soundcloud">SoundCloud</string>
     <string name="audio_details_source_local">Archivo local</string>
     <string name="audio_details_bitrate_exact">%1$d kbps</string>
     <string name="audio_details_bitrate_estimated">~%1$d kbps (est.)</string>

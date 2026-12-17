@@ -80,13 +80,17 @@ object ProviderTracks {
     fun tempoPriorByKey(key: String): Double? = tempoPriors.byKey(key)
 
     /** Whether [key] is a track of a source rather than a Telegram file. */
-    fun isProviderKey(key: String): Boolean = key.startsWith(YANDEX_TRACK_KEY_PREFIX)
+    fun isProviderKey(key: String): Boolean = ProviderSource.forKey(key) != null
 
     /** Address of the track's page on the service. It opens in the service's app or site. */
-    fun webLink(track: ProviderTrack): String = if (track.albumId.isNullOrBlank()) {
-        "$YANDEX_MUSIC_WEB/track/${track.trackId}"
-    } else {
-        "$YANDEX_MUSIC_WEB/album/${track.albumId}/track/${track.trackId}"
+    fun webLink(track: ProviderTrack): String = when (track.source) {
+        ProviderSource.SoundCloud -> track.shareUrl?.takeIf { it.isNotBlank() }
+            ?: "https://soundcloud.com/tracks/${track.trackId}"
+        ProviderSource.Yandex -> if (track.albumId.isNullOrBlank()) {
+            "$YANDEX_MUSIC_WEB/track/${track.trackId}"
+        } else {
+            "$YANDEX_MUSIC_WEB/album/${track.albumId}/track/${track.trackId}"
+        }
     }
 
     /** Opens the system share sheet with the track name and its link; Telegram chats are among the targets. */
@@ -164,6 +168,8 @@ object ProviderTracks {
 
     /** Likes or unlikes [track] in the service library. The local state changes at once and returns on failure. */
     suspend fun setLiked(context: Context, track: ProviderTrack, liked: Boolean): ProviderResult<Unit> {
+        // Only the account-backed source keeps likes. SoundCloud works anonymously and has no liked list.
+        if (track.source != ProviderSource.Yandex) return ProviderResult.Failure(MusicProviderFailure.Unavailable)
         val provider = MusicProviders.yandex(context) ?: return ProviderResult.Failure(MusicProviderFailure.Unavailable)
         val before = _liked.value[track.trackId]
         changeLikeState(track.trackId, liked)
@@ -213,7 +219,9 @@ object ProviderTracks {
         undoJob = scope.launch {
             delay(UNDO_WINDOW_MS)
             if (_pendingDislike.value?.trackId == track.trackId) _pendingDislike.value = null
-            withContext(Dispatchers.IO) { MusicProviders.yandex(app)?.setDisliked(track.trackId, true, track.albumId) }
+            if (ProviderSource.forKey(track.key) == ProviderSource.Yandex) {
+                withContext(Dispatchers.IO) { MusicProviders.yandex(app)?.setDisliked(track.trackId, true, track.albumId) }
+            }
         }
     }
 

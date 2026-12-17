@@ -135,7 +135,7 @@ internal fun ProviderTrackMenuItems(
             ProviderTracks.playNext(context, track)
         }
     )
-    if (showLike && liked != null) BeyGramPopoverItem(
+    if (showLike && liked != null && track.source == com.beykus.beygram.data.music.provider.ProviderSource.Yandex) BeyGramPopoverItem(
         text = stringResource(if (liked) R.string.music_provider_unlike else R.string.music_provider_like),
         leadingIcon = {
             Icon(
@@ -152,8 +152,9 @@ internal fun ProviderTrackMenuItems(
             }
         }
     )
+    val isYandexTrack = track.source == com.beykus.beygram.data.music.provider.ProviderSource.Yandex
     val startWave = ProviderWaves.fromTrack
-    if (startWave != null && track.isAvailable) BeyGramPopoverItem(
+    if (isYandexTrack && startWave != null && track.isAvailable) BeyGramPopoverItem(
         text = stringResource(R.string.music_provider_wave_track),
         leadingIcon = { Icon(Icons.Rounded.Radio, null, tint = palette.textSecondary) },
         onClick = {
@@ -186,7 +187,7 @@ internal fun ProviderTrackMenuItems(
         )
     }
     val startArtistWave = ProviderWaves.fromArtist
-    if (startArtistWave != null && track.isAvailable) track.artistRefs.forEach { ref ->
+    if (isYandexTrack && startArtistWave != null && track.isAvailable) track.artistRefs.forEach { ref ->
         val label = if (track.artistRefs.size == 1) {
             stringResource(R.string.music_provider_wave_artist)
         } else {

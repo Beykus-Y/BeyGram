@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="recorder_light_unavailable">Flash indisponible pour cet appareil photo</string>
     <string name="recorder_torch_on">Activer le flash de l’appareil photo</string>
@@ -1075,6 +1075,7 @@
     <string name="audio_details_section_title">Détails audio</string>
     <string name="audio_details_source_telegram">Telegram</string>
     <string name="audio_details_source_yandex">Yandex Music</string>
+    <string name="audio_details_source_soundcloud">SoundCloud</string>
     <string name="audio_details_source_local">Fichier local</string>
     <string name="audio_details_bitrate_exact">%1$d kbps</string>
     <string name="audio_details_bitrate_estimated">~%1$d kbps (est.)</string>

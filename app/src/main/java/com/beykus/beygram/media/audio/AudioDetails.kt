@@ -12,6 +12,7 @@ import java.io.File
 enum class AudioSourceOrigin {
     Telegram,
     YandexMusic,
+    SoundCloud,
     LocalFile,
 }
 
@@ -76,7 +77,10 @@ object AudioDetailsProbe {
     }
 
     internal fun resolveSourceOrigin(item: PlaybackItem): AudioSourceOrigin = when {
-        ProviderTracks.isProviderKey(item.key) -> AudioSourceOrigin.YandexMusic
+        ProviderTracks.isProviderKey(item.key) -> when (com.beykus.beygram.data.music.provider.ProviderSource.forKey(item.key)) {
+            com.beykus.beygram.data.music.provider.ProviderSource.SoundCloud -> AudioSourceOrigin.SoundCloud
+            else -> AudioSourceOrigin.YandexMusic
+        }
         item.origin != null -> AudioSourceOrigin.Telegram
         else -> AudioSourceOrigin.LocalFile
     }

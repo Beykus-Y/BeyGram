@@ -691,6 +691,8 @@ internal fun MusicFloatingChromeBar(
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     onGlass: Boolean,
+    soundCloudLabel: String = "",
+    showSoundCloud: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -759,6 +761,8 @@ internal fun MusicFloatingChromeBar(
                         selected = selectedSource,
                         providerLabel = providerLabel,
                         onSelect = onSelectSource,
+                        soundCloudLabel = soundCloudLabel,
+                        showSoundCloud = showSoundCloud,
                     )
                 } else {
                     Text(
@@ -820,6 +824,8 @@ internal fun MusicCompactSourcePill(
     selected: MusicHomeSource,
     providerLabel: String,
     onSelect: (MusicHomeSource) -> Unit,
+    soundCloudLabel: String = "",
+    showSoundCloud: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -846,6 +852,11 @@ internal fun MusicCompactSourcePill(
             label = providerLabel,
             selected = selected == MusicHomeSource.Provider,
             onClick = { onSelect(MusicHomeSource.Provider) },
+        )
+        if (showSoundCloud) MusicCompactSourceSegment(
+            label = soundCloudLabel,
+            selected = selected == MusicHomeSource.SoundCloud,
+            onClick = { onSelect(MusicHomeSource.SoundCloud) },
         )
     }
 }

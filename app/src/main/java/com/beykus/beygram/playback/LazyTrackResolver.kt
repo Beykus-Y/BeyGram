@@ -100,7 +100,7 @@ internal data class LazyFetchWindow(
 internal data class LazyTrackProgress(val fetching: Set<String> = emptySet(), val ready: Set<String> = emptySet())
 
 internal object LazyTrackRegistry {
-    private val sources: List<LazyTrackSource> = listOf(BotTrackResolver, YandexTrackResolver)
+    private val sources: List<LazyTrackSource> = listOf(BotTrackResolver, YandexTrackResolver, SoundCloudTrackResolver)
     private val _progress = MutableStateFlow(LazyTrackProgress())
 
     /** Changes whenever a fetch starts or ends, or a queue is reset, so the queue shows downloads as they happen. */
