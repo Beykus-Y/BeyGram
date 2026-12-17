@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.music
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -25,7 +26,7 @@ private val signedOut = MutableStateFlow<MusicProviderState>(MusicProviderState.
 /** Entered instead of Advanced, before any tab's refresh effect or secondary TDLib download scan. */
 @Composable
 internal fun SimpleMusicDestination(
-    accountId: String, telegram: TelegramRepository, onBack: () -> Unit, onSearch: () -> Unit,
+    accountId: String, telegram: TelegramRepository, onBack: () -> Unit,
     onSettings: () -> Unit, bottomInset: Boolean,
 ) {
     val context = LocalContext.current
@@ -55,13 +56,9 @@ internal fun SimpleMusicDestination(
     val selection = remember { SimplePlayIntent() }
     DisposableEffect(selection) { onDispose { selection.invalidate() } }
     val design = LocalDesignSystem.current
-    SimpleMusicHome(
-        recordings, loading = library == null, storageError = storageError,
-        onRetry = {
-            scope.launch { repo.retryReadIfCurrent(accountId) }
-        },
-        onBack = onBack, onSearch = onSearch, onSettings = onSettings,
-        onPlay = { recording ->
+    var searching by remember { mutableStateOf(false) }
+    BackHandler(enabled = searching) { searching = false }
+    val startPlayback: (SimpleRecording) -> Unit = { recording ->
             val intent = selection.begin()
             when (recording) {
                 is SimpleRecording.Telegram -> if (recording.track.origin?.accountId == accountId &&
@@ -86,8 +83,8 @@ internal fun SimpleMusicDestination(
                     } else context.showMusicToast(context.getString(R.string.music_play_none))
                 }
             }
-        },
-        bottomBar = {
+    }
+    val player: @Composable () -> Unit = {
             Column {
                 PreviewNowBar()
                 Box(Modifier.fillMaxWidth().padding(bottom = if (design.usesGlassPanels) 10.dp else 0.dp)
@@ -95,6 +92,16 @@ internal fun SimpleMusicDestination(
                     NowPlayingBar(bottomInset = bottomInset, floatingDock = design.usesGlassPanels)
                 }
             }
-        },
-    )
+    }
+    if (searching) {
+        key(uid, soundCloud) {
+            SimpleMusicSearchRoute(recordings, uid, yandex, soundCloud, onClose = { searching = false },
+                onPlay = startPlayback, bottomBar = player)
+        }
+    } else {
+        SimpleMusicHome(recordings, loading = library == null, storageError = storageError,
+            onRetry = { scope.launch { repo.retryReadIfCurrent(accountId) } },
+            onBack = onBack, onSearch = { searching = true }, onSettings = onSettings,
+            onPlay = startPlayback, bottomBar = player)
+    }
 }

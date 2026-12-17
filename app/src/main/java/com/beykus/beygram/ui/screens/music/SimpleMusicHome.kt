@@ -114,11 +114,11 @@ internal fun SimpleMusicHome(
 }
 
 @Composable
-private fun Byline(item: SimpleRecording, repeated: Set<Pair<String, String>>) {
+internal fun Byline(item: SimpleRecording, repeated: Set<Pair<String, String>>) {
     val source = if ((item.title.trim().lowercase() to item.artist.trim().lowercase()) in repeated) {
         when (item) {
             is SimpleRecording.Telegram -> stringResource(R.string.music_source_telegram)
-            is SimpleRecording.Catalog -> if (item.track.source == ProviderSource.SoundCloud) "SoundCloud" else "Yandex Music"
+            is SimpleRecording.Catalog -> if (item.track.source == ProviderSource.SoundCloud) "SoundCloud" else stringResource(R.string.yandex_library_title)
         }
     } else ""
     val label = listOf(item.artist, source).filter { it.isNotBlank() }.joinToString(" · ")

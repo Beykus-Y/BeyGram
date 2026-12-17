@@ -7,4 +7,7 @@
     <string name="simple_home_feature">Первым делом</string>
     <string name="simple_home_play">Слушать</string>
     <string name="simple_home_more">Ещё послушать</string>
+    <string name="simple_home_search_external">Найти в %1$s</string>
+    <string name="simple_home_search_partial">Часть каталогов сейчас недоступна. Найденные треки можно слушать.</string>
+    <string name="simple_home_search_empty">Совпадений пока нет.</string>
 </resources>

@@ -111,7 +111,7 @@ internal fun MyMusicScreen(
 ) {
     if (MusicHomeModeStore.observe() == MusicHomeMode.Simple) {
         androidx.compose.runtime.key(accountId) {
-            SimpleMusicDestination(accountId, telegram, onBack, { onSearch(MusicHomeSource.Telegram) },
+            SimpleMusicDestination(accountId, telegram, onBack,
                 onOpenSettings, miniPlayerBottomInset)
         }
         return
