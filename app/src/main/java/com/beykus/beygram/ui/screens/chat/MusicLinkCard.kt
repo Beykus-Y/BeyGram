@@ -155,6 +155,12 @@ private fun MusicLinkBody(
                 is ProviderResult.Success -> MusicLinkData.Playlist(result.value)
                 is ProviderResult.Failure -> MusicLinkData.Failed
             }
+            is YandexMusicTarget.PlaylistByOwner -> when (val result = provider.playlistByOwner(target.owner, target.kind)) {
+                is ProviderResult.Success -> MusicLinkData.Playlist(result.value)
+                is ProviderResult.Failure -> MusicLinkData.Failed
+            }
+            // An artist link opens its page natively; the chat keeps the plain address rather than a rich card.
+            is YandexMusicTarget.Artist -> MusicLinkData.Failed
         }
         if (loaded != MusicLinkData.Failed) MusicLinkCache.put(link.url, loaded)
         value = loaded

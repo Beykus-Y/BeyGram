@@ -99,6 +99,7 @@ import com.beykus.beygram.data.yandex.TextWaveOutcome
 import com.beykus.beygram.data.yandex.TextWavePlayOutcome
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexSearchSections
+import com.beykus.beygram.data.yandex.YandexSearchType
 import com.beykus.beygram.data.yandex.YandexWave
 import com.beykus.beygram.data.yandex.YandexWaveCatalog
 import com.beykus.beygram.data.yandex.YandexWaveSettings
@@ -114,6 +115,7 @@ import androidx.compose.material3.IconButton
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderAlbum
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderArtist
 import com.beykus.beygram.ui.screens.music.LocalOpenProviderPlaylist
+import com.beykus.beygram.ui.screens.music.LocalOpenProviderSearch
 import com.beykus.beygram.ui.screens.music.MusicSearchMessage
 import com.beykus.beygram.ui.screens.music.MusicSearchSection
 import com.beykus.beygram.ui.screens.music.MusicSearchSkeletonRows
@@ -483,6 +485,11 @@ class YandexMusicHost : ProviderMusicHost {
 
     override fun artistRef(artistId: String): String = YandexArtistRef.artist(artistId)
 
+    override fun searchRef(query: String, typeWire: String): String {
+        val type = YandexSearchType.fromWire(typeWire) ?: return ""
+        return YandexSearchRef.search(query, type)
+    }
+
     /**
      * Playlists opened from a link, by their screen reference. The screen's header and menu use them when the library
      * tab has not loaded the playlist yet. A few links are opened per session, so the map is cleared past 64 entries.
@@ -522,6 +529,16 @@ class YandexMusicHost : ProviderMusicHost {
         }
         YandexArtistRef.parseId(ref)?.let { artistId ->
             YandexArtistScreen(artistId = artistId, provider = provider, onBack = onBack, onOpenCollection = onOpenCollection)
+            return
+        }
+        YandexSearchRef.parse(ref)?.let { (type, searchQuery) ->
+            YandexSearchCategoryScreen(
+                query = searchQuery,
+                type = type,
+                provider = provider,
+                onBack = onBack,
+                onOpenCollection = onOpenCollection,
+            )
             return
         }
         val parsed = remember(ref) { YandexCollectionRef.parse(ref) }
@@ -933,6 +950,7 @@ class YandexMusicHost : ProviderMusicHost {
         val openAlbum = LocalOpenProviderAlbum.current
         val openArtist = LocalOpenProviderArtist.current
         val openPlaylist = LocalOpenProviderPlaylist.current
+        val openSearch = LocalOpenProviderSearch.current
         val shareSource = LocalPlaybackRepositorySource.current
         val chooserTitle = stringResource(R.string.music_provider_share_link)
         var pendingShare by remember(text, uid) { mutableStateOf<PendingProviderLinkShare?>(null) }
@@ -954,15 +972,36 @@ class YandexMusicHost : ProviderMusicHost {
         if (provider == null || !signedIn || text.isEmpty() || searchText != text || searchUid != uid) return
         val found = searchTracks
         val shown = if (limit != null) found?.take(limit) else found
+        // «Show all» opens the paginated category list; offered when a section fills its preview cap, so more may exist.
+        fun showAll(type: YandexSearchType): (() -> Unit)? = openSearch?.let { open -> { open(text, type.wire) } }
+        val sections = searchSections
+        val hasSectionResults = sections != null &&
+            (sections.artists.isNotEmpty() || sections.albums.isNotEmpty() || sections.playlists.isNotEmpty())
         MusicSearchSection(
             title = stringResource(R.string.yandex_search_title),
             onMore = if (limit != null && found != null && found.size > limit) onMore else null,
             carded = limit != null
         ) {
-            if (devSections) searchSections?.let { YandexSearchArtistsRow(it.artists, onOpenArtist = openArtist) }
+            if (devSections) sections?.let {
+                YandexSearchArtistsRow(
+                    artists = it.artists,
+                    onOpenArtist = openArtist,
+                    onShowAll = if (it.artists.size >= SEARCH_SECTION_LIMIT) showAll(YandexSearchType.ARTIST) else null,
+                )
+            }
             if (searchLoading) MusicSearchSkeletonRows()
             searchFailure?.let { MusicSearchMessage(stringResource(failureText(it))) }
-            if (found != null && found.isEmpty()) MusicSearchMessage(stringResource(R.string.yandex_search_empty))
+            // «Nothing found» only when no type has results: tracks may be empty while artists, albums or playlists are not.
+            if (found != null && found.isEmpty() && (!devSections || !hasSectionResults)) {
+                MusicSearchMessage(stringResource(R.string.yandex_search_empty))
+            }
+            if (devSections && found != null && found.isNotEmpty()) {
+                MusicGroupHeading(
+                    title = stringResource(R.string.yandex_search_section_tracks),
+                    actionLabel = if (found.size >= SEARCH_TRACK_LIMIT) stringResource(R.string.music_show_all) else null,
+                    onAction = { showAll(YandexSearchType.TRACK)?.invoke() },
+                )
+            }
             shown?.forEachIndexed { index, track ->
                 SearchTrackRow(
                     track = track,
@@ -976,9 +1015,17 @@ class YandexMusicHost : ProviderMusicHost {
                 )
             }
             if (devSections) {
-                searchSections?.let { sections ->
-                    YandexSearchAlbumsRow(sections.albums, onOpenAlbum = openAlbum)
-                    YandexSearchPlaylistsRow(sections.playlists, onOpenPlaylist = openPlaylist)
+                sections?.let { s ->
+                    YandexSearchAlbumsRow(
+                        albums = s.albums,
+                        onOpenAlbum = openAlbum,
+                        onShowAll = if (s.albums.size >= SEARCH_SECTION_LIMIT) showAll(YandexSearchType.ALBUM) else null,
+                    )
+                    YandexSearchPlaylistsRow(
+                        playlists = s.playlists,
+                        onOpenPlaylist = openPlaylist,
+                        onShowAll = if (s.playlists.size >= SEARCH_SECTION_LIMIT) showAll(YandexSearchType.PLAYLIST) else null,
+                    )
                 }
                 // A failed track search shows its own message; the sections do not repeat it.
                 if (searchSectionsFailed && searchFailure == null) {

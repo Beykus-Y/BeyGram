@@ -397,6 +397,21 @@ class YandexMusicProviderAccountTest {
         assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), result)
         assertNull(f.provider.pendingSignIn())
     }
+
+    @Test
+    fun catalogReadsOfSignedOutAccountAreRefusedWithoutRequest() = runBlocking {
+        val f = Fixture()
+        f.signIn("tokA", refresh = null)
+        f.provider.signOut()
+        // Each new catalog read goes through the same session guard, so a signed-out account never reaches the service.
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), f.provider.searchCategory("q", YandexSearchType.TRACK, 0, 10))
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), f.provider.artistFamiliar("5", 10))
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), f.provider.similarTracks("1", 10))
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), f.provider.playlistByOwner("owner", "1"))
+        // playlistByUuid tries the direct lookup then the own/followed fallbacks; all are refused while signed out,
+        // so no request is made and the lookup ends as NotFound (the caller then opens the browser).
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotFound), f.provider.playlistByUuid("uuid"))
+    }
 }
 
 private fun lyricsOf(token: String) = ProviderLyrics(lines = emptyList(), plainText = "text-$token", copyrightHolder = null)

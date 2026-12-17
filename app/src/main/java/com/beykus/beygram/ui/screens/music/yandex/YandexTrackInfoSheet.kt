@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,20 +30,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.music.provider.MusicProviderFailure
+import com.beykus.beygram.data.music.provider.ProviderArtwork
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexTrackDetails
+import com.beykus.beygram.playback.PlaybackLaunchContext
 import com.beykus.beygram.ui.components.BeyGramSheet
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.music.MusicEmptyText
 import com.beykus.beygram.ui.screens.music.MusicLoadingRow
 import com.beykus.beygram.ui.screens.music.MusicRetryRow
+import com.beykus.beygram.ui.screens.music.ProviderTrackRow
 import com.beykus.beygram.ui.screens.music.musicCard
 import com.beykus.beygram.ui.screens.music.rememberProviderCover
 import com.beykus.beygram.ui.screens.playback.TrackArtwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** The similar tracks shown under a track's credits; a tap plays the similar list from that track. */
+private const val SIMILAR_LIMIT = 20
+private val SIMILAR_LAUNCH = PlaybackLaunchContext(page = "track-info", card = "similar")
 
 /**
  * Catalog-only extended track metadata sheet (credits and editorial/release description).
@@ -56,10 +64,12 @@ internal fun YandexTrackInfoSheet(
     onDismiss: () -> Unit,
 ) {
     val palette = beyGramPalette()
+    val context = LocalContext.current
     var attempt by remember(track.trackId) { mutableStateOf(0) }
     var loading by remember(track.trackId) { mutableStateOf(true) }
     var details by remember(track.trackId) { mutableStateOf<YandexTrackDetails?>(null) }
     var failure by remember(track.trackId) { mutableStateOf<MusicProviderFailure?>(null) }
+    var similar by remember(track.trackId) { mutableStateOf<List<ProviderTrack>>(emptyList()) }
 
     LaunchedEffect(track.trackId, provider, attempt) {
         loading = true
@@ -69,6 +79,11 @@ internal fun YandexTrackInfoSheet(
             is ProviderResult.Failure -> failure = res.failure
         }
         loading = false
+    }
+
+    // Similar tracks are supplementary: a refusal just leaves the section out, it does not fail the sheet.
+    LaunchedEffect(track.trackId, provider) {
+        similar = (withContext(Dispatchers.IO) { provider.similarTracks(track.trackId, SIMILAR_LIMIT) } as? ProviderResult.Success)?.value.orEmpty()
     }
 
     BeyGramSheet(onDismissRequest = onDismiss) {
@@ -163,6 +178,31 @@ internal fun YandexTrackInfoSheet(
                                 .fillMaxWidth()
                                 .musicCard()
                                 .padding(14.dp),
+                        )
+                    }
+                }
+            }
+            if (similar.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.yandex_track_info_similar),
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .musicCard()
+                        .padding(vertical = 4.dp),
+                ) {
+                    similar.forEachIndexed { index, similarTrack ->
+                        ProviderTrackRow(
+                            track = similarTrack,
+                            onClick = if (similarTrack.isAvailable) {
+                                { ProviderArtwork.playTracks(context, similar, index, SIMILAR_LAUNCH) }
+                            } else {
+                                null
+                            },
                         )
                     }
                 }

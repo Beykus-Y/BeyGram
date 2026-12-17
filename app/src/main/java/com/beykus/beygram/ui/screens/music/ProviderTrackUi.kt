@@ -104,6 +104,12 @@ val LocalOpenProviderArtist = compositionLocalOf<((String) -> Unit)?> { null }
 val LocalOpenProviderPlaylist = compositionLocalOf<((ProviderPlaylist) -> Unit)?> { null }
 
 /**
+ * Opens the full, paginated results of one search category: the query and the source's type wire value (such as
+ * `track`, `artist`, `album`, `playlist`). Null where no category screen can open.
+ */
+val LocalOpenProviderSearch = compositionLocalOf<((String, String) -> Unit)?> { null }
+
+/**
  * Menu entries for one source track, shared by the collection screens and the player: play next, like or unlike,
  * open its album and share its link. The link is the only way a source track leaves the app; the file never does.
  * [onDismiss] closes the menu before the action runs. [showPlayNext] is off in the player, whose track already plays.

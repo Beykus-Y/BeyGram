@@ -1,7 +1,6 @@
 package com.beykus.beygram.data.yandex
 
 import com.beykus.beygram.data.music.provider.ProviderAlbum
-import com.beykus.beygram.data.music.provider.ProviderArtistRef
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import org.json.JSONArray
@@ -10,7 +9,8 @@ import org.json.JSONObject
 /**
  * One artist's page: the artist, popular tracks, albums and similar artists. [listeners] is `stats.lastMonthListeners`
  * and [bio] is `artist.description.text`. The shape is cross-checked against other clients (#1287 comment 7309295938,
- * §4); not yet a live answer, so every section is read defensively.
+ * §4); not yet a live answer, so every section is read defensively. [similarArtists] carry a cover when the service
+ * gives one, so the page can show their photos.
  */
 internal data class YandexArtistPage(
     val id: String,
@@ -18,7 +18,7 @@ internal data class YandexArtistPage(
     val coverUrl: String?,
     val popularTracks: List<ProviderTrack>,
     val albums: List<ProviderAlbum>,
-    val similarArtists: List<ProviderArtistRef>,
+    val similarArtists: List<YandexSearchArtist>,
     val listeners: Long? = null,
     val bio: String? = null,
     val alsoAlbums: List<ProviderAlbum> = emptyList(),
@@ -45,11 +45,7 @@ internal fun YandexApi.parseArtistPage(root: JSONObject, limit: Int): YandexArti
     val albums = objects("albums").mapNotNull { parseAlbum(it) }.take(cap)
     val alsoAlbums = objects("alsoAlbums").mapNotNull { parseAlbum(it) }.take(cap)
     val playlists = objects("playlists").mapNotNull { parsePlaylist(it, uid = "") }.take(cap)
-    val similarArtists = objects("similarArtists").mapNotNull { item ->
-        val similarId = item.idOf("id") ?: return@mapNotNull null
-        val similarName = item.optionalString("name") ?: return@mapNotNull null
-        ProviderArtistRef(similarId, similarName)
-    }.take(cap)
+    val similarArtists = objects("similarArtists").mapNotNull { parseSearchArtist(it) }.take(cap)
     val stats = result.optJSONObject("stats")
     val listeners = stats?.takeIf { it.has("lastMonthListeners") && !it.isNull("lastMonthListeners") }
         ?.optLong("lastMonthListeners")?.takeIf { it > 0 }
@@ -58,7 +54,7 @@ internal fun YandexApi.parseArtistPage(root: JSONObject, limit: Int): YandexArti
         bio = artist.optJSONObject("description")?.optionalString("text")?.takeIf { it.isNotBlank() },
         id = id,
         name = name,
-        coverUrl = coverUrl(artist.optJSONObject("cover")?.optionalString("uri")),
+        coverUrl = coverUrl(artist.optJSONObject("cover")?.optionalString("uri") ?: artist.optionalString("ogImage")),
         popularTracks = popularTracks,
         albums = albums,
         similarArtists = similarArtists,

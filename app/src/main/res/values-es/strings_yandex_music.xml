@@ -125,4 +125,10 @@
     <string name="yandex_track_info_empty">No hay detalles adicionales disponibles.</string>
     <string name="yandex_track_info_error">No se pudieron cargar los detalles de la pista.</string>
     <string name="yandex_settings_child_mode">Modo infantil (filtro explícito)</string>
+    <string name="yandex_search_section_tracks">Canciones</string>
+    <string name="yandex_artist_familiar">Canciones conocidas</string>
+    <string name="yandex_artist_singles">Sencillos</string>
+    <string name="yandex_artist_compilations">Recopilatorios</string>
+    <string name="yandex_album_related">Lanzamientos relacionados</string>
+    <string name="yandex_track_info_similar">Canciones similares</string>
 </resources>

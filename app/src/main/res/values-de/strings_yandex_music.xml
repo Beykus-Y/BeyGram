@@ -125,4 +125,10 @@
     <string name="yandex_track_info_empty">Keine weiteren Details verfügbar.</string>
     <string name="yandex_track_info_error">Titeldetails konnten nicht geladen werden.</string>
     <string name="yandex_settings_child_mode">Kindermodus (Explicit-Filter)</string>
+    <string name="yandex_search_section_tracks">Titel</string>
+    <string name="yandex_artist_familiar">Vertraute Titel</string>
+    <string name="yandex_artist_singles">Singles</string>
+    <string name="yandex_artist_compilations">Kompilationen</string>
+    <string name="yandex_album_related">Verwandte Veröffentlichungen</string>
+    <string name="yandex_track_info_similar">Ähnliche Titel</string>
 </resources>
