@@ -130,7 +130,7 @@ start() {
   adb shell am force-stop "$pkg"
   adb logcat -c
   adb shell am start -W -n "$component" --es kind "$kind" --es mode "$mode" \
-    --ez horizon "$hero" --ez attachments true --es locale "$locale" > "$RUNNER_TEMP/am-start.txt"
+    --ez horizon "$hero" --ez attachments true --es locale "$locale" "${@:5}" > "$RUNNER_TEMP/am-start.txt"
   test "$(awk '/^Status:/{print $2}' "$RUNNER_TEMP/am-start.txt")" = ok
   local pass=0 attempt
   for attempt in 1 2 3 4 5; do
@@ -201,6 +201,8 @@ assert_crash_free
 adb uninstall "$pkg"
 
 install_exact candidate
+
+run_static_profile() {
 start group Dark true
 enter "$group"
 node 'Перейти в чат' >/dev/null
@@ -393,4 +395,19 @@ shot group-compact-165-de-selector
 assert_crash_free
 line german_compact_165_selector_pass
 
-printf 'PROFILE_HORIZON_NATIVE_PASS api=%s protocol=2\n' "$SDK" | tee -a proof/scenarios.txt
+line static_profile_pass
+}
+
+# A failure in either surface retains its diagnostics and must never pass the combined gate.
+# Run each in its own errexit scope, not in an if/&& list that suppresses Bash errexit in functions.
+set +e
+( set -e; run_static_profile )
+static_rc=$?
+adb logcat -d -b crash > proof/static-crashes.txt 2>&1
+( set -e; source .github/qa/profile-horizon/run-cover.sh )
+cover_rc=$?
+adb logcat -d -b crash > proof/cover-crashes.txt 2>&1
+set -e
+line "static_rc=$static_rc cover_rc=$cover_rc"
+[[ "$static_rc" == 0 && "$cover_rc" == 0 ]]
+printf 'PROFILE_HORIZON_NATIVE_PASS api=%s protocol=3\n' "$SDK" | tee -a proof/scenarios.txt
