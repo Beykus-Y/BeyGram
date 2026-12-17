@@ -144,6 +144,7 @@ internal fun GroupProfileScreen(
     val details = profileRows(context, info, withSharedCounts = sharedMessages == null, includeIntro = !horizon)
     val hasDetails = details.isNotEmpty() || chatLibrary != null
     val canManage = onManage != null && info.groupAdmin?.canManageAnything == true
+    val hasSecondaryInfo = hasDetails || canManage || onStatistics != null
     val tabsIndex = 1 // The identity is the only lazy item before the sticky attachment strip.
     val nearEnd by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.let { it.index >= listState.layoutInfo.totalItemsCount - PREFETCH_ROWS } ?: true } }
     // Пока список дошёл до конца вкладки, грузим её страницы; первая страница вкладки грузится тем же путём.
@@ -282,6 +283,16 @@ internal fun GroupProfileScreen(
                         ChatProfileIntroDetails(intro)
                         if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
                         else if (!state.isLoading) ProfileMembersHidden()
+                        // The optional details/management stay above the sticky tabs, not behind paged history.
+                        if (tabs.isNotEmpty() && hasSecondaryInfo) {
+                            ProfileDetailsLink(detailsExpanded) { detailsExpanded = !detailsExpanded }
+                        }
+                        if (hasSecondaryInfo && (tabs.isEmpty() || detailsExpanded)) {
+                            if (canManage && onManage != null) GroupManagementEntry(info.kind, onManage)
+                            if (onStatistics != null) GroupStatisticsEntry(onStatistics)
+                            ProfileRowsCard(details, onOpenMessageEntity)
+                            chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
+                        }
                     }
                 } else {
                     Column(
@@ -325,14 +336,12 @@ internal fun GroupProfileScreen(
                     onOpenMedia = { viewing = it }, onOpenMessage = openMessage, onRetry = { scope.launch { window.loadOlder() } },
                     access = attachments, autoDownloadFile = autoDownloadFile, onOpenMessageEntity = onOpenMessageEntity)
             }
-            if ((!horizon && (info.canListMembers || !state.isLoading)) || (hasDetails && tabs.isNotEmpty()) ||
-                onStatistics != null || canManage
+            if (!horizon && (info.canListMembers || !state.isLoading || (hasDetails && tabs.isNotEmpty()) ||
+                    onStatistics != null || canManage)
             ) item(key = "group_shortcuts") {
                 Column {
-                    if (!horizon) {
-                        if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
-                        else if (!state.isLoading) ProfileMembersHidden()
-                    }
+                    if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
+                    else if (!state.isLoading) ProfileMembersHidden()
                     if (hasDetails && tabs.isNotEmpty()) {
                         ProfileDetailsLink(detailsExpanded) { detailsExpanded = !detailsExpanded }
                     }
@@ -340,7 +349,7 @@ internal fun GroupProfileScreen(
                     if (onStatistics != null) GroupStatisticsEntry(onStatistics)
                 }
             }
-            if (hasDetails && (tabs.isEmpty() || detailsExpanded)) item(key = "group_details") {
+            if (!horizon && hasDetails && (tabs.isEmpty() || detailsExpanded)) item(key = "group_details") {
                 Column {
                     ProfileRowsCard(details, onOpenMessageEntity)
                     chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }

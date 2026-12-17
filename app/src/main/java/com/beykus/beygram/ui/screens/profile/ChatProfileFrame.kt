@@ -36,6 +36,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -137,7 +139,7 @@ internal fun ChatProfileFrame(
                 Box(Modifier.fillMaxWidth().height(geometry.artworkHeight + geometry.avatar / 2),
                     contentAlignment = Alignment.BottomCenter) {
                     ChatProfileHorizonCover(
-                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(geometry.artworkHeight),
+                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(geometry.artworkHeight).clipToBounds(),
                         matte = matte, top = top, accent = palette.accent, coverMotionPermitted = coverMotionPermitted,
                         profileAudioPlayback = profileAudioPlayback,
                     )
@@ -250,9 +252,12 @@ private fun ChatProfileHorizonCover(
             cubicTo(0.87f * w, 0.08f * h, 0.95f * w, 0.04f * h, 1.09f * w, 0.11f * h)
         }
         val wash = Brush.verticalGradient(0f to top, 0.68f to lerp(matte, accent, 0.22f), 1f to matte)
+        // Stretch horizontally only: the transparent ellipse dies strictly before both vertical seams.
+        val atmosphereCenter = Offset(0.23f * w, 0.53f * h)
+        val atmosphereRadius = maxOf(1f, 0.43f * h)
         val atmosphere = Brush.radialGradient(
             0f to accent.copy(alpha = 0.27f), 0.46f to accent.copy(alpha = 0.09f), 1f to Color.Transparent,
-            center = Offset(0.23f * w, 0.58f * h), radius = maxOf(1f, 0.57f * w),
+            center = atmosphereCenter, radius = atmosphereRadius,
         )
         val ribbon = Brush.horizontalGradient(0f to Color.Transparent, 0.23f to accent.copy(alpha = 0.26f),
             0.60f to accent.copy(alpha = 0.10f), 1f to Color.Transparent)
@@ -266,7 +271,11 @@ private fun ChatProfileHorizonCover(
         var drawFailedThisCache = false
         onDrawBehind {
             drawRect(wash)
-            drawRect(atmosphere)
+            if (h > 3f) scale(
+                scaleX = maxOf(1f, (0.57f * w) / atmosphereRadius), scaleY = 1f, pivot = atmosphereCenter,
+            ) {
+                drawCircle(atmosphere, radius = atmosphereRadius, center = atmosphereCenter)
+            }
             drawPath(upper, ribbon, style = band)
             drawPath(lower, edge, style = line)
             if (animatedRenderer != null && !drawFailedThisCache && upperStroke != null && lowerStroke != null &&

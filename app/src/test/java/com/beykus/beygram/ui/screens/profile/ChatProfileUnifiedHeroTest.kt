@@ -1,6 +1,16 @@
 package com.beykus.beygram.ui.screens.profile
 
 import android.app.Application
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import com.beykus.beygram.R
 import com.beykus.beygram.canChangeChatProfileSound
 import com.beykus.beygram.domain.UiText
 import com.beykus.beygram.domain.model.ChatPreview
@@ -10,6 +20,7 @@ import com.beykus.beygram.domain.model.ProfilePresence
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
@@ -19,6 +30,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ChatProfileUnifiedHeroTest {
+    @get:Rule val compose = createComposeRule()
+
     private val person = ProfileInfo(id = 7L, title = "Profile", kind = ProfileKind.Person, ownIdentityKnown = true)
     private val chat = ChatPreview(7L, "Profile", "P", UiText.Raw(""), "", 0, 0L)
 
@@ -42,6 +55,29 @@ class ChatProfileUnifiedHeroTest {
         assertFalse(canChangeChatProfileSound(chat, person.copy(isBlocked = true)))
         assertFalse(canChangeChatProfileSound(chat, person.copy(ownIdentityKnown = false)))
         assertFalse(canChangeChatProfileSound(chat, person.copy(kind = ProfileKind.Bot, status = ProfilePresence.Bot)))
+    }
+
+    @Test
+    fun longIntroKeepsFollowingActionsNearbyByDefaultAndExpandsOnRequest() {
+        val app = RuntimeEnvironment.getApplication()
+        val words = "A long biography in a narrow profile. ".repeat(9)
+        compose.setContent {
+            Column(Modifier.width(260.dp)) {
+                ChatProfileIntroDetails(listOf(ProfileDetailRow("About", words)))
+                Text("Following actions")
+            }
+        }
+        val follow = compose.onNodeWithText("Following actions")
+        val expand = compose.onNodeWithText(app.getString(R.string.search_show_more))
+        expand.assertIsDisplayed()
+        val collapsedTop = follow.fetchSemanticsNode().boundsInRoot.top
+        expand.performClick()
+        val collapse = compose.onNodeWithText(app.getString(R.string.music_show_less))
+        collapse.assertIsDisplayed()
+        assertTrue(follow.fetchSemanticsNode().boundsInRoot.top > collapsedTop)
+        collapse.performClick()
+        expand.assertIsDisplayed()
+        assertEquals(collapsedTop, follow.fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
     @Test

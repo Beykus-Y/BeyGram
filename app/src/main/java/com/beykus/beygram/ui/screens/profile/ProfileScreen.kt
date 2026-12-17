@@ -1281,7 +1281,29 @@ internal fun ChatProfileIntroDetails(rows: List<ProfileDetailRow>) {
     if (rows.isEmpty()) return
     Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 468.dp).fillMaxWidth()) {
-            for (row in rows) InfoRow(row.label, row.value)
+            val palette = beyGramPalette()
+            val summaryLines = if (LocalDensity.current.fontScale >= 1.3f) 2 else 3
+            for (row in rows) {
+                var expanded by rememberSaveable(row.label, row.value) { mutableStateOf(false) }
+                var truncated by remember(row.label, row.value, summaryLines) { mutableStateOf(false) }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp)) {
+                    Text(row.label, color = palette.accentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
+                    SelectionContainer {
+                        Text(
+                            row.value, color = palette.textPrimary, fontSize = 16.sp, lineHeight = 22.sp,
+                            maxLines = if (expanded) Int.MAX_VALUE else summaryLines,
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { if (!expanded) truncated = it.hasVisualOverflow },
+                        )
+                    }
+                    if (truncated || expanded) {
+                        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(stringResource(if (expanded) R.string.music_show_less else R.string.search_show_more))
+                        }
+                    }
+                }
+            }
         }
     }
 }
