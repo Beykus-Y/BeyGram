@@ -18,6 +18,8 @@ import org.robolectric.annotation.Config
 /** Protects the launcher, sharing and lock boundaries using the variant's merged Android manifest. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
+// Robolectric 4.17 resolves the real merged manifest through the Int flag overload.
+@Suppress("DEPRECATION")
 class LauncherEntryPointTest {
     @Test
     fun onlyMainActivityIsAnEnabledExportedLauncherEntryOnFreshInstall() {
@@ -37,7 +39,7 @@ class LauncherEntryPointTest {
         assertEquals(R.mipmap.ic_launcher, entry.applicationInfo.icon)
         val metadata = app.packageManager.getActivityInfo(
             ComponentName(app.packageName, entry.name),
-            PackageManager.ComponentInfoFlags.of(PackageManager.GET_META_DATA.toLong()),
+            PackageManager.GET_META_DATA,
         ).metaData
         // Android discovers the Direct Share targets on the launcher entry. A future alias must carry this metadata.
         assertEquals(R.xml.sharing_shortcuts, metadata?.getInt("android.app.shortcuts"))
@@ -67,9 +69,9 @@ class LauncherEntryPointTest {
         assertEquals(expected, findRoutes(Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg")))
 
         // Existing explicit notifications and shortcut intents target this activity by component, not launcher label.
-        val mainInfo = pm.getActivityInfo(ComponentName(app, MainActivity::class.java), PackageManager.ComponentInfoFlags.of(0))
+        val mainInfo = pm.getActivityInfo(ComponentName(app, MainActivity::class.java), 0)
         assertTrue(mainInfo.enabled)
-        val lock = pm.getActivityInfo(ComponentName(app, AppLockActivity::class.java), PackageManager.ComponentInfoFlags.of(0))
+        val lock = pm.getActivityInfo(ComponentName(app, AppLockActivity::class.java), 0)
         assertTrue(lock.enabled)
         assertFalse(lock.exported)
     }
