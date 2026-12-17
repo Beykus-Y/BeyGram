@@ -341,6 +341,10 @@ internal class YandexMusicProvider(
     suspend fun searchAll(query: String, trackLimit: Int, sectionLimit: Int): ProviderResult<YandexSearchAll> =
         withSession { s -> api.searchAll(s.accessToken, s.uid, query, trackLimit, sectionLimit) }
 
+    /** More results stay with the sign-in that opened this search, even after the same account signs back in. */
+    suspend fun searchTrackPage(query: String, page: Int, expectedGeneration: Long): ProviderResult<YandexTrackSearchPage> =
+        withSessionGen(expectedGeneration) { s, _ -> api.searchTrackPage(s.accessToken, query, page) }
+
     /** An artist's studio albums, newest first (DEV). Read-only; the account comes from the session. */
     suspend fun artistAlbums(artistId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
         withSession { s -> api.artistAlbums(s.accessToken, artistId, limit) }

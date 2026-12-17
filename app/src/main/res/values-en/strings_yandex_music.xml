@@ -125,4 +125,7 @@
     <string name="yandex_track_info_empty">No additional details available.</string>
     <string name="yandex_track_info_error">Could not load track details.</string>
     <string name="yandex_settings_child_mode">Child mode (explicit filter)</string>
+    <string name="yandex_search_all_tracks">All tracks</string>
+    <string name="yandex_search_back_to_overview">All results</string>
+    <string name="yandex_search_tracks_limit">Only the first set of results is shown. Refine your search to find more.</string>
 </resources>

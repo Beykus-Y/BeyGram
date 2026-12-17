@@ -43,11 +43,14 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,6 +102,7 @@ import com.beykus.beygram.data.yandex.TextWaveOutcome
 import com.beykus.beygram.data.yandex.TextWavePlayOutcome
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexSearchSections
+import com.beykus.beygram.data.yandex.YandexTrackSearchBrowse
 import com.beykus.beygram.data.yandex.YandexWave
 import com.beykus.beygram.data.yandex.YandexWaveCatalog
 import com.beykus.beygram.data.yandex.YandexWaveSettings
@@ -951,23 +955,69 @@ class YandexMusicHost : ProviderMusicHost {
             if (provider == null || uid == null) clearSearch() else ensureSearch(provider, text, uid, devSections)
         }
 
+        val yandex = provider as? YandexMusicProvider
+        val generation = yandex?.accountIdentity()?.takeIf { it.uid == uid }?.generation
+        val trackBrowse = remember(text, uid, generation, devSections) { mutableStateOf<YandexTrackSearchBrowse?>(null) }
+        val trackJob = remember(trackBrowse) { mutableStateOf<Job?>(null) }
+        val trackScope = rememberCoroutineScope()
+        DisposableEffect(trackJob) { onDispose { trackJob.value?.cancel() } }
+
+        fun requestTrackPage() {
+            if (!devSections || searchText != text || searchUid != uid || yandex == null || generation == null ||
+                yandex.accountIdentity()?.generation != generation
+            ) return
+            val current = trackBrowse.value ?: YandexTrackSearchBrowse()
+            if (current.loading) return
+            val page = current.nextPage ?: return
+            trackBrowse.value = current.begin()
+            trackJob.value = trackScope.launch {
+                val result = yandex.searchTrackPage(text, page, generation)
+                if (yandex.accountIdentity()?.generation == generation) {
+                    trackBrowse.value = trackBrowse.value?.complete(page, result)
+                }
+            }
+        }
+
         if (provider == null || !signedIn || text.isEmpty() || searchText != text || searchUid != uid) return
-        val found = searchTracks
+        val browse = trackBrowse.value
+        val found = browse?.tracks ?: searchTracks
         val shown = if (limit != null) found?.take(limit) else found
         MusicSearchSection(
             title = stringResource(R.string.yandex_search_title),
             onMore = if (limit != null && found != null && found.size > limit) onMore else null,
             carded = limit != null
         ) {
-            if (devSections) searchSections?.let { YandexSearchArtistsRow(it.artists, onOpenArtist = openArtist) }
-            if (searchLoading) MusicSearchSkeletonRows()
-            searchFailure?.let { MusicSearchMessage(stringResource(failureText(it))) }
-            if (found != null && found.isEmpty()) MusicSearchMessage(stringResource(R.string.yandex_search_empty))
+            if (browse == null) {
+                if (devSections) searchSections?.let { YandexSearchArtistsRow(it.artists, onOpenArtist = openArtist) }
+                if (searchLoading) MusicSearchSkeletonRows()
+                searchFailure?.let { MusicSearchMessage(stringResource(failureText(it))) }
+                val hasOtherHits = devSections && searchSections?.let {
+                    it.artists.isNotEmpty() || it.albums.isNotEmpty() || it.playlists.isNotEmpty()
+                } == true
+                if (found != null && found.isEmpty() && !hasOtherHits) {
+                    MusicSearchMessage(stringResource(R.string.yandex_search_empty))
+                }
+            } else {
+                TextButton(
+                    onClick = {
+                        trackJob.value?.cancel()
+                        trackBrowse.value = null
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.yandex_search_back_to_overview)) }
+                if (browse.tracks.isEmpty() && !browse.loading && browse.failure == null) {
+                    MusicSearchMessage(stringResource(R.string.yandex_search_empty))
+                }
+            }
             shown?.forEachIndexed { index, track ->
                 SearchTrackRow(
                     track = track,
                     onClick = if (onPlay != null && track.isAvailable) {
-                        { startPlayback(found.orEmpty(), index, onPlay) }
+                        {
+                            if (browse == null || yandex?.accountIdentity()?.generation == generation) {
+                                startPlayback(found.orEmpty(), index, onPlay)
+                            }
+                        }
                     } else {
                         null
                     },
@@ -975,7 +1025,21 @@ class YandexMusicHost : ProviderMusicHost {
                     onShare = ::shareTrack
                 )
             }
-            if (devSections) {
+            if (browse != null) {
+                if (browse.loading) MusicSearchSkeletonRows()
+                browse.failure?.let { MusicSearchMessage(stringResource(failureText(it))) }
+                if (browse.nextPage != null && !browse.loading) {
+                    TextButton(onClick = ::requestTrackPage, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(if (browse.failure != null) R.string.yandex_library_retry else R.string.search_show_more))
+                    }
+                }
+                if (browse.limitReached) MusicSearchMessage(stringResource(R.string.yandex_search_tracks_limit))
+            } else if (devSections) {
+                if (!found.isNullOrEmpty() && generation != null) {
+                    TextButton(onClick = ::requestTrackPage, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.yandex_search_all_tracks))
+                    }
+                }
                 searchSections?.let { sections ->
                     YandexSearchAlbumsRow(sections.albums, onOpenAlbum = openAlbum)
                     YandexSearchPlaylistsRow(sections.playlists, onOpenPlaylist = openPlaylist)

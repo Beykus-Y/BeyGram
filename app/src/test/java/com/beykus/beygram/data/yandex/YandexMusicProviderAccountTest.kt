@@ -35,6 +35,12 @@ class YandexMusicProviderAccountTest {
         val likedTokens = CopyOnWriteArrayList<String>()
         val lyricsTokens = CopyOnWriteArrayList<String>()
         val waveTokens = CopyOnWriteArrayList<String>()
+        val searchTrackTokens = CopyOnWriteArrayList<String>()
+
+        override fun searchTrackPage(token: String, text: String, page: Int): ProviderResult<YandexTrackSearchPage> {
+            searchTrackTokens.add(token)
+            return ProviderResult.Success(YandexTrackSearchPage(emptyList(), 0, 0, null))
+        }
         @Volatile var likedHandler: (String) -> ProviderResult<Unit> = { ProviderResult.Success(Unit) }
         @Volatile var lyricsHandler: (String, String) -> ProviderResult<ProviderLyrics> =
             { token, _ -> ProviderResult.Success(lyricsOf(token)) }
@@ -302,6 +308,20 @@ class YandexMusicProviderAccountTest {
         // The same call under the current generation reaches the service with the current token.
         f.provider.waveNext(f.provider.accountGeneration()!!, "session", emptyList())
         assertEquals(listOf("tokB"), f.api.waveTokens.toList())
+    }
+
+    @Test
+    fun trackPageCannotBorrowAReplacementAccountSession() = runBlocking {
+        val f = Fixture()
+        f.signIn("tokA", refresh = null)
+        val generationA = requireNotNull(f.provider.accountGeneration())
+        f.provider.signOut()
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), f.provider.searchTrackPage("fixture", 1, generationA))
+        f.signIn("tokB", refresh = null)
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), f.provider.searchTrackPage("fixture", 1, generationA))
+        assertTrue(f.api.searchTrackTokens.isEmpty())
+        f.provider.searchTrackPage("fixture", 1, requireNotNull(f.provider.accountGeneration()))
+        assertEquals(listOf("tokB"), f.api.searchTrackTokens.toList())
     }
 
     @Test
