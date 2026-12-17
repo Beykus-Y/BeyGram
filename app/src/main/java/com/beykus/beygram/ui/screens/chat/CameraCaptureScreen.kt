@@ -381,7 +381,10 @@ internal fun CameraPreviewCurtain(ready: Boolean, failed: Boolean, onRetry: () -
             }
             !ready -> Text(
                 stringResource(R.string.camera_preview_preparing),
-                modifier = Modifier.padding(horizontal = 24.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                modifier = Modifier.padding(horizontal = 24.dp)
+                    .background(Color.Black.copy(alpha = 0.84f), styledShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
                 color = Color.White,
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.labelLarge,
