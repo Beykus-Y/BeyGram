@@ -6,7 +6,37 @@ permissions:
   contents: read
   actions: read
 jobs:
+  build:
+    name: Build only the corrected offline Debug fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 5
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: true
+          gradle-home-cache-excludes: caches/build-cache-1
+      - name: Assemble debug with immutable native bytes and no new licenses
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/qa/profile-music-native/build-fixture.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profile-music-recreation-debug-proof
+          path: built/
+          retention-days: 3
+          if-no-files-found: error
   native-proof:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -18,10 +48,10 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
-      - name: Verify the pinned CI debug APK and source tree
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/qa/profile-music-native/fetch-apk.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: profile-music-recreation-debug-proof
+          path: input
       - name: Compare profile placements and use the real local player
         run: bash .github/qa/profile-music-native/run-native.sh
       - name: Retain original full frames and native logs

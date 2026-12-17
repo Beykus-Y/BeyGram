@@ -117,6 +117,8 @@ import kotlin.math.sin
 /** Debug-only, offline sample routes using the real headers, transition controller and profile/member screens. */
 class ChatProfilePreviewHarnessActivity : ComponentActivity() {
     private var musicFixtureAccount: String? = null
+    private var musicFixtureOwnerId: Long? = null
+    private var musicFixtureMarker: String? = null
 
     override fun attachBaseContext(newBase: Context) {
         // This Activity verifies the product's Russian strings without changing device/user settings.
@@ -144,12 +146,24 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         val musicMode = intent.getStringExtra("musicProof")
         if (musicMode != null) {
             require(coverProof == null && musicMode in musicProofModes && fixture in musicFixtureKinds)
-            check(PlaybackEngine.currentAccountId == null && PlaybackEngine.state.value.item == null) {
-                "Start the offline music fixture in a fresh process"
-            }
             val syntheticAccount = if (musicMode == "foreign-account") MUSIC_FOREIGN_ACCOUNT else MUSIC_ACCOUNT
+            val owner = if (musicMode == "no-track" || musicMode == "foreign-account") null else when (fixture) {
+                "user" -> 203L
+                "saved", "self" -> 204L
+                else -> null
+            }
+            val marker = "$syntheticAccount|$musicMode|$fixture"
+            val current = PlaybackEngine.currentAccountId
+            val item = PlaybackEngine.state.value.item
+            val fresh = current == null && item == null
+            val restored = current == syntheticAccount && savedInstanceState?.getString(MUSIC_SAVED_OWNER) == marker &&
+                (item == null || ownsFixtureItem(item, owner))
+            check(fresh || restored) { "Start the offline music fixture in a fresh process" }
             musicFixtureAccount = syntheticAccount
-            PlaybackEngine.setActiveAccount(syntheticAccount)
+            musicFixtureOwnerId = owner
+            musicFixtureMarker = marker
+            if (fresh) PlaybackEngine.setActiveAccount(syntheticAccount)
+            Log.i("BGProfileMusicFixture", "session=${if (restored) "restored" else "fresh"} mode=$musicMode fixture=$fixture")
         }
         val own = fixture == "self" // Settings -> own profile, with no chat to return to.
         val saved = fixture == "saved" // ChatInfo -> self peer, not the Settings route.
@@ -453,12 +467,29 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
             // Observe production playback only: the real player is started solely by the fixture user's tap.
             PlaybackEngine.state.map { current ->
                 val item = current.item
-                check(item == null || item.accountId == MUSIC_ACCOUNT && item.key.startsWith("profile|$MUSIC_ACCOUNT|") &&
-                    item.fileId?.let(musicFileIds::contains) == true) { "Unexpected playback owner in the isolated fixture" }
+                check(item == null || ownsFixtureItem(item, musicFixtureOwnerId)) {
+                    "Unexpected playback owner in the isolated fixture"
+                }
                 "file=${item?.fileId ?: 0} playing=${current.playing} started=${current.started} " +
                     "progressed=${current.positionMs >= 240L} queue=${current.queue.mapNotNull { it.fileId }} failed=${current.failed}"
             }.distinctUntilChanged().collect { report -> Log.i("BGProfileMusicFixture", report) }
         }
+    }
+
+    private fun ownsFixtureItem(item: PlaybackItem, ownerId: Long?): Boolean {
+        val fileId = item.fileId ?: return false
+        return ownerId != null && item.accountId == MUSIC_ACCOUNT && fileId in musicFileIds &&
+            item.key == profileAudioPlaybackKey(MUSIC_ACCOUNT, ownerId, fileId)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (ownsFixturePlaybackLifecycle()) {
+            val item = PlaybackEngine.state.value.item
+            if (item == null || ownsFixtureItem(item, musicFixtureOwnerId)) {
+                outState.putString(MUSIC_SAVED_OWNER, musicFixtureMarker)
+            }
+        }
+        super.onSaveInstanceState(outState)
     }
 
     private fun ownsFixturePlaybackLifecycle(): Boolean =
@@ -484,9 +515,7 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
 
     override fun onDestroy() {
         val item = if (ownsFixturePlaybackLifecycle()) PlaybackEngine.state.value.item else null
-        if (item != null && item.accountId == MUSIC_ACCOUNT && item.key.startsWith("profile|$MUSIC_ACCOUNT|") &&
-            item.fileId?.let(musicFileIds::contains) == true
-        ) {
+        if (!isChangingConfigurations && item != null && ownsFixtureItem(item, musicFixtureOwnerId)) {
             PlaybackEngine.stop()
         }
         super.onDestroy()
@@ -513,7 +542,10 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
     private fun writeFixtureTone(file: File, frequency: Double) {
         val sampleRate = 16_000
         val frames = sampleRate * MUSIC_SECONDS
-        val buf = ByteBuffer.allocate(44 + frames * 2).order(ByteOrder.LITTLE_ENDIAN)
+        val bytes = 44 + frames * 2
+        // A recreation must never truncate the exact private sample the real player is still reading.
+        if (file.isFile && file.length() == bytes.toLong()) return
+        val buf = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN)
         fun tag(s: String) { buf.put(s.toByteArray(Charsets.US_ASCII)) }
         tag("RIFF"); buf.putInt(36 + frames * 2); tag("WAVE"); tag("fmt "); buf.putInt(16)
         buf.putShort(1.toShort()); buf.putShort(1.toShort()); buf.putInt(sampleRate); buf.putInt(sampleRate * 2)
@@ -594,6 +626,7 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         const val MUSIC_ACCOUNT = "offline-profile-music"
         const val MUSIC_FOREIGN_ACCOUNT = "offline-profile-music-other"
         const val MUSIC_SECONDS = 32
+        const val MUSIC_SAVED_OWNER = "offline-music-fixture.saved-owner"
         val musicFileIds = setOf(701, 702)
         val musicProofModes = setOf("compact", "legacy", "no-track", "foreign-account")
         val musicFixtureKinds = setOf("user", "saved", "self", "group", "channel", "protected-user", "unknown-user")

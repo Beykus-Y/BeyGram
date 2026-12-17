@@ -3,6 +3,9 @@ set -euo pipefail
 
 mkdir -p proof
 [[ "$SDK" == 34 ]]
+cp input/{receipt.txt,SHA256SUMS,signer.txt,native-libs.txt} proof/
+(cd input && sha256sum --strict -c SHA256SUMS)
+MUSIC_APK_DIR="$GITHUB_WORKSPACE/input"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
@@ -49,12 +52,7 @@ adb shell settings put system screen_off_timeout 600000
 adb shell settings put global animator_duration_scale 1
 pkg=com.beykus.beygram.dev
 component="$pkg/com.beykus.beygram.ChatProfilePreviewHarnessActivity"
-adb install -t "$MUSIC_APK_DIR/candidate.apk"
-expected="$(sha256sum "$MUSIC_APK_DIR/candidate.apk" | awk '{print $1}')"
-path="$(adb shell pm path "$pkg" | tr -d '\r' | sed -n 's/^package://p')"
-[[ "$path" == *.apk && "$path" != *$'\n'* ]]
-[[ "$(adb shell sha256sum "$path" | awk '{print $1}')" == "$expected" ]]
-printf 'api=34 candidate_installed_sha256=%s fixture=synthetic_local_pcm_no_network\n' "$expected" >> proof/source.txt
+# Install only after the guest's first display and font configuration has settled.
 adb shell dumpsys SurfaceFlinger > "$RUNNER_TEMP/surface.txt"
 grep -im1 'SwiftShader' "$RUNNER_TEMP/surface.txt" >> proof/source.txt
 
@@ -72,6 +70,7 @@ size() {
   adb shell wm density 320
   adb shell settings put system font_scale "$3"
   test "$(adb shell settings get system font_scale | tr -d '\r')" = "$3"
+  sleep 2.5
 }
 dump() {
   adb shell uiautomator dump /sdcard/music-window.xml >/dev/null
@@ -138,33 +137,33 @@ check_play_shape() {
   node point profile_music_list >/dev/null
 }
 size 720 1560 1.0
-for theme in Light Dark Amoled; do
-  for mode in legacy compact; do
-    start user "$theme" "$mode"
-    enter "$personal"
-    shot "dm-$theme-$mode-first"
-    if [[ "$mode" == compact ]]; then
-      node geometry compact "$back" 'Медиа' 'Файлы' 'Ссылки' >> proof/geometry.txt
-      check_play_shape 'Воспроизвести'
-    else
-      node absent profile_music_play profile_music_list
-      node point "$back" >/dev/null
-      node point 'Файлы' >/dev/null
-      for n in 1 2 3; do
-        if node contains "$first"; then break; fi
-        adb shell input swipe 380 1260 380 630 350
-        sleep .6
-        dump
-      done
-      # Legacy text puts the long title into its combined artist/title accessibility label.
-      node contains "$first"
-      shot "dm-$theme-legacy-music"
-    fi
-  done
-done
-line matched_light_dark_amoled_legacy_and_compact
+adb install -t "$MUSIC_APK_DIR/candidate.apk"
+expected="$(sha256sum "$MUSIC_APK_DIR/candidate.apk" | awk '{print $1}')"
+path="$(adb shell pm path "$pkg" | tr -d '\r' | sed -n 's/^package://p')"
+[[ "$path" == *.apk && "$path" != *$'\n'* ]]
+[[ "$(adb shell sha256sum "$path" | awk '{print $1}')" == "$expected" ]]
+printf 'api=34 candidate_installed_sha256=%s fixture=synthetic_local_pcm_no_network\n' "$expected" >> proof/source.txt
 
+# Verify the exact fixed lifecycle within the actual Android app before evaluating controls.
 start user Dark compact
+shot smoke-chat-before-recreation
+pid="$(adb shell pidof -s "$pkg" | tr -d '\r')"
+[[ "$pid" =~ ^[0-9]+$ ]]
+adb shell settings put system font_scale 1.10
+await_state 'session=restored mode=compact fixture=user' proof/recreation-first.log
+[[ "$(adb shell pidof -s "$pkg" | tr -d '\r')" == "$pid" ]]
+adb shell settings put system font_scale 1.0
+for attempt in {1..18}; do
+  logs > proof/recreation-final.log
+  if [[ "$(grep -cF 'session=restored mode=compact fixture=user' proof/recreation-final.log)" -ge 2 ]]; then break; fi
+  sleep .55
+done
+[[ "$(grep -cF 'session=restored mode=compact fixture=user' proof/recreation-final.log)" -ge 2 ]]
+[[ "$(adb shell pidof -s "$pkg" | tr -d '\r')" == "$pid" ]]
+! grep -Eq 'FATAL EXCEPTION|file=(701|702)' proof/recreation-final.log || exit 1
+dump
+shot smoke-chat-after-recreation
+line actual_configuration_recreation_same_pid_synthetic_owner_no_autoplay
 enter "$personal"
 shot dm-dark-before-play
 tap "$(node point profile_music_play)"
@@ -191,6 +190,39 @@ shot dm-dark-second-track
 tap "$(node point profile_music_play)"
 await_state 'file=702 playing=false started=true progressed=true queue=\[701, 702\] failed=false' proof/second-pause.log
 line explicit_real_pcm_play_pause_and_playlist_pass
+dump
+tap "$(node point "$back")"
+dump
+node point "$personal" >/dev/null
+node absent profile_music_play profile_music_list
+shot dm-dark-real-return-to-chat
+line real_return_to_chat_pass
+
+for theme in Light Dark Amoled; do
+  for mode in legacy compact; do
+    start user "$theme" "$mode"
+    enter "$personal"
+    shot "dm-$theme-$mode-first"
+    if [[ "$mode" == compact ]]; then
+      node geometry compact "$back" 'Медиа' 'Файлы' 'Ссылки' >> proof/geometry.txt
+      check_play_shape 'Воспроизвести'
+    else
+      node absent profile_music_play profile_music_list
+      node point "$back" >/dev/null
+      node point 'Файлы' >/dev/null
+      for n in 1 2 3; do
+        if node contains "$first"; then break; fi
+        adb shell input swipe 380 1260 380 630 350
+        sleep .6
+        dump
+      done
+      # Legacy text puts the long title into its combined artist/title accessibility label.
+      node contains "$first"
+      shot "dm-$theme-legacy-music"
+    fi
+  done
+done
+line matched_light_dark_amoled_legacy_and_compact
 
 start saved Light compact
 enter 'Избранное'
@@ -240,4 +272,6 @@ check_play_shape 'Воспроизвести'
 shot dm-amoled-reduced-motion
 adb shell settings put global animator_duration_scale 1
 line saved_settings_permission_compact_and_reduced_controls_pass
+adb logcat -d -b crash > proof/check-crashes.txt
+! grep -Eq 'FATAL EXCEPTION|AndroidRuntime.*Process:' proof/check-crashes.txt || exit 1
 printf 'PROFILE_MUSIC_NATIVE_PASS api=34 exact_local_play_pause_playlist_and_hierarchy=true\n' | tee -a proof/scenarios.txt
