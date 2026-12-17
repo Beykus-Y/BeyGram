@@ -1,7 +1,10 @@
 package com.beykus.beygram
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.AssetManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -124,8 +127,19 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         setContent {
             val current = LocalConfiguration.current
             val localized = remember(current, localeTag) {
-                val config = Configuration(current).apply { setLocale(Locale.forLanguageTag(localeTag)) }
-                createConfigurationContext(config)
+                val activity = this@ChatProfilePreviewHarnessActivity
+                val locale = Locale.forLanguageTag(localeTag)
+                val config = Configuration(current).apply { setLocale(locale) }
+                val regional = activity.createConfigurationContext(config)
+                // Locale resources come from the configuration context, but owner lookup still reaches the real Activity.
+                object : ContextWrapper(activity) {
+                    override fun getResources(): Resources = regional.resources
+                    override fun getAssets(): AssetManager = regional.assets
+                }.also { wrapped ->
+                    check(wrapped.baseContext === activity && wrapped.theme === activity.theme)
+                    check(wrapped.resources.configuration.locales[0] == locale)
+                    Log.i("BGProfileFixture", "localized Activity context and theme verified: $localeTag")
+                }
             }
             CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides localized.resources.configuration) {
                 BeyGramTheme(
