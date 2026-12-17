@@ -2900,7 +2900,7 @@ internal fun BeyGramAppContent(
                 onBack = { routeName = AppRoute.Chat.name }, onRefresh = { repository.refreshChatInfo(selectedChatId) },
                 profileTransition = chatProfileTarget,
                 accountId = selectedAccountId,
-                onMembers = { routeName = AppRoute.ChatMembers.name }, onOpenUser = { userId -> openUserProfile(userId, AppRoute.ChatInfo) },
+                onMembers = { if (info.info?.canListMembers == true) routeName = AppRoute.ChatMembers.name },
                 onManage = { routeName = AppRoute.ChatManagement.name },
                 chatLibrary = if (selectedChat == null || chatInfoSecure) null else ChatLibraryLink(selectedAccountId, openChatMusic),
                 onStatistics = if (canOpenGroupStatistics(info.info)) {
@@ -2965,8 +2965,11 @@ internal fun BeyGramAppContent(
 
     val chatMembersRoute: @Composable () -> Unit = {
         key(selectedAccountId, repository, selectedChatId) {
+            val membersInfo by remember(repository, selectedChatId) { repository.observeChatInfo(selectedChatId) }
+                .collectAsStateWithLifecycle()
             ChatMembersScreen(loadPage = { offset, limit -> repository.loadChatMembers(selectedChatId, offset, limit) },
                 observeFile = repository::observeFile, downloadFile = repository::downloadFile,
+                canListMembers = membersInfo.info?.canListMembers == true,
                 onOpenUser = { userId -> openUserProfile(userId, AppRoute.ChatMembers) },
                 onBack = { routeName = AppRoute.ChatInfo.name })
         }

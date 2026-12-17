@@ -22,9 +22,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.LastBaseline
@@ -229,10 +231,14 @@ internal fun BubbleMeta(
         waitingOffline -> " · " + stringResource(R.string.chat_status_waiting_network)
         else -> ""
     }
-    val textColor = when {
-        overlay -> Color.White
-        failed -> palette.warningText
-        else -> palette.messageTime
+    val nominalBackground =
+        (if (message.isOutgoing) palette.outgoingBubble else palette.incomingBubble).compositeOver(palette.screen)
+    val preferredText = if (failed) palette.warningText else palette.messageTime
+    val textColor = if (overlay) Color.White else remember(preferredText, palette.textPrimary, nominalBackground) {
+        chatEditorialLegibleColor(preferredText, palette.textPrimary, nominalBackground, 4.5f)
+    }
+    val readColor = if (overlay) Color.White else remember(palette.accent, palette.textPrimary, nominalBackground) {
+        chatEditorialLegibleColor(palette.accent, palette.textPrimary, nominalBackground, 3f)
     }
     val modifier = when {
         overlay -> Modifier.background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
@@ -256,7 +262,7 @@ internal fun BubbleMeta(
                 Icon(
                     Icons.Rounded.Schedule,
                     if (waitingOffline) stringResource(R.string.chat_status_waiting_network) else stringResource(R.string.chat_sending_description),
-                    tint = if (overlay) Color.White else palette.messageTime,
+                    tint = textColor,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -264,7 +270,7 @@ internal fun BubbleMeta(
                 Spacer(Modifier.width(3.dp))
                 Icon(if (isRead) Icons.Rounded.DoneAll else Icons.Rounded.Done,
                     if (isRead) stringResource(R.string.chat_read_description) else stringResource(R.string.chat_sent_description),
-                    tint = if (overlay) Color.White else palette.accent, modifier = Modifier.size(16.dp))
+                    tint = readColor, modifier = Modifier.size(16.dp))
             }
         }
         val timeWithIcon = @Composable {
@@ -273,7 +279,7 @@ internal fun BubbleMeta(
                     Icon(
                         Icons.Rounded.ErrorOutline,
                         contentDescription = stringResource(R.string.chat_status_not_sent),
-                        tint = if (overlay) Color.White else palette.warningText,
+                        tint = textColor,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(Modifier.width(3.dp))

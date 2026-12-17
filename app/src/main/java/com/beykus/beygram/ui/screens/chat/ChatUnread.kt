@@ -8,14 +8,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
 import com.beykus.beygram.ui.components.beyGramPalette
+import com.beykus.beygram.ui.design.styledShape
 
 internal const val UNREAD_SEPARATOR_KEY = "unread-separator"
 /** Where the separator sits when the chat opens: its distance from the bottom edge as a share of the viewport. The unread messages fill the space below it. */
@@ -73,13 +76,24 @@ internal fun unreadOpenStep(
     return if (readLoaded || windowRequested) UnreadOpenStep.Done else UnreadOpenStep.RequestWindow
 }
 
+internal fun chatUnreadLabelColors(accent: Color, primary: Color, surface: Color): Pair<Color, Color> {
+    val opaque = surface.copy(alpha = 1f)
+    return chatEditorialLegibleColor(accent, primary, opaque, 4.5f) to opaque
+}
+
 @Composable
-internal fun UnreadMessagesSeparator() {
+internal fun UnreadMessagesSeparator(contrastBacked: Boolean = false) {
     val palette = beyGramPalette()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    val colors = if (contrastBacked) remember(palette.accent, palette.textPrimary, palette.surface) {
+        chatUnreadLabelColors(palette.accent, palette.textPrimary, palette.surface)
+    } else null
+    // Move half the existing vertical padding inside the backing, keeping the total row height.
+    val inner = if (colors != null) 2.dp else 0.dp
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp - inner), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.weight(1f).height(1.dp).background(palette.divider))
-        Text(stringResource(R.string.chat_unread_separator), color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 12.dp))
+        val backing = if (colors == null) Modifier else Modifier.background(colors.second, styledShape(8.dp))
+        Text(stringResource(R.string.chat_unread_separator), color = colors?.first ?: palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            modifier = backing.padding(horizontal = 12.dp, vertical = inner))
         Spacer(Modifier.weight(1f).height(1.dp).background(palette.divider))
     }
 }

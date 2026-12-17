@@ -1217,4 +1217,6 @@
     <string name="settings_chat_list_stories">Historias en la lista de chats</string>
     <string name="settings_chat_list_stories_detail">Mostrar historias encima de los chats</string>
     <string name="message_edit_target_unavailable">Mensaje no disponible. Por ahora no se puede guardar.</string>
+    <string name="profile_group_about">Acerca del grupo</string>
+    <string name="profile_group_hide_details">Ocultar detalles</string>
 </resources>
