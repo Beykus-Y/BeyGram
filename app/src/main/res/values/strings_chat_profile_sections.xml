@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_sections_title">Вложения</string>
+    <string name="profile_sections_more">Другие вложения</string>
+    <string name="profile_sections_open_in_chat">Открыть в чате</string>
+</resources>
