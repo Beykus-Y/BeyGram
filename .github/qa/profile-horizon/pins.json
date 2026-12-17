@@ -7,5 +7,14 @@
     "run": 49955276041,
     "artifact": 17072458676,
     "digest": "6522a5e259704978fdcc66a808af4eef228c1dc34fc0ca256cc80fbb4e64e861"
+  },
+  "candidate": {
+    "head": "4a503289678c4ce32af9af3146d7a55deb31e441",
+    "base": "17718eaebc076acb392eb7c67e5d679b264ba2d8",
+    "checkout": "8a70c971828860d03f3c0ada9d50357bc48d9e47",
+    "run": 49964594561,
+    "artifact": 17077355854,
+    "digest": "fdd1a7565c57a1911634432d815ad7b07900081618f6c1d703874949cc312ee3",
+    "tree": "c884e697a53bc3dbbbe1beecd853d9757dd267e3"
   }
 }
