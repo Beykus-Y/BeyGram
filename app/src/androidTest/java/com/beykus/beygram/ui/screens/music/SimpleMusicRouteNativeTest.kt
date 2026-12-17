@@ -33,7 +33,6 @@ class SimpleMusicRouteNativeTest {
     private val account = "offline-simple-route-fixture"
     private lateinit var previous: MusicHomeMode
     private var initialized = false
-    private val searches = AtomicInteger()
     private val settings = AtomicInteger()
 
     @Before fun seedFixture() {
@@ -90,7 +89,7 @@ class SimpleMusicRouteNativeTest {
                 val design = remember(style) { designFor(style, GlassQuality.Balanced, NavigationPlacement.Pinned) }
                 BeyGramTheme(darkTheme = theme.isDark(false), tokens = tokensFor(ThemePreset.Warm, theme, false), design = design) {
                     MyMusicScreen(account, fake, onBack = {},
-                        onSearch = { Assert.assertEquals(MusicHomeSource.Telegram, it); searches.incrementAndGet() },
+                        onSearch = { error("Simple must not launch the Advanced source picker") },
                         onOpenPlaylist = {}, onOpenSettings = { settings.incrementAndGet() })
                 }
             }
@@ -99,9 +98,7 @@ class SimpleMusicRouteNativeTest {
         compose.onNodeWithText("Long Way Home", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("SoundCloud").assertDoesNotExist()
         compose.onNodeWithText(ctx.getString(R.string.music_source_telegram)).assertDoesNotExist()
-        compose.onNodeWithContentDescription(ctx.getString(R.string.music_search_action)).assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription(ctx.getString(R.string.music_settings_title)).assertIsDisplayed().performClick()
-        Assert.assertEquals(1, searches.get())
         Assert.assertEquals(1, settings.get())
         compose.waitForIdle()
         val shot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
@@ -110,5 +107,11 @@ class SimpleMusicRouteNativeTest {
                 Assert.assertTrue(shot.compress(Bitmap.CompressFormat.PNG, 100, out))
             }
         } finally { shot.recycle() }
+        compose.onNodeWithContentDescription(ctx.getString(R.string.music_search_action)).performClick()
+        compose.onNodeWithTag("simple-query").performTextInput("Radio")
+        compose.onNodeWithText("Late Night Radio").assertExists()
+        compose.onNodeWithText("Soft Focus").assertDoesNotExist()
+        // The device is offline. Local matches appear before pressing any external submit button.
+        compose.onNodeWithText(ctx.getString(R.string.music_source_telegram)).assertDoesNotExist()
     }
 }

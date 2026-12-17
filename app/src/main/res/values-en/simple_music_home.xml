@@ -7,4 +7,7 @@
     <string name="simple_home_feature">First up</string>
     <string name="simple_home_play">Play</string>
     <string name="simple_home_more">More to play</string>
+    <string name="simple_home_search_external">Search on %1$s</string>
+    <string name="simple_home_search_partial">Some catalogs are unavailable. You can still play the results shown.</string>
+    <string name="simple_home_search_empty">No matches yet.</string>
 </resources>

@@ -7,4 +7,7 @@
     <string name="simple_home_feature">Zum Einstieg</string>
     <string name="simple_home_play">Abspielen</string>
     <string name="simple_home_more">Mehr zum Hören</string>
+    <string name="simple_home_search_external">Auf %1$s suchen</string>
+    <string name="simple_home_search_partial">Einige Kataloge sind nicht verfügbar. Gefundene Titel lassen sich weiterhin abspielen.</string>
+    <string name="simple_home_search_empty">Noch keine Treffer.</string>
 </resources>
