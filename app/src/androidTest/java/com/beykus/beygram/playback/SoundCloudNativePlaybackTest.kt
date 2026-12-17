@@ -85,6 +85,7 @@ class SoundCloudNativePlaybackTest {
         ))
         assertFalse("Audio must advance while the tail is withheld", streamFinished.count == 0L)
         assertEquals(1, calls.get())
+        val beforeArtwork = positionMs()
         instrumentation.runOnMainSync {
             val engine = requireNotNull(player)
             val old = requireNotNull(engine.currentMediaItem)
@@ -93,7 +94,7 @@ class SoundCloudNativePlaybackTest {
                 MediaMetadata.Builder().setTitle("Updated fixture title").build(),
             ).build())
         }
-        assertTrue("An artwork/metadata update must not re-resolve the link", positionMs() >= 300)
+        await("playhead keeps moving after metadata update") { positionMs() > beforeArtwork + 300 }
         assertEquals(1, calls.get())
     }
 

@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ||
+      "${GITHUB_EVENT_NAME:-}" != pull_request || "${GITHUB_HEAD_REF:-}" != fix/soundcloud-* ]]; then
+  echo "SoundCloud proof requires a fresh GitHub-hosted pull request runner." >&2
+  exit 2
+fi
 proof=app/build/soundcloud-proof
 mkdir -p -- "$proof"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
@@ -10,6 +15,10 @@ test -n "$sdkmanager"
 test -w /dev/kvm || sudo chmod 666 /dev/kvm
 "$sdkmanager" --install emulator platform-tools "$image" </dev/null
 emulator -accel-check
+if adb devices | grep -Eq '^emulator-5554[[:space:]]'; then
+  echo "Refusing to use a pre-existing Android instance." >&2
+  exit 2
+fi
 timeout 45 "$avdmanager" create avd --name soundcloud-fixture --package "$image" --device pixel_2 </dev/null
 emulator -avd soundcloud-fixture -no-window -no-audio -no-snapshot -no-boot-anim -accel on \
   -gpu swiftshader_indirect -port 5554 > "$proof/emulator.txt" 2>&1 &
@@ -18,6 +27,7 @@ trap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || kill "$pid" 2>/dev/null |
 export ANDROID_SERIAL=emulator-5554
 timeout 90 adb wait-for-device
 timeout 150 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
+adb emu avd name | tr -d '\r' | grep -Fx soundcloud-fixture
 adb shell input keyevent 82
 # No live providers, user sign-in, account data, or telemetry in this fixture.
 adb shell cmd connectivity airplane-mode enable
