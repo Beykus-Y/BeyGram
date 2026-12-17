@@ -66,6 +66,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -310,6 +312,8 @@ private fun MusicSettingsHub(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "hero") {
+            val simple = MusicHomeModeStore.observe() == MusicHomeMode.Simple
+            val ctx = LocalContext.current
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -324,6 +328,9 @@ private fun MusicSettingsHub(
                         )
                     )
                     .border(1.dp, palette.divider.copy(alpha = 0.7f), styledShape(22.dp))
+                    .toggleable(value = simple, role = Role.Switch) { enabled ->
+                        MusicHomeModeStore.write(ctx, if (enabled) MusicHomeMode.Simple else MusicHomeMode.Advanced)
+                    }
                     .padding(18.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -346,28 +353,15 @@ private fun MusicSettingsHub(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            stringResource(R.string.music_settings_hero_subtitle),
+                            stringResource(if (simple) R.string.simple_home_simple else R.string.simple_home_advanced),
                             color = palette.textSecondary,
                             fontSize = 13.sp,
                             lineHeight = 18.sp,
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(checked = simple, onCheckedChange = null)
                 }
-            }
-        }
-        item(key = "music-home-mode") {
-            val mode = MusicHomeModeStore.observe()
-            val ctx = LocalContext.current
-            SettingsGroup(stringResource(R.string.simple_home_setting)) {
-                SettingsToggle(
-                    icon = Icons.Rounded.MusicNote,
-                    title = stringResource(R.string.simple_home_toggle),
-                    subtitle = stringResource(R.string.simple_home_setting_hint),
-                    checked = mode == MusicHomeMode.Simple,
-                    onCheckedChange = { simple ->
-                        MusicHomeModeStore.write(ctx, if (simple) MusicHomeMode.Simple else MusicHomeMode.Advanced)
-                    },
-                )
             }
         }
         item(key = "playback") {
