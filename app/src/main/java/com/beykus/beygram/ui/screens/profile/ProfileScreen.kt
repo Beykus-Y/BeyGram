@@ -1264,13 +1264,20 @@ internal fun ChatProfileHeroActions(
     onToggleMute: (() -> Unit)?,
     onGift: (() -> Unit)? = null,
 ) {
-    val chat = stringResource(if (kind == ProfileKind.Channel) R.string.profile_type_channel else R.string.chat_unknown_title)
-    val sound = stringResource(if (muted == true) R.string.feature_unmute_chat else R.string.feature_mute_chat)
+    val channel = kind == ProfileKind.Channel
+    val chat = stringResource(if (channel) R.string.profile_type_channel else R.string.chat_unknown_title)
+    val returnLabel = stringResource(if (channel) R.string.profile_action_return_channel else R.string.profile_action_return_chat)
+    val sound = stringResource(R.string.chat_settings_sound)
+    val soundAction = stringResource(if (muted == true) R.string.feature_unmute_chat else R.string.feature_mute_chat)
+    val mutedState = if (muted == true) stringResource(R.string.a11y_chat_muted) else null
     val gift = stringResource(R.string.service_gift)
     ChatProfileQuickActions(buildList {
-        add(ChatProfileQuickAction(chat, Icons.Rounded.Forum, onChat))
+        add(ChatProfileQuickAction(chat, Icons.Rounded.Forum, onChat, spokenAction = returnLabel))
         if (muted != null && onToggleMute != null) {
-            add(ChatProfileQuickAction(sound, if (muted) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications, onToggleMute, tag = "chat_profile_sound"))
+            add(ChatProfileQuickAction(
+                sound, if (muted) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications, onToggleMute,
+                tag = "chat_profile_sound", spokenAction = soundAction, checked = !muted, spokenState = mutedState,
+            ))
         }
         if (onGift != null) add(ChatProfileQuickAction(gift, Icons.Rounded.CardGiftcard, onGift, tag = "chat_profile_gift"))
     })

@@ -6,8 +6,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,7 +20,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.beykus.beygram.R
+import com.beykus.beygram.data.appearance.AppearanceConfig
 import com.beykus.beygram.data.appearance.DesignStyle
+import com.beykus.beygram.domain.model.ProfileKind
+import com.beykus.beygram.ui.design.rememberDesign
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,12 +33,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp")
 class ChatProfileQuickActionsTest {
     @get:Rule val compose = createComposeRule()
 
@@ -58,6 +67,47 @@ class ChatProfileQuickActionsTest {
         compose.onNodeWithTag("chat_profile_return").assertHasClickAction().performClick()
         compose.onNodeWithTag("sound").assertHasClickAction().performClick()
         compose.runOnIdle { assertEquals(listOf("return", "sound"), clicks) }
+    }
+
+    @Test
+    fun threeRealActionsShareOnePhoneRowAndSoundSpeaksItsCurrentAction() {
+        val style = mutableStateOf(DesignStyle.Material2)
+        val muted = mutableStateOf(false)
+        val app = RuntimeEnvironment.getApplication()
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 1f)) {
+                BeyGramTheme(design = rememberDesign(AppearanceConfig(designStyle = style.value))) {
+                    // A 360dp profile gives its hero row 328dp between the real 16dp side insets.
+                    Box(Modifier.width(328.dp)) {
+                        ChatProfileHeroActions(ProfileKind.Person, {}, muted.value, { muted.value = !muted.value }, {})
+                    }
+                }
+            }
+        }
+        val chat = compose.onNodeWithTag("chat_profile_return")
+        val sound = compose.onNodeWithTag("chat_profile_sound")
+        val gift = compose.onNodeWithTag("chat_profile_gift")
+        for (skin in DesignStyle.entries) {
+            compose.runOnIdle { style.value = skin }
+            val boxes = listOf(chat, sound, gift).map { node ->
+                node.assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().boundsInRoot
+            }
+            assertTrue(boxes.all { it.width >= 48f && it.height >= 48f })
+            assertTrue(boxes.zipWithNext().all { (left, right) -> left.right <= right.left })
+            assertEquals(boxes.first().center.y, boxes.last().center.y, 1f)
+        }
+
+        compose.onNodeWithText(app.getString(R.string.chat_settings_sound)).assertIsDisplayed()
+        assertEquals(app.getString(R.string.profile_action_return_chat),
+            chat.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        val before = sound.fetchSemanticsNode().config
+        assertEquals(ToggleableState.On, before[SemanticsProperties.ToggleableState])
+        assertEquals(app.getString(R.string.feature_mute_chat), before[SemanticsActions.OnClick].label)
+        sound.performClick()
+        val after = sound.fetchSemanticsNode().config
+        assertEquals(ToggleableState.Off, after[SemanticsProperties.ToggleableState])
+        assertEquals(app.getString(R.string.a11y_chat_muted), after[SemanticsProperties.StateDescription])
+        assertEquals(app.getString(R.string.feature_unmute_chat), after[SemanticsActions.OnClick].label)
     }
 
     @Test

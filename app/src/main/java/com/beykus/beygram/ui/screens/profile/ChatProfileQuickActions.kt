@@ -26,6 +26,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -41,6 +45,9 @@ internal data class ChatProfileQuickAction(
     val icon: ImageVector,
     val onClick: () -> Unit,
     val tag: String? = null,
+    val spokenAction: String? = null,
+    val checked: Boolean? = null,
+    val spokenState: String? = null,
 )
 
 /**
@@ -68,37 +75,55 @@ internal fun ChatProfileQuickActions(
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val width = maxWidth
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().then(group),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-            maxItemsInEachRow = if (profileInlineWrap(width, fontScale)) 2 else Int.MAX_VALUE,
-        ) {
-            actions.forEachIndexed { index, action ->
-                val primary = index == 0
-                val fill = when {
-                    chrome.glass && !primary -> Color.Transparent
-                    primary -> lerp(palette.surface2, palette.accent, if (dark) 0.11f else 0.14f)
-                    style == DesignStyle.Material3 -> palette.surface2
-                    else -> palette.surface
-                }
-                val shadow = if (chrome.dayElevation > 0.dp)
-                    Modifier.shadow(chrome.dayElevation, actionShape, clip = false) else Modifier
-                val border = if (!chrome.glass && chrome.divider)
-                    Modifier.border(1.dp, palette.divider, actionShape) else Modifier
-                Row(
-                    modifier = Modifier.widthIn(min = 48.dp, max = width).heightIn(min = 48.dp)
-                        .then(shadow).clip(actionShape).background(fill).then(border)
-                        .testTag(action.tag ?: if (primary) "chat_profile_return" else "chat_profile_quick_$index")
-                        .clickable(role = Role.Button, onClick = action.onClick)
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(action.icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.accentInk)
-                    Text(action.label, color = palette.textPrimary, fontSize = 14.sp,
-                        fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium)
-                }
+        val button: @Composable (Int, ChatProfileQuickAction, Modifier) -> Unit = { index, action, placement ->
+            val primary = index == 0
+            val fill = when {
+                chrome.glass && !primary -> Color.Transparent
+                primary -> lerp(palette.surface2, palette.accent, if (dark) 0.11f else 0.14f)
+                style == DesignStyle.Material3 -> palette.surface2
+                else -> palette.surface
+            }
+            val shadow = if (chrome.dayElevation > 0.dp)
+                Modifier.shadow(chrome.dayElevation, actionShape, clip = false) else Modifier
+            val border = if (!chrome.glass && chrome.divider)
+                Modifier.border(1.dp, palette.divider, actionShape) else Modifier
+            val state = if (action.checked == null) Modifier else Modifier.semantics {
+                toggleableState = ToggleableState(action.checked)
+                action.spokenState?.let { stateDescription = it }
+            }
+            Row(
+                modifier = placement.widthIn(min = 48.dp, max = width).heightIn(min = 48.dp)
+                    .then(shadow).clip(actionShape).background(fill).then(border)
+                    .testTag(action.tag ?: if (primary) "chat_profile_return" else "chat_profile_quick_$index")
+                    .clickable(role = Role.Button, onClickLabel = action.spokenAction, onClick = action.onClick)
+                    .then(state).padding(horizontal = 8.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(action.icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.accentInk)
+                Text(action.label, color = palette.textPrimary, fontSize = 14.sp,
+                    fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium)
+            }
+        }
+        if (actions.size in 2..3 && !profileInlineWrap(width, fontScale)) {
+            // At ordinary phone widths, evenly sized slots prevent a longer translation from orphaning Gift.
+            // Text can still wrap inside the slot; touch targets are never shrunk.
+            Row(
+                modifier = Modifier.fillMaxWidth().then(group),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                actions.forEachIndexed { index, action -> button(index, action, Modifier.weight(1f)) }
+            }
+        } else {
+            // Keep the 48dp target, natural text widths and wrapping for accessibility/narrow panes.
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().then(group),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                maxItemsInEachRow = if (profileInlineWrap(width, fontScale)) 2 else Int.MAX_VALUE,
+            ) {
+                actions.forEachIndexed { index, action -> button(index, action, Modifier) }
             }
         }
     }
