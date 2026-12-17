@@ -48,9 +48,6 @@ data class ProfileMember(
  */
 data class ChatMembersPage(val total: Int, val members: List<ProfileMember>, val fetched: Int)
 
-/** Владелец или администратор группы/канала; роль берётся из статуса участника в TDLib. */
-data class ProfileAdmin(val userId: Long, val name: String, val isOwner: Boolean, val customTitle: String)
-
 /** Число сообщений с медиа, файлами, ссылками, голосовыми и музыкой в чате; null, если TDLib не ответил по этому типу. */
 data class SharedCounts(val media: Int?, val files: Int?, val links: Int?, val voice: Int?, val music: Int? = null)
 
@@ -82,12 +79,10 @@ data class ProfileInfo(
     val memberCount: Int? = null,
     /** Участники, онлайн прямо сейчас; TDLib присылает число только для открытого чата. */
     val onlineMemberCount: Int? = null,
-    val administratorCount: Int? = null,
     /** Основная ссылка-приглашение; TDLib отдаёт её не всем, поэтому может быть пусто. */
     val inviteLink: String = "",
     val sharedCounts: SharedCounts? = null,
-    val administrators: List<ProfileAdmin> = emptyList(),
-    /** Первые участники для предпросмотра; полный список открывается отдельным экраном. */
+    /** Cached group members used by chat (avatars and mentions). The profile opens the paged list. */
     val memberPreview: List<ProfileMember> = emptyList(),
     /** TDLib разрешает получать список участников: у каналов это часто запрещено. */
     val canListMembers: Boolean = false,

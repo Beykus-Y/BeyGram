@@ -87,7 +87,6 @@
     <string name="bg_speech_model_unavailable_detail">Choisissez un modèle ou une langue disponible dans les réglages BG Speech.</string>
     <string name="bg_speech_edit_transcript">Modifier le texte</string>
     <string name="bg_speech_review_transcript">Texte reconnu</string>
-    <string name="bg_speech_model_ready">Modèle prêt</string>
     <string name="bg_speech_model_needs_download">Téléchargement du modèle nécessaire</string>
     <string name="bg_speech_model_checking">Vérification du modèle…</string>
     <string name="bg_speech_draft_target_changed">Le brouillon ou la réponse a changé. Le texte et l’enregistrement restent dans ce panneau.</string>

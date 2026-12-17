@@ -1,8 +1,6 @@
 package com.beykus.beygram.ui.screens.profile
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import com.beykus.beygram.ui.components.topAppBarSurface
-import com.beykus.beygram.ui.design.styledShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -14,13 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import com.beykus.beygram.ui.components.TextButton
@@ -35,6 +27,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -44,7 +37,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
@@ -68,9 +60,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
-/** Вкладки профиля группы. «Участники» показываются списком из профиля, остальные берут окна вложений. */
-internal enum class GroupTab(val kind: SharedMediaKind?) {
-    Members(null), Media(SharedMediaKind.Media), Files(SharedMediaKind.Files), Links(SharedMediaKind.Links), Voice(SharedMediaKind.Voice),
+/** Attachments have their own tabs; members open the permission-gated paged list. */
+internal enum class GroupTab(val kind: SharedMediaKind) {
+    Media(SharedMediaKind.Media), Files(SharedMediaKind.Files), Links(SharedMediaKind.Links), Voice(SharedMediaKind.Voice),
     Music(SharedMediaKind.Music)
 }
 
@@ -96,7 +88,7 @@ internal fun GroupProfileScreen(
     observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit,
     onBack: () -> Unit, onRefresh: () -> Unit, onAvatarClick: () -> Unit,
     onDelete: suspend () -> Result<Unit>, onDeleted: () -> Unit,
-    onMembers: () -> Unit, onOpenUser: (Long) -> Unit,
+    onMembers: () -> Unit,
     onStatistics: (() -> Unit)?,
     sharedMessages: (suspend (SharedMediaKind, Long, Boolean) -> Result<MessageSearchPage>)?, confirmExport: suspend (Long) -> Boolean,
     messageRights: suspend (Long) -> MessageCapabilities?, forwardMessage: suspend (Long, Long) -> Result<Unit>, chats: List<ChatPreview>,
@@ -112,7 +104,8 @@ internal fun GroupProfileScreen(
     forwardToTopic: (suspend (Long, Long, Long) -> Result<Unit>)? = null,
     recipientRepository: TelegramRepository? = null,
     /** The shared-element transition back to the chat (#999); null keeps the plain navigation. */
-    profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null
+    profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null,
+    showChatReturnAction: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -125,16 +118,19 @@ internal fun GroupProfileScreen(
     val collapseGeometry = remember(info.id) { ProfileCollapseGeometry() }
     val windows = rememberSharedMediaWindows(info.id) { kind, from, newer -> sharedMessages?.invoke(kind, from, newer) ?: Result.failure(IllegalStateException()) }
     val openMessage: (Long) -> Unit = { id -> onOpenMessage(id, windows.topicOf(id)) }
-    val tabs = if (sharedMessages == null) listOf(GroupTab.Members) else GroupTab.entries
-    var selectedTab by rememberSaveable(info.id) { mutableStateOf(GroupTab.Members) }
-    // Сохранённая вкладка может пропасть из полоски, если источника вложений больше нет: тогда показываем участников.
-    val activeTab = selectedTab.takeIf { it in tabs } ?: GroupTab.Members
+    val tabs = if (sharedMessages == null) emptyList() else GroupTab.entries
+    var selectedTab by rememberSaveable(info.id) { mutableStateOf<GroupTab?>(null) }
+    var detailsExpanded by rememberSaveable(info.id) { mutableStateOf(false) }
+    // Do not start a shared-message search until the user chooses an attachment tab.
+    val activeTab = selectedTab?.takeIf { it in tabs }
     var viewing by remember(info.id) { mutableStateOf<Long?>(null) }
-    val window = activeTab.kind?.let { windows.getValue(it) }
+    val window = activeTab?.kind?.let { windows.getValue(it) }
     val title = info.title.ifBlank { stringResource(R.string.user_name_unknown) }
     val compactStatus = info.profileSubtitleLine(lastSeenStyle)
-    // Индекс полоски вкладок в списке: перед ней идут шапка, строки, статистика (если доступна) и администраторы.
-    val tabsIndex = 2 + (if (onStatistics != null) 1 else 0) + (if (info.administrators.isEmpty()) 0 else 1)
+    val details = profileRows(context, info, withSharedCounts = sharedMessages == null)
+    val hasDetails = details.isNotEmpty() || chatLibrary != null
+    val canManage = onManage != null && info.groupAdmin?.canManageAnything == true
+    val tabsIndex = 1 // The identity is the only lazy item before the sticky attachment strip.
     val nearEnd by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.let { it.index >= listState.layoutInfo.totalItemsCount - PREFETCH_ROWS } ?: true } }
     // Пока список дошёл до конца вкладки, грузим её страницы; первая страница вкладки грузится тем же путём.
     if (window != null) LaunchedEffect(window, nearEnd, window.messages.size, window.hasOlder) {
@@ -246,33 +242,49 @@ internal fun GroupProfileScreen(
                             ProfileBadges(info)
                         }
                     }
+                    if (showChatReturnAction) {
+                        Spacer(Modifier.height(14.dp))
+                        ChatProfileReturnAction(info.kind, onClick = onBack)
+                    }
                 }
             }
-            item(key = "rows") {
+            if (tabs.isNotEmpty()) {
+                stickyHeader(key = "tabs") {
+                    GroupTabRow(
+                        tabs = tabs, selected = activeTab,
+                        countText = { tab -> info.sharedCounts?.countOf(tab.kind)?.toString() },
+                        onSelect = { tab ->
+                            if (activeTab != tab) {
+                                selectedTab = tab
+                                // Switch from deep in one tab without leaving the next tab offscreen.
+                                scope.launch { if (listState.firstVisibleItemIndex >= tabsIndex) listState.scrollToItem(tabsIndex) }
+                            }
+                        },
+                    )
+                }
+            }
+            if (info.canListMembers || !state.isLoading || (hasDetails && tabs.isNotEmpty()) ||
+                onStatistics != null || canManage
+            ) item(key = "group_shortcuts") {
                 Column {
-                    ProfileRowsCard(profileRows(context, info, withSharedCounts = sharedMessages == null), onOpenMessageEntity)
-                    chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
-                    if (onManage != null && info.groupAdmin?.canManageAnything == true) {
-                        GroupManagementEntry(info.kind, onManage)
+                    if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
+                    else if (!state.isLoading) ProfileMembersHidden()
+                    if (hasDetails && tabs.isNotEmpty()) {
+                        ProfileDetailsLink(detailsExpanded) { detailsExpanded = !detailsExpanded }
                     }
+                    if (canManage && onManage != null) GroupManagementEntry(info.kind, onManage)
+                    if (onStatistics != null) GroupStatisticsEntry(onStatistics)
                 }
             }
-            if (onStatistics != null) item(key = "statistics") { GroupStatisticsEntry(onStatistics) }
-            if (info.administrators.isNotEmpty()) item(key = "administrators") { AdministratorsSection(info.administrators, onOpenUser) }
-            stickyHeader(key = "tabs") {
-                GroupTabRow(
-                    tabs = tabs, selected = activeTab,
-                    countText = { tab -> if (tab == GroupTab.Members) info.memberCount?.toString() else tab.kind?.let { info.sharedCounts?.countOf(it)?.toString() } },
-                    onSelect = { tab ->
-                        selectedTab = tab
-                        // Если список ушёл вниз по прежней вкладке, возвращаем его к полоске: иначе новая вкладка окажется за своим концом.
-                        scope.launch { if (listState.firstVisibleItemIndex >= tabsIndex) listState.scrollToItem(tabsIndex) }
-                    }
-                )
+            if (hasDetails && (tabs.isEmpty() || detailsExpanded)) item(key = "group_details") {
+                Column {
+                    ProfileRowsCard(details, onOpenMessageEntity)
+                    chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
+                }
             }
-            val kind = activeTab.kind
-            if (kind == null || window == null) item(key = "members") { GroupMembers(info, state.isLoading, observeFile, downloadFile, onMembers, onOpenUser) }
-            else sharedItems(kind, info.id, window, observeFile, downloadFile, confirmExport, onContentOpened, onOpenMedia = { viewing = it }, onOpenMessage = openMessage, onRetry = { scope.launch { window.loadOlder() } }, autoDownloadFile = autoDownloadFile, onOpenMessageEntity = onOpenMessageEntity)
+            if (activeTab != null && window != null) {
+                sharedItems(activeTab.kind, info.id, window, observeFile, downloadFile, confirmExport, onContentOpened, onOpenMedia = { viewing = it }, onOpenMessage = openMessage, onRetry = { scope.launch { window.loadOlder() } }, autoDownloadFile = autoDownloadFile, onOpenMessageEntity = onOpenMessageEntity)
+            }
         }
     }
     if (collapsingOverlayActive(collapse.value) && collapseGeometry.overlayReady &&
@@ -350,7 +362,7 @@ private fun GroupProfileToolbar(
 
 /** Полоска вкладок. Закрепляется сверху, когда список прокручен до неё; на узком экране прокручивается по горизонтали. */
 @Composable
-private fun GroupTabRow(tabs: List<GroupTab>, selected: GroupTab, countText: (GroupTab) -> String?, onSelect: (GroupTab) -> Unit) {
+private fun GroupTabRow(tabs: List<GroupTab>, selected: GroupTab?, countText: (GroupTab) -> String?, onSelect: (GroupTab) -> Unit) {
     val palette = beyGramPalette()
     Row(
         Modifier.fillMaxWidth().background(palette.screen).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -363,39 +375,14 @@ private fun GroupTabRow(tabs: List<GroupTab>, selected: GroupTab, countText: (Gr
                     .background(if (isSelected) palette.accentSoft else palette.surface2)
                     .heightIn(min = 48.dp)
                     .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(tab) })
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .testTag("chat_profile_attachment_${tab.name.lowercase()}")
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(stringResource(tab.titleRes()), color = if (isSelected) palette.accentInk else palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 countText(tab)?.let { Text(it, color = if (isSelected) palette.accentInk else palette.textSecondary, fontSize = 13.sp, maxLines = 1) }
             }
-        }
-    }
-}
-
-/** Участники группы из профиля. Полный список открывается отдельным экраном. */
-@Composable
-private fun GroupMembers(info: ProfileInfo, isLoading: Boolean, observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit, onMembers: () -> Unit, onOpenUser: (Long) -> Unit) {
-    val palette = beyGramPalette()
-    if (!info.canListMembers) {
-        Text(stringResource(R.string.profile_members_hidden), color = palette.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp))
-        return
-    }
-    // Пока превью не пришло, показываем загрузку, а не одну кнопку «Все участники». Пустое превью без загрузки ничего не рисует.
-    if (info.memberPreview.isEmpty()) {
-        if (isLoading) Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(28.dp), color = palette.accent, strokeWidth = 2.dp)
-        }
-        return
-    }
-    Column(Modifier.padding(horizontal = 16.dp).clip(styledShape(20.dp)).background(palette.surface).padding(vertical = 4.dp)) {
-        info.memberPreview.forEachIndexed { index, member ->
-            if (index > 0) HorizontalDivider(color = palette.divider, modifier = Modifier.padding(start = 82.dp))
-            MemberRow(member, observeFile, downloadFile) { onOpenUser(member.userId) }
-        }
-        TextButton(onClick = onMembers, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.profile_members_all, info.memberCount ?: info.memberPreview.size), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -449,7 +436,6 @@ private fun SharedMediaGridRow(
 }
 
 private fun GroupTab.titleRes(): Int = when (this) {
-    GroupTab.Members -> R.string.profile_members_tab
     GroupTab.Media -> R.string.profile_shared_media
     GroupTab.Files -> R.string.profile_shared_files
     GroupTab.Links -> R.string.profile_shared_links

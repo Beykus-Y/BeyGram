@@ -1,4 +1,4 @@
-<resources>
+﻿<resources>
     <string name="app_name">BeyGram</string>
     <string name="app_notice_title">Уведомление</string>
     <string name="archive_action_read">Прочитано</string>
@@ -2812,6 +2812,7 @@
     <string name="audio_details_section_title">О звуке</string>
     <string name="audio_details_source_telegram">Telegram</string>
     <string name="audio_details_source_yandex">Яндекс Музыка</string>
+    <string name="audio_details_source_soundcloud">SoundCloud</string>
     <string name="audio_details_source_local">Локальный файл</string>
     <string name="audio_details_bitrate_exact">%1$d кбит/с</string>
     <string name="audio_details_bitrate_estimated">~%1$d кбит/с (оценка)</string>
@@ -2982,4 +2983,6 @@
     <string name="settings_chat_list_stories">Истории в списке чатов</string>
     <string name="settings_chat_list_stories_detail">Показывать блок историй над чатами</string>
     <string name="message_edit_target_unavailable">Сообщение недоступно. Сохранение приостановлено.</string>
+    <string name="profile_group_about">О группе</string>
+    <string name="profile_group_hide_details">Скрыть сведения</string>
 </resources>

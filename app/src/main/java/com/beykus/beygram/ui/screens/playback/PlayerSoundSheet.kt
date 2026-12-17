@@ -304,6 +304,7 @@ internal fun AudioDetailsSection(details: AudioDetails) {
     val sourceLabel = when (details.sourceOrigin) {
         AudioSourceOrigin.Telegram -> stringResource(R.string.audio_details_source_telegram)
         AudioSourceOrigin.YandexMusic -> stringResource(R.string.audio_details_source_yandex)
+        AudioSourceOrigin.SoundCloud -> stringResource(R.string.audio_details_source_soundcloud)
         AudioSourceOrigin.LocalFile -> stringResource(R.string.audio_details_source_local)
     }
     val formatLabel = listOfNotNull(details.codec, details.container?.takeIf { it != details.codec })

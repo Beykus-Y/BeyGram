@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="soundcloud_tab_label">SoundCloud</string>
+    <string name="soundcloud_search_title">SoundCloud</string>
+    <string name="soundcloud_search_empty">Rien trouvé sur SoundCloud.</string>
+    <string name="soundcloud_home_trending">Tendances</string>
+    <string name="soundcloud_home_playlists">Playlists</string>
+    <string name="soundcloud_load_failed">Impossible de charger SoundCloud.</string>
+    <string name="soundcloud_retry">Réessayer</string>
+    <string name="soundcloud_collection_title">SoundCloud</string>
+    <string name="soundcloud_empty">Rien ici pour le moment.</string>
+    <string name="soundcloud_tracks_one">%1$d titre</string>
+    <string name="soundcloud_tracks_few">%1$d titres</string>
+    <string name="soundcloud_tracks_many">%1$d titres</string>
+    <string name="soundcloud_catalog_hint">Catalogue public : tendances et playlists sans connexion</string>
+    <string name="soundcloud_loading">Chargement depuis SoundCloud…</string>
+    <string name="soundcloud_diag_title">Diagnostic SoundCloud</string>
+    <string name="soundcloud_diag_switch">Enregistrer les étapes de lecture</string>
+    <string name="soundcloud_diag_privacy">En mémoire seulement. Rien ne part en ligne. Désactiver efface le journal.</string>
+    <string name="soundcloud_diag_open">Ouvrir le journal de lecture</string>
+    <string name="soundcloud_diag_help">Lance un titre sur SoundCloud, puis reviens ici.</string>
+    <string name="soundcloud_diag_empty">Aucun événement. Lance un titre SoundCloud.</string>
+    <string name="soundcloud_diag_clear">Effacer</string>
+    <string name="soundcloud_track_unavailable">Ce titre est indisponible sur SoundCloud</string>
+    <string name="soundcloud_rate_limited">SoundCloud demande de réessayer plus tard</string>
+    <string name="soundcloud_playback_network">Connexion à SoundCloud impossible</string>
+</resources>

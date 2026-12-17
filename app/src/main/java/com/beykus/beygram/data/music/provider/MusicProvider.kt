@@ -92,6 +92,20 @@ interface MusicProvider {
 /** Key prefix of tracks of the Yandex Music provider. The full key is `ym:<trackId>`. */
 const val YANDEX_TRACK_KEY_PREFIX = "ym:"
 
+/** Key prefix of tracks of the SoundCloud provider. The full key is `sc:<trackId>`. */
+const val SOUNDCLOUD_TRACK_KEY_PREFIX = "sc:"
+
+/** Music sources that can own a provider track. The prefix of the source is part of the player key. */
+enum class ProviderSource(val keyPrefix: String) {
+    Yandex(YANDEX_TRACK_KEY_PREFIX),
+    SoundCloud(SOUNDCLOUD_TRACK_KEY_PREFIX),
+     ;
+
+    companion object {
+        fun forKey(key: String): ProviderSource? = entries.firstOrNull { key.startsWith(it.keyPrefix) }
+    }
+}
+
 sealed interface MusicProviderState {
     /** No sign-in, or the stored session was removed. */
     object SignedOut : MusicProviderState
@@ -144,9 +158,13 @@ data class ProviderTrack(
     val specialAudio: Set<ProviderSpecialAudio> = emptySet(),
     /** Optional audio parameters reported by the provider; null when it reported none. */
     val audioMetadata: ProviderAudioMetadata? = null,
+    /** Source that owns the track; decides the key prefix and the source-specific actions. */
+    val source: ProviderSource = ProviderSource.Yandex,
+    /** Public web address of the track on the service, when the provider reports one. Used for sharing a link. */
+    val shareUrl: String? = null,
 ) {
-    /** Stable player key for this track: `ym:<trackId>`. */
-    val key: String get() = YANDEX_TRACK_KEY_PREFIX + trackId
+    /** Stable player key for this track: `ym:<trackId>` for Yandex, `sc:<trackId>` for SoundCloud. */
+    val key: String get() = source.keyPrefix + trackId
 
     val performer: String get() = artists.joinToString(", ")
 }
@@ -204,7 +222,12 @@ data class ProviderAudio(
     /** Codec name as reported by the provider, for example "mp3" or "aac". */
     val codec: String,
     val bitrateKbps: Int,
+    val transport: ProviderAudioTransport = ProviderAudioTransport.Progressive,
+    /** Transport MIME (not the audio codec) for containers such as HLS. */
+    val mimeType: String? = null,
 )
+
+enum class ProviderAudioTransport { Progressive, Hls }
 
 /** What the provider says about a short preview, when it reports anything: only its length is guaranteed to be known. */
 data class ProviderTrailer(val durationMs: Long?)
@@ -233,5 +256,9 @@ enum class MusicProviderFailure {
 sealed interface ProviderResult<out T> {
     data class Success<out T>(val value: T) : ProviderResult<T>
 
-    data class Failure(val failure: MusicProviderFailure) : ProviderResult<Nothing>
+    data class Failure(
+        val failure: MusicProviderFailure,
+        val retryAfterMs: Long? = null,
+        val automaticRetryAllowed: Boolean = true,
+    ) : ProviderResult<Nothing>
 }

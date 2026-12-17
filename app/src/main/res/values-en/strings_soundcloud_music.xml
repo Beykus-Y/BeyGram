@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="soundcloud_tab_label">SoundCloud</string>
+    <string name="soundcloud_search_title">SoundCloud</string>
+    <string name="soundcloud_search_empty">Nothing found on SoundCloud.</string>
+    <string name="soundcloud_home_trending">Trending now</string>
+    <string name="soundcloud_home_playlists">Playlists</string>
+    <string name="soundcloud_load_failed">Could not load SoundCloud.</string>
+    <string name="soundcloud_retry">Retry</string>
+    <string name="soundcloud_track_unavailable">This track is unavailable on SoundCloud</string>
+    <string name="soundcloud_rate_limited">SoundCloud asks you to try again later</string>
+    <string name="soundcloud_playback_network">Could not connect to SoundCloud</string>
+    <string name="soundcloud_collection_title">SoundCloud</string>
+    <string name="soundcloud_empty">Nothing here yet.</string>
+    <string name="soundcloud_tracks_one">%1$d track</string>
+    <string name="soundcloud_tracks_few">%1$d tracks</string>
+    <string name="soundcloud_tracks_many">%1$d tracks</string>
+    <string name="soundcloud_catalog_hint">Public catalog: trending tracks and playlists without signing in</string>
+    <string name="soundcloud_loading">Loading from SoundCloud…</string>
+    <string name="soundcloud_diag_title">SoundCloud diagnostics</string>
+    <string name="soundcloud_diag_switch">Record playback steps</string>
+    <string name="soundcloud_diag_privacy">In memory only. Nothing is sent. Turning it off clears the trace.</string>
+    <string name="soundcloud_diag_open">Open playback trace</string>
+    <string name="soundcloud_diag_help">Press Play in SoundCloud, then return here.</string>
+    <string name="soundcloud_diag_empty">No events yet. Start a SoundCloud track.</string>
+    <string name="soundcloud_diag_clear">Clear</string>
+</resources>

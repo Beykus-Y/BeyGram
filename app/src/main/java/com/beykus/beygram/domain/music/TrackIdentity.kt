@@ -1,5 +1,6 @@
 package com.beykus.beygram.domain.music
 
+import com.beykus.beygram.data.music.provider.SOUNDCLOUD_TRACK_KEY_PREFIX
 import com.beykus.beygram.data.music.provider.YANDEX_TRACK_KEY_PREFIX
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.playback.PlaybackItem
@@ -11,6 +12,7 @@ enum class TrackAudioSource {
     Telegram,
     LocalFile,
     YandexMusic,
+    SoundCloud,
     Unknown,
 }
 
@@ -59,6 +61,7 @@ data class TrackIdentity(
         ): TrackIdentity {
             val audioSource = when {
                 item.key.startsWith(YANDEX_TRACK_KEY_PREFIX) -> TrackAudioSource.YandexMusic
+                item.key.startsWith(SOUNDCLOUD_TRACK_KEY_PREFIX) -> TrackAudioSource.SoundCloud
                 item.key.startsWith("tg|") -> TrackAudioSource.Telegram
                 item.key.startsWith("local|") -> TrackAudioSource.LocalFile
                 else -> TrackAudioSource.Unknown
@@ -68,10 +71,10 @@ data class TrackIdentity(
                 item.origin != null || audioSource == TrackAudioSource.Telegram -> null
                 else -> false
             }
-            val providerTrackId = if (audioSource == TrackAudioSource.YandexMusic) {
-                item.key.removePrefix(YANDEX_TRACK_KEY_PREFIX).takeIf { it.isNotBlank() }
-            } else {
-                null
+            val providerTrackId = when (audioSource) {
+                TrackAudioSource.YandexMusic -> item.key.removePrefix(YANDEX_TRACK_KEY_PREFIX).takeIf { it.isNotBlank() }
+                TrackAudioSource.SoundCloud -> item.key.removePrefix(SOUNDCLOUD_TRACK_KEY_PREFIX).takeIf { it.isNotBlank() }
+                else -> null
             }
             val resolvedDurationMs = durationOverrideMs.takeIf { it > 0L }
                 ?: (item.durationSeconds.coerceAtLeast(0) * 1_000L)
