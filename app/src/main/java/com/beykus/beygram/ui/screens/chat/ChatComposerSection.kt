@@ -531,9 +531,18 @@ internal fun ChatComposerSection(
         // Keep the original pointer-input node mounted from hold start through release. Only
         // a hands-free, released or reviewing take shows the separate right-hand Send.
         if (dictationActive && (dictationLocked || dictationReview)) {
-            DictationPrimaryVoiceSend(ui = dictationUi, blocked = busy || recordingCanceling) {
-                if (dictation.ui.value.canSendVoice && !dictationCancelingState.value) dictation.sendVoice()
-            }
+            // The existing right-hand composer action sends the recorded voice, never the draft text.
+            ChatComposerSubmitButton(
+                busy = dictationUi.sendingVoice,
+                canSend = dictationUi.canSendVoice && !busy && !recordingCanceling,
+                editing = false,
+                onOpenOptions = null,
+                onClick = {
+                    if (dictation.ui.value.canSendVoice && !dictationCancelingState.value) dictation.sendVoice()
+                },
+                label = stringResource(R.string.bg_speech_send_voice),
+                voiceSend = true,
+            )
         } else if (recordingActive && recordingLocked && !dictationActive) Box(
             Modifier.size(ComposerButtonSize)
                 .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Button) {
@@ -686,11 +695,14 @@ internal fun ChatComposerSubmitButton(
     editing: Boolean,
     onOpenOptions: (() -> Unit)?,
     onClick: () -> Unit,
+    label: String? = null,
+    voiceSend: Boolean = false,
 ) {
-    val sendLabel = stringResource(if (editing) R.string.common_save else R.string.common_send)
+    val sendLabel = label ?: stringResource(if (editing) R.string.common_save else R.string.common_send)
     val sendState = if (busy) stringResource(R.string.chat_sending_description) else null
     Box(
         Modifier.size(ComposerButtonSize)
+            .then(if (voiceSend) Modifier.testTag("dictation_primary_send_voice") else Modifier)
             // A tap must not move focus off the text field, or the keyboard closes.
             .focusProperties { canFocus = false }
             .combinedClickable(
@@ -707,7 +719,8 @@ internal fun ChatComposerSubmitButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        SendControlFace(busy = busy, canSend = canSend, editing = editing)
+        if (voiceSend) DictationVoiceSendControlFace(canSend = canSend, busy = busy)
+        else SendControlFace(busy = busy, canSend = canSend, editing = editing)
     }
 }
 

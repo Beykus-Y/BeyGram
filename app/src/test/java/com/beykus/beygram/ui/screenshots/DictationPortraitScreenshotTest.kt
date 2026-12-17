@@ -52,7 +52,7 @@ import com.beykus.beygram.ui.screens.chat.DictationInlineReview
 import com.beykus.beygram.ui.screens.chat.DictationUiState
 import com.beykus.beygram.ui.screens.chat.DictationVoiceRecordingDock
 import com.beykus.beygram.ui.screens.chat.MessageBubble
-import com.beykus.beygram.ui.screens.chat.DictationPrimaryVoiceSend
+import com.beykus.beygram.ui.screens.chat.ChatComposerSubmitButton
 import com.beykus.beygram.ui.screens.chat.chatBottomInsets
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.LightTokens
@@ -178,12 +178,20 @@ class DictationPortraitScreenshotTest {
                         }
                     }
                     Spacer(Modifier.width(8.dp))
-                    DictationPrimaryVoiceSend(ui = ui) {
-                        if (!sending) {
-                            sending = true
-                            onVoice()
-                        }
-                    }
+                    ChatComposerSubmitButton(
+                        busy = sending,
+                        canSend = ui.canSendVoice && !sending,
+                        editing = false,
+                        onOpenOptions = null,
+                        onClick = {
+                            if (!sending) {
+                                sending = true
+                                onVoice()
+                            }
+                        },
+                        label = androidx.compose.ui.res.stringResource(R.string.bg_speech_send_voice),
+                        voiceSend = true,
+                    )
                 }
             }
         }
