@@ -1,0 +1,11 @@
+{
+  "candidate": {
+    "head": "2f276384d071e3155e8d7bbe19ec8f5b67ffe04f",
+    "base": "8e8c933c08696030c6856113d46967f6a41a1bcd",
+    "checkout": "d34d3a2d2939150d7c22bf0528ed8a39e905700b",
+    "tree": "bc77a52448c3df5f6c7dd5d75a6c737a363b3325",
+    "run": 50133505872,
+    "artifact": 17154867746,
+    "digest": "b82ddca4d1737ac7ef8c146598e95ba8ec6d1fe658de22e8bb353986adc81462"
+  }
+}
