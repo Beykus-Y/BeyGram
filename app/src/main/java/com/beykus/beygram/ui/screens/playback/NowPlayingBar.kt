@@ -1015,7 +1015,7 @@ private fun WaveListenerBar(bottomInset: Boolean, floatingDock: Boolean, compact
 
 @Composable
 private fun miniSubtitle(ui: MiniPlayerUi): String {
-    if (ui.failed) return stringResource(R.string.player_failed)
+    if (ui.failed) return stringResource(musicPlaybackFailureLabel(ui.soundCloudFailure))
     if (!ui.isMusic) return duration(ui.durationSeconds)
     if (ui.artist.isNotBlank()) return ui.artist
     if (ui.album.isNotBlank()) return ui.album

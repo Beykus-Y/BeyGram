@@ -95,6 +95,7 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.components.SearchField
 import com.beykus.beygram.ui.screens.chat.LocalAutoDownloadFile
 import com.beykus.beygram.ui.screens.music.AddToPlaylistSheet
+import com.beykus.beygram.ui.screens.music.MusicHomeSource
 import com.beykus.beygram.ui.screens.music.ProviderMusicHosts
 import com.beykus.beygram.ui.text.userMessage
 import kotlinx.coroutines.Job
@@ -133,7 +134,7 @@ internal fun MusicSearchScreen(
     pickChatId: Long = 0L,
     onPick: ((MessageExtraDraft) -> Unit)? = null,
     focusOnOpen: Boolean = false,
-    providerFirst: Boolean = false
+    homeSource: MusicHomeSource? = null
 ) {
     val palette = beyGramPalette()
     val context = LocalContext.current
@@ -390,9 +391,7 @@ internal fun MusicSearchScreen(
     val hasProvider = providerHost != null && onPick == null
     val hasSoundCloud = soundCloudHost != null && onPick == null
     val sources = remember(hasProvider, hasSoundCloud) { musicSearchSources(hasProvider, hasSoundCloud) }
-    var source by rememberSaveable(accountId) {
-        mutableStateOf(if (providerFirst && hasProvider) MusicSearchSource.Provider else MusicSearchSource.All)
-    }
+    var source by rememberSaveable(accountId, homeSource) { mutableStateOf(initialMusicSearchSource(homeSource, sources)) }
     if (source !in sources) source = MusicSearchSource.All
     val historyFlow = remember(context, accountId) { MusicSearchHistory.observe(context, accountId) }
     val history by historyFlow.collectAsStateWithLifecycle()
@@ -646,6 +645,14 @@ internal fun MusicSearchScreen(
 
 /** The sources the music search can show; the optional source only where the build has one and not when attaching. */
 internal enum class MusicSearchSource { All, Chats, Provider, SoundCloud, Public }
+
+internal fun initialMusicSearchSource(home: MusicHomeSource?, available: List<MusicSearchSource>): MusicSearchSource =
+    when (home) {
+        MusicHomeSource.Telegram -> MusicSearchSource.Chats
+        MusicHomeSource.Provider -> MusicSearchSource.Provider
+        MusicHomeSource.SoundCloud -> MusicSearchSource.SoundCloud
+        null -> MusicSearchSource.All
+    }.takeIf { it in available } ?: MusicSearchSource.All
 
 internal fun musicSearchSources(hasProvider: Boolean, hasSoundCloud: Boolean = false): List<MusicSearchSource> =
     MusicSearchSource.entries.filter {

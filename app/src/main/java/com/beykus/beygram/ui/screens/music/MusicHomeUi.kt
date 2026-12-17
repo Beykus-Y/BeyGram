@@ -673,7 +673,7 @@ internal fun MusicGlassScaffold(
 /**
  * Unified Music 2.0 floating top chrome:
  * - Left: Back orb
- * - Center: Compact Telegram / Yandex segmented capsule (or editorial title on Stable)
+ * - Center: Compact source picker, or a title with the picker below it when three labels need more room
  * - Right: Unified Search & Settings orbs (eliminating duplicate search bars)
  *
  * Transitions smoothly from transparent over the full-bleed hero ([scrolledFraction] = 0) to a frosted glass or
@@ -703,7 +703,9 @@ internal fun MusicFloatingChromeBar(
         label = "musicChromeFade"
     )
 
-    Box(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val sourcePickerBelow = showSourceSwitch && showSoundCloud &&
+            (maxWidth < 420.dp || LocalDensity.current.fontScale >= 1.5f)
         if (barAlpha > 0.01f) {
             if (onGlass && backdrop != null && design.usesGlassPanels) {
                 GlassPanel(
@@ -736,57 +738,71 @@ internal fun MusicFloatingChromeBar(
             }
         }
 
-        Row(
+        Column(
             Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
         ) {
-            MusicChromeOrbButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = stringResource(R.string.common_back),
-                onClick = onBack,
-            )
-
-            Box(
+            Row(
                 Modifier
-                    .weight(1f)
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (showSourceSwitch) {
-                    MusicCompactSourcePill(
-                        selected = selectedSource,
-                        providerLabel = providerLabel,
-                        onSelect = onSelectSource,
-                        soundCloudLabel = soundCloudLabel,
-                        showSoundCloud = showSoundCloud,
-                    )
-                } else {
-                    Text(
-                        text = title,
-                        color = palette.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.2).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+                MusicChromeOrbButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.common_back),
+                    onClick = onBack,
+                )
 
-            MusicChromeOrbButton(
-                icon = Icons.Rounded.Search,
-                contentDescription = stringResource(R.string.music_search_action),
-                onClick = onSearch,
-            )
-            MusicChromeOrbButton(
-                icon = Icons.Rounded.Settings,
-                contentDescription = stringResource(R.string.music_settings_title),
-                onClick = onSettings,
-            )
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (showSourceSwitch && !sourcePickerBelow) {
+                        MusicCompactSourcePill(
+                            selected = selectedSource,
+                            providerLabel = providerLabel,
+                            onSelect = onSelectSource,
+                            soundCloudLabel = soundCloudLabel,
+                            showSoundCloud = showSoundCloud,
+                        )
+                    } else {
+                        Text(
+                            text = title,
+                            color = palette.textPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.2).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                MusicChromeOrbButton(
+                    icon = Icons.Rounded.Search,
+                    contentDescription = stringResource(R.string.music_search_action),
+                    onClick = onSearch,
+                )
+                MusicChromeOrbButton(
+                    icon = Icons.Rounded.Settings,
+                    contentDescription = stringResource(R.string.music_settings_title),
+                    onClick = onSettings,
+                )
+            }
+            if (sourcePickerBelow) {
+                MusicSourceSwitch(
+                    selected = selectedSource,
+                    providerLabel = providerLabel,
+                    onSelect = onSelectSource,
+                    soundCloudLabel = soundCloudLabel,
+                    showSoundCloud = showSoundCloud,
+                )
+            }
         }
     }
 }

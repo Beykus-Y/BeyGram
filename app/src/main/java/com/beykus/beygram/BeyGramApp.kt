@@ -298,6 +298,7 @@ import com.beykus.beygram.ui.screens.music.LocalOpenProviderPlaylist
 import com.beykus.beygram.ui.screens.music.LocalOpenMusicSettings
 import com.beykus.beygram.ui.screens.music.MusicSettingsScreen
 import com.beykus.beygram.ui.screens.music.MyMusicScreen
+import com.beykus.beygram.ui.screens.music.MusicHomeSource
 import com.beykus.beygram.ui.screens.music.MusicPlaylistScreen
 import com.beykus.beygram.ui.screens.music.ChatLibraryLink
 import com.beykus.beygram.ui.screens.music.chatCollectionId
@@ -596,7 +597,7 @@ internal fun BeyGramAppContent(
     // Set when the music screen opened the search from its field: the keyboard comes up at once.
     var musicSearchFocusOnOpen by rememberSaveable { mutableStateOf(false) }
     // Set when that field was on the source tab: the source's results come first.
-    var musicSearchProviderFirst by rememberSaveable { mutableStateOf(false) }
+    var musicSearchHomeSource by rememberSaveable { mutableStateOf<MusicHomeSource?>(null) }
     // Collection screens of the optional music source, one per line: an album opened from a playlist stacks on it,
     // and Back returns through them to the route the first one was opened from.
     var musicCollectionStack by rememberSaveable { mutableStateOf("") }
@@ -2153,10 +2154,10 @@ internal fun BeyGramAppContent(
             accountId = selectedAccountId,
             telegram = repository,
             onBack = { routeName = myMusicReturnRouteName },
-            onSearch = { providerFirst ->
+            onSearch = { source ->
                 musicSearchReturnRouteName = AppRoute.MyMusic.name
                 musicSearchFocusOnOpen = true
-                musicSearchProviderFirst = providerFirst
+                musicSearchHomeSource = source
                 routeName = AppRoute.MusicSearch.name
             },
             onOpenPlaylist = { playlistId ->
@@ -3046,7 +3047,7 @@ internal fun BeyGramAppContent(
         LocalOpenMusicSearch provides {
             musicSearchReturnRouteName = routeName
             musicSearchFocusOnOpen = false
-            musicSearchProviderFirst = false
+            musicSearchHomeSource = null
             routeName = AppRoute.MusicSearch.name
         },
         LocalOpenProviderAlbum provides { albumId: String ->
@@ -3730,7 +3731,7 @@ GlobalSearchScreen(
                             downloadFile = repository::downloadFile,
                             onBack = { routeName = musicSearchReturnRouteName },
                             focusOnOpen = musicSearchFocusOnOpen,
-                            providerFirst = musicSearchProviderFirst
+                            homeSource = musicSearchHomeSource
                         )
                         AppRoute.MyMusic -> {
                             if (musicTabInDock && !routeTwoPane) {
@@ -3776,7 +3777,7 @@ GlobalSearchScreen(
                             onSearch = {
                                 musicSearchReturnRouteName = AppRoute.MusicPlaylist.name
                                 musicSearchFocusOnOpen = false
-                                musicSearchProviderFirst = false
+                                musicSearchHomeSource = null
                                 routeName = AppRoute.MusicSearch.name
                             }
                         )

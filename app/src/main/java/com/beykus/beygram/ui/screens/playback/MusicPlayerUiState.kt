@@ -1,5 +1,9 @@
 package com.beykus.beygram.ui.screens.playback
 
+import com.beykus.beygram.R
+import com.beykus.beygram.data.music.provider.MusicProviderFailure
+import com.beykus.beygram.playback.isSoundCloudTrack
+
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.playback.PlaybackOrigin
@@ -29,7 +33,8 @@ internal data class MiniPlayerUi(
     val canNext: Boolean,
     val durationSeconds: Int,
     val origin: PlaybackOrigin?,
-    val isVideoNote: Boolean
+    val isVideoNote: Boolean,
+    val soundCloudFailure: MusicProviderFailure? = null,
 )
 
 /** The displayed music title without the legacy "Artist — Title" join. */
@@ -59,7 +64,8 @@ internal fun PlaybackState.miniPlayerUi(): MiniPlayerUi? {
         canNext = canNext,
         durationSeconds = current.durationSeconds,
         origin = current.origin,
-        isVideoNote = current.kind == MediaKind.VideoNote
+        isVideoNote = current.kind == MediaKind.VideoNote,
+        soundCloudFailure = soundCloudFailure.takeIf { failed && isSoundCloudTrack(current.key) },
     )
 }
 
@@ -81,7 +87,8 @@ internal data class MusicPlayerUi(
     val repeatMode: PlaybackRepeatMode,
     val speed: Float,
     val queueSize: Int,
-    val queueIndex: Int
+    val queueIndex: Int,
+    val soundCloudFailure: MusicProviderFailure? = null,
 ) {
     val hasQueue: Boolean get() = queueSize > 1
 }
@@ -104,7 +111,8 @@ internal fun PlaybackState.musicPlayerUi(): MusicPlayerUi? {
         repeatMode = repeatMode,
         speed = musicSpeed,
         queueSize = queue.size,
-        queueIndex = queueIndex
+        queueIndex = queueIndex,
+        soundCloudFailure = soundCloudFailure.takeIf { failed && isSoundCloudTrack(current.key) },
     )
 }
 
@@ -314,8 +322,16 @@ private fun upcomingQueueStatus(item: PlaybackItem, progress: LazyTrackProgress)
     item.path.isNotBlank() || item.growing != null -> QueueItemStatus.Ready
     item.key in progress.ready -> QueueItemStatus.Ready
     item.key in progress.fetching -> QueueItemStatus.Downloading
-    item.fileId != null || com.beykus.beygram.playback.LazyTrackRegistry.isLazyKey(item.key) -> QueueItemStatus.NotDownloaded
+    item.fileId != null || isSoundCloudTrack(item.key) ||
+        com.beykus.beygram.playback.LazyTrackRegistry.isLazyKey(item.key) -> QueueItemStatus.NotDownloaded
     else -> QueueItemStatus.Unavailable
+}
+
+internal fun musicPlaybackFailureLabel(soundCloud: MusicProviderFailure?): Int = when (soundCloud) {
+    MusicProviderFailure.NotFound -> R.string.soundcloud_track_unavailable
+    MusicProviderFailure.RateLimited -> R.string.soundcloud_rate_limited
+    MusicProviderFailure.Unavailable, MusicProviderFailure.Network -> R.string.soundcloud_playback_network
+    else -> R.string.player_failed
 }
 
 /**
