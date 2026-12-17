@@ -1,0 +1,201 @@
+name: Offline Advanced music top row on exact ordinary APK
+on:
+  push:
+    branches: ['qa/1858-advanced-music-top-sources']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-music-layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      HEAD: 'b7853e1ccd72287f8d25c0e35f02593dfe1d3657'
+      BASE: 'c82ddda99bec42e05a6d114a2217062fb8c08e5f'
+      SYNTHETIC: 'a1a13c12e7c13d8a2586fa6f20ec1940711d25bb'
+      CI_RUN: '50172074902'
+      DEBUG_ID: '17173096029'
+      DEBUG_DIGEST: 'sha256:1ce90c43a370f17f06c9f834e8d25822b6c24b6c92e9a97aabcf5f9bc4f48fcd'
+    steps:
+      - name: Fetch and verify exact ordinary CI APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p proof
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/actions/runs/$CI_RUN" > proof/source-run.json
+          jq -e --arg head "$HEAD" --arg base "$BASE" '
+            .head_sha == $head and .event == "pull_request" and .status == "completed" and
+            .conclusion == "success" and .workflow_id == 386697537 and
+            .head_repository.full_name == "Beykus-Y/BeyGram" and
+            any(.pull_requests[]; .number == 1858 and .base.sha == $base and .head.sha == $head)
+          ' proof/source-run.json >/dev/null
+          gh api "$api/actions/artifacts/$DEBUG_ID" > proof/source-artifact.json
+          jq -e --arg name "beygram-dev-debug-$SYNTHETIC" --arg digest "$DEBUG_DIGEST" '
+            .name == $name and .digest == $digest and .expired == false
+          ' proof/source-artifact.json >/dev/null
+          gh api "$api/actions/artifacts/$DEBUG_ID/zip" > debug.zip
+          [[ "$DEBUG_DIGEST" == "sha256:$(sha256sum debug.zip | cut -d' ' -f1)" ]]
+          unzip -p debug.zip BeyGram-dev-debug.apk > BeyGram-dev-debug.apk
+          test -s BeyGram-dev-debug.apk
+          printf 'head=%s\nbase=%s\nsynthetic=%s\nrun=%s\nartifact=%s\ndigest=%s\n' "$HEAD" "$BASE" "$SYNTHETIC" "$CI_RUN" "$DEBUG_ID" "$DEBUG_DIGEST" > proof/source.txt
+          sha256sum BeyGram-dev-debug.apk >> proof/source.txt
+      - name: Capture actual Advanced entry with explicit offline providers
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-34;google_apis;x86_64"
+          test -c /dev/kvm
+          # Ephemeral hosted runner only, without modifying a connected user computer.
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          "$sdk/sdkmanager" --install emulator platform-tools "$image"
+          emulator -accel-check
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          timeout 45 "$sdk/avdmanager" create avd --name music-proof --package "$image" --device pixel_2 </dev/null
+          test -s "$ANDROID_AVD_HOME/music-proof.ini"
+          emulator -avd music-proof -no-window -no-audio -no-snapshot -no-boot-anim \
+            -accel on -gpu swiftshader_indirect -port 5554 > "$RUNNER_TEMP/emulator.txt" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          export ANDROID_SERIAL=emulator-5554
+          if ! timeout 300 bash -c '
+              while kill -0 "$1" 2>/dev/null; do
+                if [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; then exit 0; fi
+                sleep 3
+              done
+              exit 1
+            ' qa-boot "$pid"; then
+            tail -n 40 "$RUNNER_TEMP/emulator.txt"
+            exit 1
+          fi
+          actual="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+          echo "api=$actual" | tee -a proof/source.txt
+          test "$actual" = 34
+          guest_abis="$(adb shell getprop ro.product.cpu.abilist | tr -d '\r')"
+          echo "guest_abis=$guest_abis" | tee -a proof/source.txt
+          [[ ",$guest_abis," == *",arm64-v8a,"* ]]
+          # Hard guest IPv4/IPv6 deny before the APK is installed or any app code can execute.
+          adb root
+          timeout 30 adb wait-for-device
+          test "$(adb shell id -u | tr -d '\r')" = 0
+          adb shell 'iptables -I OUTPUT 1 ! -o lo -j REJECT && ip6tables -I OUTPUT 1 ! -o lo -j REJECT'
+          adb shell 'iptables -C OUTPUT ! -o lo -j REJECT && ip6tables -C OUTPUT ! -o lo -j REJECT'
+          adb shell 'iptables -S OUTPUT && ip6tables -S OUTPUT' | tr -d '\r' | tee proof/guest-egress.txt
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell wm size 720x1560
+          adb shell wm density 320
+          adb shell settings put system screen_off_timeout 600000
+          adb shell settings put global animator_duration_scale 0
+          adb shell dumpsys SurfaceFlinger > "$RUNNER_TEMP/surfaceflinger.txt"
+          grep -m1 '^GLES:' "$RUNNER_TEMP/surfaceflinger.txt" | tee -a proof/source.txt
+          adb install -t BeyGram-dev-debug.apk
+          pkg=com.beykus.beygram.dev
+          component="$pkg/com.beykus.beygram.AppearancePreviewHarnessActivity"
+          adb shell pm path "$pkg" | tee -a proof/source.txt
+          cat > "$RUNNER_TEMP/music_rects.py" <<'PY'
+          import json, re, sys, xml.etree.ElementTree as ET
+          xml, state, width, wanted = sys.argv[1:]
+          width = int(width)
+          root = ET.parse(xml)
+          labels = {
+              "telegram": ("Telegram",), "yandex": ("Yandex", "Яндекс"), "cloud": ("SoundCloud",),
+              "back": ("Back", "Назад"), "search": ("Search music", "Поиск музыки"),
+          }
+          def node(label):
+              names = labels[label]
+              for n in root.iter("node"):
+                  if n.get("clickable") != "true" or not (n.get("text") in names or n.get("content-desc") in names):
+                      continue
+                  xy = [int(x) for x in re.findall(r"\d+", n.get("bounds",""))]
+                  if len(xy)==4 and 0 <= xy[0] < xy[2] <= width and 0 <= xy[1] < xy[3] <= 340:
+                      return dict(rect=xy, selected=n.get("selected")=="true" or n.get("checked")=="true",
+                                  focused=n.get("focused")=="true")
+              return None
+          nodes = {k:node(k) for k in labels}
+          if state in ("tap", "center-y"):
+              n = nodes[wanted]
+              assert n is not None, (wanted, nodes)
+              x1,y1,x2,y2 = n["rect"]
+              assert x2-x1 >= 96 and y2-y1 >= 96, n
+              if state == "center-y": print((y1+y2)//2)
+              else: print((x1+x2)//2, (y1+y2)//2)
+          else:
+              assert nodes["back"] and nodes["search"], nodes
+              _, by, br, bb = nodes["back"]["rect"]
+              sx, _, _, _ = nodes["search"]["rect"]
+              visible = [k for k in ("telegram","yandex","cloud") if nodes[k]]
+              assert wanted in visible and nodes[wanted]["selected"], (wanted,nodes)
+              if state == "normal": assert len(visible)==3, nodes
+              for k in visible:
+                  nx,ny,nr,nb = nodes[k]["rect"]
+                  assert nx >= br and nr <= sx and abs((ny+nb)-(by+bb))<=12, (k,nodes)
+                  if state=="normal" or k==wanted: assert nr-nx>=96 and nb-ny>=96, (k,nodes)
+              print(json.dumps(dict(state=state, width=width,nodes=nodes),ensure_ascii=False))
+          PY
+          start() {
+            local first="$1"
+            adb shell am force-stop "$pkg"
+            timeout 30 adb shell am start -W -n "$component" --es screen music-advanced --es mode Dark --es style LiquidGlass --es musicSource "$first"
+            sleep 4
+            adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -F "$component"
+          }
+          capture() {
+            local name="$1" width="$2" height="$3"
+            timeout 15 adb exec-out screencap -p > "proof/$name.png"
+            file "proof/$name.png" | grep -F "$width x $height"
+            timeout 15 adb shell uiautomator dump /sdcard/music-layout.xml >/dev/null
+            timeout 15 adb exec-out cat /sdcard/music-layout.xml > "proof/$name.xml"
+            test -s "proof/$name.xml"
+          }
+          validate() {
+            python3 "$RUNNER_TEMP/music_rects.py" "proof/$1.xml" "$2" "$3" "$4" | tee -a proof/geometry.jsonl
+          }
+          tap() {
+            local xy x y
+            xy="$(python3 "$RUNNER_TEMP/music_rects.py" "proof/$1.xml" tap "$2" "$3")"
+            read -r x y <<< "$xy"
+            adb shell input tap "$x" "$y"
+            sleep 2
+          }
+          adb shell settings put system font_scale 1.0
+          start Telegram
+          capture normal-telegram 720 1560
+          validate normal-telegram normal 720 telegram
+          tap normal-telegram 720 yandex
+          capture normal-yandex 720 1560
+          validate normal-yandex normal 720 yandex
+          tap normal-yandex 720 cloud
+          capture normal-cloud 720 1560
+          validate normal-cloud normal 720 cloud
+          adb shell wm size 640x1136
+          adb shell settings put system font_scale 2.0
+          adb shell settings get system font_scale | tr -d '\r' | grep -x '2.0'
+          start SoundCloud
+          capture narrow-cloud 640 1136
+          validate narrow-cloud narrow 640 cloud
+          y="$(python3 "$RUNNER_TEMP/music_rects.py" proof/narrow-cloud.xml center-y 640 cloud)"
+          adb shell input swipe 175 "$y" 438 "$y" 550
+          sleep 1
+          capture narrow-left 640 1136
+          tap narrow-left 640 telegram
+          capture narrow-telegram 640 1136
+          validate narrow-telegram narrow 640 telegram
+          adb logcat -d -s AndroidRuntime:E '*:S' > proof/android-runtime.txt
+          ! grep -q "FATAL EXCEPTION" proof/android-runtime.txt
+      - name: Keep original full PNGs and UI hierarchies
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: advanced-music-top-row-b7853e1c
+          path: proof/
+          retention-days: 7
+          if-no-files-found: error
