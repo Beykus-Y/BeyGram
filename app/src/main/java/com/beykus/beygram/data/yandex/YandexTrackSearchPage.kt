@@ -15,6 +15,12 @@ internal data class YandexTrackSearchPage(
     val perPage: Int?,
 )
 
+/** UI ownership of one explicit track search; re-signing the same uid has a different identity. */
+internal data class YandexTrackSearchOwner(val query: String, val account: YandexAccountIdentity) {
+    fun matches(query: String, account: YandexAccountIdentity?): Boolean =
+        query == this.query && account == this.account
+}
+
 /** An explicit page failure keeps previous rows and retries the same page. */
 internal data class YandexTrackSearchBrowse(
     val tracks: List<ProviderTrack> = emptyList(),

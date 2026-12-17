@@ -8,6 +8,7 @@ import com.beykus.beygram.data.music.provider.ProviderResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -322,6 +323,29 @@ class YandexMusicProviderAccountTest {
         assertTrue(f.api.searchTrackTokens.isEmpty())
         f.provider.searchTrackPage("fixture", 1, requireNotNull(f.provider.accountGeneration()))
         assertEquals(listOf("tokB"), f.api.searchTrackTokens.toList())
+    }
+
+    @Test
+    fun paginatedRowOwnerInvalidatesOnQueryAndOnSameAccountSignIn() = runBlocking {
+        val f = Fixture()
+        f.signIn("tokA", refresh = null)
+        val visible = requireNotNull(f.provider.accountIdentityState.value)
+        val owner = YandexTrackSearchOwner("first query", visible)
+        assertTrue(owner.matches("first query", f.provider.accountIdentity()))
+        assertFalse(owner.matches("second query", f.provider.accountIdentity()))
+        val sameAccountSummary = f.provider.state.value
+
+        // Replacing a sign-in can leave the public account summary equal; its observable identity must still change.
+        f.signIn("tokA", refresh = null)
+        val replacement = requireNotNull(f.provider.accountIdentityState.value)
+        assertEquals(sameAccountSummary, f.provider.state.value)
+        assertEquals(visible.uid, replacement.uid)
+        assertTrue(visible.generation != replacement.generation)
+        assertFalse(owner.matches("first query", f.provider.accountIdentity()))
+        assertTrue(YandexTrackSearchOwner("first query", replacement).matches("first query", f.provider.accountIdentity()))
+        f.provider.signOut()
+        assertNull(f.provider.accountIdentityState.value)
+        assertFalse(owner.matches("first query", f.provider.accountIdentity()))
     }
 
     @Test
