@@ -11,6 +11,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -151,7 +153,10 @@ class CameraPreviewTransitionScreenshotTest {
         val bounds = shutter.fetchSemanticsNode().boundsInRoot
         compose.mainClock.autoAdvance = false
 
-        video.performClick()
+        // Invoke the accessibility action while the frame clock is stopped; touch dispatch has
+        // its own timing and can still be pending when the manual animation frames are advanced.
+        video.performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        compose.runOnUiThread { assertEquals(CameraCaptureMode.Video, mode.value) }
         compose.mainClock.advanceTimeBy(64L)
         video.assertIsSelected()
         shutter.assertIsNotEnabled()
@@ -173,7 +178,8 @@ class CameraPreviewTransitionScreenshotTest {
             reduced.value = true
         }
         compose.mainClock.advanceTimeByFrame()
-        photo.performClick()
+        photo.performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        compose.runOnUiThread { assertEquals(CameraCaptureMode.Photo, mode.value) }
         compose.mainClock.advanceTimeByFrame()
         photo.assertIsSelected()
         compose.runOnUiThread {
@@ -181,8 +187,9 @@ class CameraPreviewTransitionScreenshotTest {
             ready.value = true
         }
         compose.mainClock.advanceTimeByFrame()
-        shutter.assertIsEnabled().performClick()
-        compose.runOnUiThread { assertEquals(1, shutterCalls) }
+        compose.mainClock.autoAdvance = true
+        shutter.assertIsEnabled().performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, shutterCalls) }
         assertEquals(bounds, shutter.fetchSemanticsNode().boundsInRoot)
     }
 
