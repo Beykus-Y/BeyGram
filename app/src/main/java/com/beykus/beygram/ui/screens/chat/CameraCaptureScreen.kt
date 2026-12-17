@@ -72,6 +72,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -364,17 +365,27 @@ internal fun CameraCaptureScreen(
 @Composable
 internal fun CameraPreviewCurtain(ready: Boolean, failed: Boolean, onRetry: () -> Unit) {
     val motion = rememberMotionSpec(MotionToken.PickerSwitch)
-    val alpha by animateFloatAsState(
-        targetValue = if (ready) 0f else 1f,
+    val curtainTarget = if (ready) 0f else 1f
+    val alpha = if (motion.isInstant) null else animateFloatAsState(
+        targetValue = curtainTarget,
         animationSpec = motion.animationSpec(),
         label = "Camera preview curtain"
     )
     Box(
-        Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = alpha) },
+        Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = alpha?.value ?: curtainTarget) },
         contentAlignment = Alignment.Center
     ) {
-        if (failed) Button(onClick = onRetry) {
-            Text(stringResource(R.string.camera_preview_retry))
+        when {
+            failed -> Button(onClick = onRetry) {
+                Text(stringResource(R.string.camera_preview_retry))
+            }
+            !ready -> Text(
+                stringResource(R.string.camera_preview_preparing),
+                modifier = Modifier.padding(horizontal = 24.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelLarge,
+            )
         }
     }
 }
@@ -396,6 +407,7 @@ private fun CameraChrome(
 ) {
     val recording = controller.recording || controller.startingRecording
     val settingsMotion = rememberMotionSpec(MotionToken.PickerSwitch)
+    val videoReveal = rememberCameraModeReveal(controller.mode)
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             CameraIconControl(Icons.Rounded.Close, stringResource(R.string.camera_close_description), onClose)
@@ -453,7 +465,7 @@ private fun CameraChrome(
                         CameraSettingsToggle(settingsExpanded) { onSettingsExpandedChange(!settingsExpanded) }
                     }
                 },
-                shutter = { CameraShutter(controller) },
+                shutter = { CameraShutter(controller, videoReveal) },
                 switchCamera = {
                     if (controller.canSwitchCamera) {
                         CameraSwitchControl(
@@ -511,7 +523,7 @@ private fun CameraChrome(
                     Spacer(Modifier.height(8.dp))
                 }
                 if (!recording) {
-                    CameraModeSwitch(controller.mode, controller::selectMode)
+                    CameraModeSwitch(controller.mode, controller::selectMode, videoReveal)
                     if (!settingsExpanded) CameraCaptureSummary(controller)
                     Spacer(Modifier.height(6.dp))
                 } else {
@@ -1092,23 +1104,39 @@ private fun CameraDurationChips(videoLimitSeconds: Int, onSetVideoLimit: (Int) -
     }
 }
 
+/** One draw-only animation drives the selector and shutter; selection/readiness are never delayed. */
+@Composable
+internal fun rememberCameraModeReveal(mode: CameraCaptureMode): State<Float> {
+    val target = if (mode == CameraCaptureMode.Video) 1f else 0f
+    val motion = rememberMotionSpec(MotionToken.MicroFeedback)
+    return if (motion.isInstant) rememberUpdatedState(target) else animateFloatAsState(
+        targetValue = target,
+        animationSpec = motion.animationSpec(),
+        label = "Camera mode reveal",
+    )
+}
+
 /** Selecting an optional recording mode never requests the microphone. */
 @Composable
 internal fun CameraModeSwitch(
     mode: CameraCaptureMode,
     onSelectMode: (CameraCaptureMode) -> Unit,
+    videoReveal: State<Float>? = null,
 ) {
+    val reveal = videoReveal ?: rememberCameraModeReveal(mode)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         CameraValueChip(
             text = stringResource(R.string.camera_mode_photo),
             selected = mode == CameraCaptureMode.Photo,
             description = stringResource(R.string.camera_mode_photo_description),
+            selectedReveal = { 1f - reveal.value },
             onClick = { onSelectMode(CameraCaptureMode.Photo) }
         )
         CameraValueChip(
             text = stringResource(R.string.camera_mode_video),
             selected = mode == CameraCaptureMode.Video,
             description = stringResource(R.string.camera_mode_video_description),
+            selectedReveal = { reveal.value },
             onClick = { onSelectMode(CameraCaptureMode.Video) }
         )
     }
@@ -1157,7 +1185,7 @@ internal fun CameraAudioPermissionNotice(
 }
 
 @Composable
-private fun CameraShutter(controller: CameraCaptureController) {
+private fun CameraShutter(controller: CameraCaptureController, videoReveal: State<Float>) {
     val video = controller.mode == CameraCaptureMode.Video
     val videoShutter = controller.videoShutterState
     val description = when {
@@ -1168,7 +1196,7 @@ private fun CameraShutter(controller: CameraCaptureController) {
         else -> stringResource(R.string.camera_record_start_description)
     }
     val enabled = if (video) videoShutter.enabled else controller.ready && !controller.photoBusy
-    CameraShutterFace(video, videoShutter, description, enabled, controller::shutter)
+    CameraShutterFace(video, videoShutter, description, enabled, controller::shutter, videoReveal)
 }
 
 @Composable
@@ -1178,7 +1206,9 @@ internal fun CameraShutterFace(
     description: String,
     enabled: Boolean,
     onShutter: () -> Unit,
+    videoReveal: State<Float>? = null,
 ) {
+    val reveal = videoReveal ?: rememberCameraModeReveal(if (video) CameraCaptureMode.Video else CameraCaptureMode.Photo)
     Box(
         Modifier.size(76.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f))
             .clickable(enabled = enabled, role = Role.Button, onClick = onShutter)
@@ -1189,9 +1219,9 @@ internal fun CameraShutterFace(
             Modifier.size(60.dp).clip(CircleShape).background(Color.White),
             contentAlignment = Alignment.Center
         ) {
-            if (videoShutter == CameraVideoShutterState.Finalizing) {
+            if (video && videoShutter == CameraVideoShutterState.Finalizing) {
                 CircularProgressIndicator(modifier = Modifier.size(26.dp), color = Color(0xFFE53935), strokeWidth = 2.dp)
-            } else if (video) {
+            } else {
                 val target = if (videoShutter == CameraVideoShutterState.Stop) 1f else 0f
                 val motion = rememberMotionSpec(MotionToken.MicroFeedback)
                 val animatedProgress = if (motion.isInstant) null else animateFloatAsState(
@@ -1199,14 +1229,17 @@ internal fun CameraShutterFace(
                     animationSpec = motion.animationSpec(),
                     label = "camera shutter morph"
                 )
-                // Keep the 76dp button and 60dp ring stationary; only invalidate drawing for the morph.
+                // Keep the hit target and white ring stationary; only the red face is drawn differently.
                 Box(
                     Modifier.size(44.dp).drawBehind {
+                        val visible = reveal.value
+                        if (visible <= 0f) return@drawBehind
                         val progress = animatedProgress?.value ?: target
-                        val side = (44.dp - 18.dp * progress).toPx()
-                        val radius = (22.dp - 16.dp * progress).toPx()
+                        val scale = 0.88f + 0.12f * visible
+                        val side = (44.dp - 18.dp * progress).toPx() * scale
+                        val radius = (22.dp - 16.dp * progress).toPx() * scale
                         drawRoundRect(
-                            color = Color(0xFFE53935),
+                            color = Color(0xFFE53935).copy(alpha = visible),
                             topLeft = Offset((size.width - side) / 2f, (size.height - side) / 2f),
                             size = Size(side, side),
                             cornerRadius = CornerRadius(radius)
@@ -1245,6 +1278,7 @@ private fun CameraValueChip(
     selected: Boolean,
     description: String,
     enabled: Boolean = true,
+    selectedReveal: (() -> Float)? = null,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1254,6 +1288,19 @@ private fun CameraValueChip(
     Box(
         Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp)
             .clip(shape).background(background)
+            .then(if (selectedReveal == null) Modifier else Modifier.drawBehind {
+                // A draw-only marker avoids moving the touch target or interpolating text contrast.
+                val progress = selectedReveal().coerceIn(0f, 1f)
+                if (progress <= 0f) return@drawBehind
+                val width = 16.dp.toPx() * progress
+                val height = 2.dp.toPx()
+                drawRoundRect(
+                    color = foreground.copy(alpha = 0.78f * progress),
+                    topLeft = Offset((size.width - width) / 2f, size.height - 4.dp.toPx()),
+                    size = Size(width, height),
+                    cornerRadius = CornerRadius(height / 2f),
+                )
+            })
             .selectable(selected = selected, role = Role.RadioButton, enabled = enabled, onClick = onClick)
             .semantics { contentDescription = description }
             .padding(horizontal = 16.dp, vertical = 10.dp),
