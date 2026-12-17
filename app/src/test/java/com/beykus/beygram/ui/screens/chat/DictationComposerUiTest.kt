@@ -93,7 +93,6 @@ class DictationComposerUiTest {
                 val headerBack = dictationBackNavigation(
                     dictation = ChatDictation(
                         ui = session.ui,
-                        start = null,
                         startVoiceNote = session::startVoiceNote,
                         pause = session::pause,
                         resume = session::resume,
@@ -155,7 +154,6 @@ class DictationComposerUiTest {
                 val chatBack = dictationBackNavigation(
                     dictation = ChatDictation(
                         ui = ui,
-                        start = null,
                         startVoiceNote = null,
                         pause = {},
                         resume = {},

@@ -74,7 +74,6 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -300,7 +299,6 @@ internal fun ChatComposerSection(
     val dictationReview = dictationUi.phase == DictationPhase.Reviewing ||
         (dictationUi.sendingVoice && dictationUi.reviewedText.isNotEmpty())
     val dictationMotion = rememberMotionSpec(MotionToken.MediaExpand)
-    val keyboard = LocalSoftwareKeyboardController.current
     var focusDictationReview by remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
     val dictationLockedState = remember(accountId, chat.id, forumTopicId) { mutableStateOf(false) }
     val dictationLocked = dictationLockedState.value || dictationUi.handsFree
@@ -332,16 +330,6 @@ internal fun ChatComposerSection(
     })
     val editing = editDraft != null
     val busy = sending || inlineSending || editBusy || attachments.sending || textQueueWriting
-    val dictationAction: (() -> Unit)? = dictation.start?.takeIf {
-        !dictationActive && !busy && !editing && !attachments.active && !hidingComposerForLaunch
-    }?.let { start ->
-        {
-            beginHandsFreeDictation(dictationLockedState, start)
-            keyboard?.hide()
-            Unit
-        }
-    }
-    val dictationSetupStatus = dictation.entryStatus?.takeUnless { it == R.string.bg_speech_model_ready }
     val fieldHeader: (@Composable () -> Unit)? = if (editing) null else ({ replyHeader?.invoke() })
     val fieldText = editDraft?.text ?: draft
     val fieldEntities = editDraft?.entities ?: draftEntities
@@ -446,9 +434,6 @@ internal fun ChatComposerSection(
             }
         }
     }
-    if (dictationAction != null && !recordingActive && dictationSetupStatus != null) {
-        DictationComposerEntry(dictationSetupStatus, onClick = dictationAction)
-    }
     val embeddedAttachments = !editing && attachments.active && !attachments.menuOpen && !stickerPanelOpen
     AttachmentComposerContainer(embeddedAttachments) {
     if (!editing && !stickerPanelOpen) {
@@ -520,9 +505,6 @@ internal fun ChatComposerSection(
             trailingAction = if (!editing && !attachments.active) {
                 {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (dictationAction != null && dictationSetupStatus == null) {
-                            DictationEntryAction(enabled = true, onClick = dictationAction)
-                        }
                         StickerPanelEntryButton(
                             open = stickerPanelOpen,
                             enabled = !busy && !attachments.active,
@@ -572,9 +554,6 @@ internal fun ChatComposerSection(
             activeIcon = if (dictationActive) Icons.Rounded.GraphicEq else null,
             activeIndicator = dictationActive,
             activeEnabled = if (dictationActive) false else null,
-            idleActionLabel = if (dictationAction != null) stringResource(R.string.bg_speech_entry_title) else null,
-            onIdleAction = dictationAction,
-            idleDictationAvailable = dictationAction != null,
             onTap = {
                 if (!recordingActive) recordingSettings.setRecordingMode(if (recordingMode == ComposerRecordingMode.Voice) ComposerRecordingMode.Video else ComposerRecordingMode.Voice)
             },
