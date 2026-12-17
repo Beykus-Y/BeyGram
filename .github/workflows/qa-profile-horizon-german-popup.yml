@@ -1,0 +1,67 @@
+name: Verify German profile popup in a real Activity
+on:
+  push:
+    branches: ['qa/profile-horizon-german-popup']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    name: Build only the offline debug fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: true
+          gradle-home-cache-excludes: caches/build-cache-1
+      - name: Assemble debug with immutable native bytes, without release keys or new license acceptance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/qa/profile-horizon-german/build-fixture.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: german-profile-debug-proof
+          path: built/
+          retention-days: 3
+          if-no-files-found: error
+  prove:
+    name: Real German popup (Android API ${{ matrix.sdk }})
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [34, 30]
+    env:
+      SDK: '${{ matrix.sdk }}'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: german-profile-debug-proof
+          path: input
+      - name: Open and select a real localized attachment in the offline guest
+        run: bash .github/qa/profile-horizon-german/run-native.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: german-profile-popup-api-${{ matrix.sdk }}
+          path: proof/
+          retention-days: 7
+          if-no-files-found: error

@@ -102,11 +102,13 @@ import java.io.File
 import java.util.Locale
 
 /** Debug-only, offline sample routes using the real headers, transition controller and profile/member screens. */
-class ChatProfilePreviewHarnessActivity : ComponentActivity() {
+open class ChatProfilePreviewHarnessActivity : ComponentActivity() {
+    protected open fun windowLocaleTag(): String = "ru-RU"
+
     override fun attachBaseContext(newBase: Context) {
         // This Activity verifies the product's Russian strings without changing device/user settings.
         super.attachBaseContext(newBase.createConfigurationContext(Configuration(newBase.resources.configuration).apply {
-            setLocale(Locale.forLanguageTag("ru-RU"))
+            setLocale(Locale.forLanguageTag(windowLocaleTag()))
         }))
     }
 
@@ -138,12 +140,43 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         }
         val withAttachments = !own && intent.getBooleanExtra("attachments", false)
         if (withAttachments && isProtected == false) createOfflinePhoto()
-        val localeTag = intent.getStringExtra("locale")?.takeIf { it in demoLocales } ?: "ru-RU"
+        val localeTag = intent.getStringExtra("locale")?.takeIf { it in demoLocales } ?: windowLocaleTag()
+        val nativeGermanWindow = windowLocaleTag() == "de-DE"
+        if (nativeGermanWindow) {
+            require(localeTag == "de-DE" && fixture == "group" && isProtected == false && newHero && withAttachments && coverProof == null)
+        }
         val appearance = AppearanceConfig(mode = mode)
         val bar = if (mode == ThemeMode.Light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
             else SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
+        if (nativeGermanWindow) {
+            val expected = Locale.forLanguageTag(localeTag)
+            val activityLocale = resources.configuration.locales[0]
+            val decorLocale = window.decorView.context.resources.configuration.locales[0]
+            check(activityLocale == expected && decorLocale == expected)
+            Log.i("BGProfileFixture", "genuine Activity and popup parent view locale=$localeTag")
+        }
         setContent {
+            val content: @Composable () -> Unit = {
+                BeyGramTheme(
+                    darkTheme = mode != ThemeMode.Light,
+                    tokens = resolveTokens(appearance, systemDark = false),
+                    design = rememberDesign(appearance),
+                ) {
+                    Surface(Modifier.fillMaxSize()) {
+                        if (coverProof == null) {
+                            Demo(kind, canList, withAttachments, own, saved, newHero, isProtected, revokeInMembers = fixture == "revoked")
+                        } else {
+                            CoverPlaybackDemo(coverProof)
+                        }
+                    }
+                }
+            }
+            if (nativeGermanWindow) {
+                // Both the host root and Material popup inherit real German Activity/View contexts.
+                content()
+                return@setContent
+            }
             val current = LocalConfiguration.current
             val localized = remember(current, localeTag) {
                 val activity = this@ChatProfilePreviewHarnessActivity
@@ -160,21 +193,7 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                     Log.i("BGProfileFixture", "localized Activity context and theme verified: $localeTag")
                 }
             }
-            CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides localized.resources.configuration) {
-                BeyGramTheme(
-                    darkTheme = mode != ThemeMode.Light,
-                    tokens = resolveTokens(appearance, systemDark = false),
-                    design = rememberDesign(appearance),
-                ) {
-                    Surface(Modifier.fillMaxSize()) {
-                        if (coverProof == null) {
-                            Demo(kind, canList, withAttachments, own, saved, newHero, isProtected, revokeInMembers = fixture == "revoked")
-                        } else {
-                            CoverPlaybackDemo(coverProof)
-                        }
-                    }
-                }
-            }
+            CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides localized.resources.configuration, content = content)
         }
     }
 
@@ -461,4 +480,9 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         val demoFileIds = setOf(PHOTO_ID, 502)
         val demoLocales = setOf("ru-RU", "en-US", "de-DE", "es-ES", "fr-FR")
     }
+}
+
+/** Fixed before attachBaseContext so genuine Android popup windows use the same German resources. */
+class GermanChatProfilePreviewHarnessActivity : ChatProfilePreviewHarnessActivity() {
+    override fun windowLocaleTag(): String = "de-DE"
 }
