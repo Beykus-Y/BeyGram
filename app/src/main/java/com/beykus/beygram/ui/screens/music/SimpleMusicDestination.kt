@@ -11,6 +11,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.R
 import com.beykus.beygram.data.music.*
 import com.beykus.beygram.data.music.provider.*
+import com.beykus.beygram.data.yandex.YandexMusicProvider
+import com.beykus.beygram.data.yandex.YandexAccountIdentity
 import com.beykus.beygram.data.soundcloud.SoundCloudMusicProvider
 import com.beykus.beygram.domain.repository.TelegramRepository
 import com.beykus.beygram.ui.design.LocalDesignSystem
@@ -21,7 +23,7 @@ import com.beykus.beygram.ui.screens.playback.NowPlayingBar
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 
-private val signedOut = MutableStateFlow<MusicProviderState>(MusicProviderState.SignedOut)
+private val noLogin = MutableStateFlow<YandexAccountIdentity?>(null)
 
 /** Entered instead of Advanced, before any tab's refresh effect or secondary TDLib download scan. */
 @Composable
@@ -33,10 +35,10 @@ internal fun SimpleMusicDestination(
     val repo = remember(context) { MusicLibraries.get(context) }
     val library = rememberMusicLibrary(accountId)
     val storageError by repo.storageError.collectAsStateWithLifecycle()
-    val yandex = remember(context) { MusicProviders.yandex(context) }
-    val yState by (yandex?.state ?: signedOut).collectAsStateWithLifecycle()
-    val uid = (yState as? MusicProviderState.SignedIn)?.account?.uid
-    val liked = key(uid) {
+    val yandex = remember(context) { MusicProviders.yandex(context) as? YandexMusicProvider }
+    val login by (yandex?.accountIdentityState ?: noLogin).collectAsStateWithLifecycle()
+    val uid = login?.uid
+    val liked = key(login) {
         produceState(emptyList<ProviderTrack>(), uid) {
             if (!uid.isNullOrBlank()) value = withContext(Dispatchers.IO) {
                 YandexLibrarySnapshots.read(context, uid)?.likedPreview.orEmpty()
@@ -46,11 +48,11 @@ internal fun SimpleMusicDestination(
     val soundCloud = remember(context) { MusicProviders.soundCloud(context) as? SoundCloudMusicProvider }
     val scHost = remember { ProviderMusicHosts.soundcloud() as? SoundCloudMusicHost }
     val discoveries = scHost?.cachedDiscoveriesFor(soundCloud).orEmpty()
-    val recordings = remember(accountId, library, uid, liked, discoveries) {
+    val recordings = remember(accountId, library, login, liked, discoveries) {
         val recent = library?.let(::recentTracks).orEmpty()
         val local = recent.asSequence() + library?.favorites?.tracks.orEmpty().asSequence() +
             library?.playlists.orEmpty().asSequence().filterNot { it.isFavorites }.flatMap { it.tracks.asSequence() }
-        simpleRecordings(accountId, local.take(256), uid, liked, discoveries)
+        simpleRecordings(accountId, local.take(256), uid, liked, discoveries, login?.generation)
     }
     val scope = rememberCoroutineScope()
     val selection = remember { SimplePlayIntent() }
@@ -77,8 +79,8 @@ internal fun SimpleMusicDestination(
                     }
                 }
                 is SimpleRecording.Catalog -> {
-                    val currentUid = (yandex?.state?.value as? MusicProviderState.SignedIn)?.account?.uid
-                    if (recording.sessionMatches(currentUid, soundCloud != null)) {
+                    val current = yandex?.accountIdentity()
+                    if (recording.sessionMatches(current?.uid, soundCloud != null, current?.generation)) {
                         ProviderArtwork.playTracks(context, listOf(recording.track), 0)
                     } else context.showMusicToast(context.getString(R.string.music_play_none))
                 }
@@ -94,8 +96,8 @@ internal fun SimpleMusicDestination(
             }
     }
     if (searching) {
-        key(uid, soundCloud) {
-            SimpleMusicSearchRoute(recordings, uid, yandex, soundCloud, onClose = { searching = false },
+        key(login, soundCloud) {
+            SimpleMusicSearchRoute(recordings, login, yandex, soundCloud, onClose = { searching = false },
                 onPlay = startPlayback, bottomBar = player)
         }
     } else {

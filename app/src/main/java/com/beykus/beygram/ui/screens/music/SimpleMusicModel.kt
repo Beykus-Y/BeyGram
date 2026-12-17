@@ -21,7 +21,7 @@ internal sealed interface SimpleRecording {
         override val title = track.title
         override val artist = track.performer
     }
-    data class Catalog(val track: ProviderTrack, val ownerUid: String?) : SimpleRecording {
+    data class Catalog(val track: ProviderTrack, val ownerUid: String?, val ownerGeneration: Long? = null) : SimpleRecording {
         override val id = track.key
         override val title = track.title
         override val artist = track.performer
@@ -30,13 +30,13 @@ internal sealed interface SimpleRecording {
 
 internal fun simpleRecordings(
     telegramAccount: String, local: Sequence<PlaylistTrack>,
-    yandexUid: String?, liked: List<ProviderTrack>, discoveries: List<ProviderTrack>,
+    yandexUid: String?, liked: List<ProviderTrack>, discoveries: List<ProviderTrack>, yandexGeneration: Long? = null,
 ): List<SimpleRecording> {
     val localRows = local.filter { it.origin?.accountId == telegramAccount }
         .map { SimpleRecording.Telegram(it) }.distinctBy { it.id }.take(40).iterator()
     val likedRows = liked.asSequence().filter {
-        !yandexUid.isNullOrBlank() && it.source == ProviderSource.Yandex && it.trackId.isNotBlank() && it.isAvailable
-    }.map { SimpleRecording.Catalog(it, yandexUid) }.distinctBy { it.id }.take(24).iterator()
+        !yandexUid.isNullOrBlank() && yandexGeneration != null && it.source == ProviderSource.Yandex && it.trackId.isNotBlank() && it.isAvailable
+    }.map { SimpleRecording.Catalog(it, yandexUid, yandexGeneration) }.distinctBy { it.id }.take(24).iterator()
     val exploreRows = discoveries.asSequence().filter {
         it.source == ProviderSource.SoundCloud && it.trackId.isNotBlank() && it.isAvailable
     }.map { SimpleRecording.Catalog(it, null) }.distinctBy { it.id }.take(24).iterator()
@@ -50,8 +50,8 @@ internal fun simpleRecordings(
     }
 }
 
-internal fun SimpleRecording.Catalog.sessionMatches(currentYandexUid: String?, soundCloudAvailable: Boolean): Boolean =
+internal fun SimpleRecording.Catalog.sessionMatches(currentYandexUid: String?, soundCloudAvailable: Boolean, currentGeneration: Long? = null): Boolean =
     track.isAvailable && when (track.source) {
-        ProviderSource.Yandex -> !ownerUid.isNullOrBlank() && ownerUid == currentYandexUid
+        ProviderSource.Yandex -> !ownerUid.isNullOrBlank() && ownerUid == currentYandexUid && ownerGeneration != null && ownerGeneration == currentGeneration
         ProviderSource.SoundCloud -> ownerUid == null && soundCloudAvailable
     }
