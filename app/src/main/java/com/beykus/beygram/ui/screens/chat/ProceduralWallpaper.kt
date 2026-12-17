@@ -56,10 +56,13 @@ internal fun ProceduralWallpaper(
     val oled = bg == Color.Black
     val dark = bg.luminance() < 0.25f
     val colors = remember(preset, dark, oled) { preset.colors(dark, oled) }
-    val lagoon = preset.motif == WallpaperMotif.Lagoon
+    val motif = preset.motif
+    val lagoon = motif == WallpaperMotif.Lagoon
     val light = preset.patternInk(dark)
-    val edge = when {
-        lagoon -> if (dark) 0xFF0368B5 else 0xFF258FC5
+    val edge = when (motif) {
+        WallpaperMotif.Lagoon -> if (dark) 0xFF0368B5 else 0xFF258FC5
+        WallpaperMotif.Prism -> if (dark) 0xFF647CF5 else 0xFF87A4E8
+        WallpaperMotif.DeepField -> if (dark) 0xFF5B41C3 else 0xFF9C7BD8
         else -> if (dark) 0xFFC46CEF else 0xFFAF6DE2
     }.toInt()
     val slider = intensity.coerceIn(0, ChatWallpaper.MAX_PATTERN_INTENSITY) /
@@ -69,7 +72,7 @@ internal fun ProceduralWallpaper(
     val renderer: WallpaperFrame? = remember(preset, dark, oled, hardware) {
         if (Build.VERSION.SDK_INT >= 33 && hardware) {
             // OEM compiler rejection must never block opening a conversation.
-            runCatching { ShaderFrame(colors, light, edge, lagoon, oled) }.getOrNull()
+            runCatching { ShaderFrame(colors, light, edge, motif, oled) }.getOrNull()
         } else null
     }
     val clock = remember(preset) { mutableFloatStateOf(0f) }
@@ -101,8 +104,16 @@ internal fun ProceduralWallpaper(
             listOf(Color(tint), Color(tint).copy(alpha = 0f)),
             Offset(size.width * x, size.height * y), (size.minDimension * .72f).coerceAtLeast(1f)
         )
-        val upper = pool(light, .14f, if (lagoon) .18f else .38f)
-        val lower = pool(edge, .88f, if (lagoon) .76f else .63f)
+        val upper = when (motif) {
+            WallpaperMotif.Prism -> pool(light, .88f, .32f)
+            WallpaperMotif.DeepField -> pool(light, .34f, .69f)
+            else -> pool(light, .14f, if (lagoon) .18f else .38f)
+        }
+        val lower = when (motif) {
+            WallpaperMotif.Prism -> pool(edge, .12f, .68f)
+            WallpaperMotif.DeepField -> pool(edge, .66f, .32f)
+            else -> pool(edge, .88f, if (lagoon) .76f else .63f)
+        }
         onDrawBehind {
             if (size.minDimension <= 0f) return@onDrawBehind
             val canvas = drawContext.canvas.nativeCanvas
@@ -146,15 +157,20 @@ private interface WallpaperFrame {
 
 @RequiresApi(33)
 private class ShaderFrame(
-    colors: List<Int>, light: Int, edge: Int, lagoon: Boolean, oled: Boolean
+    colors: List<Int>, light: Int, edge: Int, motif: WallpaperMotif, oled: Boolean
 ) : WallpaperFrame {
-    private val program = RuntimeShader(WALLPAPER_AGSL).apply {
+    private val source = when (motif) {
+        WallpaperMotif.Prism -> PRISM_AGSL
+        WallpaperMotif.DeepField -> DEEP_FIELD_AGSL
+        else -> WALLPAPER_AGSL
+    }
+    private val program = RuntimeShader(source).apply {
         setColorUniform("topColor", colors[0])
         setColorUniform("midColor", colors[1])
         setColorUniform("lowColor", colors[2])
         setColorUniform("lightColor", light)
         setColorUniform("edgeColor", edge)
-        setFloatUniform("ocean", if (lagoon) 1f else 0f)
+        if (source == WALLPAPER_AGSL) setFloatUniform("ocean", if (motif == WallpaperMotif.Lagoon) 1f else 0f)
         setFloatUniform("oled", if (oled) 1f else 0f)
     }
     private val paint = Paint().apply { shader = program }
@@ -193,10 +209,12 @@ layout(color) uniform half4 edgeColor;
 float curtain(float x, float y, float t) {
     float bend = 0.095 * sin(4.4*x + 1.7*t) + 0.030 * sin(10.0*x - 2.3*t);
     float d = y + bend + 0.018 * sin(17.0*x + 2.0*t);
-    float ribs = 0.78 + 0.13*sin(45.0*x + 8.0*bend + t) + 0.09*sin(78.0*x - 3.0*t);
-    float veil = smoothstep(-0.31, -0.02, d) * (1.0 - smoothstep(-0.02, 0.018, d));
-    float lip = 1.0 - smoothstep(0.0, 0.032, abs(d));
-    return veil * ribs * 0.69 + lip * 0.31;
+    float f = sin(27.0*x + 10.0*bend + t);
+    float ribEnvelope = 0.14 + 0.10*sin(7.5*x - 1.1*t);
+    float ribs = 0.86 + ribEnvelope*f * (0.50 + 0.50*sin(9.0*x + 1.2*t));
+    float veil = smoothstep(-0.39, -0.04, d) * (1.0 - smoothstep(-0.04, 0.028, d));
+    float lip = 1.0 - smoothstep(0.0, 0.037, abs(d));
+    return veil * ribs * 0.78 + lip * 0.22;
 }
 
 half4 main(float2 pixel) {
@@ -208,27 +226,42 @@ half4 main(float2 pixel) {
     float a = 0.0;
     float b = 0.0;
     if (ocean < 0.5) {
-        float x = p.x + 0.08*sin(t + p.y);
-        a = curtain(x, uv.y - 0.34 + 0.18*p.x, t);
-        b = curtain(-x*0.83 + 0.4, uv.y - 0.74 - 0.24*p.x, -0.74*t + 1.0);
-        // Fixed star positions; the clock changes their light, never their coordinates.
+        float x = p.x + 0.095*sin(1.1*t + p.y*1.6);
+        float arc = x + 0.29*p.y;
+        float reach = smoothstep(-0.65,-0.16,arc) * (1.0-0.26*smoothstep(0.20,0.61,arc));
+        float sail = uv.y - 0.47 + 0.26*p.x - 0.085*sin(4.5*x + 1.2*t);
+        a = curtain(arc,sail,t) * (0.20+0.80*reach);
+        float echo = curtain(-x*0.77 + 0.31,uv.y - 0.74 - 0.17*p.x,-0.67*t+1.6);
+        b = echo * (0.15+0.25*smoothstep(0.11,0.47,-p.x));
+        b += 0.19*a*(0.5+0.5*sin(6.7*arc-t));
+        // Fixed star positions; gently modulate only the sparse points around the dominant veil.
         float2 grid = p * 13.0;
         float2 cell = floor(grid);
         float2 jitter = fract(sin(float2(dot(cell,float2(8.7,17.1)),dot(cell,float2(41.8,12.2)))) * 217.1);
         float2 offset = fract(grid) - 0.15 - jitter*0.7;
         float d2 = dot(offset,offset);
         float star = step(0.64,jitter.x) * (1.0 - smoothstep(0.0,0.004,d2));
-        float shimmer = 0.5 + 0.26*sin(2.2*t + 16.0*jitter.y);
-        base = mix(base, half3(1.0), half(strength * star * shimmer));
+        float shimmer = 0.33 + 0.13*sin(1.8*t + 16.0*jitter.y);
+        base = mix(base, half3(1.0), half(strength * (1.0-0.60*oled) * star * shimmer));
     } else {
-        // Cross two refracted wave families. The thin caustics drift independently of their pools.
-        float2 q = p * 5.4;
-        q += 0.60*sin(q.yx * 1.3 + float2(t,-t)) + 0.36*cos(q + float2(-1.6*t, 1.2*t));
-        float r = sin(q.x + q.y*0.74 + t) + 0.64*cos(q.y*1.7 - 1.4*t);
-        float s = cos(q.x*1.4 - q.y - 1.1*t) + 0.68*sin(q.x + 1.6*t);
-        float c = min(abs(r), abs(s));
-        a = 0.46*(1.0 - smoothstep(0.0,0.43,c)) + 0.36*(1.0 - smoothstep(0.0,0.09,c));
-        b = smoothstep(0.2,1.7,r*s) * 0.78;
+        // Broad rolling crests compress towards the distant edge; sharp caustics are localized
+        // inside one asymmetrical pool, not repeated at equal strength across the viewport.
+        float depth = 1.0 / (0.70 + 0.69*uv.y);
+        float2 q = p * float2(3.2,4.4) * depth;
+        float roll = sin(q.y + 0.55*sin(q.x + 0.62*t) + 0.70*t);
+        float cross = cos(1.59*q.x + 0.64*q.y - 0.87*t);
+        float crest = abs(roll + 0.23*cross);
+        float2 offset = float2((p.x + 0.34 - 0.08*sin(t))*1.89, (uv.y-0.34+0.05*cos(t))*2.35);
+        float pool = 1.0 - smoothstep(0.05,1.08,dot(offset,offset));
+        float diffuse = 1.0-smoothstep(0.05,0.66,crest);
+        float glint = (1.0-smoothstep(0.012,0.16,crest)) * smoothstep(-0.13,0.67,cross);
+        float curled = abs(roll + 0.58*cos(2.2*q.x - 0.44*q.y + 0.77*t));
+        float lace = (1.0-smoothstep(0.011,0.17,curled)) * smoothstep(0.13,0.74,pool);
+        float2 rimPool = float2((p.x-0.40)*2.8,(uv.y-0.78)*3.1);
+        float edgeLight = (1.0-smoothstep(0.0,0.78,dot(rimPool,rimPool))) * smoothstep(0.10,0.42,p.x);
+        float rimWave = 1.0 - smoothstep(0.022,0.14,abs(roll-0.24));
+        a = diffuse*(0.12+0.36*pool) + glint*pool*0.39 + 0.31*lace + 0.18*edgeLight*rimWave;
+        b = smoothstep(-0.25,0.88,roll)*(0.28+0.16*cross) + 0.13*(1.0-pool);
     }
     float power = strength * (1.0-0.60*oled);
     half3 rgb = mix(base, lightColor.rgb, half(power * a));
