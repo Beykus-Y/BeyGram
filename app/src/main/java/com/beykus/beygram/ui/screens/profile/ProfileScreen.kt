@@ -45,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import com.beykus.beygram.data.appearance.DesignStyle
@@ -53,6 +54,7 @@ import com.beykus.beygram.ui.design.TopBarVariant
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -413,6 +415,11 @@ fun ProfileScreen(
                 if (!foldingPhoto && photoExpanded) scope.launch { animateReveal(1f) }
             }
         }
+        val horizonLayout = state.info != null && useChatProfileHorizon(chatHorizonEnabled, protectedContent, isOwnProfile, sceneC)
+        val paneWidth = with(detailDensity) { (detailWidthPx.takeIf { it > 0 } ?: sceneWindow.width).toDp() }
+        // At accessibility sizes there is not enough room for a scroll-overlay identity.
+        val fixedNarrowIdentity = horizonLayout && showChatReturnAction && state.info?.kind == ProfileKind.Person &&
+            paneWidth < 360.dp && detailDensity.fontScale >= 1.5f
         val transitionTarget = profileTransition
         val transitionFingerprint = transitionTarget?.let {
             val container = LocalWindowInfo.current.containerSize
@@ -421,9 +428,9 @@ fun ProfileScreen(
                 com.beykus.beygram.ui.motion.ChatProfileWindowFingerprint(container.width, container.height, densityScale)
             }
         }
-        LaunchedEffect(transitionTarget, collapse) {
+        LaunchedEffect(transitionTarget, collapse, fixedNarrowIdentity) {
             if (transitionTarget == null) return@LaunchedEffect
-            snapshotFlow { collapse.value > com.beykus.beygram.ui.motion.ProfileCollapsedSwitch }
+            snapshotFlow { !fixedNarrowIdentity && collapse.value > com.beykus.beygram.ui.motion.ProfileCollapsedSwitch }
                 .distinctUntilChanged()
                 .collect { transitionTarget.reportCollapsed(it) }
         }
@@ -449,10 +456,6 @@ fun ProfileScreen(
                 else profileTransition?.back() ?: onBack()
             }
         }
-        val horizonLayout = state.info != null && useChatProfileHorizon(chatHorizonEnabled, protectedContent, isOwnProfile, sceneC)
-        val paneWidth = with(detailDensity) { (detailWidthPx.takeIf { it > 0 } ?: sceneWindow.width).toDp() }
-        val persistentName = horizonLayout && showChatReturnAction && state.info?.kind == ProfileKind.Person &&
-            paneWidth < 360.dp && detailDensity.fontScale >= 1.5f
         val moveSecretToOverflow = horizonLayout && showChatReturnAction
         val toolbarComposable: @Composable () -> Unit = {
             val toolbarTint = if (sceneC) lerp(palette.textPrimary, Color.White, immersiveMix) else palette.textPrimary
@@ -462,7 +465,7 @@ fun ProfileScreen(
                 collapse = if (state.info != null) collapse else null,
                 compactTitle = compactTitle,
                 compactStatus = compactStatus,
-                compactAvatar = state.info?.let { info ->
+                compactAvatar = state.info?.takeUnless { fixedNarrowIdentity }?.let { info ->
                     {
                         if (sceneC) {
                             TelegramAvatar(
@@ -491,7 +494,10 @@ fun ProfileScreen(
                 transition = profileTransition,
                 immersiveFraction = if (sceneC) ({ immersiveMix }) else null,
                 horizonTone = if (horizonLayout) chatProfileHeroTone(palette.screen, palette.accent) else null,
-                persistentProfileHeading = persistentName,
+                fixedProfileIdentity = fixedNarrowIdentity,
+                fixedStatusInk = palette.accentInk.takeIf {
+                    fixedNarrowIdentity && state.info?.isSelf == false && state.info?.status == ProfilePresence.Online
+                },
             ) {
                 if (!isOwnProfile) ChatInfoMenu(
                     canBlock = state.info?.kind in listOf(ProfileKind.Person, ProfileKind.Bot) && state.info?.isSelf != true,
@@ -634,22 +640,33 @@ fun ProfileScreen(
                                 }
                         } else {
                             Modifier
-                        }).graphicsLayer {
-                            alpha = expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady) *
-                                (profileTransition?.headerVisibility() ?: 1f)
-                        }.onGloballyPositioned { coordinates ->
-                            val bounds = coordinates.boundsInWindow()
-                            val zeroBounds = bounds.translate(0f, scrollState.value.toFloat())
-                            collapseGeometry.expandedAvatarAtZero = zeroBounds
-                            if (profileTransition != null && transitionFingerprint != null && (!sceneC || sceneHeights.measured)) {
-                                val visualBounds = collapseGeometry.compactAvatar?.let { compact ->
-                                    if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
-                                } ?: bounds
-                                val drawn = if (persistentName && collapsingOverlayActive(collapse.value))
-                                    narrowHorizonIdentityFrame(collapseGeometry, collapse.value)?.avatar else null
-                                profileTransition.reportAvatar(drawn ?: visualBounds, transitionFingerprint)
-                            }
-                        },
+                        }).then(if (fixedNarrowIdentity) Modifier.testTag("horizon_scroll_portrait") else Modifier)
+                            .graphicsLayer {
+                                alpha = (if (fixedNarrowIdentity) 1f else expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady)) *
+                                    (profileTransition?.headerVisibility() ?: 1f)
+                            }.onGloballyPositioned { coordinates ->
+                                val bounds = coordinates.boundsInWindow()
+                                if (fixedNarrowIdentity) {
+                                    // Never fly a stale or partially clipped portrait out of the viewport.
+                                    if (profileTransition != null && transitionFingerprint != null) {
+                                        profileTransition.reportAvatar(
+                                            bounds.takeIf {
+                                                it.width >= coordinates.size.width - 1f && it.height >= coordinates.size.height - 1f
+                                            },
+                                            transitionFingerprint,
+                                        )
+                                    }
+                                } else {
+                                    val zeroBounds = bounds.translate(0f, scrollState.value.toFloat())
+                                    collapseGeometry.expandedAvatarAtZero = zeroBounds
+                                    if (profileTransition != null && transitionFingerprint != null && (!sceneC || sceneHeights.measured)) {
+                                        val visualBounds = collapseGeometry.compactAvatar?.let { compact ->
+                                            if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
+                                        } ?: bounds
+                                        profileTransition.reportAvatar(visualBounds, transitionFingerprint)
+                                    }
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         TelegramAvatar(info.initials, palette.accent, avatarSize, info.photo, observeFile, downloadFile,
@@ -676,15 +693,10 @@ fun ProfileScreen(
                                     val visualBounds = collapseGeometry.compactTitle?.let { compact ->
                                         if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
                                     } ?: bounds
-                                    val drawn = if (persistentName && collapsingOverlayActive(collapse.value))
-                                        narrowHorizonIdentityFrame(collapseGeometry, collapse.value)?.title else null
-                                    profileTransition.reportTitle(drawn ?: visualBounds, transitionFingerprint)
+                                    profileTransition.reportTitle(visualBounds, transitionFingerprint)
                                 }
                             }
-                            .then(
-                                if (persistentName) Modifier.clearAndSetSemantics {}
-                                else Modifier.semantics(mergeDescendants = true) { heading() },
-                            )
+                            .semantics(mergeDescendants = true) { heading() }
                         ) {
                             Text(
                                 info.profileTitleText(),
@@ -736,9 +748,7 @@ fun ProfileScreen(
                                         val visualBounds = collapseGeometry.compactStatus?.let { compact ->
                                             if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
                                         } ?: bounds
-                                        val drawn = if (persistentName && collapsingOverlayActive(collapse.value))
-                                            narrowHorizonIdentityFrame(collapseGeometry, collapse.value)?.status else null
-                                        profileTransition.reportStatus(drawn ?: visualBounds, transitionFingerprint)
+                                        profileTransition.reportStatus(visualBounds, transitionFingerprint)
                                     }
                                 }
                         ) {
@@ -769,8 +779,9 @@ fun ProfileScreen(
                             { ChatProfileHeroActions(info.kind, returnFromProfile, chatMuted, onToggleChatMute, heroGift) }
                         } else null
                         ChatProfileFrame(
-                            avatar = avatarSlot, title = titleSlot,
-                            status = statusSlot.takeUnless { compactStatus.isNullOrBlank() },
+                            avatar = avatarSlot,
+                            title = if (fixedNarrowIdentity) ({}) else titleSlot,
+                            status = statusSlot.takeUnless { fixedNarrowIdentity || compactStatus.isNullOrBlank() },
                             badges = badgesSlot.takeIf { info.isVerified || info.isPremium },
                             primaryAction = actionSlot, viewportHeight = detailViewport,
                             onIdentityHeightPx = { identityHeightPx = it },
@@ -1073,14 +1084,16 @@ fun ProfileScreen(
                 toolbarComposable()
                 if (state.isLoading) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = loadingText })
                 state.error?.let { ProfileLoadError(it.resolve(), state.isLoading, onRefresh) }
-                Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(bottom = 28.dp)) {
+                Column(Modifier.fillMaxSize()
+                    .then(if (fixedNarrowIdentity) Modifier.clipToBounds() else Modifier)
+                    .verticalScroll(scrollState).padding(bottom = 28.dp)) {
                     scrollBody()
                 }
             }
         }
         state.info?.let { info ->
             val overlayActive by remember(collapse) { derivedStateOf { collapsingOverlayActive(collapse.value) } }
-            if (overlayActive && collapseGeometry.overlayReady &&
+            if (!fixedNarrowIdentity && overlayActive && collapseGeometry.overlayReady &&
                 (profileTransition == null || !profileTransition.flightActive())
             ) {
                 ProfileCollapsingOverlay(
@@ -1089,7 +1102,6 @@ fun ProfileScreen(
                     title = info.profileTitleText(),
                     status = compactStatus.orEmpty(),
                     singleTitle = sceneC,
-                    preferCompactOverlayTitle = persistentName,
                     avatar = if (sceneC) null else ({
                         TelegramAvatar(info.initials, palette.accent, 112.dp, info.photo, observeFile, downloadFile,
                             Modifier.clearAndSetSemantics {})
@@ -1498,62 +1510,6 @@ internal class ProfileCollapseGeometry {
         get() = expandedAvatarAtZero != null && compactAvatar != null
 }
 
-internal data class NarrowHorizonIdentityFrame(
-    val avatar: Rect,
-    val title: Rect,
-    val status: Rect?,
-    val titleScale: Float,
-    val statusScale: Float,
-)
-
-/**
- * The expanded portrait is above the text and the compact portrait is beside it.
- * Move/shrink sideways first, keeping the expanded vertical gap; only then rise in the
- * nonintersecting compact columns. Both halves are driven by the existing scroll clock.
- */
-internal fun narrowHorizonIdentityFrame(
-    bounds: ProfileCollapseGeometry,
-    collapse: Float,
-): NarrowHorizonIdentityFrame? {
-    val avStart = bounds.expandedAvatarAtZero ?: return null
-    val avEnd = bounds.compactAvatar ?: return null
-    val nameStart = bounds.expandedTitleAtZero ?: return null
-    val nameEnd = bounds.compactTitle ?: return null
-    fun ease(x: Float): Float = x.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-    fun mix(start: Float, end: Float, at: Float): Float = start + (end - start) * at
-    val split = 0.46f
-    val lateral = ease(collapse / split)
-    val rise = ease((collapse - split) / (1f - split))
-    val avatarLeft = mix(avStart.left, avEnd.left, lateral)
-    val avatarTop = mix(avStart.top, avEnd.top, rise)
-    val avatarBounds = Rect(
-        avatarLeft,
-        avatarTop,
-        avatarLeft + mix(avStart.width, avEnd.width, lateral),
-        avatarTop + mix(avStart.height, avEnd.height, lateral),
-    )
-    // The moving one-line title is a scaled compact layout, so its height can differ
-    // slightly from the measured expanded glyph box at 200%. Reserve the status lane.
-    val maxTitleScale = if (nameEnd.height > 0f) bounds.expandedStatusAtZero?.let {
-        ((it.top - nameStart.top) / nameEnd.height).coerceAtLeast(1f)
-    } else null
-    val startTitleScale = minOf(26f / 17f, maxTitleScale ?: Float.POSITIVE_INFINITY)
-    val titleScale = mix(startTitleScale, 1f, lateral)
-    val titleLeft = mix(nameStart.center.x - nameEnd.width * startTitleScale / 2f, nameEnd.left, lateral)
-    val titleTop = mix(nameStart.top, nameEnd.top, rise)
-    val titleBounds = Rect(titleLeft, titleTop, titleLeft + nameEnd.width * titleScale, titleTop + nameEnd.height * titleScale)
-    val statusScale = mix(1f, 13f / 14f, lateral)
-    val statusBounds = bounds.expandedStatusAtZero?.let { start ->
-        bounds.compactStatus?.let { end ->
-            val left = mix(start.left, end.left, lateral)
-            val top = mix(start.top, end.top, rise)
-            val scaleFromCompact = (14f / 13f) * statusScale
-            Rect(left, top, left + end.width * scaleFromCompact, top + end.height * scaleFromCompact)
-        }
-    }
-    return NarrowHorizonIdentityFrame(avatarBounds, titleBounds, statusBounds, titleScale, statusScale)
-}
-
 /**
  * Single scroll-driven collapsing identity layer (#999): moves the avatar, name and status
  * smoothly between the centered expanded header and the compact two-line toolbar without
@@ -1566,7 +1522,6 @@ internal fun ProfileCollapsingOverlay(
     title: String,
     status: String,
     singleTitle: Boolean = false,
-    preferCompactOverlayTitle: Boolean = false,
     avatar: (@Composable () -> Unit)?
 ) {
     val palette = beyGramPalette()
@@ -1578,9 +1533,6 @@ internal fun ProfileCollapsingOverlay(
     val compactTitle = geometry.compactTitle
     val expandedStatus = geometry.expandedStatusAtZero
     val compactStatus = geometry.compactStatus
-    val narrowFrame by remember(preferCompactOverlayTitle, geometry, collapse) {
-        derivedStateOf { if (preferCompactOverlayTitle) narrowHorizonIdentityFrame(geometry, collapse()) else null }
-    }
     Box(
         Modifier
             .fillMaxSize()
@@ -1593,7 +1545,7 @@ internal fun ProfileCollapsingOverlay(
                 Modifier
                     .graphicsLayer {
                         val c = collapse()
-                        val current = narrowFrame?.avatar ?: lerpRect(expandedAvatar, compactAvatar, c)
+                        val current = lerpRect(expandedAvatar, compactAvatar, c)
                         translationX = current.left - overlayOrigin.x
                         translationY = current.top - overlayOrigin.y
                         scaleX = current.width / avatarLayoutPx
@@ -1608,7 +1560,7 @@ internal fun ProfileCollapsingOverlay(
         if (expandedTitle != null && compactTitle != null && title.isNotBlank()) {
             val expandedWidthDp = with(density) { expandedTitle.width.toDp() }
             val compactWidthDp = with(density) { compactTitle.width.toDp() }
-            if (!preferCompactOverlayTitle) Text(
+            Text(
                 text = title,
                 color = palette.textPrimary,
                 fontSize = 26.sp,
@@ -1628,9 +1580,7 @@ internal fun ProfileCollapsingOverlay(
                         transformOrigin = TransformOrigin(0f, 0f)
                     }
             )
-            if (!singleTitle || preferCompactOverlayTitle) {
-                // In the narrow high-font profile the ellipsizing compact variant is the only
-                // moving name. Using its existing bounds avoids overprinting the expanded variant.
+            if (!singleTitle) {
                 Text(
                     text = title,
                     color = palette.textPrimary,
@@ -1642,12 +1592,11 @@ internal fun ProfileCollapsingOverlay(
                         .widthIn(max = compactWidthDp)
                         .graphicsLayer {
                             val c = collapse()
-                            val crossfade = if (preferCompactOverlayTitle) 1f else collapsingTextCrossfade(c)
-                            val frame = narrowFrame
-                            val scale = frame?.titleScale ?: (26f / 17f + (1f - 26f / 17f) * c)
+                            val crossfade = collapsingTextCrossfade(c)
+                            val scale = 26f / 17f + (1f - 26f / 17f) * c
                             val startLeft = expandedTitle.center.x - (compactTitle.width * (26f / 17f)) / 2f
-                            translationX = (frame?.title?.left ?: (startLeft + (compactTitle.left - startLeft) * c)) - overlayOrigin.x
-                            translationY = (frame?.title?.top ?: (expandedTitle.top + (compactTitle.top - expandedTitle.top) * c)) - overlayOrigin.y
+                            translationX = startLeft + (compactTitle.left - startLeft) * c - overlayOrigin.x
+                            translationY = expandedTitle.top + (compactTitle.top - expandedTitle.top) * c - overlayOrigin.y
                             scaleX = scale
                             scaleY = scale
                             alpha = crossfade
@@ -1671,10 +1620,9 @@ internal fun ProfileCollapsingOverlay(
                     .widthIn(max = statusWidthDp)
                     .graphicsLayer {
                         val c = collapse()
-                        val frame = narrowFrame
-                        val scale = frame?.statusScale ?: (1f + (13f / 14f - 1f) * c)
-                        translationX = (frame?.status?.left ?: (expandedStatus.left + (compactStatus.left - expandedStatus.left) * c)) - overlayOrigin.x
-                        translationY = (frame?.status?.top ?: (expandedStatus.top + (compactStatus.top - expandedStatus.top) * c)) - overlayOrigin.y
+                        val scale = 1f + (13f / 14f - 1f) * c
+                        translationX = expandedStatus.left + (compactStatus.left - expandedStatus.left) * c - overlayOrigin.x
+                        translationY = expandedStatus.top + (compactStatus.top - expandedStatus.top) * c - overlayOrigin.y
                         scaleX = scale
                         scaleY = scale
                         transformOrigin = TransformOrigin(0f, 0f)
@@ -1701,7 +1649,9 @@ internal fun ProfileToolbar(
     immersiveFraction: (() -> Float)? = null,
     /** Same route-local color as the top of the profile cover; never sets window colors. */
     horizonTone: Color? = null,
-    persistentProfileHeading: Boolean = false,
+    /** On narrow large-text Horizon, layout owns the only title; no scroll-overlay identity. */
+    fixedProfileIdentity: Boolean = false,
+    fixedStatusInk: Color? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val palette = beyGramPalette()
@@ -1748,23 +1698,22 @@ internal fun ProfileToolbar(
         }.then(container))
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_back), tint = iconColor) }
-            if (collapseValue != null && compactTitle != null && compactAvatar != null) {
+            if (collapseValue != null && compactTitle != null && (fixedProfileIdentity || compactAvatar != null)) {
                 // One title slot: the static label ("Chat Info") fades out before the collapsing
                 // identity enters, and the compact two-line ChatTopBar-style identity is always
                 // measured in place so bounds are ready from frame 1 without layout jumps.
-                // A fixed semantics owner does not disappear or move focus when the drawn identity
-                // transfers between the expanded header, its overlay and the compact toolbar.
-                val headingSemantics = if (persistentProfileHeading) Modifier.semantics {
+                // The narrow fixed row owns both the visible title and its full accessible name.
+                val headingSemantics = if (fixedProfileIdentity) Modifier.testTag("horizon_fixed_profile_heading").semantics {
                     heading()
                     contentDescription = compactTitle
                 } else Modifier
-                val visualTitleSemantics = if (persistentProfileHeading) Modifier.clearAndSetSemantics {}
+                val visualTitleSemantics = if (fixedProfileIdentity) Modifier.clearAndSetSemantics {}
                     else Modifier.semantics { heading() }
                 Box(
                     Modifier.weight(1f).heightIn(min = 48.dp).then(headingSemantics),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    if (staticShown) Text(
+                    if (!fixedProfileIdentity && staticShown) Text(
                         title,
                         color = iconColor,
                     fontSize = if (design.style == DesignStyle.Default) 18.sp else 19.sp,
@@ -1788,25 +1737,28 @@ internal fun ProfileToolbar(
                         .fillMaxWidth()
                         // While the compact identity is invisible (header still expanded), keep it
                         // out of the accessibility tree so TalkBack does not read a hidden heading.
-                        .then(if (compactSemanticsShown) Modifier else Modifier.clearAndSetSemantics {})
+                        .then(if (fixedProfileIdentity || compactSemanticsShown) Modifier else Modifier.clearAndSetSemantics {})
                         .graphicsLayer {
-                            alpha = compactToolbarIdentityAlpha(collapseValue.value, collapseGeometry?.overlayReady == true) *
+                            alpha = (if (fixedProfileIdentity) 1f else
+                                compactToolbarIdentityAlpha(collapseValue.value, collapseGeometry?.overlayReady == true)) *
                                 (transition?.toolbarVisibility() ?: 1f)
                         },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        Modifier.onGloballyPositioned { coordinates ->
-                            val bounds = coordinates.boundsInWindow()
-                            collapseGeometry?.compactAvatar = bounds
-                            if (transition != null && transitionFingerprint != null) {
-                                transition.reportToolbarAvatar(bounds, transitionFingerprint)
+                    if (compactAvatar != null) {
+                        Box(
+                            Modifier.onGloballyPositioned { coordinates ->
+                                val bounds = coordinates.boundsInWindow()
+                                collapseGeometry?.compactAvatar = bounds
+                                if (transition != null && transitionFingerprint != null) {
+                                    transition.reportToolbarAvatar(bounds, transitionFingerprint)
+                                }
                             }
+                        ) {
+                            compactAvatar()
                         }
-                    ) {
-                        compactAvatar()
+                        Spacer(Modifier.width(12.dp))
                     }
-                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             compactTitle,
@@ -1820,7 +1772,8 @@ internal fun ProfileToolbar(
                                     val bounds = coordinates.boundsInWindow()
                                     collapseGeometry?.compactTitle = bounds
                                     if (transition != null && transitionFingerprint != null) {
-                                        transition.reportToolbarTitle(bounds, transitionFingerprint)
+                                        if (fixedProfileIdentity) transition.reportTitle(bounds, transitionFingerprint)
+                                        else transition.reportToolbarTitle(bounds, transitionFingerprint)
                                     }
                                 }
                                 .then(visualTitleSemantics)
@@ -1828,7 +1781,7 @@ internal fun ProfileToolbar(
                         if (!compactStatus.isNullOrBlank()) {
                             Text(
                                 compactStatus,
-                                color = palette.textSecondary,
+                                color = fixedStatusInk ?: palette.textSecondary,
                                 fontSize = 13.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1836,7 +1789,8 @@ internal fun ProfileToolbar(
                                     val bounds = coordinates.boundsInWindow()
                                     collapseGeometry?.compactStatus = bounds
                                     if (transition != null && transitionFingerprint != null) {
-                                        transition.reportToolbarStatus(bounds, transitionFingerprint)
+                                        if (fixedProfileIdentity) transition.reportStatus(bounds, transitionFingerprint)
+                                        else transition.reportToolbarStatus(bounds, transitionFingerprint)
                                     }
                                 }
                             )

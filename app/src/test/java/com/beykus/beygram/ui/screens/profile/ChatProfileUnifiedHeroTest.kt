@@ -9,7 +9,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -19,6 +18,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -123,42 +123,7 @@ class ChatProfileUnifiedHeroTest {
     }
 
     @Test
-    fun narrowIdentityKeepsMeasuredPortraitClearOfNameAndStatusWhileSettling() {
-        // Layout-sized approximations of the raw 640px (320dp) / 200% native endpoint
-        // rectangles: avatar ink plus conservative text boxes around the captured labels.
-        val measured = ProfileCollapseGeometry().apply {
-            expandedAvatarAtZero = Rect(232f, 290f, 408f, 466f)
-            compactAvatar = Rect(112f, 97f, 192f, 177f)
-            expandedTitleAtZero = Rect(110f, 486f, 530f, 552f)
-            compactTitle = Rect(216f, 68f, 516f, 126f)
-            expandedStatusAtZero = Rect(244f, 569f, 397f, 647f)
-            compactStatus = Rect(216f, 132f, 363f, 185f)
-        }
-        fun gap(a: Rect, b: Rect): Float =
-            maxOf(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom)
-        // The middle snapshot is where the former linear portrait covered the name;
-        // sample both endpoint and interim sweeps, including the x/y handover.
-        for (progress in listOf(0f, 0.18f, 0.42f, 0.63f, 1f) + (0..100).map { it / 100f }) {
-            val frame = requireNotNull(narrowHorizonIdentityFrame(measured, progress))
-            val status = requireNotNull(frame.status)
-            assertTrue("portrait/name at $progress", gap(frame.avatar, frame.title) >= 8f)
-            assertTrue("portrait/status at $progress", gap(frame.avatar, status) >= 8f)
-            assertTrue("name overlaps status at $progress", frame.title.bottom <= status.top + 0.01f)
-            for (box in listOf(frame.avatar, frame.title, status)) {
-                assertTrue("art clipped at $progress", box.left >= 0f && box.right <= 640f && box.top >= 0f)
-            }
-        }
-        val seamBefore = requireNotNull(narrowHorizonIdentityFrame(measured, 0.459f))
-        val seamAfter = requireNotNull(narrowHorizonIdentityFrame(measured, 0.461f))
-        assertEquals(seamBefore.avatar.left, seamAfter.avatar.left, 0.1f)
-        assertEquals(seamBefore.title.top, seamAfter.title.top, 0.1f)
-        assertEquals(measured.expandedAvatarAtZero, narrowHorizonIdentityFrame(measured, 0f)?.avatar)
-        assertEquals(measured.compactAvatar, narrowHorizonIdentityFrame(measured, 1f)?.avatar)
-        assertEquals(measured.compactTitle, narrowHorizonIdentityFrame(measured, 1f)?.title)
-    }
-
-    @Test
-    fun narrowDoubleTextProfileKeepsOneHeadingOwnerAtEachSettledScrollPosition() {
+    fun narrowDoubleTextProfileKeepsTheFixedHeadingOutsideThePortraitAndActions() {
         val name = "Lena Volkova"
         val profile = person.copy(
             title = name,
@@ -171,37 +136,68 @@ class ChatProfileUnifiedHeroTest {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 2f)) {
                 BeyGramTheme(darkTheme = true, tokens = tokensFor(appearance, systemDark = false), design = rememberDesign(appearance)) {
-                    Box(Modifier.width(320.dp).height(420.dp)) {
+                    Box(Modifier.width(320.dp).height(480.dp)) {
                         ProfileScreen(
                             state = ProfileState(profile), isOwnProfile = false,
                             observeFile = { MutableStateFlow(MediaFileState(id = it)) }, downloadFile = {},
                             onBack = {}, onRefresh = {}, onEdit = {}, setPhoto = { Result.success(Unit) },
                             lastSeenStyle = LastSeenStyle.Relative, accountId = "fixture",
                             protectedContent = false, chatHorizonEnabled = true, showChatReturnAction = true,
+                            chatMuted = false, onToggleChatMute = {}, onSendGift = { _, _ -> },
                         )
                     }
                 }
             }
         }
         val nameMatch = hasContentDescription(name) or hasText(name)
-        val heading = compose.onNode(hasContentDescription(name) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        val owner = heading.assertIsDisplayed().fetchSemanticsNode().id
+        val heading = compose.onNode(
+            hasTestTag("horizon_fixed_profile_heading") and hasContentDescription(name) and
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        )
+        val initial = heading.assertIsDisplayed().fetchSemanticsNode()
+        val initialBounds = initial.boundsInRoot
+        val owner = initial.id
         val scroll = compose.onNode(hasScrollAction())
+        val portrait = compose.onAllNodes(hasTestTag("horizon_scroll_portrait"), useUnmergedTree = true)
+        assertTrue("The expanded portrait is in the scrolling body",
+            portrait.fetchSemanticsNodes().any { it.boundsInRoot.height >= 48f }
+        )
+        val actionTags = setOf("chat_profile_return", "chat_profile_sound", "chat_profile_gift")
+        val seen = mutableSetOf<String>()
         fun offset(): Float = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        fun verifyPartition() {
+            assertEquals(1, compose.onAllNodes(nameMatch).fetchSemanticsNodes().size)
+            val actual = heading.assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(owner, actual.id)
+            assertEquals(initialBounds, actual.boundsInRoot)
+            assertTrue("Heading fits its reserved toolbar height", actual.boundsInRoot.height >= 48f)
+            assertTrue("The scroll viewport starts after the heading", scroll.fetchSemanticsNode().boundsInRoot.top >= initialBounds.bottom)
+            for (p in portrait.fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.height > 0f }) {
+                assertTrue("The clipped portrait never enters the title slot", p.top >= initialBounds.bottom)
+            }
+            for (tag in actionTags) {
+                val match = hasTestTag(tag)
+                val visible = compose.onAllNodes(match).fetchSemanticsNodes()
+                    .singleOrNull()?.boundsInRoot?.takeIf { it.height > 0f } ?: continue
+                assertTrue("Action $tag never enters the title slot", visible.top >= initialBounds.bottom)
+                compose.onNode(match).assertHasClickAction()
+                if (visible.width >= 48f && visible.height >= 48f) seen += tag
+            }
+        }
 
         // Real settled profile scroll: expanded, three offsets within the measured
         // header, then beyond the header at the end of the long profile content.
         assertEquals(0f, offset(), 0.1f)
-        assertEquals(1, compose.onAllNodes(nameMatch).fetchSemanticsNodes().size)
+        verifyPartition()
         for (dy in listOf(20f, 27f, 31f, 3_000f)) {
             val previous = offset()
             scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
             compose.waitUntil(5_000) { offset() > previous }
             compose.waitForIdle()
-            assertEquals(1, compose.onAllNodes(nameMatch).fetchSemanticsNodes().size)
-            assertEquals(owner, heading.assertIsDisplayed().fetchSemanticsNode().id)
+            verifyPartition()
         }
-        assertTrue("The final gesture reached the compact title", offset() > 200f)
+        assertEquals(actionTags, seen)
+        assertTrue("The final gesture scrolled past the portrait", offset() > 200f)
     }
 
     @Test
