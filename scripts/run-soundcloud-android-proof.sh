@@ -19,15 +19,34 @@ if adb devices | grep -Eq '^emulator-5554[[:space:]]'; then
   echo "Refusing to use a pre-existing Android instance." >&2
   exit 2
 fi
-timeout 45 "$avdmanager" create avd --name soundcloud-fixture --package "$image" --device pixel_2 </dev/null
-emulator -avd soundcloud-fixture -no-window -no-audio -no-snapshot -no-boot-anim -accel on \
+# avdmanager and emulator otherwise use different defaults on some hosted runner images.
+export ANDROID_USER_HOME
+ANDROID_USER_HOME=$(mktemp -d "${RUNNER_TEMP:?}/soundcloud-android.XXXXXXXX")
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p -- "$ANDROID_AVD_HOME"
+avd=soundcloud_fixture
+timeout 45 "$avdmanager" create avd --name "$avd" --package "$image" --device pixel_2 \
+  --path "$ANDROID_AVD_HOME/$avd.avd" </dev/null | tee "$proof/avd-setup.txt"
+if ! emulator -list-avds | tee -a "$proof/avd-setup.txt" | grep -Fxq "$avd"; then
+  echo "The Android emulator cannot locate the newly created AVD." >&2
+  exit 1
+fi
+emulator -avd "$avd" -no-window -no-audio -no-snapshot -no-boot-anim -accel on \
   -gpu swiftshader_indirect -port 5554 > "$proof/emulator.txt" 2>&1 &
 pid=$!
 trap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || kill "$pid" 2>/dev/null || true' EXIT
 export ANDROID_SERIAL=emulator-5554
-timeout 90 adb wait-for-device
-timeout 150 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
-adb emu avd name | tr -d '\r' | grep -Fx soundcloud-fixture
+deadline=$((SECONDS + 210))
+until [[ $(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true) == 1 ]]; do
+  if ! kill -0 "$pid" 2>/dev/null || ((SECONDS >= deadline)); then
+    echo "The isolated Android emulator exited or did not finish booting." >&2
+    tail -n 25 "$proof/emulator.txt" >&2
+    exit 1
+  fi
+  sleep 2
+done
+adb emu avd name | tr -d '\r' | grep -Fx "$avd"
 adb shell input keyevent 82
 # No live providers, user sign-in, account data, or telemetry in this fixture.
 adb shell cmd connectivity airplane-mode enable

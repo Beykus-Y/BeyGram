@@ -256,5 +256,9 @@ enum class MusicProviderFailure {
 sealed interface ProviderResult<out T> {
     data class Success<out T>(val value: T) : ProviderResult<T>
 
-    data class Failure(val failure: MusicProviderFailure, val retryAfterMs: Long? = null) : ProviderResult<Nothing>
+    data class Failure(
+        val failure: MusicProviderFailure,
+        val retryAfterMs: Long? = null,
+        val automaticRetryAllowed: Boolean = true,
+    ) : ProviderResult<Nothing>
 }

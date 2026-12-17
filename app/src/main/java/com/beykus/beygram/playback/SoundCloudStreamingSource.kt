@@ -128,7 +128,7 @@ internal suspend fun resolveSoundCloudWithRetry(
     if (remaining > 0) return@withTimeoutOrNull ProviderResult.Failure(MusicProviderFailure.RateLimited, remaining)
     val first = resolve(trackId, trace)
     // No automatic retries for rate limits, explicit absence, or invalid payloads.
-    val result = if (first is ProviderResult.Failure &&
+    val result = if (first is ProviderResult.Failure && first.automaticRetryAllowed &&
         (first.failure == MusicProviderFailure.Network || first.failure == MusicProviderFailure.Unavailable)
     ) {
         delay(backoffMs)

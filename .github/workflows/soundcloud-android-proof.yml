@@ -54,7 +54,7 @@ jobs:
           bash scripts/make-soundcloud-playback-fixture.sh
           ./gradlew --no-daemon -PallowMissingTelegramCredentials=true :app:assembleDevDebug :app:assembleDevDebugAndroidTest
 
-      - name: Verify native playback, access gate, and catalog UI offline
+      - name: Verify native playback, retry, and catalog UI offline
         run: bash scripts/run-soundcloud-android-proof.sh
 
       - name: Upload local fixture results and full-screen pixels

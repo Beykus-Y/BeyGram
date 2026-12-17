@@ -123,9 +123,9 @@ internal class SoundCloudApi(
      * streamed: SNIP and BLOCK tracks have no full stream. Returns the URL of the HLS manifest or the progressive file.
      */
     suspend fun streamUrl(details: ScTrackDetails, trace: SoundCloudHttpTrace = {}): ProviderResult<ProviderAudio> {
-        if (!details.track.allowed) return ProviderResult.Failure(MusicProviderFailure.NotFound)
+        if (!details.track.allowed) return ProviderResult.Failure(MusicProviderFailure.Unavailable, automaticRetryAllowed = false)
         val transcoding = rankedSoundCloudTranscodings(details.transcodings).firstOrNull()
-            ?: return ProviderResult.Failure(MusicProviderFailure.NotFound)
+            ?: return ProviderResult.Failure(MusicProviderFailure.Unavailable, automaticRetryAllowed = false)
         if (transcoding.url.toHttpUrlOrNull()?.let { it.isHttps && it.host in API_HOSTS } != true) {
             return ProviderResult.Failure(MusicProviderFailure.ServiceChanged)
         }
@@ -161,20 +161,18 @@ internal class SoundCloudApi(
 
     private suspend fun request(trace: SoundCloudHttpTrace, url: (String) -> String): ProviderResult<String> {
         repeat(2) { attempt ->
-            val cid = clientIdStore.current() ?: return ProviderResult.Failure(MusicProviderFailure.Unavailable)
+            val cid = clientIdStore.current()
+                ?: return ProviderResult.Failure(MusicProviderFailure.Unavailable, automaticRetryAllowed = false)
             val response = http.getAsync(url(cid), SC_HEADERS)
             trace(soundCloudHttpClass(response?.code))
             if (response != null && response.code in 200..299) return ProviderResult.Success(response.body)
             if (response?.code == 401 && attempt == 0) {
                 clientIdStore.invalidate()
             } else {
-                return ProviderResult.Failure(
-                    soundCloudHttpFailure(response?.code),
-                    retryAfterMs = response?.retryAfterMs,
-                )
+                return soundCloudRequestFailure(response?.code, response?.retryAfterMs)
             }
         }
-        return ProviderResult.Failure(MusicProviderFailure.Unavailable)
+        return ProviderResult.Failure(MusicProviderFailure.Unavailable, automaticRetryAllowed = false)
     }
 
     private fun buildUrl(path: String, query: Map<String, String>): String {
@@ -225,8 +223,17 @@ internal fun soundCloudHttpFailure(code: Int?): MusicProviderFailure = when (sou
 
 /** The track exists (its metadata already resolved); a missing selected rendition is not a track-level 404. */
 internal fun soundCloudRenditionFailure(failure: ProviderResult.Failure): ProviderResult.Failure =
-    if (failure.failure == MusicProviderFailure.NotFound) failure.copy(failure = MusicProviderFailure.Unavailable)
-    else failure
+    if (failure.failure == MusicProviderFailure.NotFound) {
+        failure.copy(failure = MusicProviderFailure.Unavailable, automaticRetryAllowed = false)
+    } else failure
+
+/** A final auth error must not re-enter the whole playback resolver (and its legacy per-request 401 recheck). */
+internal fun soundCloudRequestFailure(code: Int?, retryAfterMs: Long? = null): ProviderResult.Failure =
+    ProviderResult.Failure(
+        failure = soundCloudHttpFailure(code),
+        retryAfterMs = retryAfterMs.takeIf { code == 429 },
+        automaticRetryAllowed = code != 401 && code != 403 && code != 429,
+    )
 
 private inline fun <T> decodeSoundCloud(body: String, decode: (String) -> T?): ProviderResult<T> =
     runCatching { decode(body) }.getOrNull()?.let { ProviderResult.Success(it) }

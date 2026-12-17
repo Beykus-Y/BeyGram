@@ -11,6 +11,7 @@ import com.beykus.beygram.data.soundcloud.rankedSoundCloudTranscodings
 import com.beykus.beygram.data.soundcloud.soundCloudHttpFailure
 import com.beykus.beygram.data.soundcloud.soundCloudRetryAfterMs
 import com.beykus.beygram.data.soundcloud.soundCloudRenditionFailure
+import com.beykus.beygram.data.soundcloud.soundCloudRequestFailure
 import com.beykus.beygram.diagnostics.SoundCloudTraceBuffer
 import com.beykus.beygram.diagnostics.SoundCloudTraceBuffer.Phase
 import kotlinx.coroutines.awaitCancellation
@@ -84,6 +85,21 @@ class SoundCloudStreamingPolicyTest {
         assertEquals(ProviderResult.Failure(MusicProviderFailure.Network), timeout)
     }
 
+    @Test fun aFinalAuthenticationErrorNeverStartsAnotherPlaybackResolution() = runTest {
+        for (code in listOf(401, 403)) {
+            var calls = 0
+            val failure = soundCloudRequestFailure(code)
+            val result = resolveSoundCloudWithRetry("fixture", null, resolve = { _, _ ->
+                calls++
+                failure
+            })
+            assertEquals(MusicProviderFailure.Unavailable, failure.failure)
+            assertFalse(failure.automaticRetryAllowed)
+            assertEquals(failure, result)
+            assertEquals(1, calls)
+        }
+    }
+
     @Test fun networkAndHttpFailuresHaveDistinctMeanings() {
         assertEquals(MusicProviderFailure.Network, soundCloudHttpFailure(null))
         assertEquals(MusicProviderFailure.Network, soundCloudHttpFailure(408))
@@ -93,8 +109,8 @@ class SoundCloudStreamingPolicyTest {
         assertEquals(MusicProviderFailure.NotFound, soundCloudHttpFailure(404))
         assertEquals(MusicProviderFailure.NotFound, soundCloudHttpFailure(410))
         assertEquals(
-            MusicProviderFailure.Unavailable,
-            soundCloudRenditionFailure(ProviderResult.Failure(soundCloudHttpFailure(404))).failure,
+            ProviderResult.Failure(MusicProviderFailure.Unavailable, automaticRetryAllowed = false),
+            soundCloudRenditionFailure(ProviderResult.Failure(soundCloudHttpFailure(404))),
         )
     }
 
