@@ -100,6 +100,8 @@ import com.beykus.beygram.ui.screens.chat.formatSearchDate
 import com.beykus.beygram.ui.screens.chat.openExternalMedia
 import com.beykus.beygram.ui.screens.chat.safeMessageUrl
 import com.beykus.beygram.ui.text.userMessage
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -142,12 +144,16 @@ internal fun SharedMediaSection(
     showAttachmentTabs: Boolean = true,
     selectedKind: SharedMediaKind? = null,
     onSelectKind: ((SharedMediaKind) -> Unit)? = null,
+    compactAttachmentTabs: Boolean = false,
 ) {
     val mediaAccess = if (protectedContent == true) ProfileAttachmentAccess.Protected else access
     val palette = beyGramPalette()
-    val scope = rememberCoroutineScope()
-    val tabs = key(mediaAccess) { rememberSharedMediaWindows(chatId, load) }
     val accountId = LocalPlaybackAccountId.current
+    val tabs = key(chatId, accountId, mediaAccess) { rememberSharedMediaWindows(chatId, load) }
+    // Retry/paging jobs are retired with the old window; a saved callback cannot act on a newly authorized window.
+    val scope = key(tabs) { rememberCoroutineScope() }
+    val currentTabs by rememberUpdatedState(tabs)
+    val currentAccess by rememberUpdatedState(mediaAccess)
     var localKind by rememberSaveable(accountId, chatId) { mutableStateOf<SharedMediaKind?>(null) }
     // A non-null callback chooses the external owner, even when its selection explicitly is null.
     val activeKind = if (onSelectKind != null) selectedKind else localKind
@@ -156,13 +162,13 @@ internal fun SharedMediaSection(
         recipientRepository?.observeDeletedMessages(chatId) ?: MutableStateFlow(emptySet<Long>())
     }
     val deletedIds by deletedFlow.collectAsStateWithLifecycle()
-    LaunchedEffect(deletedIds) { tabs.values.forEach { it.removeDeleted(deletedIds) } }
+    LaunchedEffect(tabs, deletedIds) { tabs.values.forEach { it.removeDeleted(deletedIds) } }
     val historyFlow = remember(chatId, recipientRepository) {
         recipientRepository?.observeChatHistory(chatId) ?: MutableStateFlow(ChatHistory())
     }
     val history by historyFlow.collectAsStateWithLifecycle()
     val latestMessageId = history.messages.maxOfOrNull { it.id } ?: 0L
-    LaunchedEffect(mediaAccess, latestMessageId) {
+    LaunchedEffect(tabs, latestMessageId) {
         if (mediaAccess.allowsInline && latestMessageId != 0L) tabs.values.forEach { it.refreshNewer() }
     }
     val openMessage: (Long) -> Unit = { id -> onOpenMessage(id, tabs.topicOf(id)) }
@@ -170,16 +176,22 @@ internal fun SharedMediaSection(
     val scroll = rememberSharedMediaScrollStates(chatId)
     val pagerHeight = (LocalConfiguration.current.screenHeightDp * PAGER_SCREEN_FRACTION).dp.coerceAtLeast(PAGER_MIN_HEIGHT)
     var viewing by remember(accountId, chatId, mediaAccess) { mutableStateOf<Long?>(null) }
-    fun loadMore(kind: SharedMediaKind) {
-        if (mediaAccess != ProfileAttachmentAccess.Unknown) scope.launch { tabs.getValue(kind).loadOlder() }
+    fun loadMore(kind: SharedMediaKind, window: SharedMediaWindow) {
+        if (currentAccess != ProfileAttachmentAccess.Unknown && currentTabs[kind] === window) {
+            scope.launch {
+                if (currentAccess != ProfileAttachmentAccess.Unknown && currentTabs[kind] === window) window.loadOlder()
+            }
+        }
     }
 
     if (showAttachmentTabs) {
-        Text(stringResource(R.string.profile_shared_header), color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp))
+        if (!compactAttachmentTabs) {
+            Text(stringResource(R.string.profile_shared_header), color = palette.textSecondary, fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp))
+        }
         ProfileAttachmentTabs(chatSharedKinds, activeKind, counts, onSelect = { kind ->
             if (onSelectKind != null) onSelectKind(kind) else localKind = kind
-        })
+        }, compact = compactAttachmentTabs)
     }
     if (activeKind != null) {
         if (mediaAccess == ProfileAttachmentAccess.Unknown) {
@@ -188,7 +200,8 @@ internal fun SharedMediaSection(
         } else {
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth().height(pagerHeight)) {
-                SharedMediaPageContent(activeKind, chatId, tabs.getValue(activeKind), onMore = { loadMore(activeKind) },
+                val activeWindow = tabs.getValue(activeKind)
+                SharedMediaPageContent(activeKind, chatId, activeWindow, onMore = { loadMore(activeKind, activeWindow) },
                     observeFile = observeFile, downloadFile = downloadFile, confirmExport = confirmExport, onContentOpened = onContentOpened,
                     onOpenMedia = { messageId -> viewing = messageId }, onOpenMessage = openMessage, autoDownloadFile = autoDownloadFile,
                     access = mediaAccess, onOpenMessageEntity = onOpenMessageEntity, scroll = scroll)
@@ -221,7 +234,13 @@ internal fun rememberSharedMediaWindows(
     return remember(chatId, accountId) {
         SharedMediaKind.entries.associateWith { kind ->
             SharedMediaWindow(
-                load = { from, newer -> scopedLoad.value(kind, from, newer) },
+                load = { from, newer ->
+                    currentCoroutineContext().ensureActive()
+                    val result = scopedLoad.value(kind, from, newer)
+                    // Some repository adapters return a Result even as the owning profile is disposed.
+                    currentCoroutineContext().ensureActive()
+                    result
+                },
                 failure = { error -> error.userMessage(context, R.string.profile_shared_load_failed) }
             )
         }
@@ -347,8 +366,9 @@ private fun SharedMediaPageContent(
     onOpenMessageEntity: ((MessageEntityLink) -> Unit)? = null,
     scroll: SharedMediaScrollStates
 ) {
-    // Первую страницу грузим, как только вкладку показали; неудачную попытку повторяем при следующем показе.
-    LaunchedEffect(kind) { if (!tab.loaded) onMore() }
+    // The effect owns initial loading (not the general paging scope) and follows the exact access window.
+    // Switching permission or the source chat retires this load even if the category has not changed.
+    LaunchedEffect(kind, tab) { if (!tab.loaded) tab.loadOlder() }
     when {
         tab.messages.isEmpty() -> SharedMediaStatus(kind, tab, onRetry = onMore)
         kind == SharedMediaKind.Media && access.allowsInline ->
