@@ -5,13 +5,15 @@ import com.beykus.beygram.data.music.provider.ProviderAudio
 import com.beykus.beygram.data.music.provider.ProviderAudioTransport
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.soundcloud.ScTranscoding
-import com.beykus.beygram.data.soundcloud.isSoundCloudMediaHost
+import com.beykus.beygram.data.soundcloud.isSoundCloudMediaUrl
 import com.beykus.beygram.data.soundcloud.rankedSoundCloudTranscodings
 import com.beykus.beygram.data.soundcloud.soundCloudHttpFailure
+import com.beykus.beygram.data.soundcloud.soundCloudRetryAfterMs
 import com.beykus.beygram.diagnostics.SoundCloudTraceBuffer
 import com.beykus.beygram.diagnostics.SoundCloudTraceBuffer.Phase
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,14 +35,29 @@ class SoundCloudStreamingPolicyTest {
 
     @Test fun rateLimitDoesNotRetryAutomaticallyOrPoisonTheNextPlay() = runTest {
         var calls = 0
+        var nowMs = 0L
+        val gate = SoundCloudPlaybackRateLimit { nowMs }
         val resolve: ResolveSoundCloudAudio = { _, _ ->
-            if (++calls == 1) ProviderResult.Failure(MusicProviderFailure.RateLimited) else stream
+            if (++calls == 1) ProviderResult.Failure(MusicProviderFailure.RateLimited, 60_000L) else stream
         }
-        val result = resolveSoundCloudWithRetry("fixture", null, resolve)
+        val result = resolveSoundCloudWithRetry("fixture", null, resolve, rateLimit = gate)
         assertEquals(1, calls)
-        assertEquals(ProviderResult.Failure(MusicProviderFailure.RateLimited), result)
-        assertEquals(stream, resolveSoundCloudWithRetry("fixture", null, resolve))
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.RateLimited, 60_000L), result)
+        nowMs += 1_000L
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.RateLimited, 59_000L),
+            resolveSoundCloudWithRetry("fixture", null, resolve, rateLimit = gate))
+        assertEquals(1, calls)
+        nowMs += 59_000L
+        assertEquals(stream, resolveSoundCloudWithRetry("fixture", null, resolve, rateLimit = gate))
         assertEquals(2, calls)
+    }
+
+    @Test fun retryAfterAcceptsDeltaAndHttpDateButNotArbitraryText() {
+        val soon = "Wed, 21 Oct 2015 07:28:00 GMT"
+        val then = java.time.Instant.parse("2015-10-21T07:27:50Z").toEpochMilli()
+        assertEquals(10_000L, soundCloudRetryAfterMs(soon, then))
+        assertEquals(3_000L, soundCloudRetryAfterMs("3", then))
+        assertEquals(null, soundCloudRetryAfterMs("fixture text", then))
     }
 
     @Test fun permanentMissingIsNotRetriedAndAnUnresponsiveResolveStops() = runTest {
@@ -69,9 +86,10 @@ class SoundCloudStreamingPolicyTest {
         val preview = native.copy(url = "https://api-v2.soundcloud.com/preview/b", snipped = true)
         val progressive = native.copy(protocol = "progressive")
         assertEquals(listOf(native, progressive), rankedSoundCloudTranscodings(listOf(preview, progressive, native)))
-        assertTrue(isSoundCloudMediaHost("cf-media.sndcdn.com"))
-        assertFalse(isSoundCloudMediaHost("soundsndcdn.com"))
-        assertFalse(isSoundCloudMediaHost("sndcdn.com.example.test"))
+        assertTrue(isSoundCloudMediaUrl("https://cf-media.sndcdn.com/audio".toHttpUrl()))
+        assertTrue(isSoundCloudMediaUrl("https://playback.media-streaming.soundcloud.cloud/manifest".toHttpUrl()))
+        assertFalse(isSoundCloudMediaUrl("https://soundsndcdn.com/audio".toHttpUrl()))
+        assertFalse(isSoundCloudMediaUrl("https://sndcdn.com.example.test/audio".toHttpUrl()))
     }
 
     @Test fun diagnosticBufferStartsOffAndClearsOldAttemptsWhenTurnedOff() {

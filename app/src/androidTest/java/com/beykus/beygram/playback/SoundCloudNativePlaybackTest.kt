@@ -34,6 +34,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -59,7 +60,8 @@ class SoundCloudNativePlaybackTest {
     private val calls = AtomicInteger()
     private val firstAudio = CountDownLatch(1)
     private val ready = CountDownLatch(1)
-    private val playerError = AtomicReference<PlaybackException?>()
+    private val receivedError = AtomicReference<PlaybackException?>()
+    private val limiterClock = AtomicLong()
     private val permitTail = CountDownLatch(1)
     private val opened = ConcurrentLinkedQueue<String>()
     private val streamFinished = CountDownLatch(1)
@@ -100,17 +102,22 @@ class SoundCloudNativePlaybackTest {
 
     @Test fun rateLimitedPlayCanBeRetriedAndProgressiveThenRendersAudio() {
         installPlayer { _, _ ->
-            if (calls.incrementAndGet() == 1) ProviderResult.Failure(MusicProviderFailure.RateLimited)
+            if (calls.incrementAndGet() == 1) ProviderResult.Failure(MusicProviderFailure.RateLimited, retryAfterMs = 2_000)
             else ProviderResult.Success(ProviderAudio(
                 "https://fixture.sndcdn.com/audio", "aac", 64, ProviderAudioTransport.Progressive, "audio/mp4",
             ))
         }
         setPlayRow()
         tapPlay()
-        await("first player error") { playerError.get() != null }
-        assertEquals(MusicProviderFailure.RateLimited, soundCloudPlaybackFailure(requireNotNull(playerError.get())))
+        await("first player error") { receivedError.get() != null }
+        assertEquals(MusicProviderFailure.RateLimited, soundCloudPlaybackFailure(requireNotNull(receivedError.get())))
         assertEquals(1, calls.get())
-        playerError.set(null)
+        receivedError.set(null)
+        tapPlay()
+        await("manual retry obeys Retry-After") { receivedError.get() != null }
+        assertEquals(1, calls.get())
+        limiterClock.set(2_001)
+        receivedError.set(null)
         tapPlay()
         requirePlayback()
         assertEquals(2, calls.get())
@@ -125,6 +132,7 @@ class SoundCloudNativePlaybackTest {
                     resolveSoundCloud = resolve,
                     streamDataSource = DataSource.Factory { fixtureDataSource() },
                     allowStreamUri = { it.scheme == "https" && it.host == "fixture.sndcdn.com" },
+                    rateLimit = SoundCloudPlaybackRateLimit(limiterClock::get),
                 ))
                 .build().apply {
                     addListener(object : Player.Listener {
@@ -132,7 +140,7 @@ class SoundCloudNativePlaybackTest {
                             if (playbackState == Player.STATE_READY) ready.countDown()
                         }
 
-                        override fun onPlayerError(error: PlaybackException) { playerError.set(error) }
+                        override fun onPlayerError(error: PlaybackException) { receivedError.set(error) }
                     })
                     addAnalyticsListener(object : AnalyticsListener {
                         override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
@@ -178,7 +186,7 @@ class SoundCloudNativePlaybackTest {
         while (SystemClock.elapsedRealtime() < deadline && !predicate()) {
             SystemClock.sleep(40)
         }
-        assertTrue("$phase was not reached (player code ${playerError.get()?.errorCode})", predicate())
+        assertTrue("$phase was not reached (player code ${receivedError.get()?.errorCode})", predicate())
     }
 
     private fun positionMs(): Long {

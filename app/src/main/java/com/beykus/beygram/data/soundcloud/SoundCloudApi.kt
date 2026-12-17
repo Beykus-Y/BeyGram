@@ -7,8 +7,6 @@ import com.beykus.beygram.data.music.provider.ProviderAudioTransport
 import com.beykus.beygram.data.music.provider.ProviderResult
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -126,37 +124,27 @@ internal class SoundCloudApi(
      */
     suspend fun streamUrl(details: ScTrackDetails, trace: SoundCloudHttpTrace = {}): ProviderResult<ProviderAudio> {
         if (!details.track.allowed) return ProviderResult.Failure(MusicProviderFailure.NotFound)
-        val transcodings = rankedSoundCloudTranscodings(details.transcodings).take(2)
-        for (transcoding in transcodings) {
-            val origin = transcoding.url.toHttpUrlOrNull()
-                ?.takeIf { it.isHttps && it.host in API_HOSTS }
-                ?: return ProviderResult.Failure(MusicProviderFailure.ServiceChanged)
-            val result = request(trace) { clientId ->
-                origin.newBuilder().setQueryParameter("client_id", clientId).apply {
-                    if (origin.queryParameter("track_authorization") == null) {
-                        details.trackAuthorization?.let { addQueryParameter("track_authorization", it) }
-                    }
-                }.build().toString()
-            }
-            when (result) {
-                is ProviderResult.Failure -> if (result.failure != MusicProviderFailure.NotFound) return result
-                is ProviderResult.Success -> return decodeSoundCloud(result.value) { body ->
-                    val resolved = JSONObject(body).getString("url").toHttpUrlOrNull()
-                        ?.takeIf { it.isHttps && isSoundCloudMediaHost(it.host) } ?: return@decodeSoundCloud null
-                    val isHls = transcoding.protocol == "hls"
-                    val codec = if (transcoding.mimeType?.startsWith("audio/mpeg") == true ||
-                        transcoding.preset.startsWith("mp3")) "mp3" else "aac"
-                    ProviderAudio(
-                        url = resolved.toString(),
-                        codec = codec,
-                        bitrateKbps = transcoding.bitrateKbps,
-                        transport = if (isHls) ProviderAudioTransport.Hls else ProviderAudioTransport.Progressive,
-                        mimeType = if (isHls) "application/x-mpegURL" else if (codec == "mp3") "audio/mpeg" else "audio/mp4",
-                    )
+        val transcoding = rankedSoundCloudTranscodings(details.transcodings).firstOrNull()
+            ?: return ProviderResult.Failure(MusicProviderFailure.NotFound)
+        if (transcoding.url.toHttpUrlOrNull()?.let { it.isHttps && it.host in API_HOSTS } != true) {
+            return ProviderResult.Failure(MusicProviderFailure.ServiceChanged)
+        }
+        val result = request(trace) { clientId ->
+            buildString {
+                append(transcoding.url)
+                append(if (transcoding.url.contains('?')) '&' else '?')
+                append("client_id=").append(clientId)
+                if (!details.trackAuthorization.isNullOrBlank() && !transcoding.url.contains("track_authorization=")) {
+                    append("&track_authorization=").append(details.trackAuthorization)
                 }
             }
         }
-        return ProviderResult.Failure(MusicProviderFailure.NotFound)
+        return when (result) {
+            is ProviderResult.Failure -> result
+            is ProviderResult.Success -> decodeSoundCloud(result.value) { body ->
+                soundCloudAudioFromTranscoding(transcoding, JSONObject(body).getString("url"))
+            }
+        }
     }
 
     // Transport ------------------------------------------------------------------------------------------------------
@@ -178,9 +166,12 @@ internal class SoundCloudApi(
             trace(soundCloudHttpClass(response?.code))
             if (response != null && response.code in 200..299) return ProviderResult.Success(response.body)
             if (response?.code == 401 && attempt == 0) {
-                clientIdStore.invalidate(cid)
+                clientIdStore.invalidate()
             } else {
-                return ProviderResult.Failure(soundCloudHttpFailure(response?.code))
+                return ProviderResult.Failure(
+                    soundCloudHttpFailure(response?.code),
+                    retryAfterMs = response?.retryAfterMs,
+                )
             }
         }
         return ProviderResult.Failure(MusicProviderFailure.Unavailable)
@@ -236,12 +227,26 @@ private inline fun <T> decodeSoundCloud(body: String, decode: (String) -> T?): P
     runCatching { decode(body) }.getOrNull()?.let { ProviderResult.Success(it) }
         ?: ProviderResult.Failure(MusicProviderFailure.ServiceChanged)
 
-internal fun isSoundCloudMediaHost(host: String?): Boolean =
-    host == "soundcloud.com" || host == "sndcdn.com" ||
-        host?.endsWith(".soundcloud.com") == true || host?.endsWith(".sndcdn.com") == true
+internal fun soundCloudAudioFromTranscoding(transcoding: ScTranscoding, url: String): ProviderAudio? {
+    val resolved = url.toHttpUrlOrNull()?.takeIf(::isSoundCloudMediaUrl) ?: return null
+    val hls = when (transcoding.protocol) {
+        "hls" -> true
+        "progressive" -> false
+        else -> return null
+    }
+    val codec = if (transcoding.mimeType?.startsWith("audio/mpeg") == true ||
+        transcoding.preset.startsWith("mp3")) "mp3" else "aac"
+    return ProviderAudio(
+        url = resolved.toString(),
+        codec = codec,
+        bitrateKbps = transcoding.bitrateKbps,
+        transport = if (hls) ProviderAudioTransport.Hls else ProviderAudioTransport.Progressive,
+        mimeType = if (hls) "application/x-mpegURL" else if (codec == "mp3") "audio/mpeg" else "audio/mp4",
+    )
+}
 
 /** One HTTP answer. The body is never logged. */
-internal class SoundCloudResponse(val code: Int, val body: String)
+internal class SoundCloudResponse(val code: Int, val body: String, val retryAfterMs: Long? = null)
 
 /** Small blocking HTTP layer for SoundCloud. Uses the normal network route of the device. */
 internal class SoundCloudHttp(
@@ -279,11 +284,20 @@ internal class SoundCloudHttp(
         return builder.build()
     }
 
-    private fun Response.soundCloudResponse(): SoundCloudResponse =
-        SoundCloudResponse(code, if (isSuccessful) body?.string().orEmpty() else "")
+    private fun Response.soundCloudResponse(): SoundCloudResponse = SoundCloudResponse(
+        code,
+        if (isSuccessful) body?.string().orEmpty() else "",
+        if (code == 429) soundCloudRetryAfterMs(header("Retry-After")) else null,
+    )
 
     fun get(url: String, headers: Map<String, String> = emptyMap()): SoundCloudResponse? = try {
-        client.newCall(request(url, headers)).execute().use { it.soundCloudResponse() }
+        val builder = Request.Builder().url(url)
+        if (userAgent != null) builder.header("User-Agent", userAgent)
+        headers.forEach { (name, value) -> builder.header(name, value) }
+        client.newCall(builder.build()).execute().use { response ->
+            val body = response.body?.byteStream()?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            SoundCloudResponse(response.code, body)
+        }
     } catch (_: IOException) {
         null
     } catch (_: IllegalArgumentException) {
@@ -292,9 +306,9 @@ internal class SoundCloudHttp(
 
     private companion object {
         val defaultClient: OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(false)
             .followSslRedirects(false)
@@ -314,22 +328,23 @@ internal class SoundCloudClientIdStore(
 ) {
     private val prefs = context?.applicationContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private val lock = Mutex()
-
+    @Volatile
     private var cached: String? = null
 
+    @Volatile
     private var cachedAt = 0L
 
-    suspend fun current(): String? = lock.withLock {
+    @Synchronized
+    fun current(): String? {
         val time = now()
         val memory = cached
-        if (!memory.isNullOrBlank() && time - cachedAt in 0 until TTL_MS) return@withLock memory
+        if (!memory.isNullOrBlank() && time - cachedAt < TTL_MS) return memory
         val storedId = prefs?.getString(KEY_ID, null)
         val storedAt = prefs?.getLong(KEY_AT, 0L) ?: 0L
         if (!storedId.isNullOrBlank() && time - storedAt in 0 until TTL_MS) {
             cached = storedId
             cachedAt = storedAt
-            return@withLock storedId
+            return storedId
         }
         val fetched = fetchClientId()
             ?: storedId?.takeIf { time - storedAt < TTL_MS }
@@ -339,24 +354,24 @@ internal class SoundCloudClientIdStore(
             cachedAt = time
             prefs?.edit()?.putString(KEY_ID, fetched)?.putLong(KEY_AT, time)?.apply()
         }
-        fetched
+        return fetched
     }
 
-    suspend fun invalidate(rejectedId: String): Unit = lock.withLock {
-        if (cached != rejectedId) return@withLock
+    @Synchronized
+    fun invalidate() {
         cached = null
         cachedAt = 0L
         prefs?.edit()?.remove(KEY_ID)?.remove(KEY_AT)?.apply()
     }
 
-    private suspend fun fetchClientId(): String? {
+    private fun fetchClientId(): String? {
         val headers = mapOf(
             "Host" to "soundcloud.com",
             "User-Agent" to SoundCloudApi.USER_AGENT,
             "Accept" to "text/html,application/xhtml+xml",
             "Accept-Language" to "en-US,en;q=0.9",
         )
-        val response = http.getAsync("https://www.soundcloud.com/", headers) ?: return null
+        val response = http.get("https://www.soundcloud.com/", headers) ?: return null
         if (response.code !in 200..299) return null
         return CLIENT_ID_REGEX.find(response.body)?.groupValues?.getOrNull(1)
     }

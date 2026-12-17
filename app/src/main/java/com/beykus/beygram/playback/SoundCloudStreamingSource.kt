@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -11,9 +12,9 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.hls.HlsDataSourceFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -32,11 +33,13 @@ import com.beykus.beygram.data.music.provider.ProviderAudio
 import com.beykus.beygram.data.music.provider.ProviderAudioTransport
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.music.provider.SOUNDCLOUD_TRACK_KEY_PREFIX
-import com.beykus.beygram.data.soundcloud.SoundCloudApi
 import com.beykus.beygram.data.soundcloud.SoundCloudHttpClass
+import com.beykus.beygram.data.soundcloud.SoundCloudMediaRejected
 import com.beykus.beygram.data.soundcloud.SoundCloudMusicProvider
-import com.beykus.beygram.data.soundcloud.isSoundCloudMediaHost
+import com.beykus.beygram.data.soundcloud.isSoundCloudMediaUrl
 import com.beykus.beygram.data.soundcloud.soundCloudHttpClass
+import com.beykus.beygram.data.soundcloud.soundCloudMediaClient
+import com.beykus.beygram.data.soundcloud.soundCloudRetryAfterMs
 import com.beykus.beygram.diagnostics.SoundCloudPlaybackTicket
 import com.beykus.beygram.diagnostics.SoundCloudTraceBuffer
 import com.beykus.beygram.diagnostics.SoundCloudTraceBuffer.Phase
@@ -49,6 +52,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal fun isSoundCloudTrack(key: String): Boolean = key.startsWith(SOUNDCLOUD_TRACK_KEY_PREFIX)
 
@@ -93,34 +97,60 @@ internal fun soundCloudPlayerFailure(code: Int): SoundCloudTraceBuffer.PlayerFai
     else -> SoundCloudTraceBuffer.PlayerFailure.Other
 }
 
+/** Shared by the SoundCloud player and its loaders only; an API/CDN cooldown never delays Yandex or Telegram. */
+internal class SoundCloudPlaybackRateLimit(private val nowMs: () -> Long) {
+    private var deadlineMs = 0L
+
+    @Synchronized
+    fun remainingMs(): Long = (deadlineMs - nowMs()).coerceAtLeast(0)
+
+    @Synchronized
+    fun record(retryAfterMs: Long?) {
+        val now = nowMs()
+        val wait = (retryAfterMs ?: 2_000L).coerceAtLeast(1_000L)
+        val next = if (wait > Long.MAX_VALUE - now) Long.MAX_VALUE else now + wait
+        deadlineMs = maxOf(deadlineMs, next)
+    }
+}
+
+private val appSoundCloudRateLimit = SoundCloudPlaybackRateLimit(SystemClock::elapsedRealtime)
+
 internal suspend fun resolveSoundCloudWithRetry(
     trackId: String,
     trace: SoundCloudTraceBuffer.Attempt?,
     resolve: ResolveSoundCloudAudio,
     deadlineMs: Long = 18_000,
     backoffMs: Long = 350,
+    rateLimit: SoundCloudPlaybackRateLimit? = null,
 ): ProviderResult<ProviderAudio> = withTimeoutOrNull(deadlineMs) {
+    val remaining = rateLimit?.remainingMs() ?: 0L
+    if (remaining > 0) return@withTimeoutOrNull ProviderResult.Failure(MusicProviderFailure.RateLimited, remaining)
     val first = resolve(trackId, trace)
     // No automatic retries for rate limits, explicit absence, or invalid payloads.
-    if (first is ProviderResult.Failure &&
+    val result = if (first is ProviderResult.Failure &&
         (first.failure == MusicProviderFailure.Network || first.failure == MusicProviderFailure.Unavailable)
     ) {
         delay(backoffMs)
+        val retryRemaining = rateLimit?.remainingMs() ?: 0L
+        if (retryRemaining > 0) return@withTimeoutOrNull ProviderResult.Failure(MusicProviderFailure.RateLimited, retryRemaining)
         resolve(trackId, trace)
     } else first
+    if (result is ProviderResult.Failure && result.failure == MusicProviderFailure.RateLimited) {
+        rateLimit?.record(result.retryAfterMs)
+    }
+    result
 } ?: ProviderResult.Failure(MusicProviderFailure.Network)
 
 @OptIn(UnstableApi::class)
 internal class PlaybackMediaSourceFactory(
     context: Context,
     private val resolveSoundCloud: ResolveSoundCloudAudio = appSoundCloudResolver(context.applicationContext),
-    private val streamDataSource: DataSource.Factory = DefaultHttpDataSource.Factory()
-        .setConnectTimeoutMs(5_000)
-        .setReadTimeoutMs(8_000)
-        .setAllowCrossProtocolRedirects(false)
-        .setUserAgent(SoundCloudApi.USER_AGENT)
-        .setDefaultRequestProperties(mapOf("Referer" to "https://soundcloud.com/")),
-    private val allowStreamUri: (Uri) -> Boolean = { it.scheme == "https" && isSoundCloudMediaHost(it.host) },
+    private val streamDataSource: DataSource.Factory = OkHttpDataSource.Factory(soundCloudMediaClient)
+        .setUserAgent("BeyGram Android"),
+    private val allowStreamUri: (Uri) -> Boolean = { uri ->
+        uri.toString().toHttpUrlOrNull()?.let(::isSoundCloudMediaUrl) == true
+    },
+    private val rateLimit: SoundCloudPlaybackRateLimit = appSoundCloudRateLimit,
 ) : MediaSource.Factory {
     private val files = DefaultMediaSourceFactory(PlaybackDataSourceFactory(context.applicationContext))
 
@@ -136,7 +166,7 @@ internal class PlaybackMediaSourceFactory(
 
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         if (mediaItem.localConfiguration?.uri != SOUND_CLOUD_STREAM_URI) return files.createMediaSource(mediaItem)
-        return SoundCloudStreamingSource(mediaItem, resolveSoundCloud, streamDataSource, allowStreamUri)
+        return SoundCloudStreamingSource(mediaItem, resolveSoundCloud, streamDataSource, allowStreamUri, rateLimit)
     }
 }
 
@@ -164,6 +194,7 @@ private class SoundCloudStreamingSource(
     private val resolve: ResolveSoundCloudAudio,
     private val streamDataSource: DataSource.Factory,
     private val allowStreamUri: (Uri) -> Boolean,
+    private val rateLimit: SoundCloudPlaybackRateLimit,
 ) : CompositeMediaSource<Unit>() {
     private var entry = entry
     private var scope: CoroutineScope? = null
@@ -195,7 +226,7 @@ private class SoundCloudStreamingSource(
         val callback = Handler(requireNotNull(Looper.myLooper()))
         owner.launch {
             val result = try {
-                resolveSoundCloudWithRetry(trackId, attempt, resolve)
+                resolveSoundCloudWithRetry(trackId, attempt, resolve, rateLimit = rateLimit)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -233,7 +264,7 @@ private class SoundCloudStreamingSource(
     ): MediaSource {
         val playable = entry.buildUpon().setUri(streamUri).setMimeType(stream.mimeType).build()
         fun dataSource(media: Boolean): DataSource =
-            SoundCloudStreamDataSource(streamDataSource.createDataSource(), allowStreamUri, attempt, media)
+            SoundCloudStreamDataSource(streamDataSource.createDataSource(), allowStreamUri, attempt, media, rateLimit)
         val policy = SoundCloudLoadPolicy()
         return when (stream.transport) {
             ProviderAudioTransport.Hls -> HlsMediaSource.Factory(HlsDataSourceFactory { type ->
@@ -283,6 +314,7 @@ private class SoundCloudStreamDataSource(
     private val allowedUri: (Uri) -> Boolean,
     private val trace: SoundCloudTraceBuffer.Attempt?,
     private val audioData: Boolean,
+    private val rateLimit: SoundCloudPlaybackRateLimit,
 ) : DataSource by upstream {
     private var sawAudioBytes = false
 
@@ -317,8 +349,18 @@ private class SoundCloudStreamDataSource(
     }
 
     private fun safe(error: IOException): StreamLoadFailure {
+        val causes = generateSequence<Throwable>(error) { it.cause }.take(6).toList()
+        val rejection = causes.any { it is SoundCloudMediaRejected }
+        val response = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        if (response?.responseCode == 429) {
+            val header = response.headerFields.entries.firstOrNull { (name, _) ->
+                name.equals("Retry-After", ignoreCase = true)
+            }?.value?.firstOrNull()
+            rateLimit.record(soundCloudRetryAfterMs(header))
+        }
         val sanitized = error as? StreamLoadFailure ?: StreamLoadFailure(
-            soundCloudHttpClass((error as? HttpDataSource.InvalidResponseCodeException)?.responseCode),
+            if (rejection) SoundCloudHttpClass.Other
+            else soundCloudHttpClass(response?.responseCode),
         )
         trace?.http(Phase.MediaHttp, sanitized.category)
         return sanitized
