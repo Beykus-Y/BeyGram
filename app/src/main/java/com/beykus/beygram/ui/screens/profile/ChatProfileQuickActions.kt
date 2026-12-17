@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,7 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.styledShape
 import com.beykus.beygram.ui.theme.LocalBeyGramDarkTheme
+import com.beykus.beygram.ui.theme.LocalBeyGramTokens
 
 internal data class ChatProfileQuickAction(
     val label: String,
@@ -66,46 +68,65 @@ internal fun ChatProfileQuickActions(
     val palette = beyGramPalette()
     val chrome = profileInlineChrome(style, dark)
     val railShape = styledShape(chrome.railRadius)
-    val actionShape = styledShape(chrome.actionRadius)
-    // Only the Liquid Glass theme has a shared translucent treatment; text and controls don't get individual rims.
-    val group = if (chrome.glass) Modifier.clip(railShape)
+    // The resolved toAmoled() token ramp has true black as its base on every palette and accent.
+    val outlineOnly = profileAmoledGlassControls(style, dark, LocalBeyGramTokens.current.bg)
+    val actionShape = styledShape(if (outlineOnly) 15.dp else chrome.actionRadius)
+    val rim = profileGlassRim(palette.divider, palette.accent)
+    // Regular Glass retains its own shared material; AMOLED controls sit directly on the profile.
+    val group = if (chrome.glass && !outlineOnly) Modifier.clip(railShape)
         .background(lerp(palette.surface, palette.surface2, if (dark) 0.32f else 0.50f).copy(alpha = if (dark) 0.94f else 0.90f))
-        .border(1.dp, lerp(palette.divider, palette.accent, 0.20f), railShape)
+        .border(1.dp, rim, railShape)
         .padding(3.dp) else Modifier
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val width = maxWidth
+        val wraps = profileInlineWrap(width, fontScale)
+        val upright = outlineOnly && !wraps
         val button: @Composable (Int, ChatProfileQuickAction, Modifier) -> Unit = { index, action, placement ->
             val primary = index == 0
             val fill = when {
-                chrome.glass && !primary -> Color.Transparent
+                outlineOnly || (chrome.glass && !primary) -> Color.Transparent
                 primary -> lerp(palette.surface2, palette.accent, if (dark) 0.11f else 0.14f)
                 style == DesignStyle.Material3 -> palette.surface2
                 else -> palette.surface
             }
             val shadow = if (chrome.dayElevation > 0.dp)
                 Modifier.shadow(chrome.dayElevation, actionShape, clip = false) else Modifier
-            val border = if (!chrome.glass && chrome.divider)
-                Modifier.border(1.dp, palette.divider, actionShape) else Modifier
+            val border = when {
+                outlineOnly -> Modifier.border(1.dp, rim, actionShape)
+                !chrome.glass && chrome.divider -> Modifier.border(1.dp, palette.divider, actionShape)
+                else -> Modifier
+            }
             val state = if (action.checked == null) Modifier else Modifier.semantics {
                 toggleableState = ToggleableState(action.checked)
                 action.spokenState?.let { stateDescription = it }
             }
-            Row(
-                modifier = placement.widthIn(min = 48.dp, max = width).heightIn(min = 48.dp)
-                    .then(shadow).clip(actionShape).background(fill).then(border)
-                    .testTag(action.tag ?: if (primary) "chat_profile_return" else "chat_profile_quick_$index")
-                    .clickable(role = Role.Button, onClickLabel = action.spokenAction, onClick = action.onClick)
-                    .then(state).padding(horizontal = 8.dp, vertical = 7.dp),
+            val target = placement.widthIn(min = 48.dp, max = width).heightIn(min = 48.dp)
+                .then(shadow).clip(actionShape).background(fill).then(border)
+                .testTag(action.tag ?: if (primary) "chat_profile_return" else "chat_profile_quick_$index")
+                .clickable(role = Role.Button, onClickLabel = action.spokenAction, onClick = action.onClick)
+                .then(state).padding(horizontal = 8.dp, vertical = if (upright) 5.dp else 7.dp)
+            val art: @Composable () -> Unit = {
+                Icon(action.icon, contentDescription = null, modifier = Modifier.size(18.dp),
+                    tint = if (!outlineOnly || action.checked == false) palette.accentInk else palette.textSecondary)
+                Text(
+                    action.label, color = palette.textPrimary, fontSize = 14.sp,
+                    fontWeight = if (primary && !outlineOnly) FontWeight.SemiBold else FontWeight.Medium,
+                )
+            }
+            if (upright) Column(
+                target,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                content = { art() },
+            ) else Row(
+                target,
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(action.icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.accentInk)
-                Text(action.label, color = palette.textPrimary, fontSize = 14.sp,
-                    fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium)
-            }
+                content = { art() },
+            )
         }
-        if (actions.size in 2..3 && !profileInlineWrap(width, fontScale)) {
+        if (actions.size in 2..3 && !wraps) {
             // At ordinary phone widths, evenly sized slots prevent a longer translation from orphaning Gift.
             // Text can still wrap inside the slot; touch targets are never shrunk.
             Row(
@@ -121,7 +142,7 @@ internal fun ChatProfileQuickActions(
                 modifier = Modifier.fillMaxWidth().then(group),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
-                maxItemsInEachRow = if (profileInlineWrap(width, fontScale)) 2 else Int.MAX_VALUE,
+                maxItemsInEachRow = if (wraps) 2 else Int.MAX_VALUE,
             ) {
                 actions.forEachIndexed { index, action -> button(index, action, Modifier) }
             }
@@ -147,3 +168,8 @@ internal fun profileInlineChrome(style: DesignStyle, dark: Boolean): ProfileInli
 }
 
 internal fun profileInlineWrap(width: Dp, fontScale: Float): Boolean = width < 304.dp || fontScale >= 1.5f
+
+internal fun profileAmoledGlassControls(style: DesignStyle, dark: Boolean, background: Color): Boolean =
+    style == DesignStyle.LiquidGlass && dark && background == Color.Black
+
+internal fun profileGlassRim(divider: Color, accent: Color): Color = lerp(divider, accent, 0.20f)

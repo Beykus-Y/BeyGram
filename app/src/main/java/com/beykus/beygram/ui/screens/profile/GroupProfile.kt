@@ -320,6 +320,7 @@ internal fun GroupProfileScreen(
                         kinds = tabs.map { it.kind }, selected = activeTab?.kind, counts = info.sharedCounts,
                         modifier = Modifier.background(palette.screen),
                         compact = compactChatProfileAttachments(viewportHeight),
+                        horizonStyle = horizon,
                         onSelect = { kind ->
                             val tab = tabs.firstOrNull { it.kind == kind }
                             if (tab != null && activeTab != tab) {

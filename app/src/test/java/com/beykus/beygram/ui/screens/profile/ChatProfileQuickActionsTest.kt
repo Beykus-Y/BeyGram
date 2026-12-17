@@ -23,9 +23,11 @@ import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.AppearanceConfig
 import com.beykus.beygram.data.appearance.DesignStyle
+import com.beykus.beygram.data.appearance.ThemeMode
 import com.beykus.beygram.domain.model.ProfileKind
 import com.beykus.beygram.ui.design.rememberDesign
 import com.beykus.beygram.ui.theme.BeyGramTheme
+import com.beykus.beygram.ui.theme.tokensFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -111,6 +113,29 @@ class ChatProfileQuickActionsTest {
     }
 
     @Test
+    fun amoLedGlassActionsRemainUsableAtDoubleText() {
+        val config = AppearanceConfig(mode = ThemeMode.Amoled, designStyle = DesignStyle.LiquidGlass)
+        val tokens = tokensFor(config, systemDark = false)
+        val muted = mutableStateOf(false)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 2f)) {
+                BeyGramTheme(darkTheme = true, tokens = tokens, design = rememberDesign(config)) {
+                    // A 320dp detail pane uses 12dp side insets at this font scale.
+                    Box(Modifier.width(296.dp)) {
+                        ChatProfileHeroActions(ProfileKind.Person, {}, muted.value, { muted.value = !muted.value }, {})
+                    }
+                }
+            }
+        }
+        for (tag in listOf("chat_profile_return", "chat_profile_sound", "chat_profile_gift")) {
+            val bounds = compose.onNodeWithTag(tag).assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().boundsInRoot
+            assertTrue(bounds.width >= 48f && bounds.height >= 48f)
+        }
+        compose.onNodeWithTag("chat_profile_sound").performClick()
+        compose.runOnIdle { assertTrue(muted.value) }
+    }
+
+    @Test
     fun onlyGlassUsesGlassAndStylesKeepTheirOwnGeometry() {
         val all = DesignStyle.entries.associateWith { profileInlineChrome(it, dark = false) }
         assertEquals(listOf(DesignStyle.LiquidGlass), all.filterValues { it.glass }.keys.toList())
@@ -123,5 +148,14 @@ class ChatProfileQuickActionsTest {
         assertTrue(all.getValue(DesignStyle.Signature) != all.getValue(DesignStyle.Default))
         assertTrue(profileInlineWrap(320.dp, 2f))
         assertFalse(profileInlineWrap(360.dp, 1f))
+        val amoled = tokensFor(AppearanceConfig(mode = ThemeMode.Amoled), systemDark = false)
+        val dark = tokensFor(AppearanceConfig(mode = ThemeMode.Dark), systemDark = true)
+        val light = tokensFor(AppearanceConfig(mode = ThemeMode.Light), systemDark = false)
+        assertTrue(profileAmoledGlassControls(DesignStyle.LiquidGlass, dark = true, background = amoled.bg))
+        assertFalse(profileAmoledGlassControls(DesignStyle.LiquidGlass, dark = true, background = dark.bg))
+        assertFalse(profileAmoledGlassControls(DesignStyle.LiquidGlass, dark = false, background = light.bg))
+        for (style in DesignStyle.entries.filter { it != DesignStyle.LiquidGlass }) {
+            assertFalse(profileAmoledGlassControls(style, dark = true, background = amoled.bg))
+        }
     }
 }

@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.profile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -41,11 +43,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
+import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.SharedCounts
 import com.beykus.beygram.domain.model.SharedMediaKind
 import com.beykus.beygram.ui.components.TextButton
 import com.beykus.beygram.ui.components.beyGramPalette
+import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.styledShape
 
 /** Only a known ordinary chat may use this secondary, standalone media surface. */
@@ -74,9 +78,11 @@ internal fun ProfileAttachmentTabs(
     onSelect: (SharedMediaKind) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    horizonStyle: Boolean = false,
 ) {
     if (kinds.isEmpty()) return
     val scale = LocalDensity.current.fontScale
+    val outlined = horizonStyle && LocalDesignSystem.current.style == DesignStyle.LiquidGlass
     val primary = listOf(SharedMediaKind.Media, SharedMediaKind.Files, SharedMediaKind.Links).filter { it in kinds }
     val secondary = kinds.filterNot { it in primary }
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 0.dp else 7.dp)) {
@@ -90,9 +96,16 @@ internal fun ProfileAttachmentTabs(
                             val current = kind == selected
                             val palette = beyGramPalette()
                             val shape = styledShape(14.dp)
+                            val fill = when {
+                                !outlined -> if (current) palette.accentSoft else palette.surface2
+                                current -> palette.accentSoft.copy(alpha = 0.56f)
+                                else -> Color.Transparent
+                            }
+                            // Horizon decor only: leave popup, compact selector and non-Glass tiles exactly as before.
+                            val rim = if (outlined) Modifier.border(1.dp, profileGlassRim(palette.divider, palette.accent), shape)
+                                else Modifier
                             Column(
-                                Modifier.weight(1f).heightIn(min = 60.dp).clip(shape)
-                                    .background(if (current) palette.accentSoft else palette.surface2)
+                                Modifier.weight(1f).heightIn(min = 60.dp).clip(shape).background(fill).then(rim)
                                     .selectable(current, role = Role.Tab) { onSelect(kind) }
                                     .testTag(attachmentTabTag(kind)).padding(horizontal = 4.dp, vertical = 5.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,

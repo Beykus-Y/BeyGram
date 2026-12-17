@@ -774,6 +774,7 @@ fun ProfileScreen(
                         ProfileAttachmentTabs(
                             kinds = chatSharedKinds, selected = horizonSection, counts = info.sharedCounts,
                             onSelect = { horizonSection = it }, compact = compactChatProfileAttachments(detailViewport),
+                            horizonStyle = true,
                         )
                         // The selected section opens just below the strip in the same scroll owner.
                         // With nothing selected this does not even create the paging host.

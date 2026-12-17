@@ -269,13 +269,13 @@ private fun CompactProfileMusicStrip(
             horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // A small local glyph, not a second artwork load or a simulated audio waveform.
+            // A square artwork placeholder, not a second artwork load or a simulated audio waveform.
             Box(
-                Modifier.size(30.dp).clip(noteShape)
+                Modifier.size(44.dp).clip(noteShape)
                     .background(lerp(palette.surface, palette.accent, if (dark) 0.12f else 0.11f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.MusicNote, null, Modifier.size(16.dp), tint = palette.accentInk)
+                Icon(Icons.Rounded.MusicNote, null, Modifier.size(20.dp), tint = palette.accentInk)
             }
             Column(Modifier.weight(1f)) {
                 Text(
