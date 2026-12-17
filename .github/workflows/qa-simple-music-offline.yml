@@ -11,7 +11,7 @@ jobs:
   native-proof:
     if: github.repository == 'Beykus-Y/BeyGram'
     env:
-      SIMPLE_APP_SHA: '9d17b254699266e88ab55c1d124834bbd7f88ea6'
+      SIMPLE_APP_SHA: '50aa40cb3b0ada32c823b499a98b6baf35de0198'
     runs-on: ubuntu-24.04
     timeout-minutes: 37
     steps:
@@ -54,7 +54,7 @@ jobs:
           git merge-base --is-ancestor "$SIMPLE_APP_SHA" HEAD
           git diff --exit-code "$SIMPLE_APP_SHA" HEAD -- app gradle scripts/build* build.gradle.kts settings.gradle.kts
           printf 'tested_candidate=%s\n' "$SIMPLE_APP_SHA"
-          ./gradlew --no-daemon -PallowMissingTelegramCredentials=true :app:assembleDevDebug :app:assembleDevDebugAndroidTest :app:testDevDebugUnitTest --tests '*SimpleMusicModelTest' --tests '*SimpleMusicSearchSessionTest'
+          ./gradlew --no-daemon -PallowMissingTelegramCredentials=true :app:assembleDevDebug :app:assembleDevDebugAndroidTest :app:testDevDebugUnitTest --tests '*SimpleMusicModelTest' --tests '*SimpleMusicSearchSessionTest' --tests '*YandexMusicProviderAccountTest.simpleSearchBoundBeforeCredentialCaptureDoesNotSendDifferentOrReauthenticatedQuery' --tests '*MusicSettingsSyncTest'
 
       - name: Verify the actual MyMusicScreen → Simple route offline
         run: bash scripts/qa-simple-music-offline.sh

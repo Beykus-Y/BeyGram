@@ -22,26 +22,27 @@ class SimpleMusicModelTest {
         val tg = local(12, "one")
         val ym = track(ProviderSource.Yandex)
         val sc = track(ProviderSource.SoundCloud)
-        val shelf = simpleRecordings("one", sequenceOf(tg, tg, local(12,"two")), "user", listOf(ym,ym), listOf(sc,sc))
+        val shelf = simpleRecordings("one", sequenceOf(tg, tg, local(12,"two")), "user", listOf(ym,ym), listOf(sc,sc), yandexGeneration = 3)
         assertEquals(listOf(tg.trackKey, ym.key, sc.key), shelf.map { it.id })
         assertEquals("user", (shelf[1] as SimpleRecording.Catalog).ownerUid)
         assertNull((shelf[2] as SimpleRecording.Catalog).ownerUid)
+        assertFalse((shelf[1] as SimpleRecording.Catalog).sessionMatches("user", true, 4))
     }
     @Test fun wrongSessionOfflineRowsAndWrongShelfAreRejected() {
         val ym = track(ProviderSource.Yandex)
         val sc = track(ProviderSource.SoundCloud)
         val shelf = simpleRecordings("a", sequenceOf(local(1,"b")), null, listOf(ym), listOf(ym,sc.copy(isAvailable=false)))
         assertTrue(shelf.isEmpty())
-        assertFalse(SimpleRecording.Catalog(ym,"old").sessionMatches("new", true))
-        assertFalse(SimpleRecording.Catalog(ym,"old").sessionMatches(null,true))
-        assertTrue(SimpleRecording.Catalog(ym,"old").sessionMatches("old",false))
+        assertFalse(SimpleRecording.Catalog(ym,"old",3).sessionMatches("new", true))
+        assertFalse(SimpleRecording.Catalog(ym,"old",3).sessionMatches(null,true))
+        assertTrue(SimpleRecording.Catalog(ym,"old",3).sessionMatches("old",false,3))
         assertFalse(SimpleRecording.Catalog(sc,null).sessionMatches("old",false))
         assertTrue(SimpleRecording.Catalog(sc,null).sessionMatches(null,true))
     }
     @Test fun oneSourceDoesNotCrowdOutTheOthers() {
         val rows = simpleRecordings("a",(1L..500).asSequence().map { local(it,"a") },"user",
             (1..200).map { track(ProviderSource.Yandex,it.toString()) },
-            (1..200).map { track(ProviderSource.SoundCloud,it.toString()) })
+            (1..200).map { track(ProviderSource.SoundCloud,it.toString()) }, yandexGeneration = 3)
         assertEquals(88, rows.size)
         assertEquals(3, rows.take(3).map { it.id.substringBefore(':') }.distinct().size)
     }

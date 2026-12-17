@@ -12,7 +12,7 @@ class SimpleMusicSearchSessionTest {
     @Test fun typingNeverForwardsTextAndLocalResultsStayIndependent() = runBlocking {
         var calls = 0
         val local = listOf(SimpleRecording.Catalog(row(ProviderSource.SoundCloud,7), null))
-        val t = SimpleSearchTarget(ProviderSource.SoundCloud, null, { true }) { _,_ ->
+        val t = SimpleSearchTarget(ProviderSource.SoundCloud, null, null, { true }) { _,_ ->
             calls++
             ProviderResult.Success(emptyList())
         }
@@ -29,7 +29,7 @@ class SimpleMusicSearchSessionTest {
     @Test fun explicitSubmitRunsOnlyShownTargetsInOrderWithBoundedResults() = runBlocking {
         val calls = mutableListOf<String>()
         val s = SimpleSearchSession { 100L }
-        fun target(source: ProviderSource, uid: String?) = SimpleSearchTarget(source, uid, { true }) { text,n ->
+        fun target(source: ProviderSource, uid: String?) = SimpleSearchTarget(source, uid, 7L.takeIf { uid != null }, { true }) { text,n ->
             calls += source.name + ":" + text + ":" + n
             yield()
             ProviderResult.Success((1..30).map { row(source,it) })
@@ -50,7 +50,7 @@ class SimpleMusicSearchSessionTest {
         val s = SimpleSearchSession { 100L }
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val target = SimpleSearchTarget(ProviderSource.Yandex,"first",{ available }) { _,_ ->
+        val target = SimpleSearchTarget(ProviderSource.Yandex,"first",7,{ available }) { _,_ ->
             started.complete(Unit)
             withContext(NonCancellable) { release.await() }
             ProviderResult.Success(listOf(row(ProviderSource.Yandex,1)))
@@ -68,7 +68,7 @@ class SimpleMusicSearchSessionTest {
     @Test fun noSilentRetryWhileRateLimitedOrUnavailable() = runBlocking {
         val s = SimpleSearchSession { 100L }
         var calls = 0
-        val t = SimpleSearchTarget(ProviderSource.SoundCloud,null,{ true }) { _,_ ->
+        val t = SimpleSearchTarget(ProviderSource.SoundCloud,null,null,{ true }) { _,_ ->
             calls++
             ProviderResult.Failure(MusicProviderFailure.RateLimited, 120_000L)
         }
@@ -79,5 +79,29 @@ class SimpleMusicSearchSessionTest {
             assertTrue(s.incomplete)
         }
         assertEquals(1,calls)
+    }
+    @Test fun leavingSearchDropsQueryButCannotResetRetryAfter() = runBlocking {
+        var clock = 5000L
+        var calls = 0
+        val budget = SimpleSearchBudget()
+        val target = SimpleSearchTarget(ProviderSource.SoundCloud,null,null,{ true }) { _,_ ->
+            calls++
+            ProviderResult.Failure(MusicProviderFailure.RateLimited, 120_000L)
+        }
+        suspend fun visit(query: String) {
+            val s = SimpleSearchSession(budget) { clock }
+            assertEquals("",s.query)
+            s.edit(query)
+            s.submit(this@runBlocking,listOf(target))
+            while(s.loading) yield()
+            s.close()
+        }
+        visit("one")
+        clock += 110_000L
+        visit("another")
+        assertEquals(1,calls)
+        clock += 10_000L
+        visit("after expiry")
+        assertEquals(2,calls)
     }
 }

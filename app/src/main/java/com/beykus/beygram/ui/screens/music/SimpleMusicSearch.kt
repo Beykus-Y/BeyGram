@@ -15,13 +15,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.music.provider.*
+import com.beykus.beygram.data.yandex.YandexAccountIdentity
+import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.ui.components.beyGramPalette
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal data class SimpleSearchTarget(
-    val source: ProviderSource, val uid: String?,
+    val source: ProviderSource, val uid: String?, val generation: Long?,
     val available: () -> Boolean,
     val search: suspend (String, Int) -> ProviderResult<List<ProviderTrack>>,
 )
@@ -32,7 +34,26 @@ internal fun filterSimpleMusic(items: List<SimpleRecording>, text: String): List
     }
 
 /** Search input stays on device until submit. Only the exact visible destination list can be contacted. */
-internal class SimpleSearchSession(private val now: () -> Long = SystemClock::elapsedRealtime) {
+internal class SimpleSearchBudget {
+    val gate = Mutex()
+    private val deadlines = mutableMapOf<Pair<ProviderSource, String?>, Long>()
+    fun blocked(target: SimpleSearchTarget, now: Long): Boolean {
+        deadlines.entries.removeAll { it.value <= now }
+        return (deadlines[target.source to target.uid] ?: 0L) > now
+    }
+    fun hold(target: SimpleSearchTarget, now: Long, retryAfter: Long?) {
+        val key = target.source to target.uid
+        val wait = maxOf(60_000L, retryAfter ?: 0L).coerceAtMost(Long.MAX_VALUE - now)
+        deadlines[key] = maxOf(deadlines[key] ?: 0L, now + wait)
+    }
+}
+// Only transport admission survives closing Search. Never keep query text or returned tracks here.
+private val simpleMusicBudget = SimpleSearchBudget()
+
+internal class SimpleSearchSession(
+    private val budget: SimpleSearchBudget = SimpleSearchBudget(),
+    private val now: () -> Long = SystemClock::elapsedRealtime,
+) {
     var query by mutableStateOf("")
         private set
     var external by mutableStateOf(emptyList<SimpleRecording.Catalog>())
@@ -45,8 +66,6 @@ internal class SimpleSearchSession(private val now: () -> Long = SystemClock::el
         private set
     private var generation = 0L
     private var request: Job? = null
-    private val gate = Mutex()
-    private val notBefore = mutableMapOf<ProviderSource, Long>()
 
     fun edit(value: String) {
         if (value == query) return
@@ -69,13 +88,14 @@ internal class SimpleSearchSession(private val now: () -> Long = SystemClock::el
                 for (target in shown.distinctBy { it.source }.take(2)) {
                     ensureActive()
                     if (id != generation) break
-                    if (!target.available() || (notBefore[target.source] ?: 0L) > now()) {
+                    if (!target.available() || budget.blocked(target, now())) {
                         incomplete = true
                         continue
                     }
                     val result = try {
                         withTimeoutOrNull(6_000) {
-                            gate.withLock {
+                            budget.gate.withLock {
+                                if (budget.blocked(target, now())) return@withLock null
                                 if (!target.available()) ProviderResult.Failure(MusicProviderFailure.NotSignedIn)
                                 else target.search(text, 12)
                             }
@@ -89,16 +109,14 @@ internal class SimpleSearchSession(private val now: () -> Long = SystemClock::el
                             incomplete = true
                             if (result.failure == MusicProviderFailure.RateLimited || result.failure == MusicProviderFailure.Unavailable) {
                                 // No automatic retries or provider hopping for a failed play. Honor longer Retry-After.
-                                val cooldown = maxOf(60_000L, result.retryAfterMs ?: 0L)
-                                val t = now()
-                                notBefore[target.source] = t + cooldown.coerceAtMost(Long.MAX_VALUE - t)
+                                budget.hold(target, now(), result.retryAfterMs)
                             }
                         }
                         is ProviderResult.Success -> {
                             if (!target.available()) { incomplete = true; continue }
                             val rows = result.value.asSequence().filter {
                                 it.source == target.source && it.isAvailable && it.trackId.isNotBlank()
-                            }.take(12).map { SimpleRecording.Catalog(it, target.uid) }.toList()
+                            }.take(12).map { SimpleRecording.Catalog(it, target.uid, target.generation) }.toList()
                             external = (external + rows).distinctBy { it.id }
                         }
                     }
@@ -110,18 +128,18 @@ internal class SimpleSearchSession(private val now: () -> Long = SystemClock::el
 
 @Composable
 internal fun SimpleMusicSearchRoute(
-    recordings: List<SimpleRecording>, uid: String?, yandex: MusicProvider?, soundCloud: MusicProvider?,
+    recordings: List<SimpleRecording>, login: YandexAccountIdentity?, yandex: YandexMusicProvider?, soundCloud: MusicProvider?,
     onClose: () -> Unit, onPlay: (SimpleRecording) -> Unit, bottomBar: @Composable () -> Unit,
 ) {
-    val session = remember { SimpleSearchSession() }
+    val session = remember { SimpleSearchSession(simpleMusicBudget) }
     DisposableEffect(session) { onDispose { session.close() } }
     val scope = rememberCoroutineScope()
-    val targets = remember(uid, yandex, soundCloud) {
+    val targets = remember(login, yandex, soundCloud) {
         buildList {
-            if (!uid.isNullOrBlank() && yandex != null) add(SimpleSearchTarget(ProviderSource.Yandex, uid,
-                { (yandex.state.value as? MusicProviderState.SignedIn)?.account?.uid == uid }, yandex::search))
+            if (login != null && yandex != null) add(SimpleSearchTarget(ProviderSource.Yandex, login.uid, login.generation,
+                { yandex.accountIdentity() == login }, { query, limit -> yandex.searchForLogin(login, query, limit) }))
             if (soundCloud != null && soundCloud.state.value is MusicProviderState.SignedIn) add(
-                SimpleSearchTarget(ProviderSource.SoundCloud, null,
+                SimpleSearchTarget(ProviderSource.SoundCloud, null, null,
                     { soundCloud.state.value is MusicProviderState.SignedIn }, soundCloud::search))
         }
     }

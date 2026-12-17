@@ -1,7 +1,4 @@
 <resources>
-    <string name="simple_home_setting">Главная музыки</string>
-    <string name="simple_home_toggle">Простой режим</string>
-    <string name="simple_home_setting_hint">Одна подборка без вкладок. Выключите, чтобы выбирать площадку вручную.</string>
     <string name="simple_home_empty">Что послушаем?</string>
     <string name="simple_home_empty_hint">Здесь появятся недавние треки, сохранённая музыка и уже открытые подборки. Пока можно найти трек через поиск.</string>
     <string name="simple_home_feature">Первым делом</string>
@@ -10,4 +7,6 @@
     <string name="simple_home_search_external">Найти в %1$s</string>
     <string name="simple_home_search_partial">Часть каталогов сейчас недоступна. Найденные треки можно слушать.</string>
     <string name="simple_home_search_empty">Совпадений пока нет.</string>
+    <string name="simple_home_simple">Главная: простой режим</string>
+    <string name="simple_home_advanced">Главная: расширенный режим</string>
 </resources>
