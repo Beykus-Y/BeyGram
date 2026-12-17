@@ -146,7 +146,7 @@ class WelcomePortraitScreenshotTest {
                 }
             }
         }
-        for (scene in listOf("first-light", "silk-tide", "polar-lights", "lagoon")) {
+        for (scene in listOf("first-light", "silk-tide", "polar-lights", "lagoon", "prism-glass", "deep-field")) {
             for (mode in listOf(ThemeMode.Light, ThemeMode.Dark, ThemeMode.Amoled)) {
                 compose.runOnIdle {
                     draft.value = AppearanceConfig(mode = mode, wallpaper = ChatWallpaper.Preset(scene))

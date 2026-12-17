@@ -15,6 +15,8 @@
     <string name="welcome_again">Start over</string>
     <string name="wallpaper_preset_polar_lights">Aurora · live</string>
     <string name="wallpaper_preset_lagoon">Lagoon · live</string>
+    <string name="wallpaper_preset_prism">Prism · live</string>
+    <string name="wallpaper_preset_deep_field">Deep Field · live</string>
     <string name="wallpaper_live_hint">Open the full preview to see motion. Battery Saver or disabled animations keep the wallpaper still.</string>
     <string name="wallpaper_still_hint">This device shows a still wallpaper. Motion requires Android 13 or later.</string>
 </resources>

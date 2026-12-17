@@ -177,6 +177,8 @@ internal fun wallpaperPresetNameRes(id: String): Int = when (id) {
     "silk-tide" -> R.string.wallpaper_preset_silk_tide
     "polar-lights" -> R.string.wallpaper_preset_polar_lights
     "lagoon" -> R.string.wallpaper_preset_lagoon
+    "prism-glass" -> R.string.wallpaper_preset_prism
+    "deep-field" -> R.string.wallpaper_preset_deep_field
     "lavender-flow" -> R.string.wallpaper_preset_lavender_flow
     "arctic-blue" -> R.string.wallpaper_preset_arctic_blue
     "mint-air" -> R.string.wallpaper_preset_mint_air
