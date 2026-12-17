@@ -65,7 +65,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.layout.LayoutBoundsHolder
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layoutBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -632,15 +634,20 @@ fun ProfileScreen(
                     } else {
                     // Only an avatar with a photo is a control; without one there is nothing to open and nothing to announce.
                     // While a flight or mid-scroll collapse carries the avatar it is invisible, so it must not be tappable either.
+                    val portraitVisibility = rememberHorizonControlVisibility()
                     Box(
-                        (if (info.photo != null && avatarAtRest && (profileTransition == null || !profileTransition.flightActive())) {
-                            Modifier.clickable(role = Role.Button) { showPhoto = true }
+                        portraitVisibility.modifier.then(if (portraitVisibility.interactive && info.photo != null &&
+                            avatarAtRest && (profileTransition == null || !profileTransition.flightActive())
+                        ) {
+                            Modifier.clickable(role = Role.Button, onClick = portraitVisibility.guard { showPhoto = true })
                                 .semantics {
                                     contentDescription = context.getString(R.string.a11y_profile_photo_open)
                                 }
                         } else {
                             Modifier
-                        }).then(if (fixedNarrowIdentity) Modifier.testTag("horizon_scroll_portrait") else Modifier)
+                        }).then(if (fixedNarrowIdentity && portraitVisibility.interactive) {
+                            Modifier.testTag("horizon_scroll_portrait")
+                        } else Modifier)
                             .graphicsLayer {
                                 alpha = (if (fixedNarrowIdentity) 1f else expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady)) *
                                     (profileTransition?.headerVisibility() ?: 1f)
@@ -1084,10 +1091,13 @@ fun ProfileScreen(
                 toolbarComposable()
                 if (state.isLoading) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = loadingText })
                 state.error?.let { ProfileLoadError(it.resolve(), state.isLoading, onRefresh) }
+                val actionViewport = if (fixedNarrowIdentity) remember { LayoutBoundsHolder() } else null
                 Column(Modifier.fillMaxSize()
-                    .then(if (fixedNarrowIdentity) Modifier.clipToBounds() else Modifier)
+                    .then(if (actionViewport != null) Modifier.clipToBounds().layoutBounds(actionViewport) else Modifier)
                     .verticalScroll(scrollState).padding(bottom = 28.dp)) {
-                    scrollBody()
+                    if (actionViewport != null) {
+                        CompositionLocalProvider(LocalHorizonActionViewport provides actionViewport) { scrollBody() }
+                    } else scrollBody()
                 }
             }
         }

@@ -98,11 +98,14 @@ internal fun ChatProfileQuickActions(
                 toggleableState = ToggleableState(action.checked)
                 action.spokenState?.let { stateDescription = it }
             }
-            val target = placement.widthIn(min = 48.dp, max = width).heightIn(min = 48.dp)
-                .then(surface)
+            val visibility = rememberHorizonControlVisibility()
+            val interaction = if (visibility.interactive) Modifier
                 .testTag(action.tag ?: if (primary) "chat_profile_return" else "chat_profile_quick_$index")
-                .clickable(role = Role.Button, onClickLabel = action.spokenAction, onClick = action.onClick)
-                .then(state).padding(horizontal = 8.dp, vertical = if (upright) 5.dp else 7.dp)
+                .clickable(role = Role.Button, onClickLabel = action.spokenAction, onClick = visibility.guard(action.onClick))
+                .then(state) else Modifier
+            val target = placement.widthIn(min = 48.dp, max = width).heightIn(min = 48.dp)
+                .then(surface).then(visibility.modifier).then(interaction)
+                .padding(horizontal = 8.dp, vertical = if (upright) 5.dp else 7.dp)
             val art: @Composable () -> Unit = {
                 Icon(action.icon, contentDescription = null, modifier = Modifier.size(18.dp),
                     tint = if (frosted && action.checked == false) palette.accent else palette.accentInk)

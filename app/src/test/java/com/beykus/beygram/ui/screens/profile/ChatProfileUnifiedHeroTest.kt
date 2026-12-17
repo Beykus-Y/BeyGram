@@ -12,10 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
@@ -36,10 +38,12 @@ import com.beykus.beygram.data.presence.LastSeenStyle
 import com.beykus.beygram.domain.UiText
 import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.model.ProfileAudio
 import com.beykus.beygram.domain.model.ProfileInfo
 import com.beykus.beygram.domain.model.ProfileKind
 import com.beykus.beygram.domain.model.ProfilePresence
 import com.beykus.beygram.domain.model.ProfileState
+import com.beykus.beygram.playback.LocalPlaybackAccountId
 import com.beykus.beygram.ui.design.rememberDesign
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.tokensFor
@@ -123,9 +127,20 @@ class ChatProfileUnifiedHeroTest {
     }
 
     @Test
-    fun narrowDoubleTextProfileKeepsTheFixedHeadingOutsideThePortraitAndActions() {
+    fun narrowDoubleTextProfileKeepsTheFixedHeadingAndOnlyFullyExposedActions() {
+        val app = RuntimeEnvironment.getApplication()
         val name = "Lena Volkova"
+        val account = "horizon-scroll-fixture"
+        val track = ProfileAudio(
+            fileId = 71, title = "Fixture song", performer = "Artist", fileName = "song.wav",
+            durationSeconds = 120, mimeType = "audio/wav", sizeBytes = 10L,
+        )
+        var returns = 0
+        var toggles = 0
+        var gifts = 0
+        var playFileReads = 0
         val profile = person.copy(
+            profileAudios = listOf(track),
             title = name,
             status = ProfilePresence.Online,
             bio = "Offline test profile",
@@ -134,16 +149,23 @@ class ChatProfileUnifiedHeroTest {
         )
         val appearance = AppearanceConfig(mode = ThemeMode.Amoled, designStyle = DesignStyle.LiquidGlass)
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 2f)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = 1f, fontScale = 2f),
+                LocalPlaybackAccountId provides account,
+            ) {
                 BeyGramTheme(darkTheme = true, tokens = tokensFor(appearance, systemDark = false), design = rememberDesign(appearance)) {
                     Box(Modifier.width(320.dp).height(480.dp)) {
                         ProfileScreen(
                             state = ProfileState(profile), isOwnProfile = false,
-                            observeFile = { MutableStateFlow(MediaFileState(id = it)) }, downloadFile = {},
-                            onBack = {}, onRefresh = {}, onEdit = {}, setPhoto = { Result.success(Unit) },
-                            lastSeenStyle = LastSeenStyle.Relative, accountId = "fixture",
+                            observeFile = {
+                                if (it == track.fileId) playFileReads++
+                                MutableStateFlow(MediaFileState(id = it))
+                            },
+                            downloadFile = {},
+                            onBack = { returns++ }, onRefresh = {}, onEdit = {}, setPhoto = { Result.success(Unit) },
+                            lastSeenStyle = LastSeenStyle.Relative, accountId = account,
                             protectedContent = false, chatHorizonEnabled = true, showChatReturnAction = true,
-                            chatMuted = false, onToggleChatMute = {}, onSendGift = { _, _ -> },
+                            chatMuted = false, onToggleChatMute = { toggles++ }, onSendGift = { _, _ -> gifts++ },
                         )
                     }
                 }
@@ -162,7 +184,14 @@ class ChatProfileUnifiedHeroTest {
         assertTrue("The expanded portrait is in the scrolling body",
             portrait.fetchSemanticsNodes().any { it.boundsInRoot.height >= 48f }
         )
-        val actionTags = setOf("chat_profile_return", "chat_profile_sound", "chat_profile_gift")
+        val actionLabels = linkedMapOf(
+            "chat_profile_return" to app.getString(R.string.chat_unknown_title),
+            "chat_profile_sound" to app.getString(R.string.chat_settings_sound),
+            "chat_profile_gift" to app.getString(R.string.service_gift),
+            ProfileMusicPlayTag to app.getString(R.string.profile_music_play),
+            ProfileMusicOpenListTag to track.title,
+        )
+        val actionTags = actionLabels.keys
         val seen = mutableSetOf<String>()
         fun offset(): Float = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
         fun verifyPartition() {
@@ -185,19 +214,71 @@ class ChatProfileUnifiedHeroTest {
             }
         }
 
+        fun scrollBy(dy: Float) {
+            val previous = offset()
+            scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
+            compose.waitUntil(5_000) { if (dy > 0) offset() > previous else offset() < previous }
+            compose.waitForIdle()
+        }
+
         // Real settled profile scroll: expanded, three offsets within the measured
         // header, then beyond the header at the end of the long profile content.
         assertEquals(0f, offset(), 0.1f)
         verifyPartition()
         for (dy in listOf(20f, 27f, 31f, 3_000f)) {
-            val previous = offset()
-            scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
-            compose.waitUntil(5_000) { offset() > previous }
-            compose.waitForIdle()
+            scrollBy(dy)
             verifyPartition()
         }
         assertEquals(actionTags, seen)
         assertTrue("The final gesture scrolled past the portrait", offset() > 200f)
+        scrollBy(-offset())
+        assertEquals(0f, offset(), 1f)
+
+        // Sweep every actual control across the measured top edge, not its exported semantics
+        // bounds after clipping: put half of the same originally visible rectangle out of view.
+        for ((tag, label) in actionLabels) {
+            val action = compose.onNode(hasTestTag(tag))
+            val labeled = (hasText(label) or hasContentDescription(label)) and hasClickAction()
+            compose.onNode(labeled).assertIsDisplayed()
+            val full = action.assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().boundsInRoot
+            val cutoff = scroll.fetchSemanticsNode().boundsInRoot.top
+            val before = offset()
+            val travel = full.top - cutoff + full.height / 2f
+            scrollBy(travel)
+            assertEquals("Fixture reached the requested partial crop for $tag", before + travel, offset(), 2f)
+            assertTrue(full.top - (offset() - before) < cutoff && full.bottom - (offset() - before) > cutoff)
+            action.assertDoesNotExist()
+            compose.onNode(labeled).assertDoesNotExist()
+            verifyPartition()
+
+            scrollBy(before - offset())
+            val restored = action.assertIsDisplayed().assertHasClickAction().fetchSemanticsNode()
+            assertTrue(restored.boundsInRoot.width >= 48f && restored.boundsInRoot.height >= 48f)
+            assertTrue(restored.boundsInRoot.top >= cutoff)
+            compose.onNode(labeled).assertIsDisplayed()
+            val originalLabel = when (tag) {
+                "chat_profile_return" -> app.getString(R.string.profile_action_return_chat)
+                "chat_profile_sound" -> app.getString(R.string.feature_mute_chat)
+                ProfileMusicOpenListTag -> app.getString(R.string.profile_music_open_list)
+                else -> null
+            }
+            if (originalLabel != null) {
+                assertEquals(originalLabel, restored.config.getOrNull(SemanticsActions.OnClick)?.label)
+            }
+            val readsBefore = compose.runOnIdle { playFileReads }
+            action.performClick()
+            if (tag == ProfileMusicPlayTag) compose.runOnIdle {
+                // Real profile click dispatch, not a decoded-audio check.
+                assertEquals(readsBefore + 1, playFileReads)
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(1, returns)
+            assertEquals(1, toggles)
+            assertEquals(1, gifts)
+        }
+        compose.onNodeWithText(app.getString(R.string.profile_music_title)).assertIsDisplayed()
+        compose.onNodeWithText("Artist — Fixture song").assertIsDisplayed()
     }
 
     @Test

@@ -251,6 +251,11 @@ private fun CompactProfileMusicStrip(
         DesignStyle.Signature -> lerp(palette.surface, palette.accent, if (dark) 0.07f else 0.05f)
         DesignStyle.Default -> palette.surface
     }
+    val listVisibility = rememberHorizonControlVisibility()
+    val playVisibility = rememberHorizonControlVisibility()
+    val listInteraction = if (listVisibility.interactive) Modifier.testTag(ProfileMusicOpenListTag)
+        .clickable(role = Role.Button, onClickLabel = listLabel, onClick = listVisibility.guard(onOpenList))
+        .semantics { if (listPosition.isNotBlank()) stateDescription = listPosition } else Modifier
     val railRim = if (chrome.glass) lerp(palette.divider, palette.accent, 0.20f) else palette.divider
     val shadow = if (chrome.dayElevation > 0.dp) Modifier.shadow(chrome.dayElevation, shape, clip = false) else Modifier
     val rail = if (frosted) Modifier.horizonFrostedSurface(16.dp)
@@ -262,9 +267,8 @@ private fun CompactProfileMusicStrip(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).heightIn(min = 48.dp).clip(shape).testTag(ProfileMusicOpenListTag)
-                .clickable(role = Role.Button, onClickLabel = listLabel, onClick = onOpenList)
-                .semantics { if (listPosition.isNotBlank()) stateDescription = listPosition }
+            Modifier.weight(1f).heightIn(min = 48.dp).clip(shape)
+                .then(listVisibility.modifier).then(listInteraction)
                 .padding(start = 5.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -289,7 +293,12 @@ private fun CompactProfileMusicStrip(
                 )
             }
         }
-        IconButton(onClick = onPlayPause, modifier = Modifier.size(48.dp).testTag(ProfileMusicPlayTag)) {
+        IconButton(
+            onClick = playVisibility.guard(onPlayPause),
+            enabled = playVisibility.interactive,
+            modifier = Modifier.size(48.dp).then(playVisibility.modifier)
+                .then(if (playVisibility.interactive) Modifier.testTag(ProfileMusicPlayTag) else Modifier),
+        ) {
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(
                     lerp(palette.surface, palette.accent, if (playing) 0.22f else 0.13f)
