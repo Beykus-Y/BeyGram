@@ -15,6 +15,8 @@
     <string name="welcome_again">Recommencer</string>
     <string name="wallpaper_preset_polar_lights">Aurore · animé</string>
     <string name="wallpaper_preset_lagoon">Lagon · animé</string>
+    <string name="wallpaper_preset_prism">Prisme · animé</string>
+    <string name="wallpaper_preset_deep_field">Champ profond · animé</string>
     <string name="wallpaper_live_hint">Ouvrez l’aperçu en plein écran pour voir le mouvement. Le fond reste fixe en économie d’énergie ou si les animations sont désactivées.</string>
     <string name="wallpaper_still_hint">Ce fond reste fixe sur cet appareil. L’animation nécessite Android 13 ou une version ultérieure.</string>
 </resources>

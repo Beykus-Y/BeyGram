@@ -79,7 +79,8 @@ private fun DrawScope.drawWallpaperMotif(motif: WallpaperMotif, ink: Color) {
     val rows = ceil(size.height / cell).toInt() + 1
     val thin = 1.35.dp.toPx()
     when (motif) {
-        WallpaperMotif.Alpine, WallpaperMotif.Silk, WallpaperMotif.Aurora, WallpaperMotif.Lagoon -> return // full-frame, not tiled
+        WallpaperMotif.Alpine, WallpaperMotif.Silk, WallpaperMotif.Aurora, WallpaperMotif.Lagoon,
+        WallpaperMotif.Prism, WallpaperMotif.DeepField -> return // full-frame, not tiled
         WallpaperMotif.Waves -> {
             for (row in 0..rows * 2) {
                 val y = row * cell * 0.57f
