@@ -1,0 +1,282 @@
+name: 'Dev benchmark signed isolated ART proof #1854'
+
+on:
+  push:
+    branches: [qa/baseline-offline-signed-proof-1854]
+
+permissions:
+  contents: read
+
+env:
+  FIXTURE_HEAD: fcaab4d3e5e2a0acf2d7b791e559fae3c4b7f1f0
+  WORKFLOW_PATH: .github/workflows/dev-benchmark-1854-offline-signed-proof.yml
+
+jobs:
+  isolated-art:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+
+      - name: Verify exact application source snapshot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$FIXTURE_HEAD"
+          test "$(git diff --name-only "$FIXTURE_HEAD" HEAD)" = "$WORKFLOW_PATH"
+          test "$(git status --porcelain)" = ""
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: true
+          gradle-home-cache-excludes: caches/build-cache-1
+
+      - name: Prepare public SDK tools and the clean API 34 image
+        run: |
+          set -euo pipefail
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+          ndk=$(sed -n 's/.*ndkVersion = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          test -n "$ndk"
+          "$sdkmanager" --install "platforms;android-36.1" "ndk;$ndk" "cmake;4.1.2" \
+            emulator platform-tools "system-images;android-34;google_apis;x86_64"
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup target add --toolchain 1.95.0 aarch64-linux-android
+          echo "${sdkmanager%/sdkmanager}" >> "$GITHUB_PATH"
+
+      - name: Build only the isolated devBenchmark package with empty service config
+        env:
+          BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
+          BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'telegramApiId=0' 'telegramApiHash=' 'diagnosticsApiBaseUrl=' > secrets.properties
+          ./gradlew --no-daemon --no-configuration-cache \
+            -PallowMissingTelegramCredentials=true -PtelegramApiId=0 -PtelegramApiHash= -PdiagnosticsApiBaseUrl= \
+            :app:assembleDevBenchmark :macrobenchmark:assembleDevBenchmark
+
+      - name: Check compiled fixture and final package metadata
+        run: |
+          set -euo pipefail
+          fixture=com.beykus.beygram.benchmarkfixture.ChatProfileFixtureActivity
+          mapfile -t apks < <(find app/build/outputs/apk/dev/benchmark -maxdepth 1 -type f -name '*.apk')
+          test "${#apks[@]}" = 1
+          apk="${apks[0]}"
+          test "$(apkanalyzer manifest application-id "$apk")" = com.beykus.beygram.dev.benchmark
+          test "$(apkanalyzer manifest debuggable "$apk")" = false
+          mkdir -p evidence
+          apkanalyzer manifest print "$apk" > evidence/manifest.xml
+          apkanalyzer dex packages --defined-only "$apk" > "$RUNNER_TEMP/benchmark-dex.txt"
+          grep -F "$fixture" "$RUNNER_TEMP/benchmark-dex.txt" > evidence/fixture-dex-symbols.txt
+          python3 - evidence/manifest.xml "$fixture" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          namespace = "{http://schemas.android.com/apk/res/android}"
+          app = ET.parse(sys.argv[1]).find("application")
+          assert app is not None, "application node absent"
+          profile = app.find("profileable")
+          assert profile is not None and profile.get(namespace + "shell") == "true", "not profileable by shell"
+          candidates = [a for a in app.findall("activity") if a.get(namespace + "name") == sys.argv[2]]
+          assert len(candidates) == 1, "missing or duplicate fixture"
+          activity = candidates[0]
+          assert activity.get(namespace + "permission") == "android.permission.DUMP", "fixture is not shell-permission gated"
+          assert activity.get(namespace + "exported") == "true" and not activity.findall("intent-filter"), "unexpected fixture routing"
+          PY
+          {
+            printf 'exact_fixture_commit=%s\nworkflow_commit=%s\napk_bytes=%s\n' "$FIXTURE_HEAD" "$(git rev-parse HEAD)" "$(stat -c %s "$apk")"
+            sha256sum "$apk"
+            printf 'variant=com.beykus.beygram.dev.benchmark\ndebuggable=false\nprofileable_shell=true\nfixture_manifest_and_dex=verified\n'
+          } | tee evidence/verification.txt
+
+      - name: Boot a loopback-only AVD and collect the one synthetic ART profile
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "${GITHUB_REF_NAME:-}" = qa/baseline-offline-signed-proof-1854
+          test -c /dev/kvm
+          test -w /dev/kvm || sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME
+          ANDROID_USER_HOME=$(mktemp -d "$RUNNER_TEMP/beygram-profile-avd.XXXXXXXX")
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME" evidence
+          avd=beygram_profile_fixture
+          printf 'no\n' | avdmanager create avd --name "$avd" --device pixel_2 \
+            --package 'system-images;android-34;google_apis;x86_64' --path "$ANDROID_AVD_HOME/$avd.avd"
+          image_ns="beygram-profile-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          runner_user=$(id -un)
+          original_netns=$(readlink /proc/self/ns/net)
+          sudo ip netns add "$image_ns"
+          ns() {
+            sudo ip netns exec "$image_ns" runuser -u "$runner_user" -- env \
+              -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
+              -u ADB_SERVER_SOCKET -u ANDROID_ADB_SERVER_PORT -u ANDROID_SERIAL \
+              HOME="$ANDROID_USER_HOME" PATH="$PATH" ANDROID_HOME="$ANDROID_HOME" \
+              ANDROID_USER_HOME="$ANDROID_USER_HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" \
+              ANDROID_EMULATOR_HOME="$ANDROID_EMULATOR_HOME" "$@"
+          }
+          net_adb() { ns adb -s emulator-5554 "$@"; }
+          cleanup() {
+            timeout 8 bash -c 'sudo ip netns pids "$1" | xargs -r sudo kill' _ "$image_ns" 2>/dev/null || true
+            sudo ip netns delete "$image_ns" || true
+            rm -f -- "${signed_test:-$ANDROID_USER_HOME/no-signed-test}" "${signed_test:-$ANDROID_USER_HOME/no-signed-test}.idsig"
+          }
+          trap cleanup EXIT
+          sudo ip -n "$image_ns" link set lo up
+
+          assert_no_egress() {
+            test "$(ns readlink /proc/self/ns/net)" != "$original_netns"
+            test "$(ns ip -o link show | awk -F ': ' '{print $2}')" = lo
+            test -z "$(ns ip -4 route show table main)"
+            test -z "$(ns ip -6 route show table main)"
+            if ns ip -4 route get 192.0.2.1 >/dev/null 2>&1 || ns ip -6 route get 2001:db8::1 >/dev/null 2>&1; then
+              echo 'Refusing AVD: the isolated namespace is unexpectedly routable.' >&2
+              exit 3
+            fi
+            printf 'phase=%s host=%s avd_namespace=%s interfaces=lo ipv4_egress=denied ipv6_egress=denied\n' \
+              "$1" "$original_netns" "$(ns readlink /proc/self/ns/net)" | tee -a evidence/isolation.txt
+          }
+          assert_no_egress before-boot
+
+          ns adb start-server
+          # The emulator, its host socket calls, and the only ADB server are all inside the loopback-only namespace.
+          ns emulator -avd "$avd" -no-window -no-audio -no-snapshot -no-boot-anim -accel on \
+            -gpu swiftshader_indirect -port 5554 > "$RUNNER_TEMP/profile-avd.log" 2>&1 &
+          pid=$!
+          deadline=$((SECONDS + 240))
+          until [[ "$(ns timeout 6 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]]; do
+            if ! kill -0 "$pid" 2>/dev/null || ((SECONDS >= deadline)); then
+              tail -n 55 "$RUNNER_TEMP/profile-avd.log"
+              exit 4
+            fi
+            sleep 2
+          done
+          ns adb devices | tr -d '\r' | grep -E '^emulator-5554[[:space:]]+device$'
+          test "$(ns adb devices | tr -d '\r' | grep -Ec '^[^[:space:]]+[[:space:]]+(device|offline|unauthorized)$')" = 1
+          net_adb emu avd name | tr -d '\r' | grep -Fx "$avd"
+          sdk=$(net_adb shell getprop ro.build.version.sdk | tr -d '\r')
+          test "$sdk" = 34
+          net_adb shell cmd connectivity airplane-mode enable
+          net_adb shell svc wifi disable
+          net_adb shell svc data disable
+          net_adb shell input keyevent 82
+          net_adb shell wm size 720x1560
+          net_adb shell wm density 360
+          net_adb shell settings put global window_animation_scale 0
+          net_adb shell settings put global transition_animation_scale 0
+          net_adb shell settings put global animator_duration_scale 0
+          assert_no_egress before-install
+
+          mapfile -t apks < <(find app/build/outputs/apk/dev/benchmark -type f -name '*.apk')
+          mapfile -t test_apks < <(find macrobenchmark/build/outputs/apk/dev/benchmark -type f -name '*.apk')
+          test "${#apks[@]}" = 1
+          test "${#test_apks[@]}" = 1
+          app_id=com.beykus.beygram.dev.benchmark
+          test "$(apkanalyzer manifest application-id "${apks[0]}")" = "$app_id"
+          apkanalyzer manifest print "${test_apks[0]}" > evidence/test-manifest.xml
+          runner=$(python3 - evidence/test-manifest.xml <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          a = "{http://schemas.android.com/apk/res/android}"
+          package = root.attrib["package"]
+          assert package.startswith("com.beykus.beygram.macrobenchmark")
+          entry, = root.findall("instrumentation")
+          assert entry.get(a + "targetPackage") == package, "test must be self-instrumenting"
+          assert entry.get(a + "name") == "androidx.test.runner.AndroidJUnitRunner"
+          print(package + "/" + entry.get(a + "name"))
+          PY
+          )
+          test_pkg="${runner%/*}"
+          # The benchmark module's packaged test APK is unsigned. Sign ONLY that isolated,
+          # self-instrumenting artifact with the fresh runner's Gradle Android Debug key.
+          # Neither the app APK nor any release/signing configuration is changed or uploaded.
+          test_keystore="$HOME/.android/debug.keystore"
+          test -f "$test_keystore" && test -O "$test_keystore" && test ! -L "$test_keystore"
+          apksigner=$(find "$ANDROID_HOME/build-tools" -path '*/apksigner' -type f | sort -V | tail -n 1)
+          test -x "$apksigner"
+          signed_test="$ANDROID_USER_HOME/synthetic-test-debug-signed.apk"
+          app_hash_before=$(sha256sum "${apks[0]}" | awk '{print $1}')
+          "$apksigner" verify --print-certs "${apks[0]}" > evidence/app-debug-cert.txt
+          grep -F 'CN=Android Debug' evidence/app-debug-cert.txt
+          "$apksigner" sign --ks "$test_keystore" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android --out "$signed_test" "${test_apks[0]}"
+          "$apksigner" verify --print-certs "$signed_test" > evidence/test-debug-cert.txt
+          app_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' evidence/app-debug-cert.txt)
+          test_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' evidence/test-debug-cert.txt)
+          test -n "$app_cert" && test "$app_cert" = "$test_cert"
+          test "$app_hash_before" = "$(sha256sum "${apks[0]}" | awk '{print $1}')"
+          apkanalyzer manifest print "$signed_test" > "$RUNNER_TEMP/signed-synthetic-test.xml"
+          cmp "$RUNNER_TEMP/signed-synthetic-test.xml" evidence/test-manifest.xml
+          sha256sum "${apks[0]}" "$signed_test" > evidence/app-and-test-sha256.txt
+          assert_no_egress after-signature-verification
+          net_adb install -t "${apks[0]}"
+          net_adb install -t "$signed_test"
+          test -z "$(net_adb shell pidof "$app_id" | tr -d '\r' || true)"
+          if net_adb shell pm list packages | tr -d '\r' | grep -Eq '^package:com\.beykus\.beygram(\.dev)?$'; then
+            echo "Unexpected non-benchmark BeyGram install." >&2
+            exit 5
+          fi
+          assert_no_egress before-first-app-process
+          net_adb logcat -c
+          test_case='com.beykus.beygram.macrobenchmark.BaselineProfileGenerator#generateSyntheticChatProfile'
+          set +e
+          ns timeout 540 adb -s emulator-5554 shell am instrument -w \
+              -e class "$test_case" -e targetPackage "$app_id" -e androidx.benchmark.enabledRules BaselineProfile "$runner" \
+              | tr -d '\r' | tee evidence/instrumentation.txt
+          instrument_status=${PIPESTATUS[0]}
+          set -e
+          net_adb logcat -d -s BeyGramProfile:I Benchmark:D AndroidRuntime:E '*:S' > evidence/fixture-logcat.txt
+          assert_no_egress after-test
+          test "$instrument_status" = 0
+          grep -Fx 'OK (1 test)' evidence/instrumentation.txt
+          ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|OK \(0 tests\)' evidence/instrumentation.txt
+          routes=$(grep -c 'Synthetic route verified: list scroll, open, history scroll, back.' evidence/fixture-logcat.txt)
+          test "$routes" -ge 3
+
+          remote="/storage/emulated/0/Android/media/$test_pkg"
+          mapfile -t profiles < <(net_adb shell find "$remote" -maxdepth 1 -type f -name 'synthetic-chat*-baseline-prof.txt' | tr -d '\r')
+          test "${#profiles[@]}" = 1
+          artifact="${profiles[0]}"
+          test "$artifact" = "$remote/${artifact##*/}"
+          net_adb pull "$artifact" evidence/synthetic-chat-baseline-prof.txt
+          python3 - evidence/synthetic-chat-baseline-prof.txt <<'PY' | tee evidence/profile-check.txt
+          import hashlib
+          import re
+          import sys
+          from pathlib import Path
+          from collections import Counter
+
+          raw = Path(sys.argv[1]).read_bytes()
+          rules = [line.strip() for line in raw.decode("utf-8").splitlines() if line.strip() and not line.startswith("#")]
+          assert not any("Lcom/beykus/beygram/benchmarkfixture/" in line for line in rules), "fixture rule escaped filter"
+          app = [line for line in rules if re.match(r'^[HSP]*Lcom/beykus/beygram/', line)]
+          chat = [line for line in app if re.match(r'^[HSP]*Lcom/beykus/beygram/ui/screens/(chat|chats)/', line)]
+          assert chat and app, "no app-owned chat rules in the AndroidX output"
+          print("sha256=" + hashlib.sha256(raw).hexdigest())
+          print(f"raw_rules={len(rules)} app_owned_rules={len(app)} chat_ui_rules={len(chat)}")
+          for part in ("ChatsScreenKt;->ChatListItem", "ChatMessageBubbleKt;->MessageBubble"):
+              print(f"{part}={sum(part in rule for rule in chat)}")
+          for holder, amount in Counter(line.split(";", 1)[0].lstrip("HSP") for line in chat).most_common(10):
+              print(f"{amount:4d} {holder}")
+          print("No performance, startup, packaging or physical-device claim")
+          PY
+          printf 'android_api=%s\nvalidated_route_iterations=%s\ninstalled_isolated_benchmark=true\n' "$sdk" "$routes" | tee -a evidence/verification.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dev-benchmark-1854-offline-signed-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
