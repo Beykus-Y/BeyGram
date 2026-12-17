@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -26,9 +28,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ChatProfileUnifiedHeroTest {
     @get:Rule val compose = createComposeRule()
 
@@ -60,23 +64,28 @@ class ChatProfileUnifiedHeroTest {
     @Test
     fun longIntroKeepsFollowingActionsNearbyByDefaultAndExpandsOnRequest() {
         val app = RuntimeEnvironment.getApplication()
-        val words = "A long biography in a narrow profile. ".repeat(9)
+        // Explicit paragraphs make overflow independent of host font widths; short Phone must not add another action.
+        val words = (1..9).joinToString("\n") { "Biography entry $it" }
         compose.setContent {
             Column(Modifier.width(260.dp)) {
-                ChatProfileIntroDetails(listOf(ProfileDetailRow("About", words)))
+                ChatProfileIntroDetails(listOf(ProfileDetailRow("About", words), ProfileDetailRow("Phone", "+12025550146")))
                 Text("Following actions")
             }
         }
         val follow = compose.onNodeWithText("Following actions")
-        val expand = compose.onNodeWithText(app.getString(R.string.search_show_more))
-        expand.assertIsDisplayed()
+        val expandLabel = app.getString(R.string.search_show_more)
+        val collapseLabel = app.getString(R.string.music_show_less)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(expandLabel).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, compose.onAllNodesWithText(expandLabel).fetchSemanticsNodes().size)
+        val expand = compose.onNodeWithText(expandLabel)
+        expand.assertIsDisplayed().assertHasClickAction()
         val collapsedTop = follow.fetchSemanticsNode().boundsInRoot.top
         expand.performClick()
-        val collapse = compose.onNodeWithText(app.getString(R.string.music_show_less))
-        collapse.assertIsDisplayed()
+        val collapse = compose.onNodeWithText(collapseLabel)
+        collapse.assertIsDisplayed().assertHasClickAction()
         assertTrue(follow.fetchSemanticsNode().boundsInRoot.top > collapsedTop)
         collapse.performClick()
-        expand.assertIsDisplayed()
+        expand.assertIsDisplayed().assertHasClickAction()
         assertEquals(collapsedTop, follow.fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
