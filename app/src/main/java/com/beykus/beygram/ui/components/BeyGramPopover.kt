@@ -234,7 +234,7 @@ fun BeyGramPopover(
     val palette = beyGramPalette()
     val density = LocalDensity.current
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
-    val fill = if (glassEligible) groupSurfaceColor() else palette.surface2.copy(alpha = 1f)
+    val fill = if (!glassEligible && design.usesGlassPanels) palette.surface2.copy(alpha = 1f) else groupSurfaceColor()
     val shape = styledShape(PopoverRadius)
     val enterSpec = rememberMotionSpec(MotionToken.SheetEnter)
     val exitSpec = rememberMotionSpec(MotionToken.SheetExit)
