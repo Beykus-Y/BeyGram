@@ -26,13 +26,13 @@ import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.media.CameraCaptureMode
 import com.beykus.beygram.data.media.camera.CameraUseArbiter
+import com.beykus.beygram.data.media.camera.CameraVideoShutterState
 import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
 import com.beykus.beygram.ui.motion.LocalMotionSettings
 import com.beykus.beygram.ui.motion.MotionPreset
 import com.beykus.beygram.ui.motion.MotionSettings
 import com.beykus.beygram.ui.screens.chat.CameraModeSwitch
 import com.beykus.beygram.ui.screens.chat.CameraShutterFace
-import com.beykus.beygram.ui.screens.chat.CameraVideoShutterState
 import com.beykus.beygram.ui.screens.chat.rememberCameraModeReveal
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.screens.chat.CameraPreviewCurtain
