@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -119,6 +120,41 @@ class ChatProfileUnifiedHeroTest {
         }
         overflow.performClick()
         compose.onNodeWithText(secretLabel).assertDoesNotExist()
+    }
+
+    @Test
+    fun narrowIdentityKeepsMeasuredPortraitClearOfNameAndStatusWhileSettling() {
+        // Layout-sized approximations of the raw 640px (320dp) / 200% native endpoint
+        // rectangles: avatar ink plus conservative text boxes around the captured labels.
+        val measured = ProfileCollapseGeometry().apply {
+            expandedAvatarAtZero = Rect(232f, 290f, 408f, 466f)
+            compactAvatar = Rect(112f, 97f, 192f, 177f)
+            expandedTitleAtZero = Rect(110f, 486f, 530f, 552f)
+            compactTitle = Rect(216f, 68f, 516f, 126f)
+            expandedStatusAtZero = Rect(244f, 569f, 397f, 647f)
+            compactStatus = Rect(216f, 132f, 363f, 185f)
+        }
+        fun gap(a: Rect, b: Rect): Float =
+            maxOf(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom)
+        // The middle snapshot is where the former linear portrait covered the name;
+        // sample both endpoint and interim sweeps, including the x/y handover.
+        for (progress in listOf(0f, 0.18f, 0.42f, 0.63f, 1f) + (0..100).map { it / 100f }) {
+            val frame = requireNotNull(narrowHorizonIdentityFrame(measured, progress))
+            val status = requireNotNull(frame.status)
+            assertTrue("portrait/name at $progress", gap(frame.avatar, frame.title) >= 8f)
+            assertTrue("portrait/status at $progress", gap(frame.avatar, status) >= 8f)
+            assertTrue("name overlaps status at $progress", frame.title.bottom <= status.top + 0.01f)
+            for (box in listOf(frame.avatar, frame.title, status)) {
+                assertTrue("art clipped at $progress", box.left >= 0f && box.right <= 640f && box.top >= 0f)
+            }
+        }
+        val seamBefore = requireNotNull(narrowHorizonIdentityFrame(measured, 0.459f))
+        val seamAfter = requireNotNull(narrowHorizonIdentityFrame(measured, 0.461f))
+        assertEquals(seamBefore.avatar.left, seamAfter.avatar.left, 0.1f)
+        assertEquals(seamBefore.title.top, seamAfter.title.top, 0.1f)
+        assertEquals(measured.expandedAvatarAtZero, narrowHorizonIdentityFrame(measured, 0f)?.avatar)
+        assertEquals(measured.compactAvatar, narrowHorizonIdentityFrame(measured, 1f)?.avatar)
+        assertEquals(measured.compactTitle, narrowHorizonIdentityFrame(measured, 1f)?.title)
     }
 
     @Test

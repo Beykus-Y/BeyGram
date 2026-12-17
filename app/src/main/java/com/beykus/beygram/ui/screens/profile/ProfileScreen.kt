@@ -645,7 +645,9 @@ fun ProfileScreen(
                                 val visualBounds = collapseGeometry.compactAvatar?.let { compact ->
                                     if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
                                 } ?: bounds
-                                profileTransition.reportAvatar(visualBounds, transitionFingerprint)
+                                val drawn = if (persistentName && collapsingOverlayActive(collapse.value))
+                                    narrowHorizonIdentityFrame(collapseGeometry, collapse.value)?.avatar else null
+                                profileTransition.reportAvatar(drawn ?: visualBounds, transitionFingerprint)
                             }
                         },
                         contentAlignment = Alignment.Center
@@ -674,7 +676,9 @@ fun ProfileScreen(
                                     val visualBounds = collapseGeometry.compactTitle?.let { compact ->
                                         if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
                                     } ?: bounds
-                                    profileTransition.reportTitle(visualBounds, transitionFingerprint)
+                                    val drawn = if (persistentName && collapsingOverlayActive(collapse.value))
+                                        narrowHorizonIdentityFrame(collapseGeometry, collapse.value)?.title else null
+                                    profileTransition.reportTitle(drawn ?: visualBounds, transitionFingerprint)
                                 }
                             }
                             .then(
@@ -732,7 +736,9 @@ fun ProfileScreen(
                                         val visualBounds = collapseGeometry.compactStatus?.let { compact ->
                                             if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
                                         } ?: bounds
-                                        profileTransition.reportStatus(visualBounds, transitionFingerprint)
+                                        val drawn = if (persistentName && collapsingOverlayActive(collapse.value))
+                                            narrowHorizonIdentityFrame(collapseGeometry, collapse.value)?.status else null
+                                        profileTransition.reportStatus(drawn ?: visualBounds, transitionFingerprint)
                                     }
                                 }
                         ) {
@@ -1492,6 +1498,62 @@ internal class ProfileCollapseGeometry {
         get() = expandedAvatarAtZero != null && compactAvatar != null
 }
 
+internal data class NarrowHorizonIdentityFrame(
+    val avatar: Rect,
+    val title: Rect,
+    val status: Rect?,
+    val titleScale: Float,
+    val statusScale: Float,
+)
+
+/**
+ * The expanded portrait is above the text and the compact portrait is beside it.
+ * Move/shrink sideways first, keeping the expanded vertical gap; only then rise in the
+ * nonintersecting compact columns. Both halves are driven by the existing scroll clock.
+ */
+internal fun narrowHorizonIdentityFrame(
+    bounds: ProfileCollapseGeometry,
+    collapse: Float,
+): NarrowHorizonIdentityFrame? {
+    val avStart = bounds.expandedAvatarAtZero ?: return null
+    val avEnd = bounds.compactAvatar ?: return null
+    val nameStart = bounds.expandedTitleAtZero ?: return null
+    val nameEnd = bounds.compactTitle ?: return null
+    fun ease(x: Float): Float = x.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+    fun mix(start: Float, end: Float, at: Float): Float = start + (end - start) * at
+    val split = 0.46f
+    val lateral = ease(collapse / split)
+    val rise = ease((collapse - split) / (1f - split))
+    val avatarLeft = mix(avStart.left, avEnd.left, lateral)
+    val avatarTop = mix(avStart.top, avEnd.top, rise)
+    val avatarBounds = Rect(
+        avatarLeft,
+        avatarTop,
+        avatarLeft + mix(avStart.width, avEnd.width, lateral),
+        avatarTop + mix(avStart.height, avEnd.height, lateral),
+    )
+    // The moving one-line title is a scaled compact layout, so its height can differ
+    // slightly from the measured expanded glyph box at 200%. Reserve the status lane.
+    val maxTitleScale = if (nameEnd.height > 0f) bounds.expandedStatusAtZero?.let {
+        ((it.top - nameStart.top) / nameEnd.height).coerceAtLeast(1f)
+    } else null
+    val startTitleScale = minOf(26f / 17f, maxTitleScale ?: Float.POSITIVE_INFINITY)
+    val titleScale = mix(startTitleScale, 1f, lateral)
+    val titleLeft = mix(nameStart.center.x - nameEnd.width * startTitleScale / 2f, nameEnd.left, lateral)
+    val titleTop = mix(nameStart.top, nameEnd.top, rise)
+    val titleBounds = Rect(titleLeft, titleTop, titleLeft + nameEnd.width * titleScale, titleTop + nameEnd.height * titleScale)
+    val statusScale = mix(1f, 13f / 14f, lateral)
+    val statusBounds = bounds.expandedStatusAtZero?.let { start ->
+        bounds.compactStatus?.let { end ->
+            val left = mix(start.left, end.left, lateral)
+            val top = mix(start.top, end.top, rise)
+            val scaleFromCompact = (14f / 13f) * statusScale
+            Rect(left, top, left + end.width * scaleFromCompact, top + end.height * scaleFromCompact)
+        }
+    }
+    return NarrowHorizonIdentityFrame(avatarBounds, titleBounds, statusBounds, titleScale, statusScale)
+}
+
 /**
  * Single scroll-driven collapsing identity layer (#999): moves the avatar, name and status
  * smoothly between the centered expanded header and the compact two-line toolbar without
@@ -1516,6 +1578,9 @@ internal fun ProfileCollapsingOverlay(
     val compactTitle = geometry.compactTitle
     val expandedStatus = geometry.expandedStatusAtZero
     val compactStatus = geometry.compactStatus
+    val narrowFrame by remember(preferCompactOverlayTitle, geometry, collapse) {
+        derivedStateOf { if (preferCompactOverlayTitle) narrowHorizonIdentityFrame(geometry, collapse()) else null }
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -1528,7 +1593,7 @@ internal fun ProfileCollapsingOverlay(
                 Modifier
                     .graphicsLayer {
                         val c = collapse()
-                        val current = lerpRect(expandedAvatar, compactAvatar, c)
+                        val current = narrowFrame?.avatar ?: lerpRect(expandedAvatar, compactAvatar, c)
                         translationX = current.left - overlayOrigin.x
                         translationY = current.top - overlayOrigin.y
                         scaleX = current.width / avatarLayoutPx
@@ -1578,10 +1643,11 @@ internal fun ProfileCollapsingOverlay(
                         .graphicsLayer {
                             val c = collapse()
                             val crossfade = if (preferCompactOverlayTitle) 1f else collapsingTextCrossfade(c)
-                            val scale = 26f / 17f + (1f - 26f / 17f) * c
+                            val frame = narrowFrame
+                            val scale = frame?.titleScale ?: (26f / 17f + (1f - 26f / 17f) * c)
                             val startLeft = expandedTitle.center.x - (compactTitle.width * (26f / 17f)) / 2f
-                            translationX = startLeft + (compactTitle.left - startLeft) * c - overlayOrigin.x
-                            translationY = expandedTitle.top + (compactTitle.top - expandedTitle.top) * c - overlayOrigin.y
+                            translationX = (frame?.title?.left ?: (startLeft + (compactTitle.left - startLeft) * c)) - overlayOrigin.x
+                            translationY = (frame?.title?.top ?: (expandedTitle.top + (compactTitle.top - expandedTitle.top) * c)) - overlayOrigin.y
                             scaleX = scale
                             scaleY = scale
                             alpha = crossfade
@@ -1605,9 +1671,10 @@ internal fun ProfileCollapsingOverlay(
                     .widthIn(max = statusWidthDp)
                     .graphicsLayer {
                         val c = collapse()
-                        val scale = 1f + (13f / 14f - 1f) * c
-                        translationX = expandedStatus.left + (compactStatus.left - expandedStatus.left) * c - overlayOrigin.x
-                        translationY = expandedStatus.top + (compactStatus.top - expandedStatus.top) * c - overlayOrigin.y
+                        val frame = narrowFrame
+                        val scale = frame?.statusScale ?: (1f + (13f / 14f - 1f) * c)
+                        translationX = (frame?.status?.left ?: (expandedStatus.left + (compactStatus.left - expandedStatus.left) * c)) - overlayOrigin.x
+                        translationY = (frame?.status?.top ?: (expandedStatus.top + (compactStatus.top - expandedStatus.top) * c)) - overlayOrigin.y
                         scaleX = scale
                         scaleY = scale
                         transformOrigin = TransformOrigin(0f, 0f)
