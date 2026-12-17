@@ -9,12 +9,12 @@
     "digest": "6522a5e259704978fdcc66a808af4eef228c1dc34fc0ca256cc80fbb4e64e861"
   },
   "candidate": {
-    "head": "4a503289678c4ce32af9af3146d7a55deb31e441",
-    "base": "17718eaebc076acb392eb7c67e5d679b264ba2d8",
-    "checkout": "8a70c971828860d03f3c0ada9d50357bc48d9e47",
-    "run": 49964594561,
-    "artifact": 17077355854,
-    "digest": "fdd1a7565c57a1911634432d815ad7b07900081618f6c1d703874949cc312ee3",
-    "tree": "c884e697a53bc3dbbbe1beecd853d9757dd267e3"
+    "head": "31270df94089ff24ea972cf4bf36437da7c48abf",
+    "base": "78116e1d7fd9719be4ba36b96b4d2bfe94ee6d94",
+    "checkout": "3bee0e0aa28e50fd6e9eb34c97afa33ec19d0d37",
+    "tree": "e2edfe0ffb654f92707f4f9bcc3532571bb7eb03",
+    "run": 49975608905,
+    "artifact": 17080489917,
+    "digest": "c514f8bff2f50dd5ed742bb85129435bd427bfeefad2533c1850ae20c03378e5"
   }
 }
