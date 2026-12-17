@@ -355,6 +355,21 @@ private fun MusicSettingsHub(
                 }
             }
         }
+        item(key = "music-home-mode") {
+            val mode = MusicHomeModeStore.observe()
+            val ctx = LocalContext.current
+            SettingsGroup(stringResource(R.string.simple_home_setting)) {
+                SettingsToggle(
+                    icon = Icons.Rounded.MusicNote,
+                    title = stringResource(R.string.simple_home_toggle),
+                    subtitle = stringResource(R.string.simple_home_setting_hint),
+                    checked = mode == MusicHomeMode.Simple,
+                    onCheckedChange = { simple ->
+                        MusicHomeModeStore.write(ctx, if (simple) MusicHomeMode.Simple else MusicHomeMode.Advanced)
+                    },
+                )
+            }
+        }
         item(key = "playback") {
             MusicTechCard(
                 icon = Icons.Rounded.Tune,

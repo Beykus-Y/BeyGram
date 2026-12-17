@@ -109,6 +109,13 @@ internal fun MyMusicScreen(
     /** The app tab dock owns the system bottom inset when Music is enabled as a root tab. */
     miniPlayerBottomInset: Boolean = true,
 ) {
+    if (MusicHomeModeStore.observe() == MusicHomeMode.Simple) {
+        androidx.compose.runtime.key(accountId) {
+            SimpleMusicDestination(accountId, telegram, onBack, { onSearch(MusicHomeSource.Telegram) },
+                onOpenSettings, miniPlayerBottomInset)
+        }
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val design = LocalDesignSystem.current

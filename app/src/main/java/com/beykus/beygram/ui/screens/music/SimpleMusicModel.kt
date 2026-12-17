@@ -17,7 +17,7 @@ internal sealed interface SimpleRecording {
     val title: String
     val artist: String
     data class Telegram(val track: PlaylistTrack) : SimpleRecording {
-        override val id = "tg:" + track.trackKey
+        override val id = track.trackKey
         override val title = track.title
         override val artist = track.performer
     }

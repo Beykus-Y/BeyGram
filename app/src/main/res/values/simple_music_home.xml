@@ -1,0 +1,10 @@
+<resources>
+    <string name="simple_home_setting">Главная музыки</string>
+    <string name="simple_home_toggle">Простой режим</string>
+    <string name="simple_home_setting_hint">Одна подборка без вкладок. Выключите, чтобы выбирать площадку вручную.</string>
+    <string name="simple_home_empty">Что послушаем?</string>
+    <string name="simple_home_empty_hint">Здесь появятся недавние треки, сохранённая музыка и уже открытые подборки. Пока можно найти трек через поиск.</string>
+    <string name="simple_home_feature">Первым делом</string>
+    <string name="simple_home_play">Слушать</string>
+    <string name="simple_home_more">Ещё послушать</string>
+</resources>

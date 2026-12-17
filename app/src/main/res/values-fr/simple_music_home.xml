@@ -1,0 +1,10 @@
+<resources>
+    <string name="simple_home_setting">Accueil musical</string>
+    <string name="simple_home_toggle">Mode simple</string>
+    <string name="simple_home_setting_hint">Une sélection sans onglets. Désactivez ce mode pour choisir la source.</string>
+    <string name="simple_home_empty">On écoute quoi ?</string>
+    <string name="simple_home_empty_hint">Retrouvez ici vos titres récents et enregistrés ainsi que les sélections déjà ouvertes. Recherchez un titre pour commencer.</string>
+    <string name="simple_home_feature">Pour commencer</string>
+    <string name="simple_home_play">Écouter</string>
+    <string name="simple_home_more">À écouter aussi</string>
+</resources>

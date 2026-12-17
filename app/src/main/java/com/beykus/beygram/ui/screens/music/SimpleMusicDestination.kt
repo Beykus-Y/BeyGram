@@ -1,0 +1,93 @@
+package com.beykus.beygram.ui.screens.music
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.beykus.beygram.R
+import com.beykus.beygram.data.music.*
+import com.beykus.beygram.data.music.provider.*
+import com.beykus.beygram.data.soundcloud.SoundCloudMusicProvider
+import com.beykus.beygram.domain.repository.TelegramRepository
+import com.beykus.beygram.ui.design.LocalDesignSystem
+import com.beykus.beygram.ui.design.usesGlassPanels
+import com.beykus.beygram.ui.screens.music.soundcloud.SoundCloudMusicHost
+import com.beykus.beygram.ui.screens.music.yandex.YandexLibrarySnapshots
+import com.beykus.beygram.ui.screens.playback.NowPlayingBar
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+
+private val signedOut = MutableStateFlow<MusicProviderState>(MusicProviderState.SignedOut)
+
+/** Entered instead of Advanced, before any tab's refresh effect or secondary TDLib download scan. */
+@Composable
+internal fun SimpleMusicDestination(
+    accountId: String, telegram: TelegramRepository, onBack: () -> Unit, onSearch: () -> Unit,
+    onSettings: () -> Unit, bottomInset: Boolean,
+) {
+    val context = LocalContext.current
+    val repo = remember(context) { MusicLibraries.get(context) }
+    val library = rememberMusicLibrary(accountId)
+    val storageError by repo.storageError.collectAsStateWithLifecycle()
+    val yandex = remember(context) { MusicProviders.yandex(context) }
+    val yState by (yandex?.state ?: signedOut).collectAsStateWithLifecycle()
+    val uid = (yState as? MusicProviderState.SignedIn)?.account?.uid
+    val liked = key(uid) {
+        produceState(emptyList<ProviderTrack>(), uid) {
+            if (!uid.isNullOrBlank()) value = withContext(Dispatchers.IO) {
+                YandexLibrarySnapshots.read(context, uid)?.likedPreview.orEmpty()
+            }
+        }.value
+    }
+    val soundCloud = remember(context) { MusicProviders.soundCloud(context) as? SoundCloudMusicProvider }
+    val scHost = remember { ProviderMusicHosts.soundcloud() as? SoundCloudMusicHost }
+    val discoveries = scHost?.cachedDiscoveriesFor(soundCloud).orEmpty()
+    val recordings = remember(accountId, library, uid, liked, discoveries) {
+        val recent = library?.let(::recentTracks).orEmpty()
+        val local = recent.asSequence() + library?.favorites?.tracks.orEmpty().asSequence() +
+            library?.playlists.orEmpty().asSequence().filterNot { it.isFavorites }.flatMap { it.tracks.asSequence() }
+        simpleRecordings(accountId, local.take(256), uid, liked, discoveries)
+    }
+    val scope = rememberCoroutineScope()
+    var selection by remember { mutableStateOf<Job?>(null) }
+    val design = LocalDesignSystem.current
+    SimpleMusicHome(
+        recordings, loading = library == null, storageError = storageError,
+        onRetry = {
+            if (repo.library.value.accountId == accountId && repo.storageError.value)
+                scope.launch { repo.setActiveAccount(accountId) }
+        },
+        onBack = onBack, onSearch = onSearch, onSettings = onSettings,
+        onPlay = { recording ->
+            selection?.cancel()
+            when (recording) {
+                is SimpleRecording.Telegram -> if (recording.track.origin?.accountId == accountId &&
+                    repo.library.value.accountId == accountId) {
+                    // Resolve just the selected recording. A stale message cannot fall through to a different song.
+                    selection = scope.launch {
+                        playMusicPlaylist(context, telegram, accountId,
+                            syntheticPlaylist(MusicCollectionKind.Recent.id, listOf(recording.track)), 0, null)
+                    }
+                }
+                is SimpleRecording.Catalog -> {
+                    val currentUid = (yandex?.state?.value as? MusicProviderState.SignedIn)?.account?.uid
+                    if (recording.sessionMatches(currentUid, soundCloud != null)) {
+                        ProviderArtwork.playTracks(context, listOf(recording.track), 0)
+                    } else context.showMusicToast(context.getString(R.string.music_play_none))
+                }
+            }
+        },
+        bottomBar = {
+            Column {
+                PreviewNowBar()
+                Box(Modifier.fillMaxWidth().padding(bottom = if (design.usesGlassPanels) 10.dp else 0.dp)
+                    .testTag(if (bottomInset) MusicPlayerLocalInsetTag else MusicPlayerMainDockInsetTag)) {
+                    NowPlayingBar(bottomInset = bottomInset, floatingDock = design.usesGlassPanels)
+                }
+            }
+        },
+    )
+}

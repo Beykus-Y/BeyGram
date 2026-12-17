@@ -1,0 +1,10 @@
+<resources>
+    <string name="simple_home_setting">Music home</string>
+    <string name="simple_home_toggle">Simple mode</string>
+    <string name="simple_home_setting_hint">One listening shelf without tabs. Switch off to choose sources manually.</string>
+    <string name="simple_home_empty">What shall we play?</string>
+    <string name="simple_home_empty_hint">Recent tracks, saved music and previously opened selections will appear here. Search for a track to get started.</string>
+    <string name="simple_home_feature">First up</string>
+    <string name="simple_home_play">Play</string>
+    <string name="simple_home_more">More to play</string>
+</resources>
