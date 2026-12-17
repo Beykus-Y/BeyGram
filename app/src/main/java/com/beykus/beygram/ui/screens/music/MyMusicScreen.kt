@@ -102,7 +102,7 @@ internal fun MyMusicScreen(
     accountId: String,
     telegram: TelegramRepository,
     onBack: () -> Unit,
-    onSearch: (providerFirst: Boolean) -> Unit,
+    onSearch: (MusicHomeSource) -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onProviderSignIn: () -> Unit = {},
     onOpenCollection: ((String) -> Unit)? = null,
@@ -140,21 +140,12 @@ internal fun MyMusicScreen(
     val yandexHost = remember(context) { ProviderMusicHosts.yandex()?.takeIf { it.isAvailable(context) } }
     val soundCloudHost = remember(context) { ProviderMusicHosts.soundcloud()?.takeIf { it.isAvailable(context) } }
     var source by remember(context) { mutableStateOf(MusicHomeSourceStore.read(context)) }
-    val hostFor: (MusicHomeSource) -> ProviderMusicHost? = { selected ->
-        when (selected) {
-            MusicHomeSource.Telegram -> null
-            MusicHomeSource.Provider -> yandexHost
-            MusicHomeSource.SoundCloud -> soundCloudHost
-        }
+    val shownSource = source.whenAvailable(yandexHost != null, soundCloudHost != null)
+    val providerHost = when (shownSource) {
+        MusicHomeSource.Telegram -> null
+        MusicHomeSource.Provider -> yandexHost
+        MusicHomeSource.SoundCloud -> soundCloudHost
     }
-    val shownSource = when {
-        hostFor(source) != null -> source
-        source == MusicHomeSource.Provider && soundCloudHost != null -> MusicHomeSource.SoundCloud
-        yandexHost != null -> MusicHomeSource.Provider
-        soundCloudHost != null -> MusicHomeSource.SoundCloud
-        else -> MusicHomeSource.Telegram
-    }
-    val providerHost = hostFor(shownSource)
     val providerAccount = providerHost?.rememberLibraryAccount()
     val providerTab = shownSource != MusicHomeSource.Telegram && providerHost != null
     val refreshing = providerHost?.isRefreshing() == true
@@ -173,7 +164,7 @@ internal fun MyMusicScreen(
             MusicHomeSourceStore.write(context, next)
         },
         onBack = onBack,
-        onSearch = { onSearch(shownSource != MusicHomeSource.Telegram) },
+        onSearch = { onSearch(shownSource) },
         onSettings = onOpenSettings,
         refreshEnabled = providerTab,
         refreshing = refreshing,
@@ -804,7 +795,7 @@ internal fun MusicSourceSwitch(
             selected = selected == MusicHomeSource.Telegram,
             onClick = { onSelect(MusicHomeSource.Telegram) }
         )
-        MusicSourceSegment(
+        if (providerLabel.isNotBlank()) MusicSourceSegment(
             label = providerLabel,
             selected = selected == MusicHomeSource.Provider,
             onClick = { onSelect(MusicHomeSource.Provider) }
