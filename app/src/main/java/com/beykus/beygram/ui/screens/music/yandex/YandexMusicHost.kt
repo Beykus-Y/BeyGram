@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -30,11 +31,13 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Tune
 import com.beykus.beygram.ui.components.BeyGramPopover
+import com.beykus.beygram.ui.components.BeyGramPopoverItem
 import com.beykus.beygram.playback.PlaybackEngine
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,11 +46,15 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,6 +106,9 @@ import com.beykus.beygram.data.yandex.TextWaveOutcome
 import com.beykus.beygram.data.yandex.TextWavePlayOutcome
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexSearchSections
+import com.beykus.beygram.data.yandex.YandexTrackSearchBrowse
+import com.beykus.beygram.data.yandex.YandexTrackSearchOwner
+import com.beykus.beygram.data.yandex.YandexAccountIdentity
 import com.beykus.beygram.data.yandex.YandexWave
 import com.beykus.beygram.data.yandex.YandexWaveCatalog
 import com.beykus.beygram.data.yandex.YandexWaveSettings
@@ -935,8 +945,45 @@ class YandexMusicHost : ProviderMusicHost {
         val openPlaylist = LocalOpenProviderPlaylist.current
         val shareSource = LocalPlaybackRepositorySource.current
         val chooserTitle = stringResource(R.string.music_provider_share_link)
-        var pendingShare by remember(text, uid) { mutableStateOf<PendingProviderLinkShare?>(null) }
+        // DEV only, and only on the full results: the carded preview keeps its track list.
+        val devSections = limit == null && updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
+        LaunchedEffect(text, uid, devSections) {
+            if (provider == null || uid == null) clearSearch() else ensureSearch(provider, text, uid, devSections)
+        }
+
+        val yandex = provider as? YandexMusicProvider
+        val accountIdentity by (yandex?.takeIf { devSections }?.accountIdentityState ?: NoYandexAccount)
+            .collectAsStateWithLifecycle()
+        val owner = accountIdentity?.takeIf { it.uid == uid }?.let { YandexTrackSearchOwner(text, it) }
+        val trackBrowse = remember(owner) { mutableStateOf<YandexTrackSearchBrowse?>(null) }
+        val trackJob = remember(trackBrowse) { mutableStateOf<Job?>(null) }
+        val trackScope = rememberCoroutineScope()
+        DisposableEffect(trackJob) { onDispose { trackJob.value?.cancel() } }
+
+        fun ownsTrackSearch(): Boolean = owner?.let {
+            it.matches(searchText, yandex?.accountIdentity()) && searchUid == it.account.uid
+        } == true
+
+        fun requestTrackPage() {
+            if (yandex == null || owner == null || !ownsTrackSearch()) return
+            val generation = owner.account.generation
+            val current = trackBrowse.value ?: YandexTrackSearchBrowse()
+            if (current.loading) return
+            val page = current.nextPage ?: return
+            trackBrowse.value = current.begin()
+            trackJob.value = trackScope.launch {
+                val result = yandex.searchTrackPage(text, page, generation)
+                if (ownsTrackSearch()) trackBrowse.value = trackBrowse.value?.complete(page, result)
+            }
+        }
+
+        val browse = trackBrowse.value
+        val browseOwner = if (browse == null) null else owner
+        var pendingShare by remember(text, uid, browseOwner) { mutableStateOf<PendingProviderLinkShare?>(null) }
+        if (provider == null || !signedIn || text.isEmpty() || searchText != text || searchUid != uid) return
+        fun canUseRows(): Boolean = browseOwner == null || (trackBrowse.value != null && ownsTrackSearch())
         fun shareTrack(track: ProviderTrack) {
+            if (!canUseRows()) return
             val payload = providerTrackSharePayload(track) ?: return
             val source = shareSource
             if (source != null) pendingShare = PendingProviderLinkShare(payload, source)
@@ -945,37 +992,66 @@ class YandexMusicHost : ProviderMusicHost {
             }
         }
 
-        // DEV only, and only on the full results: the carded preview keeps its track list.
-        val devSections = limit == null && updateChannelFor(BuildConfig.APPLICATION_ID) == UpdateChannel.DevBeta
-        LaunchedEffect(text, uid, devSections) {
-            if (provider == null || uid == null) clearSearch() else ensureSearch(provider, text, uid, devSections)
-        }
-
-        if (provider == null || !signedIn || text.isEmpty() || searchText != text || searchUid != uid) return
-        val found = searchTracks
+        val found = browse?.tracks ?: searchTracks
         val shown = if (limit != null) found?.take(limit) else found
         MusicSearchSection(
             title = stringResource(R.string.yandex_search_title),
             onMore = if (limit != null && found != null && found.size > limit) onMore else null,
             carded = limit != null
         ) {
-            if (devSections) searchSections?.let { YandexSearchArtistsRow(it.artists, onOpenArtist = openArtist) }
-            if (searchLoading) MusicSearchSkeletonRows()
-            searchFailure?.let { MusicSearchMessage(stringResource(failureText(it))) }
-            if (found != null && found.isEmpty()) MusicSearchMessage(stringResource(R.string.yandex_search_empty))
+            if (browse == null) {
+                if (devSections) searchSections?.let { YandexSearchArtistsRow(it.artists, onOpenArtist = openArtist) }
+                if (searchLoading) MusicSearchSkeletonRows()
+                searchFailure?.let { MusicSearchMessage(stringResource(failureText(it))) }
+                val hasOtherHits = devSections && searchSections?.let {
+                    it.artists.isNotEmpty() || it.albums.isNotEmpty() || it.playlists.isNotEmpty()
+                } == true
+                if (found != null && found.isEmpty() && !hasOtherHits) {
+                    MusicSearchMessage(stringResource(R.string.yandex_search_empty))
+                }
+            } else {
+                TextButton(
+                    onClick = {
+                        trackJob.value?.cancel()
+                        trackBrowse.value = null
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.yandex_search_back_to_overview)) }
+                if (browse.tracks.isEmpty() && !browse.loading && browse.failure == null) {
+                    MusicSearchMessage(stringResource(R.string.yandex_search_empty))
+                }
+            }
             shown?.forEachIndexed { index, track ->
                 SearchTrackRow(
                     track = track,
                     onClick = if (onPlay != null && track.isAvailable) {
-                        { startPlayback(found.orEmpty(), index, onPlay) }
+                        {
+                            if (canUseRows()) startPlayback(found.orEmpty(), index, onPlay)
+                        }
                     } else {
                         null
                     },
                     onOpenAlbum = openAlbum,
-                    onShare = ::shareTrack
+                    onShare = ::shareTrack,
+                    browseOwner = browseOwner,
+                    canUseRows = ::canUseRows,
                 )
             }
-            if (devSections) {
+            if (browse != null) {
+                if (browse.loading) MusicSearchSkeletonRows()
+                browse.failure?.let { MusicSearchMessage(stringResource(failureText(it))) }
+                if (browse.nextPage != null && !browse.loading) {
+                    TextButton(onClick = ::requestTrackPage, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(if (browse.failure != null) R.string.yandex_library_retry else R.string.search_show_more))
+                    }
+                }
+                if (browse.limitReached) MusicSearchMessage(stringResource(R.string.yandex_search_tracks_limit))
+            } else if (devSections) {
+                if (!found.isNullOrEmpty() && owner != null) {
+                    TextButton(onClick = ::requestTrackPage, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.yandex_search_all_tracks))
+                    }
+                }
                 searchSections?.let { sections ->
                     YandexSearchAlbumsRow(sections.albums, onOpenAlbum = openAlbum)
                     YandexSearchPlaylistsRow(sections.playlists, onOpenPlaylist = openPlaylist)
@@ -986,7 +1062,7 @@ class YandexMusicHost : ProviderMusicHost {
                 }
             }
         }
-        pendingShare?.let { ShareProviderLinkDialog(it, onClose = { pendingShare = null }) }
+        if (canUseRows()) pendingShare?.let { ShareProviderLinkDialog(it, onClose = { pendingShare = null }) }
     }
 
     /** DEV entry to the root landing page, as a quick-access tile. */
@@ -1002,36 +1078,62 @@ class YandexMusicHost : ProviderMusicHost {
         }
     }
 
-    /** A search result with the track menu: play next, like, its album and its link. */
     @Composable
     private fun SearchTrackRow(
         track: ProviderTrack,
         onClick: (() -> Unit)?,
         onOpenAlbum: ((String) -> Unit)?,
-        onShare: (ProviderTrack) -> Unit
+        onShare: (ProviderTrack) -> Unit,
+        browseOwner: YandexTrackSearchOwner?,
+        canUseRows: () -> Boolean,
     ) {
         val palette = beyGramPalette()
-        var menu by remember(track.trackId) { mutableStateOf(false) }
-        ProviderTrackRow(
-            track = track,
-            onClick = onClick,
-            trailing = {
-                Box {
-                    IconButton(onClick = { menu = true }) {
-                        Icon(Icons.Rounded.MoreVert, stringResource(R.string.music_track_menu), tint = palette.textSecondary)
+        key(track.key, browseOwner) {
+            var menu by remember { mutableStateOf(false) }
+            ProviderTrackRow(
+                track = track,
+                onClick = onClick,
+                trailing = {
+                    Box {
+                        IconButton(onClick = { if (canUseRows()) menu = true }) {
+                            Icon(Icons.Rounded.MoreVert, stringResource(R.string.music_track_menu), tint = palette.textSecondary)
+                        }
+                        BeyGramPopover(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (browseOwner == null) {
+                                ProviderTrackMenuItems(
+                                    track = track,
+                                    onDismiss = { menu = false },
+                                    showPlayNext = true,
+                                    onOpenAlbum = onOpenAlbum,
+                                    onShare = onShare,
+                                )
+                            } else {
+                                // Keep this menu read-only until shared provider actions have a sign-in owner.
+                                val albumId = track.albumId
+                                if (onOpenAlbum != null && !albumId.isNullOrBlank()) {
+                                    BeyGramPopoverItem(
+                                        text = stringResource(R.string.music_provider_open_album),
+                                        leadingIcon = { Icon(Icons.Rounded.Album, null, tint = palette.textSecondary) },
+                                        onClick = {
+                                            menu = false
+                                            if (canUseRows()) onOpenAlbum(albumId)
+                                        },
+                                    )
+                                }
+                                BeyGramPopoverItem(
+                                    text = stringResource(R.string.music_provider_share_link),
+                                    leadingIcon = { Icon(Icons.Rounded.Share, null, tint = palette.textSecondary) },
+                                    onClick = {
+                                        menu = false
+                                        if (canUseRows()) onShare(track)
+                                    },
+                                )
+                            }
+                        }
                     }
-                    BeyGramPopover(expanded = menu, onDismissRequest = { menu = false }) {
-                        ProviderTrackMenuItems(
-                            track = track,
-                            onDismiss = { menu = false },
-                            showPlayNext = true,
-                            onOpenAlbum = onOpenAlbum,
-                            onShare = onShare
-                        )
-                    }
-                }
-            }
-        )
+                },
+            )
+        }
     }
 
     /** The whole tab before sign-in: what the tab holds and a button to the sign-in screen. */
@@ -1084,6 +1186,7 @@ class YandexMusicHost : ProviderMusicHost {
         const val LIBRARY_MAX_AGE_MS = 10 * 60_000L
         /** Stands in for the provider state when the provider is absent, so the collection stays unconditional. */
         val SignedOutState = MutableStateFlow<MusicProviderState>(MusicProviderState.SignedOut)
+        val NoYandexAccount = MutableStateFlow<YandexAccountIdentity?>(null)
     }
 }
 

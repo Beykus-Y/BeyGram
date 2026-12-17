@@ -69,8 +69,8 @@ internal class YandexMusicProvider(
      * The signed-in account and its generation, published together with [state] after every change, so a reader
      * never pairs one account's uid with another sign-in's generation.
      */
-    @Volatile
-    private var identity: YandexAccountIdentity? = null
+    private val mutableAccountIdentity = MutableStateFlow<YandexAccountIdentity?>(null)
+    val accountIdentityState: StateFlow<YandexAccountIdentity?> = mutableAccountIdentity.asStateFlow()
 
     init {
         publish(store.load()?.let { MusicProviderState.SignedIn(it.toAccount()) } ?: MusicProviderState.SignedOut)
@@ -78,19 +78,20 @@ internal class YandexMusicProvider(
 
     /** Publishes [value] and the matching identity. Under [refreshLock] wherever the account can change. */
     private fun publish(value: MusicProviderState) {
-        identity = (value as? MusicProviderState.SignedIn)?.let { YandexAccountIdentity(it.account.uid, generation) }
+        mutableAccountIdentity.value =
+            (value as? MusicProviderState.SignedIn)?.let { YandexAccountIdentity(it.account.uid, generation) }
         mutableState.value = value
     }
 
     /** The account signed in now with its generation, or null when signed out. Lock-free snapshot, like [accountGeneration]. */
-    fun accountIdentity(): YandexAccountIdentity? = identity
+    fun accountIdentity(): YandexAccountIdentity? = mutableAccountIdentity.value
 
     /**
      * The generation of the account signed in now, or null when signed out. A lock-free snapshot, safe on the main
      * thread (a token refresh holds [refreshLock] during its request). It lets a caller bind work to one sign-in; the
      * authoritative check is the one `withSessionGen` makes under the lock when it captures the session.
      */
-    fun accountGeneration(): Long? = identity?.generation
+    fun accountGeneration(): Long? = accountIdentity()?.generation
 
     /** Moves to the next account generation and forgets what was cached for the previous one. Call under [refreshLock]. */
     private fun bumpGeneration() {
@@ -340,6 +341,10 @@ internal class YandexMusicProvider(
     /** Tracks and sections for [query] in one search (DEV). Read-only; the account comes from the session. */
     suspend fun searchAll(query: String, trackLimit: Int, sectionLimit: Int): ProviderResult<YandexSearchAll> =
         withSession { s -> api.searchAll(s.accessToken, s.uid, query, trackLimit, sectionLimit) }
+
+    /** More results stay with the sign-in that opened this search, even after the same account signs back in. */
+    suspend fun searchTrackPage(query: String, page: Int, expectedGeneration: Long): ProviderResult<YandexTrackSearchPage> =
+        withSessionGen(expectedGeneration) { s, _ -> api.searchTrackPage(s.accessToken, query, page) }
 
     /** An artist's studio albums, newest first (DEV). Read-only; the account comes from the session. */
     suspend fun artistAlbums(artistId: String, limit: Int): ProviderResult<List<ProviderAlbum>> =
