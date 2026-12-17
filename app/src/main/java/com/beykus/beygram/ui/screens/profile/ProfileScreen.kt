@@ -113,6 +113,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import com.beykus.beygram.BuildConfig
 import com.beykus.beygram.R
 import com.beykus.beygram.ui.screens.music.ChatLibraryLink
 import com.beykus.beygram.ui.screens.music.ChatLibraryMusicRow
@@ -229,7 +230,10 @@ fun ProfileScreen(
     val groupInfo = state.info?.takeIf { it.kind == ProfileKind.Group }
     val activePlaybackAccount = LocalPlaybackAccountId.current
     val coverOwner = state.info
-    val coverFileIds = remember(coverOwner?.profileAudios) { coverOwner?.profileAudios.orEmpty().map { it.fileId } }
+    val chatProfileTracks = remember(coverOwner, chatHorizonEnabled, protectedContent, showChatReturnAction) {
+        coverOwner?.let { authorizedChatProfileMusic(it, chatHorizonEnabled && showChatReturnAction, protectedContent) }.orEmpty()
+    }
+    val coverFileIds = remember(chatProfileTracks) { chatProfileTracks.map { it.fileId } }
     val realCoverPlayback = if (coverOwner != null && profileCoverMayObserveAudio(
             routeAllowsMotion = useChatProfileHorizon(chatHorizonEnabled, protectedContent, isOwnProfile, sceneC && groupInfo == null),
             profileAccountId = accountId, currentAccountId = activePlaybackAccount,
@@ -476,9 +480,22 @@ fun ProfileScreen(
                 .onGloballyPositioned { sceneHeights.windowTopPx = it.boundsInWindow().top.toInt() }
         ) {
         var toolbarHeightPx by remember { mutableIntStateOf(0) }
+        val compareLegacyHorizonMusic = BuildConfig.DEBUG && LocalHorizonMusicLegacyComparison.current
         val scrollBody: @Composable () -> Unit = {
             state.info?.let { info ->
                 val horizon = useChatProfileHorizon(chatHorizonEnabled, protectedContent, isOwnProfile, sceneC)
+                // A verified chat is the only UI route that promotes the music row. Settings/member
+                // keeps its previous player; unknown/protected/blocked chat routes expose no track.
+                val tracks = if (showChatReturnAction && !isOwnProfile) chatProfileTracks else info.profileAudios
+                val inlineProfileMusic = horizon && showChatReturnAction && tracks.isNotEmpty() && !compareLegacyHorizonMusic
+                val profileMusicSlot: @Composable (Boolean) -> Unit = { compact ->
+                    ProfileMusicBar(
+                        ownerId = info.id, tracks = tracks, own = isOwnProfile,
+                        observeFile = observeFile, downloadFile = downloadFile, autoDownloadFile = autoDownloadFile,
+                        removeTrack = removeProfileAudio, moveTrackToFront = moveProfileAudioToFront,
+                        compact = compact, modifier = if (compact) Modifier.widthIn(max = 384.dp) else Modifier,
+                    )
+                }
                 var horizonSection by rememberSaveable(accountId, info.id, protectedContent) {
                     mutableStateOf<SharedMediaKind?>(null)
                 }
@@ -731,6 +748,11 @@ fun ProfileScreen(
                             badgesSlot()
                         }
                     }
+                    if (inlineProfileMusic) {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp), contentAlignment = Alignment.Center) {
+                            profileMusicSlot(true)
+                        }
+                    }
                     if (horizon && sharedMessages != null) {
                         ProfileAttachmentTabs(
                             kinds = chatSharedKinds, selected = horizonSection, counts = info.sharedCounts,
@@ -752,13 +774,9 @@ fun ProfileScreen(
                         Spacer(Modifier.height(14.dp))
                         ChatProfileReturnAction(info.kind, enabled = !preparing && !saving, onClick = returnFromProfile)
                     }
-                    if (info.profileAudios.isNotEmpty()) {
+                    if (!inlineProfileMusic && tracks.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
-                        ProfileMusicBar(
-                            ownerId = info.id, tracks = info.profileAudios, own = isOwnProfile,
-                            observeFile = observeFile, downloadFile = downloadFile, autoDownloadFile = autoDownloadFile,
-                            removeTrack = removeProfileAudio, moveTrackToFront = moveProfileAudioToFront
-                        )
+                        profileMusicSlot(false)
                     }
                     if (isOwnProfile) {
                         Spacer(Modifier.height(14.dp))
