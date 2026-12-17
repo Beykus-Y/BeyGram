@@ -3,15 +3,11 @@ package com.beykus.beygram.ui.screens.profile
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -20,14 +16,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -37,6 +32,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
@@ -56,6 +52,7 @@ import com.beykus.beygram.ui.motion.expandedBadgesAlpha
 import com.beykus.beygram.ui.motion.expandedHeaderIdentityAlpha
 import com.beykus.beygram.ui.motion.lerpRect
 import com.beykus.beygram.ui.text.resolve
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -106,39 +103,62 @@ internal fun GroupProfileScreen(
     /** The shared-element transition back to the chat (#999); null keeps the plain navigation. */
     profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null,
     showChatReturnAction: Boolean = false,
+    protectedContent: Boolean? = null,
+    chatHorizonEnabled: Boolean = false,
+    profileAudioPlayback: Flow<Boolean>? = null,
+    parentCoverBlocked: Boolean = false,
+    chatMuted: Boolean? = null,
+    onToggleChatMute: (() -> Unit)? = null,
 ) {
     val palette = beyGramPalette()
+    // This screen is only reached from a chat or non-self group detail, never Settings My Profile.
+    val horizon = useChatProfileHorizon(chatHorizonEnabled, protectedContent, own = false, photoScene = false)
+    val attachments = ProfileAttachmentAccess.fromProtected(protectedContent)
     val design = LocalDesignSystem.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var headerHeightPx by remember { mutableIntStateOf(0) }
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
+    val viewportHeight = with(LocalDensity.current) { viewportHeightPx.takeIf { it > 0 }?.toDp() }
     // Прокрутку читаем только при рисовании: иначе каждый кадр прокрутки перекомпоновывал бы весь экран.
     val collapse = remember { derivedStateOf { collapseFraction(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, headerHeightPx) } }
     val collapseGeometry = remember(info.id) { ProfileCollapseGeometry() }
-    val windows = rememberSharedMediaWindows(info.id) { kind, from, newer -> sharedMessages?.invoke(kind, from, newer) ?: Result.failure(IllegalStateException()) }
+    val windows = key(attachments) {
+        rememberSharedMediaWindows(info.id) { kind, from, newer ->
+            if (attachments == ProfileAttachmentAccess.Unknown) Result.failure(IllegalStateException())
+            else sharedMessages?.invoke(kind, from, newer) ?: Result.failure(IllegalStateException())
+        }
+    }
     val openMessage: (Long) -> Unit = { id -> onOpenMessage(id, windows.topicOf(id)) }
-    val tabs = if (sharedMessages == null) emptyList() else GroupTab.entries
-    var selectedTab by rememberSaveable(info.id) { mutableStateOf<GroupTab?>(null) }
+    val tabs = if (sharedMessages == null || attachments == ProfileAttachmentAccess.Unknown) emptyList() else GroupTab.entries
+    var selectedTab by rememberSaveable(info.id, attachments) { mutableStateOf<GroupTab?>(null) }
     var detailsExpanded by rememberSaveable(info.id) { mutableStateOf(false) }
     // Do not start a shared-message search until the user chooses an attachment tab.
     val activeTab = selectedTab?.takeIf { it in tabs }
-    var viewing by remember(info.id) { mutableStateOf<Long?>(null) }
+    var viewing by remember(info.id, attachments) { mutableStateOf<Long?>(null) }
     val window = activeTab?.kind?.let { windows.getValue(it) }
     val title = info.title.ifBlank { stringResource(R.string.user_name_unknown) }
     val compactStatus = info.profileSubtitleLine(lastSeenStyle)
-    val details = profileRows(context, info, withSharedCounts = sharedMessages == null)
+    val intro = if (horizon) profileIntroRows(context, info) else emptyList()
+    val details = profileRows(context, info, withSharedCounts = sharedMessages == null, includeIntro = !horizon)
     val hasDetails = details.isNotEmpty() || chatLibrary != null
     val canManage = onManage != null && info.groupAdmin?.canManageAnything == true
+    val hasSecondaryInfo = hasDetails || canManage || onStatistics != null
     val tabsIndex = 1 // The identity is the only lazy item before the sticky attachment strip.
     val nearEnd by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.let { it.index >= listState.layoutInfo.totalItemsCount - PREFETCH_ROWS } ?: true } }
     // Пока список дошёл до конца вкладки, грузим её страницы; первая страница вкладки грузится тем же путём.
     if (window != null) LaunchedEffect(window, nearEnd, window.messages.size, window.hasOlder) {
         if (nearEnd && window.hasOlder) window.loadOlder()
     }
-    Box(Modifier.fillMaxSize().glassScreenBackground(design, palette.screen).windowInsetsPadding(WindowInsets.safeDrawing)) {
+    Box(
+        Modifier.fillMaxSize().glassScreenBackground(design, palette.screen).windowInsetsPadding(chatProfilePaneInsets(horizon))
+            .onSizeChanged { viewportHeightPx = it.height }
+    ) {
     Column(Modifier.fillMaxSize()) {
-        GroupProfileToolbar(title, collapse, info, compactStatus, observeFile, downloadFile, collapseGeometry = collapseGeometry, onBack = onBack, onDelete = onDelete, onDeleted = onDeleted, profileTransition = profileTransition)
+        GroupProfileToolbar(title, collapse, info, compactStatus, observeFile, downloadFile, collapseGeometry = collapseGeometry,
+            onBack = onBack, onDelete = onDelete, onDeleted = onDeleted, profileTransition = profileTransition,
+            horizonTone = if (horizon) chatProfileHeroTone(palette.screen, palette.accent) else null)
         if (state.isLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
         // Ошибку показываем над списком: в конце длинной вкладки она оказалась бы за сотнями строк.
         state.error?.let { error ->
@@ -160,10 +180,7 @@ internal fun GroupProfileScreen(
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(bottom = 28.dp)) {
             item(key = "header") {
-                Column(
-                    Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height }.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+                val avatarSlot: @Composable (Dp) -> Unit = { avatarSize ->
                     Box(
                         Modifier
                             .graphicsLayer {
@@ -190,71 +207,123 @@ internal fun GroupProfileScreen(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        TelegramAvatar(info.initials, palette.accent, 112.dp, info.photo, observeFile, downloadFile,
+                        TelegramAvatar(info.initials, palette.accent, avatarSize, info.photo, observeFile, downloadFile,
                             Modifier.clearAndSetSemantics {})
                     }
-                    Spacer(Modifier.height(16.dp))
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(title, color = palette.textPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .graphicsLayer {
-                                    alpha = expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady) *
-                                        (profileTransition?.headerVisibility() ?: 1f)
+                }
+                val titleSlot: @Composable () -> Unit = {
+                    Text(title, color = palette.textPrimary, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                alpha = expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady) *
+                                    (profileTransition?.headerVisibility() ?: 1f)
+                            }
+                            .onGloballyPositioned { coordinates ->
+                                val bounds = coordinates.boundsInWindow()
+                                val scrollOffset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
+                                val zeroBounds = bounds.translate(0f, scrollOffset)
+                                if (listState.firstVisibleItemIndex == 0) collapseGeometry.expandedTitleAtZero = zeroBounds
+                                if (profileTransition != null && transitionFingerprint != null) {
+                                    val visualBounds = collapseGeometry.compactTitle?.let { compact ->
+                                        if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
+                                    } ?: bounds
+                                    profileTransition.reportTitle(visualBounds, transitionFingerprint)
                                 }
-                                .onGloballyPositioned { coordinates ->
-                                    val bounds = coordinates.boundsInWindow()
-                                    val scrollOffset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
-                                    val zeroBounds = bounds.translate(0f, scrollOffset)
-                                    if (listState.firstVisibleItemIndex == 0) collapseGeometry.expandedTitleAtZero = zeroBounds
-                                    if (profileTransition != null && transitionFingerprint != null) {
-                                        val visualBounds = collapseGeometry.compactTitle?.let { compact ->
-                                            if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
-                                        } ?: bounds
-                                        profileTransition.reportTitle(visualBounds, transitionFingerprint)
-                                    }
+                            }
+                            .semantics { heading() })
+                }
+                val statusSlot: @Composable () -> Unit = {
+                    Box(
+                        Modifier
+                            .graphicsLayer {
+                                alpha = expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady) *
+                                    (profileTransition?.headerVisibility() ?: 1f)
+                            }
+                            .onGloballyPositioned { coordinates ->
+                                val bounds = coordinates.boundsInWindow()
+                                val scrollOffset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
+                                val zeroBounds = bounds.translate(0f, scrollOffset)
+                                if (listState.firstVisibleItemIndex == 0) collapseGeometry.expandedStatusAtZero = zeroBounds
+                                if (profileTransition != null && transitionFingerprint != null) {
+                                    val visualBounds = collapseGeometry.compactStatus?.let { compact ->
+                                        if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
+                                    } ?: bounds
+                                    profileTransition.reportStatus(visualBounds, transitionFingerprint)
                                 }
-                                .semantics { heading() })
-                        Spacer(Modifier.height(4.dp))
-                        Box(
-                            Modifier
-                                .graphicsLayer {
-                                    alpha = expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady) *
-                                        (profileTransition?.headerVisibility() ?: 1f)
-                                }
-                                .onGloballyPositioned { coordinates ->
-                                    val bounds = coordinates.boundsInWindow()
-                                    val scrollOffset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
-                                    val zeroBounds = bounds.translate(0f, scrollOffset)
-                                    if (listState.firstVisibleItemIndex == 0) collapseGeometry.expandedStatusAtZero = zeroBounds
-                                    if (profileTransition != null && transitionFingerprint != null) {
-                                        val visualBounds = collapseGeometry.compactStatus?.let { compact ->
-                                            if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
-                                        } ?: bounds
-                                        profileTransition.reportStatus(visualBounds, transitionFingerprint)
-                                    }
-                                }
-                        ) {
-                            ProfileSubtitle(info, lastSeenStyle)
+                            }
+                    ) {
+                        ProfileSubtitle(info, lastSeenStyle)
+                    }
+                }
+                val badgeSlot: @Composable () -> Unit = {
+                    Box(Modifier.graphicsLayer {
+                        alpha = expandedBadgesAlpha(collapse.value) * (profileTransition?.headerVisibility() ?: 1f)
+                    }) {
+                        ProfileBadges(info)
+                    }
+                }
+                val actionSlot: (@Composable () -> Unit)? = if (!showChatReturnAction) null
+                    else if (horizon) ({ ChatProfileHeroActions(info.kind, onBack, chatMuted, onToggleChatMute) })
+                    else ({ ChatProfileReturnAction(info.kind, onClick = onBack) })
+                val header = Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height }
+                if (horizon) {
+                    Column(header) {
+                        ChatProfileFrame(
+                            avatar = avatarSlot, title = titleSlot,
+                            status = statusSlot.takeIf { compactStatus.isNotBlank() },
+                            badges = badgeSlot.takeIf { info.isVerified || info.isPremium },
+                            primaryAction = actionSlot, viewportHeight = viewportHeight,
+                            profileAudioPlayback = profileAudioPlayback,
+                            coverMotionPermitted = {
+                                !parentCoverBlocked && !state.isLoading && state.error == null && activeTab == null &&
+                                    viewing == null && collapse.value <= 0f &&
+                                    profileTransition?.flightActive() != true && (profileTransition?.headerVisibility() ?: 1f) >= 1f
+                            },
+                        )
+                        ChatProfileIntroDetails(intro)
+                        if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
+                        else if (!state.isLoading) ProfileMembersHidden()
+                        // The optional details/management stay above the sticky tabs, not behind paged history.
+                        if (tabs.isNotEmpty() && hasSecondaryInfo) {
+                            ProfileDetailsLink(detailsExpanded) { detailsExpanded = !detailsExpanded }
                         }
-                        Box(Modifier.graphicsLayer {
-                            alpha = expandedBadgesAlpha(collapse.value) * (profileTransition?.headerVisibility() ?: 1f)
-                        }) {
-                            ProfileBadges(info)
+                        if (hasSecondaryInfo && (tabs.isEmpty() || detailsExpanded)) {
+                            if (canManage && onManage != null) GroupManagementEntry(info.kind, onManage)
+                            if (onStatistics != null) GroupStatisticsEntry(onStatistics)
+                            ProfileRowsCard(details, onOpenMessageEntity)
+                            chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
                         }
                     }
-                    if (showChatReturnAction) {
-                        Spacer(Modifier.height(14.dp))
-                        ChatProfileReturnAction(info.kind, onClick = onBack)
+                } else {
+                    Column(
+                        header.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        avatarSlot(112.dp)
+                        Spacer(Modifier.height(16.dp))
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            titleSlot()
+                            Spacer(Modifier.height(4.dp))
+                            statusSlot()
+                            badgeSlot()
+                        }
+                        if (actionSlot != null) {
+                            Spacer(Modifier.height(14.dp))
+                            actionSlot()
+                        }
                     }
                 }
             }
             if (tabs.isNotEmpty()) {
                 stickyHeader(key = "tabs") {
-                    GroupTabRow(
-                        tabs = tabs, selected = activeTab,
-                        countText = { tab -> info.sharedCounts?.countOf(tab.kind)?.toString() },
-                        onSelect = { tab ->
-                            if (activeTab != tab) {
+                    ProfileAttachmentTabs(
+                        kinds = tabs.map { it.kind }, selected = activeTab?.kind, counts = info.sharedCounts,
+                        modifier = Modifier.background(palette.screen),
+                        compact = compactChatProfileAttachments(viewportHeight),
+                        horizonStyle = horizon,
+                        onSelect = { kind ->
+                            val tab = tabs.firstOrNull { it.kind == kind }
+                            if (tab != null && activeTab != tab) {
                                 selectedTab = tab
                                 // Switch from deep in one tab without leaving the next tab offscreen.
                                 scope.launch { if (listState.firstVisibleItemIndex >= tabsIndex) listState.scrollToItem(tabsIndex) }
@@ -263,8 +332,13 @@ internal fun GroupProfileScreen(
                     )
                 }
             }
-            if (info.canListMembers || !state.isLoading || (hasDetails && tabs.isNotEmpty()) ||
-                onStatistics != null || canManage
+            if (horizon && activeTab != null && window != null) {
+                sharedItems(activeTab.kind, info.id, window, observeFile, downloadFile, confirmExport, onContentOpened,
+                    onOpenMedia = { viewing = it }, onOpenMessage = openMessage, onRetry = { scope.launch { window.loadOlder() } },
+                    access = attachments, autoDownloadFile = autoDownloadFile, onOpenMessageEntity = onOpenMessageEntity)
+            }
+            if (!horizon && (info.canListMembers || !state.isLoading || (hasDetails && tabs.isNotEmpty()) ||
+                    onStatistics != null || canManage)
             ) item(key = "group_shortcuts") {
                 Column {
                     if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
@@ -276,14 +350,14 @@ internal fun GroupProfileScreen(
                     if (onStatistics != null) GroupStatisticsEntry(onStatistics)
                 }
             }
-            if (hasDetails && (tabs.isEmpty() || detailsExpanded)) item(key = "group_details") {
+            if (!horizon && hasDetails && (tabs.isEmpty() || detailsExpanded)) item(key = "group_details") {
                 Column {
                     ProfileRowsCard(details, onOpenMessageEntity)
                     chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
                 }
             }
-            if (activeTab != null && window != null) {
-                sharedItems(activeTab.kind, info.id, window, observeFile, downloadFile, confirmExport, onContentOpened, onOpenMedia = { viewing = it }, onOpenMessage = openMessage, onRetry = { scope.launch { window.loadOlder() } }, autoDownloadFile = autoDownloadFile, onOpenMessageEntity = onOpenMessageEntity)
+            if (!horizon && activeTab != null && window != null) {
+                sharedItems(activeTab.kind, info.id, window, observeFile, downloadFile, confirmExport, onContentOpened, onOpenMedia = { viewing = it }, onOpenMessage = openMessage, onRetry = { scope.launch { window.loadOlder() } }, access = attachments, autoDownloadFile = autoDownloadFile, onOpenMessageEntity = onOpenMessageEntity)
             }
         }
     }
@@ -306,7 +380,7 @@ internal fun GroupProfileScreen(
         chatId = info.id,
         observeFile = observeFile, downloadFile = downloadFile, onOpenMessage = openMessage,
         confirmExport = confirmExport, messageRights = messageRights, forwardMessage = forwardMessage, chats = chats,
-        onContentOpened = onContentOpened, autoDownloadFile = autoDownloadFile,
+        onContentOpened = onContentOpened, autoDownloadFile = autoDownloadFile, access = attachments,
         loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository)
 }
 
@@ -336,7 +410,8 @@ private fun GroupProfileToolbar(
     collapseGeometry: ProfileCollapseGeometry,
     onBack: () -> Unit,
     onDelete: suspend () -> Result<Unit>, onDeleted: () -> Unit,
-    profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null
+    profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null,
+    horizonTone: Color? = null,
 ) {
     val palette = beyGramPalette()
     ProfileToolbar(
@@ -350,7 +425,8 @@ private fun GroupProfileToolbar(
                 Modifier.clearAndSetSemantics {})
         },
         collapseGeometry = collapseGeometry,
-        transition = profileTransition
+        transition = profileTransition,
+        horizonTone = horizonTone,
     ) {
         ChatInfoMenu(
             canBlock = false, canReport = false, isBlocked = false, canDelete = true,
@@ -360,38 +436,12 @@ private fun GroupProfileToolbar(
     }
 }
 
-/** Полоска вкладок. Закрепляется сверху, когда список прокручен до неё; на узком экране прокручивается по горизонтали. */
-@Composable
-private fun GroupTabRow(tabs: List<GroupTab>, selected: GroupTab?, countText: (GroupTab) -> String?, onSelect: (GroupTab) -> Unit) {
-    val palette = beyGramPalette()
-    Row(
-        Modifier.fillMaxWidth().background(palette.screen).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        tabs.forEach { tab ->
-            val isSelected = tab == selected
-            Row(
-                Modifier.clip(RoundedCornerShape(percent = 50))
-                    .background(if (isSelected) palette.accentSoft else palette.surface2)
-                    .heightIn(min = 48.dp)
-                    .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(tab) })
-                    .testTag("chat_profile_attachment_${tab.name.lowercase()}")
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(stringResource(tab.titleRes()), color = if (isSelected) palette.accentInk else palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                countText(tab)?.let { Text(it, color = if (isSelected) palette.accentInk else palette.textSecondary, fontSize = 13.sp, maxLines = 1) }
-            }
-        }
-    }
-}
-
 /** Вкладка вложений: сетка для «Медиа», строки для остальных. Пустая вкладка показывает загрузку, пустоту или ошибку. */
 private fun LazyListScope.sharedItems(
     kind: SharedMediaKind, chatId: Long, window: SharedMediaWindow,
     observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit, confirmExport: suspend (Long) -> Boolean,
     onContentOpened: (Long) -> Unit, onOpenMedia: (Long) -> Unit, onOpenMessage: (Long) -> Unit, onRetry: () -> Unit,
+    access: ProfileAttachmentAccess,
     autoDownloadFile: ((AutoDownloadRequest) -> Unit)? = null,
     onOpenMessageEntity: ((MessageEntityLink) -> Unit)? = null
 ) {
@@ -403,16 +453,21 @@ private fun LazyListScope.sharedItems(
         }
         return
     }
-    if (kind == SharedMediaKind.Media) {
+    if (!access.allowsInline) {
+        // No thumbnails, media actions, links or playback in an unauthorized profile preview.
+        items(shown, key = { it.id }) { message ->
+            ProfileRestrictedAttachmentRow(messageId = message.id, onOpenMessage = onOpenMessage)
+        }
+    } else if (kind == SharedMediaKind.Media) {
         items(shown.chunked(GRID_COLUMNS), key = { row -> row.first().id }) { row ->
-            SharedMediaGridRow(row, observeFile, downloadFile, onOpenMedia, onOpenMessage)
+            SharedMediaGridRow(row, access, observeFile, downloadFile, onOpenMedia, onOpenMessage)
         }
     } else {
         items(shown, key = { it.id }) { message ->
             if (kind == SharedMediaKind.Music) {
-                message.media?.let { SharedMusicRow(chatId, shown, message, it, observeFile, downloadFile, onOpenMessage, autoDownloadFile) }
+                message.media?.let { SharedMusicRow(chatId, shown, message, it, observeFile, downloadFile, onOpenMessage, autoDownloadFile, protectedContent = !access.allowsInline) }
             } else {
-                SharedMediaRowItem(kind, chatId, message, observeFile, downloadFile, confirmExport, onContentOpened, onOpenMessage, onOpenMessageEntity)
+                SharedMediaRowItem(kind, chatId, message, observeFile, downloadFile, confirmExport, onContentOpened, onOpenMessage, onOpenMessageEntity, protectedContent = !access.allowsInline)
             }
         }
     }
@@ -422,23 +477,22 @@ private fun LazyListScope.sharedItems(
 /** Ряд сетки «Медиа»: до трёх ячеек. Недостающие места заполняются пустыми весами, чтобы ячейки не растягивались. */
 @Composable
 private fun SharedMediaGridRow(
-    row: List<ChatMessage>, observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit,
+    row: List<ChatMessage>, access: ProfileAttachmentAccess,
+    observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit,
     onOpenMedia: (Long) -> Unit, onOpenMessage: (Long) -> Unit
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 1.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         row.forEach { message ->
-            message.media?.let { media ->
-                SharedMediaCell(media, observeFile, downloadFile, onClick = { if (media.isSecret) onOpenMessage(message.id) else onOpenMedia(message.id) }, modifier = Modifier.weight(1f))
+            val media = message.media
+            if (media != null && access.allowsInlineMessage(message)) {
+                SharedMediaCell(media, observeFile, downloadFile, onClick = { onOpenMedia(message.id) }, modifier = Modifier.weight(1f))
+            } else {
+                Box(Modifier.weight(1f)) {
+                    ProfileRestrictedAttachmentRow(messageId = message.id, onOpenMessage = onOpenMessage)
+                }
             }
         }
         repeat(GRID_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 
-private fun GroupTab.titleRes(): Int = when (this) {
-    GroupTab.Media -> R.string.profile_shared_media
-    GroupTab.Files -> R.string.profile_shared_files
-    GroupTab.Links -> R.string.profile_shared_links
-    GroupTab.Voice -> R.string.profile_shared_voice
-    GroupTab.Music -> R.string.profile_shared_music
-}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_sections_title">Attachments</string>
+    <string name="profile_sections_more">More attachments</string>
+    <string name="profile_sections_open_in_chat">Open in chat</string>
+</resources>

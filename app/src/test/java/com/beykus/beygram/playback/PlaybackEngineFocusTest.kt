@@ -229,6 +229,59 @@ class PlaybackEngineFocusTest {
     }
 
     @Test
+    fun requestedUiQueueItemNeverTogglesAReplacementTrackOrAnotherAccount() = withRestoredMusic { context, player ->
+        val previousAccount = engine.activeAccount()
+        val account = previousAccount ?: "foreground-focus-test"
+        val current = engine.state.value.item!!
+        val requested = current.copy(key = "profile|$account|42|123", title = "Profile track", origin = null, accountId = account, fileId = 123)
+        val audio = shadowOf(context.getSystemService(AudioManager::class.java))
+        fun sourceFor(accountId: String) = PlaybackQueueSource(
+            accountId = accountId,
+            observeFile = { MutableStateFlow(MediaFileState(id = it)) },
+            download = {},
+            loadMore = null,
+        )
+        val source = sourceFor(account)
+        try {
+            engine.setActiveAccount(account)
+            val otherAccount = "$account-other"
+            val foreign = requested.copy(key = "profile|$otherAccount|42|123", accountId = otherAccount)
+            engine.controlQueueItemFromUi(context, listOf(foreign), 0, sourceFor(otherAccount), pauseRequested = false)
+            assertEquals(current.key, engine.state.value.item?.key)
+            assertFalse(player.playWhenReady)
+
+            // A queued Pause refers to the displayed profile item, not the now-active replacement.
+            audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            engine.togglePlayPauseFromUi()
+            assertTrue(player.playWhenReady)
+            engine.controlQueueItemFromUi(context, listOf(requested), 0, source, pauseRequested = true)
+            assertEquals(current.key, engine.state.value.item?.key)
+            assertTrue(player.playWhenReady)
+
+            // An explicit Play/chooser may deliberately start that profile item. Repeating Play
+            // while it is active must not turn it back off.
+            repeat(2) {
+                engine.controlQueueItemFromUi(context, listOf(requested), 0, source, pauseRequested = false)
+                assertEquals(requested.key, engine.state.value.item?.key)
+                assertTrue(player.playWhenReady)
+            }
+            repeat(2) {
+                engine.controlQueueItemFromUi(context, listOf(requested), 0, source, pauseRequested = true)
+                assertEquals(requested.key, engine.state.value.item?.key)
+                assertFalse(player.playWhenReady)
+            }
+
+            audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            engine.controlQueueItemFromUi(context, listOf(requested), 0, source, pauseRequested = false)
+            assertTrue(player.playWhenReady)
+            assertEquals(requested.key, engine.state.value.item?.key)
+        } finally {
+            // withRestoredMusic owns engine stop/teardown; this test only added the account selection.
+            field("activeAccountId").set(engine, previousAccount)
+        }
+    }
+
+    @Test
     fun foregroundPlayExplainsTransientFocusWaitAndResumesOnGain() = withRestoredMusic { context, player ->
         val audio = shadowOf(context.getSystemService(AudioManager::class.java))
         val app = shadowOf(context)
