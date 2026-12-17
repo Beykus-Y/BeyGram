@@ -56,6 +56,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.beykus.beygram.playback.PlaybackState
 import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.styledShape
@@ -65,6 +66,10 @@ import com.beykus.beygram.ui.motion.MotionCategory
 import com.beykus.beygram.ui.motion.MotionSettings
 import com.beykus.beygram.ui.motion.rememberAutoplayEligible
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 /** Measured in the actual detail pane, not the full Android window. Text and actions are never height-clamped. */
 internal data class ChatProfileHorizonGeometry(val avatar: Dp, val artworkHeight: Dp, val sideInset: Dp)
@@ -99,6 +104,7 @@ internal fun ChatProfileFrame(
     onIdentityHeightPx: (Int) -> Unit = {},
     // The host knows its in-window overlays and flights. Missing proof means a static cover.
     coverMotionPermitted: (() -> Boolean)? = null,
+    profileAudioPlaying: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val fontScale = LocalDensity.current.fontScale
@@ -121,6 +127,7 @@ internal fun ChatProfileFrame(
                     ChatProfileHorizonCover(
                         modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(geometry.artworkHeight).clip(coverShape),
                         matte = matte, accent = palette.accent, coverMotionPermitted = coverMotionPermitted,
+                        profileAudioPlaying = profileAudioPlaying,
                     )
                     avatar(geometry.avatar)
                 }
@@ -152,6 +159,7 @@ private fun ChatProfileHorizonCover(
     matte: Color,
     accent: Color,
     coverMotionPermitted: (() -> Boolean)?,
+    profileAudioPlaying: Boolean,
 ) {
     val permit = rememberUpdatedState(coverMotionPermitted)
     // The host can read collapse position and flight/overlay state. Only a Boolean transition
@@ -164,8 +172,10 @@ private fun ChatProfileHorizonCover(
     val sdk = Build.VERSION.SDK_INT
     val hardware = view.isHardwareAccelerated
     val platformSupported = sdk >= 33 && hardware
-    val saver = if (platformSupported && coverMotionPermitted != null) profileHorizonPowerSaver() else true
-    val potentiallyActive = profileCoverMotionAllowed(sdk, hardware, hostPermitted, focused, saver, reducedMotion, motion)
+    val saver = if (platformSupported && coverMotionPermitted != null && profileAudioPlaying) profileHorizonPowerSaver() else true
+    val potentiallyActive = profileCoverMotionAllowed(
+        sdk, hardware, hostPermitted, focused, saver, reducedMotion, motion, profileAudioPlaying,
+    )
     val autoplay = if (potentiallyActive) rememberAutoplayEligible(category = MotionCategory.Chats) else null
     val visible = autoplay?.eligible?.value == true
     val attempt = remember(platformSupported, accent) { mutableStateOf(false) }
@@ -250,9 +260,28 @@ internal const val PROFILE_COVER_FRAME_DELAY_MILLIS = 70L
 
 internal fun profileCoverMotionAllowed(
     sdk: Int, hardware: Boolean, permitted: Boolean, focused: Boolean, saver: Boolean,
-    reducedMotion: Boolean, motion: MotionSettings,
-): Boolean = sdk >= 33 && hardware && permitted && focused && !saver &&
+    reducedMotion: Boolean, motion: MotionSettings, profileAudioPlaying: Boolean,
+): Boolean = sdk >= 33 && hardware && permitted && focused && !saver && profileAudioPlaying &&
     motion.intensityPercent > 0 && AutoplayVisibility.motionAllows(motion, reducedMotion, MotionCategory.Chats)
+
+/**
+ * The optional cover consumes only whether a currently loaded track of this owner and account is
+ * playing. The existing profile projection uses the engine's audible state, not its Play intent or
+ * progress (which also excludes buffering and suspended focus). This adapter never starts playback,
+ * inspects audio, or accesses a file. An eligible host may collect its one Boolean with lifecycle.
+ */
+internal fun profileCoverAudiblePlayback(
+    playback: Flow<PlaybackState>,
+    accountId: String,
+    ownerId: Long,
+    loadedFileIds: Collection<Int>,
+): Flow<Boolean> {
+    if (accountId.isBlank() || ownerId <= 0L) return flowOf(false)
+    val exactKeys = loadedFileIds.asSequence().filter { it > 0 }
+        .map { profileAudioPlaybackKey(accountId, ownerId, it) }.toSet()
+    if (exactKeys.isEmpty()) return flowOf(false)
+    return profileMusicPlaybackView(playback, exactKeys).map { it.playing }.distinctUntilChanged()
+}
 
 internal fun advanceProfileCoverPhase(phase: Float, elapsedNanos: Long, speed: Float): Float {
     val seconds = (elapsedNanos / 1e9f).coerceIn(0f, 0.10f)
