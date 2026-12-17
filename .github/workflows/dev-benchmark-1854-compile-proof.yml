@@ -1,0 +1,104 @@
+name: 'Dev benchmark compile proof #1854'
+
+on:
+  push:
+    branches: [qa/baseline-compile-proof-1854]
+
+permissions:
+  contents: read
+
+env:
+  FIXTURE_HEAD: fcaab4d3e5e2a0acf2d7b791e559fae3c4b7f1f0
+  WORKFLOW_PATH: .github/workflows/dev-benchmark-1854-compile-proof.yml
+
+jobs:
+  benchmark-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+
+      - name: Verify exact application source snapshot
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$FIXTURE_HEAD"
+          test "$(git diff --name-only "$FIXTURE_HEAD" HEAD)" = "$WORKFLOW_PATH"
+          test "$(git status --porcelain)" = ""
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: true
+          gradle-home-cache-excludes: caches/build-cache-1
+
+      - name: Prepare local build tools (no AVD or ADB)
+        run: |
+          set -euo pipefail
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+          ndk=$(sed -n 's/.*ndkVersion = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          test -n "$ndk"
+          "$sdkmanager" --install "platforms;android-36.1" "ndk;$ndk" "cmake;4.1.2"
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup target add --toolchain 1.95.0 aarch64-linux-android
+          echo "${sdkmanager%/sdkmanager}" >> "$GITHUB_PATH"
+
+      - name: Build only the isolated devBenchmark package with empty service config
+        env:
+          BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
+          BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'telegramApiId=0' 'telegramApiHash=' 'diagnosticsApiBaseUrl=' > secrets.properties
+          ./gradlew --no-daemon --no-configuration-cache \
+            -PallowMissingTelegramCredentials=true -PtelegramApiId=0 -PtelegramApiHash= -PdiagnosticsApiBaseUrl= \
+            :app:assembleDevBenchmark
+
+      - name: Check compiled fixture and final package metadata
+        run: |
+          set -euo pipefail
+          fixture=com.beykus.beygram.benchmarkfixture.ChatProfileFixtureActivity
+          mapfile -t apks < <(find app/build/outputs/apk/dev/benchmark -maxdepth 1 -type f -name '*.apk')
+          test "${#apks[@]}" = 1
+          apk="${apks[0]}"
+          test "$(apkanalyzer manifest application-id "$apk")" = com.beykus.beygram.dev.benchmark
+          test "$(apkanalyzer manifest debuggable "$apk")" = false
+          mkdir -p evidence
+          apkanalyzer manifest print "$apk" > evidence/manifest.xml
+          apkanalyzer dex packages --defined-only "$apk" > "$RUNNER_TEMP/benchmark-dex.txt"
+          grep -F "$fixture" "$RUNNER_TEMP/benchmark-dex.txt" > evidence/fixture-dex-symbols.txt
+          python3 - evidence/manifest.xml "$fixture" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          namespace = "{http://schemas.android.com/apk/res/android}"
+          app = ET.parse(sys.argv[1]).find("application")
+          assert app is not None, "application node absent"
+          profile = app.find("profileable")
+          assert profile is not None and profile.get(namespace + "shell") == "true", "not profileable by shell"
+          candidates = [a for a in app.findall("activity") if a.get(namespace + "name") == sys.argv[2]]
+          assert len(candidates) == 1, "missing or duplicate fixture"
+          activity = candidates[0]
+          assert activity.get(namespace + "permission") == "android.permission.DUMP", "fixture is not shell-permission gated"
+          assert activity.get(namespace + "exported") == "true" and not activity.findall("intent-filter"), "unexpected fixture routing"
+          PY
+          {
+            printf 'exact_fixture_commit=%s\nworkflow_commit=%s\napk_bytes=%s\n' "$FIXTURE_HEAD" "$(git rev-parse HEAD)" "$(stat -c %s "$apk")"
+            sha256sum "$apk"
+            printf 'variant=com.beykus.beygram.dev.benchmark\ndebuggable=false\nprofileable_shell=true\nfixture_manifest_and_dex=verified\ninstalled=false\n'
+          } | tee evidence/verification.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dev-benchmark-1854-compile-evidence
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7
