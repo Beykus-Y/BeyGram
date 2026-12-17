@@ -185,6 +185,14 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
             )
         }
         val actionProof = intent.getBooleanExtra("actionsProof", false)
+        val longAbout = intent.getBooleanExtra("longAbout", false)
+        val secretRouteProof = intent.getBooleanExtra("secretRouteProof", false)
+        require(!(longAbout || secretRouteProof) || (
+            actionProof && newHero && fixture == "user" && isProtected == false && musicMode == "compact"
+        )) { "Extended profile evidence requires the authorized offline sample peer" }
+        if (longAbout || secretRouteProof) {
+            Log.i("BGProfileActionFixture", "extended offline sample longAbout=$longAbout secretRouteProof=$secretRouteProof")
+        }
         val requestedStyle = intent.getStringExtra("style")
         require(!actionProof || music != null) { "Profile style proof uses only local offline fixtures" }
         require(requestedStyle == null || actionProof)
@@ -236,7 +244,8 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                     Surface(Modifier.fillMaxSize()) {
                         if (coverProof == null) {
                             Demo(kind, canList, withAttachments, own, saved, newHero, isProtected,
-                                revokeInMembers = fixture == "revoked", music = music, actionProof = actionProof)
+                                revokeInMembers = fixture == "revoked", music = music, actionProof = actionProof,
+                                longAbout = longAbout, secretRouteProof = secretRouteProof)
                         } else {
                             CoverPlaybackDemo(coverProof)
                         }
@@ -251,10 +260,11 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
     private fun Demo(
         kind: ProfileKind, initialCanList: Boolean, withAttachments: Boolean, own: Boolean, saved: Boolean, newHero: Boolean,
         isProtected: Boolean?, revokeInMembers: Boolean, music: MusicProof?, actionProof: Boolean,
+        longAbout: Boolean, secretRouteProof: Boolean,
     ) {
         var canList by rememberSaveable(kind, initialCanList) { mutableStateOf(initialCanList) }
         val counts = if (withAttachments && isProtected != null) SharedCounts(1, 1, 1, 0, 0) else null
-        val peer = remember(kind, canList, withAttachments, own, saved, counts, music) {
+        val peer = remember(kind, canList, withAttachments, own, saved, counts, music, longAbout) {
             when (kind) {
                 ProfileKind.Group -> ProfileInfo(201L, "Команда «Маяк»", kind, memberCount = 42, canListMembers = canList,
                     bio = "Обсуждаем дизайн, релизы и идеи для следующей недели.",
@@ -267,7 +277,9 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                     firstName = "Лена", username = "my_lighthouse_sample", status = ProfilePresence.Online,
                     bio = "Личный профиль для проверки навигации.", ownIdentityKnown = true, isSelf = true, sharedCounts = counts)
                 else ProfileInfo(203L, "Лена Волкова", kind, firstName = "Лена", username = "lena_sample",
-                    status = ProfilePresence.Online, bio = "Дизайн и короткие записки о путешествиях.", ownIdentityKnown = true,
+                    status = ProfilePresence.Online,
+                    bio = if (longAbout) LONG_SAMPLE_ABOUT else "Дизайн и короткие записки о путешествиях.",
+                    ownIdentityKnown = true,
                     phone = "+1 202 555 0146", commonGroupCount = 5, sharedCounts = counts)
             }.let { info -> if (music == null) info else info.copy(profileAudios = music.tracks) }
         }
@@ -345,7 +357,18 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                         check(profileId == peer.id)
                         Log.i("BGProfileActionFixture", "gift chooser route peer=$profileId; no send or transaction")
                     },
-                    startSecretChat = { error("Offline fixture never starts a secret chat") },
+                    // Intent-gated simulation of the real confirmation/dispatch only: never calls any service.
+                    startSecretChat = { requestedPeerId ->
+                        check(secretRouteProof && actionProof && newHero && !own && !saved)
+                        check(isProtected == false && kind == ProfileKind.Person && music?.mode == "compact")
+                        check(peer.id == 203L && requestedPeerId == peer.id)
+                        Log.i("BGProfileActionFixture", "secret confirmed peer=$requestedPeerId; offline synthetic result")
+                        Result.success(SAMPLE_SECRET_ROUTE)
+                    },
+                    onSecretChatOpened = { routeId ->
+                        check(secretRouteProof && peer.id == 203L && routeId == SAMPLE_SECRET_ROUTE)
+                        Log.i("BGProfileActionFixture", "secret delivered route=$routeId; no Telegram chat created")
+                    },
                     sharedMessages = if (withAttachments) { kind, anchor, newer ->
                         check(isProtected != null) { "Unknown capability attempted a shared message request" }
                         loadOfflineAttachments(peer.id, kind, anchor, newer, restricted = isProtected != false)
@@ -649,6 +672,12 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
     )
 
     private companion object {
+        const val LONG_SAMPLE_ABOUT = "Дизайн и короткие записки о путешествиях. По выходным рисую карты " +
+            "горных маршрутов, собираю фотографии маяков и записываю звуки у моря. " +
+            "Тихие тропы и маленькие музеи нравятся больше туристических площадей. " +
+            "В этом вымышленном профиле все сведения принадлежат только тестовой записи. " +
+            "В конце истории снова зажигается маяк."
+        const val SAMPLE_SECRET_ROUTE = 9_030L
         const val PHOTO_ID = 501
         const val MUSIC_ACCOUNT = "offline-profile-music"
         const val MUSIC_FOREIGN_ACCOUNT = "offline-profile-music-other"
