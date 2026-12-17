@@ -1217,4 +1217,6 @@
     <string name="settings_chat_list_stories">Storys in der Chatliste</string>
     <string name="settings_chat_list_stories_detail">Story-Leiste über den Chats anzeigen</string>
     <string name="message_edit_target_unavailable">Nachricht nicht verfügbar. Speichern ist derzeit nicht möglich.</string>
+    <string name="profile_group_about">Über die Gruppe</string>
+    <string name="profile_group_hide_details">Details ausblenden</string>
 </resources>

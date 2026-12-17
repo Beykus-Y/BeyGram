@@ -1,11 +1,20 @@
 package com.beykus.beygram.ui.screens.profile
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -40,16 +49,43 @@ internal fun ChatProfileReturnAction(kind: ProfileKind, enabled: Boolean = true,
     }
 }
 
-/** Counts from TDLib are optional; the preview size is never a substitute for the total. */
+/** One public entry; an unavailable total is never inferred from cached members. */
 @Composable
 internal fun ProfileMembersLink(memberCount: Int?, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chat_profile_all_members")) {
-        Text(
-            text = if (memberCount != null) stringResource(R.string.profile_members_all, memberCount)
-                else stringResource(R.string.profile_members_all_unknown),
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-        )
+    val label = if (memberCount != null) stringResource(R.string.profile_members_all, memberCount)
+        else stringResource(R.string.profile_members_all_unknown)
+    ProfileShortcut(label, "chat_profile_all_members", onClick) {
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(22.dp))
+    }
+}
+
+@Composable
+internal fun ProfileMembersHidden() {
+    Text(
+        stringResource(R.string.profile_members_hidden), color = beyGramPalette().textSecondary, fontSize = 14.sp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+    )
+}
+
+@Composable
+internal fun ProfileDetailsLink(expanded: Boolean, onClick: () -> Unit) {
+    ProfileShortcut(
+        stringResource(if (expanded) R.string.profile_group_hide_details else R.string.profile_group_about),
+        "chat_profile_group_about", onClick,
+    ) {
+        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun ProfileShortcut(label: String, tag: String, onClick: () -> Unit, indicator: @Composable () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().profileCardSurface().heightIn(min = 48.dp).testTag(tag),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f).padding(end = 8.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            indicator()
+        }
     }
 }

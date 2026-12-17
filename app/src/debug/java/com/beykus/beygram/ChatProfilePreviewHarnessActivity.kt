@@ -1,6 +1,13 @@
 package com.beykus.beygram
 
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.util.Log
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -36,14 +43,20 @@ import com.beykus.beygram.data.appearance.ThemeMode
 import com.beykus.beygram.data.presence.LastSeenStyle
 import com.beykus.beygram.domain.UiText
 import com.beykus.beygram.domain.model.ChatMembersPage
+import com.beykus.beygram.domain.model.ChatMessage
 import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.MediaFileState
+import com.beykus.beygram.domain.model.MediaKind
+import com.beykus.beygram.domain.model.MessageMedia
+import com.beykus.beygram.domain.model.MessageSearchPage
 import com.beykus.beygram.domain.model.ProfileInfo
 import com.beykus.beygram.domain.model.ProfileKind
 import com.beykus.beygram.domain.model.ProfileMember
 import com.beykus.beygram.domain.model.ProfileMemberRole
 import com.beykus.beygram.domain.model.ProfilePresence
 import com.beykus.beygram.domain.model.ProfileState
+import com.beykus.beygram.domain.model.SharedCounts
+import com.beykus.beygram.domain.model.SharedMediaKind
 import com.beykus.beygram.ui.components.ChatAvatar
 import com.beykus.beygram.ui.design.rememberDesign
 import com.beykus.beygram.ui.motion.ChatProfileBackOrchestration
@@ -62,9 +75,18 @@ import com.beykus.beygram.ui.text.resolve
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.resolveTokens
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
+import java.util.Locale
 
 /** Debug-only, offline sample routes using the real headers, transition controller and profile/member screens. */
 class ChatProfilePreviewHarnessActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        // This Activity verifies the product's Russian strings without changing device/user settings.
+        super.attachBaseContext(newBase.createConfigurationContext(Configuration(newBase.resources.configuration).apply {
+            setLocale(Locale.forLanguageTag("ru-RU"))
+        }))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val mode = when (intent.getStringExtra("mode")) {
@@ -78,6 +100,8 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
             else -> ProfileKind.Person
         }
         val canList = kind != ProfileKind.Person && intent.getStringExtra("kind") != "hidden"
+        val withAttachments = kind == ProfileKind.Group && intent.getBooleanExtra("attachments", false)
+        if (withAttachments) createOfflinePhoto()
         val appearance = AppearanceConfig(mode = mode)
         val bar = if (mode == ThemeMode.Light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
             else SystemBarStyle.dark(Color.TRANSPARENT)
@@ -88,17 +112,20 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                 tokens = resolveTokens(appearance, systemDark = false),
                 design = rememberDesign(appearance),
             ) {
-                Surface(Modifier.fillMaxSize()) { Demo(kind, canList) }
+                Surface(Modifier.fillMaxSize()) { Demo(kind, canList, withAttachments) }
             }
         }
     }
 
     @Composable
-    private fun Demo(kind: ProfileKind, canList: Boolean) {
-        val peer = remember(kind, canList) {
+    private fun Demo(kind: ProfileKind, canList: Boolean, withAttachments: Boolean) {
+        val peer = remember(kind, canList, withAttachments) {
             when (kind) {
                 ProfileKind.Group -> ProfileInfo(201L, "Команда «Маяк»", kind, memberCount = 42, canListMembers = canList,
-                    bio = "Обсуждаем дизайн, релизы и идеи для следующей недели.")
+                    bio = "Обсуждаем дизайн, релизы и идеи для следующей недели.",
+                    memberPreview = if (withAttachments && canList) demoMembers else emptyList(),
+                    sharedCounts = if (withAttachments) SharedCounts(1, 1, 1, 0, 0) else null,
+                    isVerified = withAttachments)
                 ProfileKind.Channel -> ProfileInfo(202L, "Новости Маяка", kind, memberCount = 120, canListMembers = canList,
                     username = "lighthouse_sample", bio = "Обновления, анонсы и короткие заметки о разработке.")
                 else -> ProfileInfo(203L, "Лена Волкова", kind, firstName = "Лена", username = "lena_sample",
@@ -139,16 +166,21 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize()) {
             when (route) {
                 "profile" -> ProfileScreen(
-                    state = ProfileState(peer), isOwnProfile = false, observeFile = { file }, downloadFile = {},
+                    state = ProfileState(peer), isOwnProfile = false, observeFile = ::observeOfflineFile, downloadFile = {},
                     onBack = { route = "chat" }, onRefresh = {}, onEdit = {},
                     setPhoto = { error("Synthetic profile never uploads media") },
                     lastSeenStyle = LastSeenStyle.Relative, accountId = "offline-profile-sample",
-                    onMembers = { route = "members" }, onOpenUser = {},
+                    onMembers = { if (canList) route = "members" },
+                    sharedMessages = if (withAttachments) ::loadOfflineAttachments else null,
+                    autoDownloadFile = {},
                     profileTransition = target, showChatReturnAction = true,
                 )
                 "members" -> ChatMembersScreen(
                     loadPage = { offset, _ ->
-                        Result.success(if (offset == 0) ChatMembersPage(3, emptyList(), 2) else ChatMembersPage(3, listOf(laterMember), 1))
+                        Log.i("BGProfileFixture", "members offset=$offset allowed=$canList")
+                        check(canList)
+                        Result.success(if (withAttachments) ChatMembersPage(demoMembers.size, demoMembers.drop(offset), demoMembers.size - offset)
+                            else if (offset == 0) ChatMembersPage(3, emptyList(), 2) else ChatMembersPage(3, listOf(laterMember), 1))
                     },
                     observeFile = { file }, downloadFile = {}, onOpenUser = {}, onBack = { route = "profile" },
                 )
@@ -175,6 +207,61 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         }
     }
 
+    private fun observeOfflineFile(id: Int) = if (id == PHOTO_ID) photo else file
+
+    private suspend fun loadOfflineAttachments(kind: SharedMediaKind, anchor: Long, newer: Boolean): Result<MessageSearchPage> {
+        Log.i("BGProfileFixture", "attachment kind=$kind anchor=$anchor newer=$newer")
+        val message = when (kind) {
+            SharedMediaKind.Media -> ChatMessage(401L, 201L, "Макет маяка", "10:24", false, senderName = "Анна",
+                media = MessageMedia(MediaKind.Photo, PHOTO_ID, thumbnailFileId = PHOTO_ID, width = 600, height = 440))
+            SharedMediaKind.Files -> ChatMessage(402L, 201L, "", "10:26", false, senderName = "Максим",
+                media = MessageMedia(MediaKind.Document, 502, fileName = "План Маяка.pdf", mimeType = "application/pdf"))
+            SharedMediaKind.Links -> ChatMessage(403L, 201L, "https://example.invalid/lighthouse", "10:28", false, senderName = "Маша")
+            else -> null
+        }
+        return Result.success(MessageSearchPage(listOfNotNull(message.takeIf { anchor == 0L && !newer }), 0L))
+    }
+
+    /** A real local JPEG consumed by the production grid and viewer; not a photograph or a live attachment. */
+    private fun createOfflinePhoto() {
+        val target = File(cacheDir, "profile-fixture-lighthouse.jpg")
+        val bitmap = Bitmap.createBitmap(600, 440, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        fun fill(color: Int) { paint.color = color }
+        canvas.drawColor(Color.rgb(247, 207, 150))
+        fill(Color.rgb(255, 239, 190))
+        canvas.drawCircle(440f, 146f, 55f, paint)
+        fill(Color.rgb(106, 133, 159))
+        canvas.drawRect(0f, 256f, 600f, 440f, paint)
+        fill(Color.rgb(35, 64, 77))
+        canvas.drawPath(Path().apply {
+            moveTo(0f, 347f); lineTo(123f, 282f); lineTo(289f, 270f)
+            lineTo(350f, 343f); lineTo(600f, 400f); lineTo(600f, 440f); lineTo(0f, 440f); close()
+        }, paint)
+        fill(Color.rgb(245, 232, 222))
+        canvas.drawPath(Path().apply {
+            moveTo(168f, 282f); lineTo(188f, 123f); lineTo(236f, 123f); lineTo(251f, 282f); close()
+        }, paint)
+        fill(Color.rgb(188, 72, 70))
+        canvas.drawRect(182f, 172f, 241f, 196f, paint)
+        canvas.drawPath(Path().apply { moveTo(177f, 122f); lineTo(212f, 87f); lineTo(248f, 122f); close() }, paint)
+        fill(Color.rgb(255, 194, 87))
+        canvas.drawRect(196f, 130f, 229f, 153f, paint)
+        target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 91, it)) }
+        bitmap.recycle()
+        photo.value = MediaFileState(PHOTO_ID, size = target.length(), localPath = target.absolutePath, downloadedBytes = target.length())
+    }
+
     private val file = MutableStateFlow(MediaFileState(0))
+    private val photo = MutableStateFlow(MediaFileState(PHOTO_ID))
     private val laterMember = ProfileMember(305L, "Маша Смирнова", ProfileMemberRole.Member, false, false, "", null, 0xff7560ce)
+    private val demoMembers = listOf(
+        laterMember.copy(userId = 301L, name = "Анна Орлова", role = ProfileMemberRole.Owner, online = true),
+        laterMember.copy(userId = 302L, name = "Максим Петров", role = ProfileMemberRole.Admin, tag = "Модератор"),
+        laterMember,
+        laterMember.copy(userId = 306L, name = "Саша", online = false),
+    )
+
+    private companion object { const val PHOTO_ID = 501 }
 }

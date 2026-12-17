@@ -44,9 +44,21 @@ fun ChatMembersScreen(
     observeFile: (Int) -> StateFlow<MediaFileState>,
     downloadFile: (Int) -> Unit,
     onOpenUser: (Long) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    canListMembers: Boolean = true,
 ) {
     val palette = beyGramPalette()
+    if (!canListMembers) {
+        BackHandler(onBack = onBack)
+        GlassScreenScaffold(
+            modifier = Modifier.fillMaxSize().background(palette.screen).windowInsetsPadding(WindowInsets.safeDrawing),
+            toolbar = { ProfileToolbar(stringResource(R.string.profile_members_title), onBack) },
+        ) { chrome ->
+            Spacer(Modifier.height(chrome.top))
+            ProfileMembersHidden()
+        }
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
