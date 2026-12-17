@@ -253,6 +253,7 @@ dependencies {
     implementation(libs.androidx.camera.view)
     implementation(libs.androidx.media3.transformer)
     implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.hls)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.annotation)

@@ -222,7 +222,12 @@ data class ProviderAudio(
     /** Codec name as reported by the provider, for example "mp3" or "aac". */
     val codec: String,
     val bitrateKbps: Int,
+    val transport: ProviderAudioTransport = ProviderAudioTransport.Progressive,
+    /** Transport MIME (not the audio codec) for containers such as HLS. */
+    val mimeType: String? = null,
 )
+
+enum class ProviderAudioTransport { Progressive, Hls }
 
 /** What the provider says about a short preview, when it reports anything: only its length is guaranteed to be known. */
 data class ProviderTrailer(val durationMs: Long?)

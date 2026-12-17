@@ -7,6 +7,9 @@
     <string name="soundcloud_home_playlists">Подборки</string>
     <string name="soundcloud_load_failed">Не удалось загрузить SoundCloud.</string>
     <string name="soundcloud_retry">Повторить</string>
+    <string name="soundcloud_track_unavailable">Трек недоступен в SoundCloud</string>
+    <string name="soundcloud_rate_limited">SoundCloud просит подождать</string>
+    <string name="soundcloud_playback_network">Не удалось подключиться к SoundCloud</string>
     <string name="soundcloud_collection_title">SoundCloud</string>
     <string name="soundcloud_empty">Пока здесь пусто.</string>
     <string name="soundcloud_tracks_one">%1$d трек</string>

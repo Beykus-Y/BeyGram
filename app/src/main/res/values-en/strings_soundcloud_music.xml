@@ -7,6 +7,9 @@
     <string name="soundcloud_home_playlists">Playlists</string>
     <string name="soundcloud_load_failed">Could not load SoundCloud.</string>
     <string name="soundcloud_retry">Retry</string>
+    <string name="soundcloud_track_unavailable">This track is unavailable on SoundCloud</string>
+    <string name="soundcloud_rate_limited">SoundCloud asks you to try again later</string>
+    <string name="soundcloud_playback_network">Could not connect to SoundCloud</string>
     <string name="soundcloud_collection_title">SoundCloud</string>
     <string name="soundcloud_empty">Nothing here yet.</string>
     <string name="soundcloud_tracks_one">%1$d track</string>

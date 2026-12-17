@@ -1,14 +1,24 @@
 package com.beykus.beygram.data.soundcloud
 
 import android.content.Context
+import com.beykus.beygram.data.music.provider.MusicProviderFailure
+import com.beykus.beygram.data.music.provider.ProviderAudio
+import com.beykus.beygram.data.music.provider.ProviderAudioTransport
+import com.beykus.beygram.data.music.provider.ProviderResult
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 /**
  * Client of the public SoundCloud API (api-v2.soundcloud.com). Everything happens anonymously with a `client_id`
@@ -19,81 +29,66 @@ internal class SoundCloudApi(
     private val clientIdStore: SoundCloudClientIdStore,
     private val http: SoundCloudHttp = SoundCloudHttp(),
 ) {
-    fun currentClientId(): String? = clientIdStore.current()
-
-    fun invalidateClientId() = clientIdStore.invalidate()
-
     // Search --------------------------------------------------------------------------------------------------------
 
-    fun searchTracks(query: String, limit: Int = 20, offset: Int = 0): List<ScTrack> {
-        val body = apiGet("/search/tracks", mapOf("q" to query, "limit" to limit.toString(), "offset" to offset.toString()))
-            ?: return emptyList()
-        return parseTrackArray(JSONObject(body).optJSONArray("collection"))
-    }
+    suspend fun searchTracks(query: String, limit: Int = 20, offset: Int = 0): ProviderResult<List<ScTrack>> =
+        apiDecode("/search/tracks", mapOf("q" to query, "limit" to limit.toString(), "offset" to offset.toString())) {
+            parseTrackArray(JSONObject(it).getJSONArray("collection"))
+        }
 
     // Tracks --------------------------------------------------------------------------------------------------------
 
-    fun track(id: String): ScTrackDetails? {
-        val body = apiGet("/tracks/${id.ifBlank { return null }}") ?: return null
-        return runCatching { parseTrackDetails(JSONObject(body)) }.getOrNull()
+    suspend fun track(id: String, trace: SoundCloudHttpTrace = {}): ProviderResult<ScTrackDetails> {
+        if (id.isBlank()) return ProviderResult.Failure(MusicProviderFailure.NotFound)
+        return apiDecode("/tracks/$id", trace = trace) { parseTrackDetails(JSONObject(it)) }
     }
 
-    fun tracks(ids: List<String>): List<ScTrack> {
-        if (ids.isEmpty()) return emptyList()
+    suspend fun tracks(ids: List<String>): ProviderResult<List<ScTrack>> {
         val result = ArrayList<ScTrack>(ids.size)
-        ids.chunked(TRACKS_BATCH).forEach { chunk ->
-            val body = apiGet("/tracks", mapOf("ids" to chunk.joinToString(","))) ?: return@forEach
-            val array = runCatching { JSONArray(body) }.getOrNull() ?: return@forEach
-            for (i in 0 until array.length()) {
-                array.optJSONObject(i)?.let { obj -> parseTrack(obj)?.let(result::add) }
+        for (chunk in ids.chunked(TRACKS_BATCH)) {
+            when (val batch = apiDecode("/tracks", mapOf("ids" to chunk.joinToString(","))) { parseTrackArray(JSONArray(it)) }) {
+                is ProviderResult.Failure -> return batch
+                is ProviderResult.Success -> result += batch.value
             }
         }
-        return result
+        return ProviderResult.Success(result)
     }
 
-    fun related(trackId: String, limit: Int = 20, offset: Int = 0): List<ScTrack> {
-        val body = apiGet(
-            "/tracks/${trackId.ifBlank { return emptyList() }}/related",
+    suspend fun related(trackId: String, limit: Int = 20, offset: Int = 0): ProviderResult<List<ScTrack>> {
+        if (trackId.isBlank()) return ProviderResult.Failure(MusicProviderFailure.NotFound)
+        return apiDecode(
+            "/tracks/$trackId/related",
             mapOf("limit" to limit.toString(), "offset" to offset.toString()),
-        ) ?: return emptyList()
-        return runCatching {
-            parseTrackArray(JSONObject(body).optJSONArray("collection") ?: JSONObject(body).optJSONArray("tracks"))
-        }.getOrDefault(emptyList())
+        ) {
+            val obj = JSONObject(it)
+            parseTrackArray(obj.optJSONArray("collection") ?: obj.getJSONArray("tracks"))
+        }
     }
 
     // Playlists -----------------------------------------------------------------------------------------------------
 
-    fun playlist(id: String): ScPlaylistDetails? {
-        val body = apiGet("/playlists/${id.ifBlank { return null }}") ?: return null
-        return runCatching { parsePlaylistDetails(JSONObject(body)) }.getOrNull()
+    suspend fun playlist(id: String): ProviderResult<ScPlaylistDetails> {
+        if (id.isBlank()) return ProviderResult.Failure(MusicProviderFailure.NotFound)
+        return apiDecode("/playlists/$id") { parsePlaylistDetails(JSONObject(it)) }
     }
 
     /** A system playlist by its URN, for example `soundcloud:system-playlists:trending-by-genre:all-genres`. */
-    fun systemPlaylist(urn: String): ScPlaylistDetails? {
-        val body = apiGet("/system-playlists/$urn") ?: return null
-        return runCatching { parsePlaylistDetails(JSONObject(body)) }.getOrNull()
-    }
+    suspend fun systemPlaylist(urn: String): ProviderResult<ScPlaylistDetails> =
+        apiDecode("/system-playlists/$urn") { parsePlaylistDetails(JSONObject(it)) }
 
     // Users ---------------------------------------------------------------------------------------------------------
 
-    fun userTracks(userId: String, limit: Int = 30): List<ScTrack> {
-        val body = apiGet("/users/${userId.ifBlank { return emptyList() }}/tracks", mapOf("limit" to limit.toString()))
-            ?: return emptyList()
-        return runCatching { parseTrackArray(JSONObject(body).optJSONArray("collection")) }
-            .getOrDefault(emptyList())
-    }
-
-    fun userPlaylists(userId: String, limit: Int = 20): List<ScPlaylist> {
-        val body = apiGet("/users/${userId.ifBlank { return emptyList() }}/playlists", mapOf("limit" to limit.toString()))
-            ?: return emptyList()
-        return runCatching { parsePlaylistArray(JSONObject(body).optJSONArray("collection")) }
-            .getOrDefault(emptyList())
+    suspend fun userTracks(userId: String, limit: Int = 30): ProviderResult<List<ScTrack>> {
+        if (userId.isBlank()) return ProviderResult.Failure(MusicProviderFailure.NotFound)
+        return apiDecode("/users/$userId/tracks", mapOf("limit" to limit.toString())) {
+            parseTrackArray(JSONObject(it).getJSONArray("collection"))
+        }
     }
 
     // Discover ------------------------------------------------------------------------------------------------------
 
-    fun trending(limit: Int = 30, offset: Int = 0): List<ScTrack> {
-        val body = apiGet(
+    suspend fun trending(limit: Int = 30, offset: Int = 0): ProviderResult<List<ScTrack>> =
+        apiDecode(
             "/charts",
             mapOf(
                 "kind" to "trending",
@@ -101,28 +96,27 @@ internal class SoundCloudApi(
                 "limit" to limit.toString(),
                 "offset" to offset.toString(),
             ),
-        ) ?: return emptyList()
-        val collection = runCatching { JSONObject(body).optJSONArray("collection") }.getOrNull() ?: return emptyList()
-        val result = ArrayList<ScTrack>()
-        for (i in 0 until collection.length()) {
-            val entry = collection.optJSONObject(i) ?: continue
-            val track = entry.optJSONObject("track") ?: entry
-            parseTrack(track)?.let(result::add)
+        ) {
+            val collection = JSONObject(it).getJSONArray("collection")
+            buildList {
+                for (i in 0 until collection.length()) {
+                    val entry = collection.optJSONObject(i) ?: continue
+                    parseTrack(entry.optJSONObject("track") ?: entry)?.let(::add)
+                }
+            }
         }
-        return result
-    }
 
-    fun mixedSelections(): List<ScPlaylist> {
-        val body = apiGet("/mixed-selections") ?: return emptyList()
-        val collection = runCatching { JSONObject(body).optJSONArray("collection") }.getOrNull() ?: return emptyList()
-        val result = ArrayList<ScPlaylist>()
-        for (i in 0 until collection.length()) {
-            val group = collection.optJSONObject(i) ?: continue
-            val items = group.optJSONObject("items")?.optJSONArray("collection") ?: continue
-            parsePlaylistArray(items).forEach(result::add)
+    suspend fun mixedSelections(): ProviderResult<List<ScPlaylist>> =
+        apiDecode("/mixed-selections") {
+            val collection = JSONObject(it).getJSONArray("collection")
+            buildList {
+                for (i in 0 until collection.length()) {
+                    val group = collection.optJSONObject(i) ?: continue
+                    val items = group.optJSONObject("items")?.optJSONArray("collection") ?: continue
+                    addAll(parsePlaylistArray(items))
+                }
+            }
         }
-        return result
-    }
 
     // Streams -------------------------------------------------------------------------------------------------------
 
@@ -130,74 +124,66 @@ internal class SoundCloudApi(
      * Resolves the full streaming URL of a track. Only tracks with `policy == ALLOW` and a non-snipped transcoding are
      * streamed: SNIP and BLOCK tracks have no full stream. Returns the URL of the HLS manifest or the progressive file.
      */
-    fun streamUrl(details: ScTrackDetails): ScStream? {
-        if (!details.track.allowed) return null
-        val transcoding = pickTranscoding(details.transcodings) ?: return null
-        var refreshed = false
-        while (true) {
-            val cid = currentClientId() ?: return null
-            val url = buildString {
-                append(transcoding.url)
-                append(if (transcoding.url.contains('?')) '&' else '?')
-                append("client_id=").append(cid)
-                if (!details.trackAuthorization.isNullOrBlank() && !transcoding.url.contains("track_authorization=")) {
-                    append("&track_authorization=").append(details.trackAuthorization)
+    suspend fun streamUrl(details: ScTrackDetails, trace: SoundCloudHttpTrace = {}): ProviderResult<ProviderAudio> {
+        if (!details.track.allowed) return ProviderResult.Failure(MusicProviderFailure.NotFound)
+        val transcodings = rankedSoundCloudTranscodings(details.transcodings).take(2)
+        for (transcoding in transcodings) {
+            val origin = transcoding.url.toHttpUrlOrNull()
+                ?.takeIf { it.isHttps && it.host in API_HOSTS }
+                ?: return ProviderResult.Failure(MusicProviderFailure.ServiceChanged)
+            val result = request(trace) { clientId ->
+                origin.newBuilder().setQueryParameter("client_id", clientId).apply {
+                    if (origin.queryParameter("track_authorization") == null) {
+                        details.trackAuthorization?.let { addQueryParameter("track_authorization", it) }
+                    }
+                }.build().toString()
+            }
+            when (result) {
+                is ProviderResult.Failure -> if (result.failure != MusicProviderFailure.NotFound) return result
+                is ProviderResult.Success -> return decodeSoundCloud(result.value) { body ->
+                    val resolved = JSONObject(body).getString("url").toHttpUrlOrNull()
+                        ?.takeIf { it.isHttps && isSoundCloudMediaHost(it.host) } ?: return@decodeSoundCloud null
+                    val isHls = transcoding.protocol == "hls"
+                    val codec = if (transcoding.mimeType?.startsWith("audio/mpeg") == true ||
+                        transcoding.preset.startsWith("mp3")) "mp3" else "aac"
+                    ProviderAudio(
+                        url = resolved.toString(),
+                        codec = codec,
+                        bitrateKbps = transcoding.bitrateKbps,
+                        transport = if (isHls) ProviderAudioTransport.Hls else ProviderAudioTransport.Progressive,
+                        mimeType = if (isHls) "application/x-mpegURL" else if (codec == "mp3") "audio/mpeg" else "audio/mp4",
+                    )
                 }
             }
-            val response = http.get(url, SC_HEADERS) ?: return null
-            if (response.code == 401 && !refreshed) {
-                // An outdated client_id answers 401: refresh it once, like the other API calls do.
-                refreshed = true
-                invalidateClientId()
-                continue
-            }
-            if (response.code !in 200..299) return null
-            val resolved = runCatching { JSONObject(response.body).optString("url") }
-                .getOrNull()?.takeIf { it.isNotBlank() } ?: return null
-            val isHls = resolved.substringBefore('?').endsWith(".m3u8", ignoreCase = true) ||
-                transcoding.protocol.equals("hls", ignoreCase = true)
-            val codec = if (isHls) "aac" else if (transcoding.preset.startsWith("mp3")) "mp3" else "aac"
-            return ScStream(url = resolved, codec = codec, bitrateKbps = transcoding.bitrateKbps, isHls = isHls)
         }
-    }
-
-    // Resolution of URLs ----------------------------------------------------------------------------------------------
-
-    /** Resolves a SoundCloud web URL to the kind of object behind it (track, playlist, user). */
-    fun resolve(url: String): ScResolved? {
-        val body = apiGet("/resolve", mapOf("url" to url)) ?: return null
-        val obj = runCatching { JSONObject(body) }.getOrNull() ?: return null
-        return when (val kind = obj.optString("kind")) {
-            "track" -> parseTrack(obj)?.let { ScResolved.Track(it) }
-            "playlist" -> parsePlaylistDetails(obj)?.let { ScResolved.Playlist(it) }
-            "user" -> ScResolved.User(
-                id = obj.optLong("id").toString(),
-                username = obj.optString("username"),
-                permalinkUrl = obj.optString("permalink_url").takeIf { it.isNotBlank() },
-            )
-            else -> if (kind.isNotBlank()) null else null
-        }
+        return ProviderResult.Failure(MusicProviderFailure.NotFound)
     }
 
     // Transport ------------------------------------------------------------------------------------------------------
 
-    private fun apiGet(path: String, query: Map<String, String> = emptyMap()): String? {
-        var refreshed = false
-        while (true) {
-            val cid = currentClientId() ?: return null
-            val url = buildUrl(path, query + ("client_id" to cid))
-            val response = http.get(url, SC_HEADERS) ?: return null
-            if (response.code in 200..299) return response.body
-            if (response.code == 401 || response.code == 404) {
-                // An outdated client_id answers 401; refresh it once. A real 404 is returned as null.
-                if (!refreshed && response.code == 401) {
-                    refreshed = true
-                    invalidateClientId()
-                    continue
-                }
+    private suspend fun <T> apiDecode(
+        path: String,
+        query: Map<String, String> = emptyMap(),
+        trace: SoundCloudHttpTrace = {},
+        decode: (String) -> T?,
+    ): ProviderResult<T> = when (val result = request(trace) { cid -> buildUrl(path, query + ("client_id" to cid)) }) {
+        is ProviderResult.Failure -> result
+        is ProviderResult.Success -> decodeSoundCloud(result.value, decode)
+    }
+
+    private suspend fun request(trace: SoundCloudHttpTrace, url: (String) -> String): ProviderResult<String> {
+        repeat(2) { attempt ->
+            val cid = clientIdStore.current() ?: return ProviderResult.Failure(MusicProviderFailure.Unavailable)
+            val response = http.getAsync(url(cid), SC_HEADERS)
+            trace(soundCloudHttpClass(response?.code))
+            if (response != null && response.code in 200..299) return ProviderResult.Success(response.body)
+            if (response?.code == 401 && attempt == 0) {
+                clientIdStore.invalidate(cid)
+            } else {
+                return ProviderResult.Failure(soundCloudHttpFailure(response?.code))
             }
-            return null
         }
+        return ProviderResult.Failure(MusicProviderFailure.Unavailable)
     }
 
     private fun buildUrl(path: String, query: Map<String, String>): String {
@@ -211,6 +197,7 @@ internal class SoundCloudApi(
 
     companion object {
         private const val TRACKS_BATCH = 50
+        private val API_HOSTS = setOf("api-v2.soundcloud.com", "api.soundcloud.com")
         internal const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         internal val SC_HEADERS = mapOf(
@@ -220,6 +207,39 @@ internal class SoundCloudApi(
     }
 }
 
+internal enum class SoundCloudHttpClass {
+    Success, Authentication, Missing, RateLimited, ClientError, ServerError, Network, Other,
+}
+
+internal typealias SoundCloudHttpTrace = (SoundCloudHttpClass) -> Unit
+
+internal fun soundCloudHttpClass(code: Int?): SoundCloudHttpClass = when (code) {
+    null -> SoundCloudHttpClass.Network
+    in 200..299 -> SoundCloudHttpClass.Success
+    401, 403 -> SoundCloudHttpClass.Authentication
+    404, 410 -> SoundCloudHttpClass.Missing
+    429 -> SoundCloudHttpClass.RateLimited
+    in 400..499 -> SoundCloudHttpClass.ClientError
+    in 500..599 -> SoundCloudHttpClass.ServerError
+    else -> SoundCloudHttpClass.Other
+}
+
+internal fun soundCloudHttpFailure(code: Int?): MusicProviderFailure = when (soundCloudHttpClass(code)) {
+    SoundCloudHttpClass.Network -> MusicProviderFailure.Network
+    SoundCloudHttpClass.Missing -> MusicProviderFailure.NotFound
+    SoundCloudHttpClass.RateLimited -> MusicProviderFailure.RateLimited
+    SoundCloudHttpClass.Authentication, SoundCloudHttpClass.ServerError -> MusicProviderFailure.Unavailable
+    else -> if (code == 408 || code == 425) MusicProviderFailure.Network else MusicProviderFailure.ServiceChanged
+}
+
+private inline fun <T> decodeSoundCloud(body: String, decode: (String) -> T?): ProviderResult<T> =
+    runCatching { decode(body) }.getOrNull()?.let { ProviderResult.Success(it) }
+        ?: ProviderResult.Failure(MusicProviderFailure.ServiceChanged)
+
+internal fun isSoundCloudMediaHost(host: String?): Boolean =
+    host == "soundcloud.com" || host == "sndcdn.com" ||
+        host?.endsWith(".soundcloud.com") == true || host?.endsWith(".sndcdn.com") == true
+
 /** One HTTP answer. The body is never logged. */
 internal class SoundCloudResponse(val code: Int, val body: String)
 
@@ -228,14 +248,42 @@ internal class SoundCloudHttp(
     private val userAgent: String? = null,
     private val client: OkHttpClient = defaultClient,
 ) {
-    fun get(url: String, headers: Map<String, String> = emptyMap()): SoundCloudResponse? = try {
+    suspend fun getAsync(url: String, headers: Map<String, String>): SoundCloudResponse? =
+        suspendCancellableCoroutine { continuation ->
+            val call = try {
+                client.newCall(request(url, headers))
+            } catch (_: IllegalArgumentException) {
+                continuation.resume(null)
+                return@suspendCancellableCoroutine
+            }
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resume(null)
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    val answer = try {
+                        response.use { it.soundCloudResponse() }
+                    } catch (_: IOException) {
+                        null
+                    }
+                    continuation.resume(answer)
+                }
+            })
+        }
+
+    private fun request(url: String, headers: Map<String, String>): Request {
         val builder = Request.Builder().url(url)
         if (userAgent != null) builder.header("User-Agent", userAgent)
         headers.forEach { (name, value) -> builder.header(name, value) }
-        client.newCall(builder.build()).execute().use { response ->
-            val body = response.body?.byteStream()?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            SoundCloudResponse(response.code, body)
-        }
+        return builder.build()
+    }
+
+    private fun Response.soundCloudResponse(): SoundCloudResponse =
+        SoundCloudResponse(code, if (isSuccessful) body?.string().orEmpty() else "")
+
+    fun get(url: String, headers: Map<String, String> = emptyMap()): SoundCloudResponse? = try {
+        client.newCall(request(url, headers)).execute().use { it.soundCloudResponse() }
     } catch (_: IOException) {
         null
     } catch (_: IllegalArgumentException) {
@@ -244,9 +292,9 @@ internal class SoundCloudHttp(
 
     private companion object {
         val defaultClient: OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(false)
             .followSslRedirects(false)
@@ -266,23 +314,22 @@ internal class SoundCloudClientIdStore(
 ) {
     private val prefs = context?.applicationContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    @Volatile
+    private val lock = Mutex()
+
     private var cached: String? = null
 
-    @Volatile
     private var cachedAt = 0L
 
-    @Synchronized
-    fun current(): String? {
+    suspend fun current(): String? = lock.withLock {
         val time = now()
         val memory = cached
-        if (!memory.isNullOrBlank() && time - cachedAt < TTL_MS) return memory
+        if (!memory.isNullOrBlank() && time - cachedAt in 0 until TTL_MS) return@withLock memory
         val storedId = prefs?.getString(KEY_ID, null)
         val storedAt = prefs?.getLong(KEY_AT, 0L) ?: 0L
         if (!storedId.isNullOrBlank() && time - storedAt in 0 until TTL_MS) {
             cached = storedId
             cachedAt = storedAt
-            return storedId
+            return@withLock storedId
         }
         val fetched = fetchClientId()
             ?: storedId?.takeIf { time - storedAt < TTL_MS }
@@ -292,24 +339,24 @@ internal class SoundCloudClientIdStore(
             cachedAt = time
             prefs?.edit()?.putString(KEY_ID, fetched)?.putLong(KEY_AT, time)?.apply()
         }
-        return fetched
+        fetched
     }
 
-    @Synchronized
-    fun invalidate() {
+    suspend fun invalidate(rejectedId: String): Unit = lock.withLock {
+        if (cached != rejectedId) return@withLock
         cached = null
         cachedAt = 0L
         prefs?.edit()?.remove(KEY_ID)?.remove(KEY_AT)?.apply()
     }
 
-    private fun fetchClientId(): String? {
+    private suspend fun fetchClientId(): String? {
         val headers = mapOf(
             "Host" to "soundcloud.com",
             "User-Agent" to SoundCloudApi.USER_AGENT,
             "Accept" to "text/html,application/xhtml+xml",
             "Accept-Language" to "en-US,en;q=0.9",
         )
-        val response = http.get("https://www.soundcloud.com/", headers) ?: return null
+        val response = http.getAsync("https://www.soundcloud.com/", headers) ?: return null
         if (response.code !in 200..299) return null
         return CLIENT_ID_REGEX.find(response.body)?.groupValues?.getOrNull(1)
     }
@@ -358,6 +405,7 @@ internal data class ScTranscoding(
     val protocol: String,
     val snipped: Boolean,
     val bitrateKbps: Int,
+    val mimeType: String?,
 )
 
 internal data class ScTrackDetails(
@@ -365,8 +413,6 @@ internal data class ScTrackDetails(
     val transcodings: List<ScTranscoding>,
     val trackAuthorization: String?,
 )
-
-internal data class ScStream(val url: String, val codec: String, val bitrateKbps: Int, val isHls: Boolean)
 
 internal data class ScPlaylist(
     val id: Long,
@@ -385,12 +431,6 @@ internal data class ScPlaylistDetails(
     /** Track ids that the playlist body listed without a full object; the provider loads them via `/tracks?ids=`. */
     val missingIds: List<String> = emptyList(),
 )
-
-internal sealed interface ScResolved {
-    data class Track(val track: ScTrack) : ScResolved
-    data class Playlist(val playlist: ScPlaylistDetails) : ScResolved
-    data class User(val id: String, val username: String, val permalinkUrl: String?) : ScResolved
-}
 
 internal fun scArtwork(url: String?): String? {
     val raw = url?.takeIf { it.isNotBlank() } ?: return null
@@ -455,7 +495,7 @@ internal fun parseTrack(obj: JSONObject): ScTrack? {
 internal fun parseTrackDetails(obj: JSONObject): ScTrackDetails? {
     val track = parseTrack(obj) ?: return null
     val list = ArrayList<ScTranscoding>()
-    val array = obj.optJSONObject("media")?.optJSONArray("transcodings")
+    val array = obj.optJSONObject("media")?.optJSONArray("transcodings") ?: obj.optJSONArray("transcodings")
     if (array != null) {
         for (i in 0 until array.length()) {
             val t = array.optJSONObject(i) ?: continue
@@ -471,6 +511,7 @@ internal fun parseTrackDetails(obj: JSONObject): ScTrackDetails? {
                 protocol = protocol,
                 snipped = t.optBoolean("snipped", false),
                 bitrateKbps = bitrate,
+                mimeType = format?.optString("mime_type")?.takeIf { it.isNotBlank() },
             )
         }
     }
@@ -490,18 +531,14 @@ private fun transcodingBitrate(preset: String, quality: String): Int = when {
 
 private val PRESET_ORDER = listOf("aac_160k", "aac_96k", "aac_1_0", "mp3_1_0", "mp3_0_0")
 
-internal fun pickTranscoding(list: List<ScTranscoding>): ScTranscoding? {
-    val usable = list.filter { t ->
+internal fun rankedSoundCloudTranscodings(list: List<ScTranscoding>): List<ScTranscoding> =
+    list.filter { t ->
         !t.snipped && t.preset != "abr_sq" && !t.url.contains("/preview") &&
             (t.protocol == "hls" || t.protocol == "progressive")
-    }
-    if (usable.isEmpty()) return null
-    // Progressive is simpler to download, so it wins when the same track offers both.
-    val progressive = usable.filter { it.protocol == "progressive" }
-    val hls = usable.filter { it.protocol == "hls" }
-    fun rank(t: ScTranscoding): Int = PRESET_ORDER.indexOf(t.preset).let { if (it < 0) PRESET_ORDER.size else it }
-    return (progressive.ifEmpty { hls }).minByOrNull(::rank)
-}
+    }.sortedWith(compareBy(
+        { it.protocol != "hls" },
+        { PRESET_ORDER.indexOf(it.preset).let { rank -> if (rank < 0) PRESET_ORDER.size else rank } },
+    ))
 
 internal fun parseTrackArray(array: JSONArray?): List<ScTrack> {
     if (array == null) return emptyList()

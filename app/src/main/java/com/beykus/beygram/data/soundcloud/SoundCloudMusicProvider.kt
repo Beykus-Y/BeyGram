@@ -52,12 +52,7 @@ internal class SoundCloudMusicProvider(
         withContext(Dispatchers.IO) {
             val text = query.trim()
             if (text.isEmpty()) return@withContext ProviderResult.Success(emptyList())
-            val found = api.searchTracks(text, limit.coerceIn(1, 50))
-            if (found.isEmpty() && api.currentClientId() == null) {
-                ProviderResult.Failure(MusicProviderFailure.Unavailable)
-            } else {
-                ProviderResult.Success(found.filter { it.allowed }.map { it.toProviderTrack() })
-            }
+            api.searchTracks(text, limit.coerceIn(1, 50)).mapSoundCloud { it.playableTracks() }
         }
 
     /** Searches playlists too, for the search section of the host. */
@@ -65,40 +60,23 @@ internal class SoundCloudMusicProvider(
 
     /** Tracks that are trending on SoundCloud right now. */
     suspend fun trending(limit: Int = 30): ProviderResult<List<ProviderTrack>> = withContext(Dispatchers.IO) {
-        val found = api.trending(limit)
-        if (found.isEmpty() && api.currentClientId() == null) {
-            ProviderResult.Failure(MusicProviderFailure.Unavailable)
-        } else {
-            ProviderResult.Success(found.filter { it.allowed }.map { it.toProviderTrack() })
-        }
+        api.trending(limit).mapSoundCloud { it.playableTracks() }
     }
 
     /** Curated playlists of the public discover page. */
     suspend fun discoverPlaylists(limit: Int = 12): ProviderResult<List<ProviderPlaylist>> = withContext(Dispatchers.IO) {
-        val found = api.mixedSelections()
-        if (found.isEmpty() && api.currentClientId() == null) {
-            ProviderResult.Failure(MusicProviderFailure.Unavailable)
-        } else {
-            ProviderResult.Success(found.take(limit).map { it.toProviderPlaylist() })
-        }
+        api.mixedSelections().mapSoundCloud { all -> all.take(limit).map { it.toProviderPlaylist() } }
     }
 
     suspend fun related(trackId: String, limit: Int = 30): ProviderResult<List<ProviderTrack>> = withContext(Dispatchers.IO) {
-        val found = api.related(trackId, limit)
-        ProviderResult.Success(found.filter { it.allowed }.map { it.toProviderTrack() })
+        api.related(trackId, limit).mapSoundCloud { it.playableTracks() }
     }
 
     override suspend fun likedTracks(): ProviderResult<List<ProviderTrack>> =
         ProviderResult.Failure(MusicProviderFailure.NotSignedIn)
 
     override suspend fun tracks(ids: List<String>): ProviderResult<List<ProviderTrack>> = withContext(Dispatchers.IO) {
-        if (ids.isEmpty()) return@withContext ProviderResult.Success(emptyList())
-        val found = api.tracks(ids)
-        if (found.isEmpty() && api.currentClientId() == null) {
-            ProviderResult.Failure(MusicProviderFailure.Unavailable)
-        } else {
-            ProviderResult.Success(found.map { it.toProviderTrack() })
-        }
+        api.tracks(ids).mapSoundCloud { tracks -> tracks.map { it.toProviderTrack() } }
     }
 
     override suspend fun setLiked(trackId: String, liked: Boolean): ProviderResult<Unit> =
@@ -108,70 +86,34 @@ internal class SoundCloudMusicProvider(
 
     override suspend fun playlistTracks(kind: String, ownerUid: String?): ProviderResult<List<ProviderTrack>> =
         withContext(Dispatchers.IO) {
-            when {
-                kind.startsWith(SoundCloudKind.PLAYLIST) -> {
-                    val id = kind.removePrefix(SoundCloudKind.PLAYLIST)
-                    val details = api.playlist(id) ?: return@withContext ProviderResult.Failure(MusicProviderFailure.NotFound)
-                    val tracks = resolveDetails(details)
-                    ProviderResult.Success(tracks.filter { it.allowed }.map { it.toProviderTrack() })
-                }
-                kind.startsWith(SoundCloudKind.SYSTEM) -> {
-                    val urn = kind.removePrefix(SoundCloudKind.SYSTEM)
-                    val details = api.systemPlaylist(urn) ?: return@withContext ProviderResult.Failure(MusicProviderFailure.NotFound)
-                    val tracks = resolveDetails(details)
-                    ProviderResult.Success(tracks.filter { it.allowed }.map { it.toProviderTrack() })
-                }
-                kind.startsWith(SoundCloudKind.USER) -> {
-                    val uid = kind.removePrefix(SoundCloudKind.USER)
-                    ProviderResult.Success(api.userTracks(uid, 50).filter { it.allowed }.map { it.toProviderTrack() })
-                }
-                kind.startsWith(SoundCloudKind.RELATED) -> {
-                    val id = kind.removePrefix(SoundCloudKind.RELATED)
-                    ProviderResult.Success(api.related(id, 30).filter { it.allowed }.map { it.toProviderTrack() })
-                }
-                else -> ProviderResult.Failure(MusicProviderFailure.NotFound)
-            }
+            if (kind.startsWith(SoundCloudKind.RELATED)) {
+                api.related(kind.removePrefix(SoundCloudKind.RELATED), 30).mapSoundCloud { it.playableTracks() }
+            } else collection(kind).mapSoundCloud { it.second }
         }
 
     /** Title of a collection together with its tracks, for the collection screen of the host. */
     suspend fun collection(kind: String): ProviderResult<Pair<String, List<ProviderTrack>>> = withContext(Dispatchers.IO) {
         when {
-            kind.startsWith(SoundCloudKind.PLAYLIST) -> {
-                val details = api.playlist(kind.removePrefix(SoundCloudKind.PLAYLIST))
-                    ?: return@withContext ProviderResult.Failure(MusicProviderFailure.NotFound)
-                ProviderResult.Success(details.playlist.title to resolveDetails(details).filter { it.allowed }.map { it.toProviderTrack() })
-            }
-            kind.startsWith(SoundCloudKind.SYSTEM) -> {
-                val details = api.systemPlaylist(kind.removePrefix(SoundCloudKind.SYSTEM))
-                    ?: return@withContext ProviderResult.Failure(MusicProviderFailure.NotFound)
-                ProviderResult.Success(details.playlist.title to resolveDetails(details).filter { it.allowed }.map { it.toProviderTrack() })
-            }
+            kind.startsWith(SoundCloudKind.PLAYLIST) -> api.playlist(kind.removePrefix(SoundCloudKind.PLAYLIST))
+                .thenSoundCloud { resolveDetails(it) }
+            kind.startsWith(SoundCloudKind.SYSTEM) -> api.systemPlaylist(kind.removePrefix(SoundCloudKind.SYSTEM))
+                .thenSoundCloud { resolveDetails(it) }
             kind.startsWith(SoundCloudKind.USER) -> {
                 val uid = kind.removePrefix(SoundCloudKind.USER)
-                ProviderResult.Success("SoundCloud" to api.userTracks(uid, 50).filter { it.allowed }.map { it.toProviderTrack() })
+                api.userTracks(uid, 50).mapSoundCloud { "SoundCloud" to it.playableTracks() }
             }
             else -> ProviderResult.Failure(MusicProviderFailure.NotFound)
         }
     }
 
-    private fun resolveDetails(details: ScPlaylistDetails): List<ScTrack> {
-        val result = ArrayList<ScTrack>(details.tracks)
-        if (details.missingIds.isNotEmpty()) {
-            api.tracks(details.missingIds).forEach { track ->
-                if (result.none { it.id == track.id }) result += track
-            }
+    private suspend fun resolveDetails(details: ScPlaylistDetails): ProviderResult<Pair<String, List<ProviderTrack>>> =
+        api.tracks(details.missingIds).mapSoundCloud { missing ->
+            details.playlist.title to (details.tracks + missing).distinctBy { it.id }.playableTracks()
         }
-        return result
-    }
 
     override suspend fun lyrics(trackId: String): ProviderResult<ProviderLyrics> = withContext(Dispatchers.IO) {
         synchronized(lyricsCache) { lyricsCache[trackId] }?.let { return@withContext it }
-        val details = api.track(trackId) ?: return@withContext ProviderResult.Failure(MusicProviderFailure.NotFound)
-        val result: ProviderResult<ProviderLyrics> = if (api.currentClientId() == null) {
-            ProviderResult.Failure(MusicProviderFailure.Unavailable)
-        } else {
-            lyricsClient.fetch(details.track)
-        }
+        val result = api.track(trackId).thenSoundCloud { details -> lyricsClient.fetch(details.track) }
         // Only results that say something about the track itself are kept.
         if (result is ProviderResult.Success || (result is ProviderResult.Failure && result.failure == MusicProviderFailure.NotFound)) {
             synchronized(lyricsCache) { lyricsCache[trackId] = result }
@@ -183,15 +125,14 @@ internal class SoundCloudMusicProvider(
         synchronized(lyricsCache) { lyricsCache.remove(trackId) }
     }
 
-    override suspend fun audio(trackId: String): ProviderResult<ProviderAudio> = withContext(Dispatchers.IO) {
-        val details = api.track(trackId) ?: return@withContext ProviderResult.Failure(
-            if (api.currentClientId() == null) MusicProviderFailure.Unavailable else MusicProviderFailure.NotFound
-        )
-        if (!details.track.allowed) return@withContext ProviderResult.Failure(MusicProviderFailure.NotFound)
-        val stream = api.streamUrl(details) ?: return@withContext ProviderResult.Failure(
-            if (api.currentClientId() == null) MusicProviderFailure.Unavailable else MusicProviderFailure.NotFound
-        )
-        ProviderResult.Success(ProviderAudio(url = stream.url, codec = stream.codec, bitrateKbps = stream.bitrateKbps))
+    override suspend fun audio(trackId: String): ProviderResult<ProviderAudio> = audio(trackId, {}, {})
+
+    suspend fun audio(
+        trackId: String,
+        trackHttp: SoundCloudHttpTrace,
+        streamHttp: SoundCloudHttpTrace,
+    ): ProviderResult<ProviderAudio> = withContext(Dispatchers.IO) {
+        api.track(trackId, trackHttp).thenSoundCloud { api.streamUrl(it, streamHttp) }
     }
 
     /** Internal cache size, for tests. */
@@ -202,6 +143,18 @@ internal class SoundCloudMusicProvider(
         val ANONYMOUS_ACCOUNT = MusicProviderAccount(uid = "soundcloud:public", displayName = "SoundCloud", hasSubscription = true)
     }
 }
+
+private fun List<ScTrack>.playableTracks(): List<ProviderTrack> =
+    asSequence().filter { it.allowed }.distinctBy { it.id }.map { it.toProviderTrack() }.toList()
+
+private inline fun <T, R> ProviderResult<T>.mapSoundCloud(map: (T) -> R): ProviderResult<R> =
+    thenSoundCloud { ProviderResult.Success(map(it)) }
+
+private inline fun <T, R> ProviderResult<T>.thenSoundCloud(map: (T) -> ProviderResult<R>): ProviderResult<R> =
+    when (this) {
+        is ProviderResult.Failure -> this
+        is ProviderResult.Success -> map(value)
+    }
 
 /** Provider factory of SoundCloud: available in every build, no configuration or sign-in keys are needed. */
 internal class SoundCloudMusicProviderFactory : com.beykus.beygram.data.music.provider.MusicProviderFactory {
