@@ -52,24 +52,31 @@ internal fun SimpleMusicDestination(
         simpleRecordings(accountId, local.take(256), uid, liked, discoveries)
     }
     val scope = rememberCoroutineScope()
-    var selection by remember { mutableStateOf<Job?>(null) }
+    val selection = remember { SimplePlayIntent() }
+    DisposableEffect(selection) { onDispose { selection.invalidate() } }
     val design = LocalDesignSystem.current
     SimpleMusicHome(
         recordings, loading = library == null, storageError = storageError,
         onRetry = {
-            if (repo.library.value.accountId == accountId && repo.storageError.value)
-                scope.launch { repo.setActiveAccount(accountId) }
+            scope.launch { repo.retryReadIfCurrent(accountId) }
         },
         onBack = onBack, onSearch = onSearch, onSettings = onSettings,
         onPlay = { recording ->
-            selection?.cancel()
+            val intent = selection.begin()
             when (recording) {
                 is SimpleRecording.Telegram -> if (recording.track.origin?.accountId == accountId &&
                     repo.library.value.accountId == accountId) {
                     // Resolve just the selected recording. A stale message cannot fall through to a different song.
-                    selection = scope.launch {
-                        playMusicPlaylist(context, telegram, accountId,
-                            syntheticPlaylist(MusicCollectionKind.Recent.id, listOf(recording.track)), 0, null)
+                    selection.pending = scope.launch {
+                        val item = resolvePlaylistTracks(telegram, accountId, listOf(recording.track)).singleOrNull()
+                        ensureActive()
+                        if (!selection.isCurrent(intent) || repo.library.value.accountId != accountId) return@launch
+                        if (item == null) context.showMusicToast(context.getString(R.string.music_play_none))
+                        else com.beykus.beygram.playback.PlaybackEngine.playQueue(
+                            context, listOf(item), 0, com.beykus.beygram.playback.PlaybackQueueSource(
+                                accountId, telegram::observeFile, telegram::downloadFile, telegram::autoDownloadFile
+                            )
+                        )
                     }
                 }
                 is SimpleRecording.Catalog -> {
