@@ -24,6 +24,7 @@ import com.beykus.beygram.domain.model.ProfileMember
 import com.beykus.beygram.domain.model.ProfileMemberRole
 import com.beykus.beygram.domain.model.SharedMediaKind
 import com.beykus.beygram.ui.theme.BeyGramTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -109,11 +110,84 @@ class ProfileAttachmentSectionsTest {
     }
 
     @Test
+    fun sameSelectedCategoryCancelsOldAccessAndLoadsEachNewAllowedWindowExactlyOnce() {
+        val selected = mutableStateOf<SharedMediaKind?>(null)
+        val access = mutableStateOf(ProfileAttachmentAccess.Ordinary)
+        val loads = mutableListOf<ProfileAttachmentAccess>()
+        var abandoned = 0
+        fun document(id: Long, name: String) = ChatMessage(id, 74L, "", "12:04", false,
+            media = MessageMedia(MediaKind.Document, fileId = id.toInt(), fileName = name))
+        compose.setContent {
+            BeyGramTheme {
+                SharedMediaSection(
+                    chatId = 74L, counts = null,
+                    load = { kind, anchor, newer ->
+                        assertEquals(SharedMediaKind.Files, kind)
+                        assertEquals(0L, anchor)
+                        assertFalse(newer)
+                        loads += access.value
+                        if (loads.size == 1) {
+                            try {
+                                awaitCancellation()
+                            } catch (_: CancellationException) {
+                                abandoned++
+                                // Deliberately model an adapter returning a stale Result on cancellation.
+                                Result.success(MessageSearchPage(listOf(document(80L, "retired attachment")), 0L))
+                            }
+                        } else {
+                            val item = if (access.value == ProfileAttachmentAccess.Protected)
+                                document(81L, "restricted fixture name") else document(82L, "new ordinary attachment")
+                            Result.success(MessageSearchPage(listOf(item), 0L))
+                        }
+                    },
+                    observeFile = { MutableStateFlow(MediaFileState(it)) }, downloadFile = {},
+                    confirmExport = { false }, messageRights = { null },
+                    forwardMessage = { _, _ -> Result.failure(IllegalStateException()) }, chats = emptyList(),
+                    onContentOpened = {}, onOpenMessage = { _, _ -> }, access = access.value,
+                    showAttachmentTabs = false, selectedKind = selected.value, onSelectKind = { selected.value = it },
+                )
+            }
+        }
+        compose.runOnIdle { assertTrue(loads.isEmpty()); selected.value = SharedMediaKind.Files }
+        compose.runOnIdle {
+            assertEquals(listOf(ProfileAttachmentAccess.Ordinary), loads)
+            access.value = ProfileAttachmentAccess.Protected // The category deliberately stays Files.
+        }
+        compose.onNodeWithTag("chat_profile_attachment_restricted").assertIsDisplayed()
+        compose.onNodeWithText("restricted fixture name").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, abandoned)
+            assertEquals(listOf(ProfileAttachmentAccess.Ordinary, ProfileAttachmentAccess.Protected), loads)
+            access.value = ProfileAttachmentAccess.Unknown
+        }
+        compose.onNodeWithTag("chat_profile_attachment_restricted").assertDoesNotExist()
+        compose.onNodeWithText("Открыть в чате").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(2, loads.size)
+            access.value = ProfileAttachmentAccess.Ordinary
+        }
+        compose.onNodeWithText("new ordinary attachment", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("retired attachment", useUnmergedTree = true).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(listOf(ProfileAttachmentAccess.Ordinary, ProfileAttachmentAccess.Protected,
+                ProfileAttachmentAccess.Ordinary), loads)
+        }
+    }
+
+    @Test
     fun shortHostUsesOneSelectorEvenAtWideDefaultFont() {
         compose.setContent {
             BeyGramTheme {
                 Box(Modifier.width(360.dp)) {
-                    ProfileAttachmentTabs(SharedMediaKind.entries, null, null, onSelect = {}, compact = true)
+                    SharedMediaSection(
+                        chatId = 71L, counts = null,
+                        load = { _, _, _ -> error("The fallback must not start a search on entry") },
+                        observeFile = { MutableStateFlow(MediaFileState(it)) }, downloadFile = {},
+                        confirmExport = { false }, messageRights = { null },
+                        forwardMessage = { _, _ -> Result.failure(IllegalStateException()) }, chats = emptyList(),
+                        onContentOpened = {}, onOpenMessage = { _, _ -> }, access = ProfileAttachmentAccess.Ordinary,
+                        compactAttachmentTabs = true,
+                    )
                 }
             }
         }
