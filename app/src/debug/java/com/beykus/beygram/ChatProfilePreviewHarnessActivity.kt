@@ -26,6 +26,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -74,6 +77,7 @@ import com.beykus.beygram.ui.screens.profile.ProfileScreen
 import com.beykus.beygram.ui.text.resolve
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.resolveTokens
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import java.util.Locale
@@ -94,49 +98,86 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
             "Amoled" -> ThemeMode.Amoled
             else -> ThemeMode.Light
         }
-        val kind = when (intent.getStringExtra("kind")) {
-            "group", "hidden" -> ProfileKind.Group
-            "channel" -> ProfileKind.Channel
+        val fixture = intent.getStringExtra("kind").orEmpty()
+        val kind = when (fixture) {
+            "group", "hidden", "protected", "unknown", "revoked" -> ProfileKind.Group
+            "channel", "protected-channel", "unknown-channel" -> ProfileKind.Channel
             else -> ProfileKind.Person
         }
-        val canList = kind != ProfileKind.Person && intent.getStringExtra("kind") != "hidden"
-        val withAttachments = kind == ProfileKind.Group && intent.getBooleanExtra("attachments", false)
-        if (withAttachments) createOfflinePhoto()
+        val own = fixture == "self" // Settings -> own profile, with no chat to return to.
+        val saved = fixture == "saved" // ChatInfo -> self peer, not the Settings route.
+        val isUnknown = fixture == "unknown" || fixture == "unknown-user" || fixture == "unknown-channel"
+        val canList = kind != ProfileKind.Person && fixture != "hidden" && !isUnknown
+        val newHero = intent.getBooleanExtra("horizon", false)
+        val isProtected: Boolean? = when {
+            fixture == "protected" || fixture == "protected-user" || fixture == "protected-channel" -> true
+            isUnknown -> null
+            else -> false
+        }
+        val withAttachments = !own && intent.getBooleanExtra("attachments", false)
+        if (withAttachments && isProtected == false) createOfflinePhoto()
+        val localeTag = intent.getStringExtra("locale")?.takeIf { it in demoLocales } ?: "ru-RU"
         val appearance = AppearanceConfig(mode = mode)
         val bar = if (mode == ThemeMode.Light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
             else SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
         setContent {
-            BeyGramTheme(
-                darkTheme = mode != ThemeMode.Light,
-                tokens = resolveTokens(appearance, systemDark = false),
-                design = rememberDesign(appearance),
-            ) {
-                Surface(Modifier.fillMaxSize()) { Demo(kind, canList, withAttachments) }
+            val current = LocalConfiguration.current
+            val localized = remember(current, localeTag) {
+                val config = Configuration(current).apply { setLocale(Locale.forLanguageTag(localeTag)) }
+                createConfigurationContext(config)
+            }
+            CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides localized.resources.configuration) {
+                BeyGramTheme(
+                    darkTheme = mode != ThemeMode.Light,
+                    tokens = resolveTokens(appearance, systemDark = false),
+                    design = rememberDesign(appearance),
+                ) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Demo(kind, canList, withAttachments, own, saved, newHero, isProtected, revokeInMembers = fixture == "revoked")
+                    }
+                }
             }
         }
     }
 
     @Composable
-    private fun Demo(kind: ProfileKind, canList: Boolean, withAttachments: Boolean) {
-        val peer = remember(kind, canList, withAttachments) {
+    private fun Demo(
+        kind: ProfileKind, initialCanList: Boolean, withAttachments: Boolean, own: Boolean, saved: Boolean, newHero: Boolean,
+        isProtected: Boolean?, revokeInMembers: Boolean,
+    ) {
+        var canList by rememberSaveable(kind, initialCanList) { mutableStateOf(initialCanList) }
+        val counts = if (withAttachments && isProtected != null) SharedCounts(1, 1, 1, 0, 0) else null
+        val peer = remember(kind, canList, withAttachments, own, saved, counts) {
             when (kind) {
                 ProfileKind.Group -> ProfileInfo(201L, "Команда «Маяк»", kind, memberCount = 42, canListMembers = canList,
                     bio = "Обсуждаем дизайн, релизы и идеи для следующей недели.",
                     memberPreview = if (withAttachments && canList) demoMembers else emptyList(),
-                    sharedCounts = if (withAttachments) SharedCounts(1, 1, 1, 0, 0) else null,
-                    isVerified = withAttachments)
+                    sharedCounts = counts, isVerified = withAttachments)
                 ProfileKind.Channel -> ProfileInfo(202L, "Новости Маяка", kind, memberCount = 120, canListMembers = canList,
-                    username = "lighthouse_sample", bio = "Обновления, анонсы и короткие заметки о разработке.")
-                else -> ProfileInfo(203L, "Лена Волкова", kind, firstName = "Лена", username = "lena_sample",
-                    status = ProfilePresence.Online, bio = "Дизайн и короткие записки о путешествиях.", ownIdentityKnown = true)
+                    username = "lighthouse_sample", bio = "Обновления, анонсы и короткие заметки о разработке.",
+                    inviteLink = "https://example.invalid/lighthouse-invite", sharedCounts = counts)
+                else -> if (own || saved) ProfileInfo(204L, if (saved) "Избранное" else "Мой профиль", kind,
+                    firstName = "Лена", username = "my_lighthouse_sample", status = ProfilePresence.Online,
+                    bio = "Личный профиль для проверки навигации.", ownIdentityKnown = true, isSelf = true, sharedCounts = counts)
+                else ProfileInfo(203L, "Лена Волкова", kind, firstName = "Лена", username = "lena_sample",
+                    status = ProfilePresence.Online, bio = "Дизайн и короткие записки о путешествиях.", ownIdentityKnown = true,
+                    phone = "+1 202 555 0146", commonGroupCount = 5, sharedCounts = counts)
             }
         }
         val chat = remember(peer) {
             ChatPreview(peer.id, peer.title, peer.initials, UiText.Raw("Успею до обеда."), "10:28", 0, 0xff7560ce,
                 isGroup = kind == ProfileKind.Group, isChannel = kind == ProfileKind.Channel)
         }
-        var route by rememberSaveable(peer.id) { mutableStateOf("chat") }
+        var route by rememberSaveable(peer.id) { mutableStateOf(if (own) "profile" else "chat") }
+        var returnedMessageId by rememberSaveable(peer.id) { mutableStateOf(0L) }
+        LaunchedEffect(route) {
+            if (revokeInMembers && route == "members" && canList) {
+                delay(5000)
+                canList = false
+                Log.i("BGProfileFixture", "members authorization revoked")
+            }
+        }
         val controller = rememberChatProfileTransitionController("offline-profile-sample")
         val window = LocalWindowInfo.current.containerSize
         val density = LocalDensity.current.density
@@ -166,14 +207,47 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize()) {
             when (route) {
                 "profile" -> ProfileScreen(
-                    state = ProfileState(peer), isOwnProfile = false, observeFile = ::observeOfflineFile, downloadFile = {},
-                    onBack = { route = "chat" }, onRefresh = {}, onEdit = {},
+                    state = ProfileState(peer), isOwnProfile = own,
+                    observeFile = { id ->
+                        check(isProtected == false || id !in demoFileIds) { "A restricted fixture attachment was observed" }
+                        observeOfflineFile(id)
+                    },
+                    downloadFile = { id ->
+                        check(isProtected == false) { "A restricted fixture attachment was downloaded" }
+                        Log.i("BGProfileFixture", "download file=$id discovered by explicit action")
+                    },
+                    onBack = { if (own) finish() else route = "chat" }, onRefresh = {}, onEdit = {},
                     setPhoto = { error("Synthetic profile never uploads media") },
                     lastSeenStyle = LastSeenStyle.Relative, accountId = "offline-profile-sample",
                     onMembers = { if (canList) route = "members" },
-                    sharedMessages = if (withAttachments) ::loadOfflineAttachments else null,
-                    autoDownloadFile = {},
-                    profileTransition = target, showChatReturnAction = true,
+                    // Supply (but never execute) the foreign-peer callbacks for the self-at-chat negative control.
+                    onSetBlocked = { error("Offline fixture never blocks a user") },
+                    onReportSpam = { error("Offline fixture never reports a user") },
+                    onSendGift = { _, _ -> error("Offline fixture never sends a gift") },
+                    startSecretChat = { error("Offline fixture never starts a secret chat") },
+                    sharedMessages = if (withAttachments) { kind, anchor, newer ->
+                        check(isProtected != null) { "Unknown capability attempted a shared message request" }
+                        loadOfflineAttachments(peer.id, kind, anchor, newer, restricted = isProtected != false)
+                    } else null,
+                    autoDownloadFile = {
+                        check(isProtected == false) { "A restricted attachment attempted automatic download" }
+                    },
+                    messageRights = { id ->
+                        check(isProtected == false) { "A restricted attachment queried viewer rights" }
+                        Log.i("BGProfileFixture", "ordinary viewer rights id=$id")
+                        null // The fixture never authorizes forwarding or export.
+                    },
+                    onContentOpened = { id ->
+                        check(isProtected == false) { "A restricted attachment was opened inline" }
+                        Log.i("BGProfileFixture", "ordinary inline content opened id=$id")
+                    },
+                    onOpenMessage = { messageId, topicId ->
+                        returnedMessageId = messageId
+                        Log.i("BGProfileFixture", "canonical chat=${peer.id} message=$messageId topic=$topicId")
+                        route = "chat"
+                    },
+                    profileTransition = target.takeUnless { own }, showChatReturnAction = !own,
+                    protectedContent = isProtected, chatHorizonEnabled = newHero,
                 )
                 "members" -> ChatMembersScreen(
                     loadPage = { offset, _ ->
@@ -183,6 +257,7 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                             else if (offset == 0) ChatMembersPage(3, emptyList(), 2) else ChatMembersPage(3, listOf(laterMember), 1))
                     },
                     observeFile = { file }, downloadFile = {}, onOpenUser = {}, onBack = { route = "profile" },
+                    canListMembers = canList,
                 )
                 else -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                     ChatTopBar(chat, peer, LastSeenStyle.Relative, onBack = ::finish, onInfo = source::open,
@@ -200,7 +275,9 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                             ) { Text(text, Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) }
                         }
                     }
-                    Text("Сообщение", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp))
+                    if (returnedMessageId != 0L) Text("Сообщение ${returnedMessageId}",
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp))
+                    else Text("Сообщение", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp))
                 }
             }
             ChatProfileTransitionOverlay(controller)
@@ -209,14 +286,19 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
 
     private fun observeOfflineFile(id: Int) = if (id == PHOTO_ID) photo else file
 
-    private suspend fun loadOfflineAttachments(kind: SharedMediaKind, anchor: Long, newer: Boolean): Result<MessageSearchPage> {
+    private suspend fun loadOfflineAttachments(
+        chatId: Long, kind: SharedMediaKind, anchor: Long, newer: Boolean, restricted: Boolean,
+    ): Result<MessageSearchPage> {
         Log.i("BGProfileFixture", "attachment kind=$kind anchor=$anchor newer=$newer")
         val message = when (kind) {
-            SharedMediaKind.Media -> ChatMessage(401L, 201L, "Макет маяка", "10:24", false, senderName = "Анна",
+            SharedMediaKind.Media -> ChatMessage(401L, chatId, if (restricted) "" else "Макет маяка", "10:24", false,
+                senderName = if (restricted) "" else "Анна", forumTopicId = 51L,
                 media = MessageMedia(MediaKind.Photo, PHOTO_ID, thumbnailFileId = PHOTO_ID, width = 600, height = 440))
-            SharedMediaKind.Files -> ChatMessage(402L, 201L, "", "10:26", false, senderName = "Максим",
-                media = MessageMedia(MediaKind.Document, 502, fileName = "План Маяка.pdf", mimeType = "application/pdf"))
-            SharedMediaKind.Links -> ChatMessage(403L, 201L, "https://example.invalid/lighthouse", "10:28", false, senderName = "Маша")
+            SharedMediaKind.Files -> ChatMessage(402L, chatId, "", "10:26", false,
+                senderName = if (restricted) "" else "Максим", forumTopicId = 52L,
+                media = MessageMedia(MediaKind.Document, 502, fileName = if (restricted) "" else "План Маяка.pdf", mimeType = "application/pdf"))
+            SharedMediaKind.Links -> ChatMessage(403L, chatId, if (restricted) "" else "https://example.invalid/lighthouse", "10:28", false,
+                senderName = if (restricted) "" else "Маша", forumTopicId = 53L)
             else -> null
         }
         return Result.success(MessageSearchPage(listOfNotNull(message.takeIf { anchor == 0L && !newer }), 0L))
@@ -263,5 +345,9 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         laterMember.copy(userId = 306L, name = "Саша", online = false),
     )
 
-    private companion object { const val PHOTO_ID = 501 }
+    private companion object {
+        const val PHOTO_ID = 501
+        val demoFileIds = setOf(PHOTO_ID, 502)
+        val demoLocales = setOf("ru-RU", "en-US", "de-DE", "es-ES", "fr-FR")
+    }
 }

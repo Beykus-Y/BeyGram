@@ -170,6 +170,7 @@ class ChatProfileEntryUiTest {
                         ))
                     },
                     showChatReturnAction = true,
+                    protectedContent = false, // This fixture represents a known ordinary chat.
                 )
             }
         }
