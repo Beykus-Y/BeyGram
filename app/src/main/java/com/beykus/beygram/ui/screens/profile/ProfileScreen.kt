@@ -230,8 +230,9 @@ fun ProfileScreen(
     val groupInfo = state.info?.takeIf { it.kind == ProfileKind.Group }
     val activePlaybackAccount = LocalPlaybackAccountId.current
     val coverOwner = state.info
-    val chatProfileTracks = remember(coverOwner, chatHorizonEnabled, protectedContent, showChatReturnAction) {
-        coverOwner?.let { authorizedChatProfileMusic(it, chatHorizonEnabled && showChatReturnAction, protectedContent) }.orEmpty()
+    val chatProfileTracks = remember(coverOwner, chatHorizonEnabled, protectedContent, showChatReturnAction, accountId, activePlaybackAccount) {
+        if (accountId.isBlank() || accountId != activePlaybackAccount) emptyList()
+        else coverOwner?.let { authorizedChatProfileMusic(it, chatHorizonEnabled && showChatReturnAction, protectedContent) }.orEmpty()
     }
     val coverFileIds = remember(chatProfileTracks) { chatProfileTracks.map { it.fileId } }
     val realCoverPlayback = if (coverOwner != null && profileCoverMayObserveAudio(
