@@ -35,7 +35,6 @@ import com.beykus.beygram.data.music.provider.ProviderSource
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.ui.design.designFor
 import com.beykus.beygram.ui.screens.music.MusicHomeSource
-import com.beykus.beygram.ui.screens.music.MusicSourceSwitch
 import com.beykus.beygram.ui.screens.music.MyMusicShell
 import com.beykus.beygram.ui.screens.music.soundcloud.SoundCloudShelf
 import com.beykus.beygram.ui.screens.music.soundcloud.soundCloudHomeItems
@@ -108,6 +107,7 @@ class SoundCloudCatalogNativeUiTest {
 
     private fun renderAndCapture(style: DesignStyle, mode: ThemeMode, name: String) {
         setCatalog(style, mode, fontScale = 1f)
+        compose.onNode(hasText("SoundCloud") and hasClickAction()).assertIsDisplayed().assertIsSelected()
         compose.onNodeWithText("After the Rain").assertIsDisplayed()
         saveFullScreen(name)
     }

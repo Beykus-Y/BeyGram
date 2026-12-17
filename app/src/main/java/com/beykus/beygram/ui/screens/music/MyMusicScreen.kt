@@ -769,8 +769,7 @@ private fun StorageErrorBanner() {
 }
 
 /**
- * Legacy full-width Telegram / source switch kept for [MusicHomeScreenshotTest] goldens; Music 2.0 hosts
- * [MusicCompactSourcePill] directly inside [MusicFloatingChromeBar].
+ * Full-width fallback for a narrow or large-text toolbar with three sources, also used by screenshot tests.
  */
 @Composable
 internal fun MusicSourceSwitch(
