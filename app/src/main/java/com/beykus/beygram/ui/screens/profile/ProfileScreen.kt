@@ -466,13 +466,16 @@ fun ProfileScreen(
                     mutableStateOf<SharedMediaKind?>(null)
                 }
                 val renderAttachments: @Composable (Boolean) -> Unit = { withTabs ->
-                    if (sharedMessages != null) {
+                    if (sharedMessages != null && attachments != ProfileAttachmentAccess.Unknown) {
                         SharedMediaSection(
                             info.id, info.sharedCounts, sharedMessages, observeFile, downloadFile,
                             confirmExport, messageRights, forwardMessage, chats, onContentOpened, onOpenMessage,
                             autoDownloadFile = autoDownloadFile, access = attachments, onOpenMessageEntity = onOpenMessageEntity,
                             loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository,
-                            showAttachmentTabs = withTabs, selectedKind = horizonSection, onSelectKind = if (withTabs) null else ({ kind -> horizonSection = kind }),
+                            showAttachmentTabs = withTabs,
+                            selectedKind = if (withTabs) null else horizonSection,
+                            onSelectKind = if (withTabs) null else ({ kind -> horizonSection = kind }),
+                            compact = compactChatProfileAttachments(detailViewport),
                         )
                     }
                 }
@@ -858,7 +861,7 @@ fun ProfileScreen(
                 }
                 if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
                 chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
-                if (!horizon && sharedMessages != null) renderAttachments(true)
+                if (!horizon && sharedMessages != null && attachments != ProfileAttachmentAccess.Unknown) renderAttachments(true)
             }
             // Hidden tabs are local navigation, not profile data. Keep their escape hatch available
             // when the profile is still loading or when its network refresh could not fill in info.
