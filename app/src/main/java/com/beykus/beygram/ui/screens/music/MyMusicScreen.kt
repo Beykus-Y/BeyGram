@@ -92,6 +92,13 @@ import com.beykus.beygram.ui.screens.playback.NowPlayingBar
 import com.beykus.beygram.ui.screens.playback.TrackArtwork
 import kotlinx.coroutines.launch
 
+/** Non-null only in the Debug-only, credential-free Advanced layout fixture. */
+internal class AdvancedMusicPreviewHosts(
+    val yandex: ProviderMusicHost,
+    val soundCloud: ProviderMusicHost,
+    val initialSource: MusicHomeSource,
+)
+
 /**
  * Music 2.0 Home Screen: full-bleed editorial & acoustic stage, unified floating glass chrome with inline
  * Telegram / Yandex source switch, single search trigger, high-density collections, and floating glass mini-player.
@@ -108,6 +115,7 @@ internal fun MyMusicScreen(
     onOpenSettings: () -> Unit = {},
     /** The app tab dock owns the system bottom inset when Music is enabled as a root tab. */
     miniPlayerBottomInset: Boolean = true,
+    previewProviderHosts: AdvancedMusicPreviewHosts? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -136,9 +144,15 @@ internal fun MyMusicScreen(
         }
     }
 
-    val yandexHost = remember(context) { ProviderMusicHosts.yandex()?.takeIf { it.isAvailable(context) } }
-    val soundCloudHost = remember(context) { ProviderMusicHosts.soundcloud()?.takeIf { it.isAvailable(context) } }
-    var source by remember(context) { mutableStateOf(MusicHomeSourceStore.read(context)) }
+    val yandexHost = remember(context, previewProviderHosts) {
+        previewProviderHosts?.yandex ?: ProviderMusicHosts.yandex()?.takeIf { it.isAvailable(context) }
+    }
+    val soundCloudHost = remember(context, previewProviderHosts) {
+        previewProviderHosts?.soundCloud ?: ProviderMusicHosts.soundcloud()?.takeIf { it.isAvailable(context) }
+    }
+    var source by remember(context, previewProviderHosts) {
+        mutableStateOf(previewProviderHosts?.initialSource ?: MusicHomeSourceStore.read(context))
+    }
     val shownSource = source.whenAvailable(yandexHost != null, soundCloudHost != null)
     val providerHost = when (shownSource) {
         MusicHomeSource.Telegram -> null
@@ -160,7 +174,7 @@ internal fun MyMusicScreen(
         showSoundCloud = soundCloudHost != null,
         onSelectSource = { next ->
             source = next
-            MusicHomeSourceStore.write(context, next)
+            if (previewProviderHosts == null) MusicHomeSourceStore.write(context, next)
         },
         onBack = onBack,
         onSearch = { onSearch(shownSource) },

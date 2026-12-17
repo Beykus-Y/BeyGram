@@ -1,6 +1,20 @@
 package com.beykus.beygram
 
 import android.graphics.Color
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.beykus.beygram.data.music.provider.MusicProviderAccount
+import com.beykus.beygram.data.music.provider.ProviderPlaylist
+import com.beykus.beygram.data.music.provider.ProviderTrack
+import com.beykus.beygram.ui.screens.music.AdvancedMusicPreviewHosts
+import com.beykus.beygram.ui.screens.music.MusicHomeSource
+import com.beykus.beygram.ui.screens.music.ProviderMusicHost
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -121,13 +135,22 @@ class AppearancePreviewHarnessActivity : ComponentActivity() {
                 ) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         if (screen == "music-advanced") {
-                            // Actual advanced entry point. The hosted emulator is offline and never signs in.
+                            // Exercise the actual Advanced entry without provider factories, accounts or transport.
+                            val offlineHosts = remember {
+                                AdvancedMusicPreviewHosts(
+                                    yandex = OfflineMusicLayoutHost(R.string.yandex_tab_label),
+                                    soundCloud = OfflineMusicLayoutHost(R.string.soundcloud_tab_label),
+                                    initialSource = MusicHomeSource.entries.firstOrNull { it.name == intent.getStringExtra("musicSource") }
+                                        ?: MusicHomeSource.Telegram,
+                                )
+                            }
                             MyMusicScreen(
                                 accountId = "advanced-music-layout-fixture",
                                 telegram = remember { UnavailableTelegramRepository() },
                                 onBack = { finish() },
                                 onSearch = { android.util.Log.i("BeyGramMusicProof", "search-source=${it.storageKey}") },
                                 onOpenPlaylist = {},
+                                previewProviderHosts = offlineHosts,
                             )
                         } else {
                             ThemeSettingsScreen(
@@ -147,4 +170,51 @@ class AppearancePreviewHarnessActivity : ComponentActivity() {
             }
         }
     }
+}
+
+/** Exact localized labels; no provider state, content, account, playback, OAuth or network. */
+private class OfflineMusicLayoutHost(@StringRes private val label: Int) : ProviderMusicHost {
+    @Composable
+    override fun tabLabel(): String = stringResource(label)
+
+    @Composable
+    override fun rememberLibraryAccount(): MusicProviderAccount? = null
+
+    @Composable
+    override fun isRefreshing(): Boolean = false
+
+    override fun refresh() = Unit
+
+    @Composable
+    override fun SearchResults(
+        query: String,
+        onPlay: ((List<ProviderTrack>, Int) -> Unit)?,
+        limit: Int?,
+        onMore: (() -> Unit)?,
+    ) = Unit
+
+    override fun LazyListScope.libraryItems(
+        account: MusicProviderAccount?,
+        columns: Int,
+        onPlay: ((List<ProviderTrack>, Int) -> Unit)?,
+        onSignIn: () -> Unit,
+        onOpenCollection: ((String) -> Unit)?,
+        topInset: Dp,
+    ) {
+        item(key = "advanced-source-offline-$label") {
+            Text(
+                text = "${stringResource(label)} · Offline layout fixture",
+                modifier = Modifier.padding(start = 16.dp, top = topInset + 24.dp, end = 16.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+
+    @Composable
+    override fun CollectionScreen(ref: String, onBack: () -> Unit, onOpenCollection: (String) -> Unit) = Unit
+
+    override fun albumRef(albumId: String): String = error("No albums in this fixture")
+    override fun artistRef(artistId: String): String = error("No artists in this fixture")
+    override fun playlistRef(playlist: ProviderPlaylist): String = error("No playlists in this fixture")
 }
