@@ -19,6 +19,8 @@ private val mediaHosts = setOf(
     "cf-media.sndcdn.com",
 )
 
+internal const val MAX_SOUNDCLOUD_RETRY_AFTER_MS = 24 * 60 * 60 * 1_000L
+
 internal fun isSoundCloudMediaUrl(url: HttpUrl): Boolean =
     url.isHttps && url.port == 443 && url.host in mediaHosts &&
         url.username.isEmpty() && url.password.isEmpty() && url.fragment == null
@@ -27,12 +29,12 @@ internal fun isSoundCloudMediaUrl(url: HttpUrl): Boolean =
 internal fun soundCloudRetryAfterMs(header: String?, wallMs: Long = System.currentTimeMillis()): Long? {
     val value = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     if (value.all { it in '0'..'9' }) {
-        val seconds = value.toLongOrNull() ?: return Long.MAX_VALUE
-        return if (seconds > Long.MAX_VALUE / 1_000L) Long.MAX_VALUE else seconds * 1_000L
+        val maxSeconds = MAX_SOUNDCLOUD_RETRY_AFTER_MS / 1_000L
+        return (value.toLongOrNull() ?: maxSeconds).coerceAtMost(maxSeconds) * 1_000L
     }
     return runCatching {
         (ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - wallMs)
-            .coerceAtLeast(0)
+            .coerceIn(0, MAX_SOUNDCLOUD_RETRY_AFTER_MS)
     }.getOrNull()
 }
 

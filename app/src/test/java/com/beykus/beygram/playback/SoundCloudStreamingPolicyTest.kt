@@ -5,10 +5,12 @@ import com.beykus.beygram.data.music.provider.ProviderAudio
 import com.beykus.beygram.data.music.provider.ProviderAudioTransport
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.soundcloud.ScTranscoding
+import com.beykus.beygram.data.soundcloud.MAX_SOUNDCLOUD_RETRY_AFTER_MS
 import com.beykus.beygram.data.soundcloud.isSoundCloudMediaUrl
 import com.beykus.beygram.data.soundcloud.rankedSoundCloudTranscodings
 import com.beykus.beygram.data.soundcloud.soundCloudHttpFailure
 import com.beykus.beygram.data.soundcloud.soundCloudRetryAfterMs
+import com.beykus.beygram.data.soundcloud.soundCloudRenditionFailure
 import com.beykus.beygram.diagnostics.SoundCloudTraceBuffer
 import com.beykus.beygram.diagnostics.SoundCloudTraceBuffer.Phase
 import kotlinx.coroutines.awaitCancellation
@@ -57,7 +59,17 @@ class SoundCloudStreamingPolicyTest {
         val then = java.time.Instant.parse("2015-10-21T07:27:50Z").toEpochMilli()
         assertEquals(10_000L, soundCloudRetryAfterMs(soon, then))
         assertEquals(3_000L, soundCloudRetryAfterMs("3", then))
+        assertEquals(MAX_SOUNDCLOUD_RETRY_AFTER_MS, soundCloudRetryAfterMs("99999999999999999999", then))
         assertEquals(null, soundCloudRetryAfterMs("fixture text", then))
+    }
+
+    @Test fun rateLimitHasABoundedCeilingEvenForMalformedUpstreamDurations() {
+        var now = 0L
+        val rateLimit = SoundCloudPlaybackRateLimit { now }
+        rateLimit.record(Long.MAX_VALUE)
+        assertEquals(MAX_SOUNDCLOUD_RETRY_AFTER_MS, rateLimit.remainingMs())
+        now += MAX_SOUNDCLOUD_RETRY_AFTER_MS
+        assertEquals(0L, rateLimit.remainingMs())
     }
 
     @Test fun permanentMissingIsNotRetriedAndAnUnresponsiveResolveStops() = runTest {
@@ -79,6 +91,11 @@ class SoundCloudStreamingPolicyTest {
         assertEquals(MusicProviderFailure.Unavailable, soundCloudHttpFailure(503))
         assertEquals(MusicProviderFailure.RateLimited, soundCloudHttpFailure(429))
         assertEquals(MusicProviderFailure.NotFound, soundCloudHttpFailure(404))
+        assertEquals(MusicProviderFailure.NotFound, soundCloudHttpFailure(410))
+        assertEquals(
+            MusicProviderFailure.Unavailable,
+            soundCloudRenditionFailure(ProviderResult.Failure(soundCloudHttpFailure(404))).failure,
+        )
     }
 
     @Test fun selectionPrefersNativeHlsWithoutReenablingPreviewOrChangingDnsTrust() {

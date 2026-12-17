@@ -33,6 +33,7 @@ import com.beykus.beygram.data.music.provider.ProviderAudio
 import com.beykus.beygram.data.music.provider.ProviderAudioTransport
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.music.provider.SOUNDCLOUD_TRACK_KEY_PREFIX
+import com.beykus.beygram.data.soundcloud.MAX_SOUNDCLOUD_RETRY_AFTER_MS
 import com.beykus.beygram.data.soundcloud.SoundCloudHttpClass
 import com.beykus.beygram.data.soundcloud.SoundCloudMediaRejected
 import com.beykus.beygram.data.soundcloud.SoundCloudMusicProvider
@@ -107,7 +108,7 @@ internal class SoundCloudPlaybackRateLimit(private val nowMs: () -> Long) {
     @Synchronized
     fun record(retryAfterMs: Long?) {
         val now = nowMs()
-        val wait = (retryAfterMs ?: 2_000L).coerceAtLeast(1_000L)
+        val wait = (retryAfterMs ?: 2_000L).coerceIn(1_000L, MAX_SOUNDCLOUD_RETRY_AFTER_MS)
         val next = if (wait > Long.MAX_VALUE - now) Long.MAX_VALUE else now + wait
         deadlineMs = maxOf(deadlineMs, next)
     }

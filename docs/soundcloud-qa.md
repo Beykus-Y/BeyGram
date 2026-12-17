@@ -9,6 +9,9 @@ playback paths. No additional login, downloading, exporting or sharing of the au
 * JVM tests exercise source selection, explicit HLS MIME (including extensionless manifest URLs), failure
   classification, the Retry-After cooldown, bounded and allowlisted redirect handling without credentials,
   and local trace privacy. They do not test credential discovery or the live catalog.
+  Playback does not automatically repeat a 429. Retry-After supports delta seconds and HTTP dates; a missing value
+  gives a two-second cooldown, and parsed cooldowns are bounded to one second through 24 hours. A missing
+  selected rendition is a temporary playback failure, not evidence that its track metadata does not exist.
 * The dedicated GitHub-hosted SoundCloud proof workflow binds no service secrets and checks out no private
   submodules. It generates audio only in the test APK, starts a disposable offline API 34 emulator, and runs the
   production SoundCloud row and streaming source with a standalone ExoPlayer and in-memory data source. It

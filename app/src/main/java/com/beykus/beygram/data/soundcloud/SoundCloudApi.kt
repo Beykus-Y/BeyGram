@@ -140,7 +140,7 @@ internal class SoundCloudApi(
             }
         }
         return when (result) {
-            is ProviderResult.Failure -> result
+            is ProviderResult.Failure -> soundCloudRenditionFailure(result)
             is ProviderResult.Success -> decodeSoundCloud(result.value) { body ->
                 soundCloudAudioFromTranscoding(transcoding, JSONObject(body).getString("url"))
             }
@@ -222,6 +222,11 @@ internal fun soundCloudHttpFailure(code: Int?): MusicProviderFailure = when (sou
     SoundCloudHttpClass.Authentication, SoundCloudHttpClass.ServerError -> MusicProviderFailure.Unavailable
     else -> if (code == 408 || code == 425) MusicProviderFailure.Network else MusicProviderFailure.ServiceChanged
 }
+
+/** The track exists (its metadata already resolved); a missing selected rendition is not a track-level 404. */
+internal fun soundCloudRenditionFailure(failure: ProviderResult.Failure): ProviderResult.Failure =
+    if (failure.failure == MusicProviderFailure.NotFound) failure.copy(failure = MusicProviderFailure.Unavailable)
+    else failure
 
 private inline fun <T> decodeSoundCloud(body: String, decode: (String) -> T?): ProviderResult<T> =
     runCatching { decode(body) }.getOrNull()?.let { ProviderResult.Success(it) }
