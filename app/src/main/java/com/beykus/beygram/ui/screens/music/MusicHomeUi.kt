@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -703,9 +704,7 @@ internal fun MusicFloatingChromeBar(
         label = "musicChromeFade"
     )
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val sourcePickerBelow = showSourceSwitch && showSoundCloud &&
-            (maxWidth < 420.dp || LocalDensity.current.fontScale >= 1.5f)
+    Box(Modifier.fillMaxWidth()) {
         if (barAlpha > 0.01f) {
             if (onGlass && backdrop != null && design.usesGlassPanels) {
                 GlassPanel(
@@ -747,7 +746,8 @@ internal fun MusicFloatingChromeBar(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("advanced_music_top_bar"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MusicChromeOrbButton(
@@ -759,16 +759,21 @@ internal fun MusicFloatingChromeBar(
                 Box(
                     Modifier
                         .weight(1f)
-                        .padding(horizontal = 6.dp),
+                        .padding(horizontal = if (showSourceSwitch && showSoundCloud) 3.dp else 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (showSourceSwitch && !sourcePickerBelow) {
+                    if (showSourceSwitch && showSoundCloud) {
+                        AdvancedMusicSourcePill(
+                            selected = selectedSource,
+                            yandexLabel = providerLabel,
+                            soundCloudLabel = soundCloudLabel,
+                            onSelect = onSelectSource,
+                        )
+                    } else if (showSourceSwitch) {
                         MusicCompactSourcePill(
                             selected = selectedSource,
                             providerLabel = providerLabel,
                             onSelect = onSelectSource,
-                            soundCloudLabel = soundCloudLabel,
-                            showSoundCloud = showSoundCloud,
                         )
                     } else {
                         Text(
@@ -792,15 +797,6 @@ internal fun MusicFloatingChromeBar(
                     icon = Icons.Rounded.Settings,
                     contentDescription = stringResource(R.string.music_settings_title),
                     onClick = onSettings,
-                )
-            }
-            if (sourcePickerBelow) {
-                MusicSourceSwitch(
-                    selected = selectedSource,
-                    providerLabel = providerLabel,
-                    onSelect = onSelectSource,
-                    soundCloudLabel = soundCloudLabel,
-                    showSoundCloud = showSoundCloud,
                 )
             }
         }

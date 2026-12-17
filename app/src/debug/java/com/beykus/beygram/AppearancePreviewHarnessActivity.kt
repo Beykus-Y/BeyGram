@@ -22,6 +22,8 @@ import kotlinx.coroutines.launch
 import com.beykus.beygram.data.appearance.AppearanceConfig
 import com.beykus.beygram.data.appearance.ChatWallpaper
 import com.beykus.beygram.data.appearance.wallpaperPreset
+import com.beykus.beygram.data.unavailable.UnavailableTelegramRepository
+import com.beykus.beygram.ui.screens.music.MyMusicScreen
 import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
 import com.beykus.beygram.ui.accessibility.rememberSystemReducedMotion
 import com.beykus.beygram.data.appearance.DesignStyle
@@ -98,8 +100,8 @@ class AppearancePreviewHarnessActivity : ComponentActivity() {
             var saved by remember { mutableStateOf(appearanceConfig) }
             var draft by remember { mutableStateOf(appearanceConfig) }
             val systemDark = isSystemInDarkTheme()
-            val chrome = remember { intent.getStringExtra("screen") == "chrome" }
-            if (chrome) {
+            val screen = remember { intent.getStringExtra("screen") }
+            if (screen == "chrome") {
                 DesignChromePreview(saved, systemDark)
                 return@setContent
             }
@@ -118,17 +120,28 @@ class AppearancePreviewHarnessActivity : ComponentActivity() {
                     )
                 ) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        ThemeSettingsScreen(
-                            saved = saved,
-                            draft = draft,
-                            onDraftChange = { draft = it },
-                            onSave = { saved = it; draft = it },
-                            onBack = { finish() },
-                            initialPageName = initialPage.name,
-                            // The harness shares the debug app's filesDir. Never let its synthetic preview delete
-                            // a wallpaper imported by the real Dev build.
-                            manageWallpaperFiles = false
-                        )
+                        if (screen == "music-advanced") {
+                            // Actual advanced entry point. The hosted emulator is offline and never signs in.
+                            MyMusicScreen(
+                                accountId = "advanced-music-layout-fixture",
+                                telegram = remember { UnavailableTelegramRepository() },
+                                onBack = { finish() },
+                                onSearch = { android.util.Log.i("BeyGramMusicProof", "search-source=${it.storageKey}") },
+                                onOpenPlaylist = {},
+                            )
+                        } else {
+                            ThemeSettingsScreen(
+                                saved = saved,
+                                draft = draft,
+                                onDraftChange = { draft = it },
+                                onSave = { saved = it; draft = it },
+                                onBack = { finish() },
+                                initialPageName = initialPage.name,
+                                // The harness shares the debug app's filesDir. Never let its synthetic preview delete
+                                // a wallpaper imported by the real Dev build.
+                                manageWallpaperFiles = false
+                            )
+                        }
                     }
                 }
             }
