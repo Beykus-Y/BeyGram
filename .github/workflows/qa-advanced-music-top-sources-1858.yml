@@ -110,20 +110,43 @@ jobs:
               "telegram": ("Telegram",), "yandex": ("Yandex", "Яндекс"), "cloud": ("SoundCloud",),
               "back": ("Back", "Назад"), "search": ("Search music", "Поиск музыки"),
           }
+          parents = {child: parent for parent in root.iter() for child in parent}
+          def bounds(n):
+              return [int(x) for x in re.findall(r"\d+", n.get("bounds",""))]
+          def flag(n, key):
+              return n.get(key) == "true"
           def node(label):
               names = labels[label]
               for n in root.iter("node"):
-                  if n.get("clickable") != "true" or not (n.get("text") in names or n.get("content-desc") in names):
+                  if n.get("package") != "com.beykus.beygram.dev":
                       continue
-                  xy = [int(x) for x in re.findall(r"\d+", n.get("bounds",""))]
-                  if len(xy)==4 and 0 <= xy[0] < xy[2] <= width and 0 <= xy[1] < xy[3] <= 340:
-                      return dict(rect=xy, selected=n.get("selected")=="true" or n.get("checked")=="true",
-                                  focused=n.get("focused")=="true")
+                  if n.get("text") not in names and n.get("content-desc") not in names:
+                      continue
+                  title = bounds(n)
+                  if len(title) != 4 or title[3] > 340:
+                      continue
+                  # Native Compose exports text/icon and its owning selection/click in different nodes.
+                  # Take only a nearby containing app node, not an arbitrary clickable sibling.
+                  outer = n
+                  for _ in range(5):
+                      if outer is None or outer.tag != "node" or outer.get("package") != n.get("package"):
+                          break
+                      box = bounds(outer)
+                      selected = flag(outer,"selected") or flag(outer,"checked")
+                      actionable = flag(outer,"clickable") or selected
+                      if (actionable and len(box)==4 and
+                          0 <= box[0] <= title[0] < title[2] <= box[2] <= width and
+                          0 <= box[1] <= title[1] < title[3] <= box[3] <= 340):
+                          return dict(rect=box, label=title, name=n.get("text") or n.get("content-desc"),
+                                      selected=selected, clickable=flag(outer,"clickable"),
+                                      focused=flag(outer,"focused") or flag(n,"focused"))
+                      outer = parents.get(outer)
               return None
           nodes = {k:node(k) for k in labels}
           if state in ("tap", "center-y"):
               n = nodes[wanted]
               assert n is not None, (wanted, nodes)
+              if state == "tap": assert n["clickable"], (wanted, n)
               x1,y1,x2,y2 = n["rect"]
               assert x2-x1 >= 96 and y2-y1 >= 96, n
               if state == "center-y": print((y1+y2)//2)
@@ -195,7 +218,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: advanced-music-top-row-b7853e1c
+          name: advanced-music-top-row-b7853e1c-native-parents
           path: proof/
           retention-days: 7
           if-no-files-found: error
