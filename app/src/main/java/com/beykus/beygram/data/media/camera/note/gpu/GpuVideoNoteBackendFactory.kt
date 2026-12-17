@@ -57,7 +57,7 @@ internal class GpuVideoNoteBackendFactory(
         }
         check(parent.mkdirs() || parent.isDirectory) { "Cannot create private GPU recording directory" }
         val registration = checkNotNull(lifecycleRegistration) { "GPU lifecycle registration is required" }
-        val session = GpuVideoNoteCaptureSession(appContext, lifecycleOwner, registration, request.output, camera, MAX_CAPTURE_MS)
+        val session = GpuVideoNoteCaptureSession(appContext, lifecycleOwner, registration, request.output, camera, GPU_VIDEO_NOTE_MAX_CAPTURE_MS)
         // Refuse to start another GPU take while the previous one has not proven that CameraX, GL
         // and codec resources are gone. The process-wide camera lease also stays held in that case.
         // The fence keeps the session's release latch only, never the session itself.
@@ -110,7 +110,6 @@ internal class GpuVideoNoteBackendFactory(
     }
 
     private companion object {
-        const val MAX_CAPTURE_MS = 15_000L
         const val CAMERA_PROVIDER_TIMEOUT_SECONDS = 10L
     }
 }
@@ -145,6 +144,11 @@ private class GpuVideoNoteCaptureSession(
     val resourcesReleased: CountDownLatch get() = resourceRelease.latch
     @Volatile private var completedCaptureTiming: GpuCaptureTiming? = null
     override val captureTiming: GpuCaptureTiming? get() = completedCaptureTiming
+    override val captureTerminated: Boolean get() = synchronized(this) { capture?.isDone == true }
+    @Volatile override var captureOriginNs: Long? = null
+        private set
+    @Volatile override var captureFailedBeforeOrigin: Boolean = false
+        private set
 
     fun prepareCamera() {
         // Publish the Future while holding the same monitor the worker must acquire before
@@ -231,10 +235,15 @@ private class GpuVideoNoteCaptureSession(
                 captureTaskStarted.set(true)
                 try {
                     completedCaptureTiming = GpuVideoNoteWriter.recordPrepared(output, camera, maxDurationMs,
-                        cancelled = { cancelled.get() }, stopRequested = { stopRequested.get() })
+                        cancelled = { cancelled.get() }, stopRequested = { stopRequested.get() },
+                        onCaptureOrigin = { captureOriginNs = it })
                     resourceRelease.closeAndConfirm { camera.close() }
+                    if (completedCaptureTiming?.cameraInterrupted == true) {
+                        verifyGpuInterruptedTrackSpans(output)
+                    }
                     runBlocking { VideoNoteProcessor(context).inspectGpuOutput(output) }
                 } catch (failure: Exception) {
+                    if (captureOriginNs == null) captureFailedBeforeOrigin = true
                     output.delete()
                     throw failure
                 } finally {

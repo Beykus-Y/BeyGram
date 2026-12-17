@@ -144,7 +144,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -260,7 +262,6 @@ fun ChatScreen(
         is ForumFeedSendTarget.General -> feedSendTarget.topicId
         else -> forumTopicId
     }
-    var editEntities by remember(chat.id) { mutableStateOf<List<MessageTextEntity>>(emptyList()) }
     val botKeyboard by remember(conversation, chat.id) { conversation.observeBotKeyboard(chat.id) }.collectAsStateWithLifecycle()
     val speechRecognitionTrial by remember(conversation) { conversation.speechRecognitionTrial }.collectAsStateWithLifecycle()
     val speechRecognitionUi = remember(speechRecognitionTrial, isPremiumAccount, onPremium) {
@@ -295,8 +296,10 @@ fun ChatScreen(
     // A local refusal is valid only while TDLib still has the same server result that preceded the attempt.
     var transcriptionErrors by remember(chat.id) { mutableStateOf<Map<Long, LocalTranscriptionFailure>>(emptyMap()) }
     var ratedTranscriptions by remember(chat.id) { mutableStateOf<Set<Long>>(emptySet()) }
-    var editId by rememberSaveable(chat.id) { mutableStateOf<Long?>(null) }
-    var editText by rememberSaveable(chat.id) { mutableStateOf("") }
+    var editDraft by rememberSaveable(accountId, chat.id, forumTopicId, stateSaver = ChatMessageEditDraft.Saver) {
+        mutableStateOf<ChatMessageEditDraft?>(null)
+    }
+    val editId = editDraft?.messageId
     var editBusy by remember { mutableStateOf(false) }
     var editError by remember { mutableStateOf<String?>(null) }
     var deleting by messageActions::deleting
@@ -541,57 +544,37 @@ fun ChatScreen(
     val recordingMode by recordingSettings.recordingMode.collectAsStateWithLifecycle()
     val translationPreferences by translationSettings.state.collectAsStateWithLifecycle()
     val recordingRecovery: ChatRecordingRecoveryViewModel = viewModel(key = "chat-recording-$accountId-${chat.id}")
-    val recordingPreview by recordingRecovery.preview.collectAsStateWithLifecycle()
-    val recordingPreviewIndex by recordingRecovery.selectedIndex.collectAsStateWithLifecycle()
-    var sentRecordingPaths by remember(chat.id) { mutableStateOf(emptySet<String>()) }
-    var recordingQueueSending by remember(chat.id) { mutableStateOf(false) }
-    var recordingQueueProgress by remember(chat.id) { mutableIntStateOf(0) }
-    // Voice messages use this local queue; video notes are owned by VideoNoteExportCenter.
-    val pendingRecordingSends = remember(chat.id) { ArrayDeque<Pair<VoiceRecordingDestination, List<OutgoingMedia>>>() }
+    val voiceSends = recordingRecovery.voiceSends
+    val voiceDraftOwner = remember(accountId, chat.id, forumTopicId, conversation, composerDraftFlow) {
+        VoiceRecordingDraftOwner()
+    }
+    DisposableEffect(voiceDraftOwner) { onDispose { voiceDraftOwner.dispose() } }
+    val recordingPreviews by voiceSends.previews.collectAsStateWithLifecycle()
+    val recordingQueueSending by voiceSends.sending.collectAsStateWithLifecycle()
+    val voiceClaim = VoiceRecordingClaim(accountId, chat.id, if (forumAllMessages) null else sendForumTopicId)
+    val recordingPreview = recordingPreviews.firstOrNull(voiceClaim::matches)
     val videoExports by VideoNoteExportCenter.results.collectAsStateWithLifecycle()
     // The feed claims the notes of every topic of its chat; a topic view claims only the notes recorded in its own topic.
     val videoClaimTopicId: Long? = if (forumAllMessages) null else sendForumTopicId
     val videoPreview = videoExports.firstOrNull { it.claimedBy(chat.id, accountId, videoClaimTopicId) && it.requiresPreview }
+    var videoPreviewIndex by rememberSaveable(accountId, chat.id, videoPreview?.sessionName) { mutableIntStateOf(0) }
     val videoPending by VideoNoteExportCenter.pendingNotes.collectAsStateWithLifecycle()
     // Автоматический кружок виден в ленте сразу: сначала обработка, потом отправка, пока TDLib не примет сообщение.
     val pendingVideoNotes = remember(videoPending, videoExports, chat.id, videoClaimTopicId, accountId) { pendingVideoNotesFor(chat.id, videoPending, videoExports, videoClaimTopicId, accountId) }
-    fun startRecordingSendWorker() {
-        if (recordingQueueSending) return
-        if (pendingRecordingSends.isEmpty()) return
-        recordingQueueSending = true
-        // Worker живёт в scope восстановления записи: переживает recomposition и не бросает очередь на полпути.
-        recordingRecovery.processingScope.launch {
-            try {
-                while (pendingRecordingSends.isNotEmpty()) {
-                    val (destination, mediaList) = pendingRecordingSends.removeFirst()
-                    mediaList.forEachIndexed { index, media ->
-                        if (media.path in sentRecordingPaths) return@forEachIndexed
-                        recordingQueueProgress = index + 1
-                        val result = conversation.sendMedia(chat.id, media, "", destination.replyId, forumTopicId = destination.topicId)
-                        if (result.isSuccess) {
-                            sentRecordingPaths = sentRecordingPaths + media.path
-                            // Clear only the reply this take was sent with; a reply set after the take was queued stays.
-                            if (replyId == destination.replyId) clearReply()
-                        } else {
-                            recordingRecovery.showPreview(mediaList, destination, index)
-                            error = result.exceptionOrNull().userMessage(context, R.string.chat_video_note_send_failed)
-                            pendingRecordingSends.clear()
-                            return@launch
-                        }
-                    }
-                }
-                sentRecordingPaths = emptySet()
-                recordingRecovery.dismissPreview()
-            } finally {
-                recordingQueueSending = false
-            }
+    suspend fun sendVoiceTake(take: VoiceRecordingTake): Result<Unit> {
+        val destination = take.destination
+        return conversation.sendMedia(destination.chatId, take.media, "", destination.replyId, forumTopicId = destination.topicId)
+            .map { Unit }
+    }
+    fun clearReplyAfterAutomaticVoiceSend(take: VoiceRecordingTake) {
+        val destination = take.destination
+        // The queue can outlive this composer, but the right to clear its draft cannot.
+        if (destination.accountId == accountId && destination.chatId == chat.id) {
+            voiceDraftOwner.clearMatchingReply(destination.replyId, ::updateDraft)
         }
     }
-    /** Ставит запись в отправку. Пропусков нет: занятый worker сам подхватит очередь. */
-    fun sendRecordedMedia(mediaList: List<OutgoingMedia>, destination: VoiceRecordingDestination) {
-        noteLocalSend()
-        pendingRecordingSends.addLast(destination to mediaList)
-        startRecordingSendWorker()
+    fun reportVoiceSendFailure(failure: Throwable) {
+        error = failure.userMessage(context, R.string.chat_video_note_send_failed)
     }
     /** Typing is shown from each keystroke; clearing the field ends it. */
     fun typedDraft(text: String) {
@@ -622,10 +605,14 @@ fun ChatScreen(
     }
     // Chip taps leave the user's recent reactions alone; only a reaction picked from the extended menu is added there.
     fun react(messageId: Long, reaction: ReactionOption) = setReaction(messageId, reaction, addToRecent = false)
-    fun capturedRecording(media: OutgoingMedia, previewFirst: Boolean) {
-        val destination = VoiceRecordingDestination(sendForumTopicId, replyId)
-        if (previewFirst) recordingRecovery.showPreview(listOf(media), destination)
-        else sendRecordedMedia(listOf(media), destination)
+    fun voiceDestination() = VoiceRecordingDestination(accountId, chat.id, sendForumTopicId, replyId)
+    fun capturedRecording(media: OutgoingMedia, previewFirst: Boolean, destination: VoiceRecordingDestination) {
+        if (!previewFirst) noteLocalSend()
+        voiceSends.accept(
+            VoiceRecordingTake(media, destination), previewFirst, ::sendVoiceTake,
+            onAutomaticSent = ::clearReplyAfterAutomaticVoiceSend,
+            onFailure = ::reportVoiceSendFailure,
+        )
     }
     val mediaLaunchController = remember(accountId, chat.id, forumTopicId) { ComposerMediaLaunchController() }
     val mediaLaunchMotion = rememberMotionSpec(MotionToken.MediaExpand)
@@ -755,7 +742,11 @@ fun ChatScreen(
             }
         }
     }
-    val audioNote = rememberAudioNoteRecorder(::capturedRecording, onError = { error = it }, onCoexistence = recordingPolicy)
+    val audioNote = rememberAudioNoteRecorder(
+        onFinished = { media, previewFirst -> capturedRecording(media, previewFirst, voiceDestination()) },
+        onError = { error = it },
+        onCoexistence = recordingPolicy,
+    )
     // The other members see a recording while it runs; the recorder's own state ends it.
     DisposableEffect(chat.id, videoNote.active) {
         val chatId = chat.id
@@ -815,7 +806,8 @@ fun ChatScreen(
         if (videoNote.active || audioNote.active) return
         if (recordingMode == ComposerRecordingMode.Voice) {
             if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                audioNote.press()
+                val destination = voiceDestination()
+                audioNote.press { media, previewFirst -> capturedRecording(media, previewFirst, destination) }
             } else {
                 AppLockManager.get(context).expectExternalActivity()
                 audioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
@@ -911,7 +903,7 @@ fun ChatScreen(
     }
     val composerCursor = remember(accountId, chat.id, forumTopicId) { ComposerCursor() }
     val hidingComposerForLaunch by remember(composerLaunch, composerDraftState) {
-        derivedStateOf { composerLaunch.hidesDraft(editing = editId != null, draft = draft) }
+        derivedStateOf { composerLaunch.hidesDraft(editing = editDraft != null, draft = draft) }
     }
     // Assign targets before the lazy rows compose. The overlay follows the same history snapshot.
     val launchTargets = composerLaunch.targets(history, localTextAttemptIds.keys)
@@ -963,12 +955,11 @@ fun ChatScreen(
     val actionMessage = actionsId?.let { id -> messages.firstOrNull { it.id == id } }
     // An album's reactions sit on one of its messages, so the picker and the chips act on that message.
     val reactionOwner = actionMessage?.let { target -> messageListItems.firstOrNull { item -> item.messages.any { it.id == target.id } }?.messages?.let(::reactionMessage) }
-    val editMessage = editId?.let { id -> messages.firstOrNull { it.id == id } }
+    val editMessage = editDraft?.let { draft -> messages.firstOrNull(draft::matches) }
     // A swipe reply needs an idle composer on screen: no search, deletion, edit, recording or open action menu, and no
     // send in flight, because a finished send clears the reply target it used.
-    val swipeReplyAllowed = (canPostHere || feedSendTarget == ForumFeedSendTarget.Unavailable && chat.canPost) && !search.searching && !deleting && !selection.selectionMode && editMessage == null && actionMessage == null && !videoNote.active && !audioNote.active &&
+    val swipeReplyAllowed = (canPostHere || feedSendTarget == ForumFeedSendTarget.Unavailable && chat.canPost) && !search.searching && !deleting && !selection.selectionMode && editId == null && actionMessage == null && !videoNote.active && !audioNote.active &&
         !sending && !attachments.sending && !recordingQueueSending && pendingVideoNotes.isEmpty()
-    LaunchedEffect(editId) { editEntities = editMessage?.entities.orEmpty() }
     var forcedReplyMessageId by remember(chat.id) { mutableStateOf<Long?>(null) }
     LaunchedEffect(botKeyboard?.messageId, botKeyboard?.forceReply) {
         val current = botKeyboard
@@ -980,7 +971,7 @@ fun ChatScreen(
             forcedReplyMessageId = null
         }
     }
-    val editLimit = if (editMessage?.media == null) limits.text else limits.caption
+    val editLimit = if (editDraft?.isCaption == true) limits.caption else limits.text
     fun closeActions() {
         messageActions.close()
         actionAnchorBounds = null
@@ -1076,14 +1067,23 @@ fun ChatScreen(
             translationSources = translationSources - changed
         }
     }
-    fun closeEdit() { editId = null; editText = ""; editError = null }
+    fun closeEdit() { editDraft = null; editError = null }
+    fun openEdit(message: ChatMessage) {
+        if (message.chatId != chat.id) return
+        editDraft = ChatMessageEditDraft.from(message)
+        editError = null
+    }
     fun submitEdit() {
+        val submitted = editDraft ?: return
+        if (editBusy || !submitted.canSave(editMessage)) return
+        editBusy = true; editError = null
         scope.launch {
-            val target = editMessage ?: return@launch
-            editBusy = true; editError = null
             try {
-                val result = conversation.editMessage(target.chatId, target.id, editText, editEntities)
-                if (result.isSuccess) closeEdit() else editError = result.exceptionOrNull()?.userMessage(context, R.string.err_chat_edit_failed)
+                val result = conversation.editMessage(submitted.chatId, submitted.messageId, submitted.text, submitted.entities)
+                if (editDraft === submitted) {
+                    if (result.isSuccess) closeEdit()
+                    else editError = result.exceptionOrNull()?.userMessage(context, R.string.err_chat_edit_failed)
+                }
             } finally { editBusy = false }
         }
     }
@@ -1093,12 +1093,12 @@ fun ChatScreen(
      */
     fun editComposerText(edit: (String, TextRange) -> ComposerTextEdit): Boolean {
         if (hidingComposerForLaunch) return false
-        val before = if (editMessage != null) editText else draft
+        val currentEdit = editDraft
+        val before = currentEdit?.text ?: draft
         val result = edit(before, composerCursor.selectionFor(before))
         if (!composerCursor.applyEdit(before, result)) return false
-        if (editMessage != null) {
-            editEntities = result.entitiesAfter(before, editEntities)
-            editText = result.text
+        if (currentEdit != null) {
+            editDraft = currentEdit.copy(text = result.text, entities = result.entitiesAfter(before, currentEdit.entities))
         } else {
             updateDraft { it.copy(text = result.text, entities = result.entitiesAfter(before, it.entities)) }
             if (result.text.isBlank()) conversation.endChatActivity(chat.id, ChatActivity.Typing)
@@ -1109,9 +1109,9 @@ fun ChatScreen(
     val dictation = rememberComposerDictation(
         service = speech.service,
         language = speech.settings.language,
-        owner = DictationDraftOwner(accountId, chat.id, forumTopicId, sendForumTopicId, replyId, editMessage?.id),
+        owner = DictationDraftOwner(accountId, chat.id, forumTopicId, sendForumTopicId, replyId, editId),
         featureEnabled = speech.settings.enabled && speech.settings.dictation && !secretChatClosed,
-        composerAvailable = canPostHere && editMessage == null && !attachments.active && !hidingComposerForLaunch &&
+        composerAvailable = canPostHere && editId == null && !attachments.active && !hidingComposerForLaunch &&
             !search.searching && !selection.selectionMode && !deleting,
         microphoneBusy = audioNote.active || videoNote.active || attachments.cameraOpen,
         ordinaryVoiceActive = audioNote.active,
@@ -1122,7 +1122,7 @@ fun ChatScreen(
         conversation = conversation,
         onError = { error = context.getString(it) },
         onDraftAccepted = { replyFocusRequest++ },
-        onVoice = { capturedRecording(it, previewFirst = false) },
+        onVoice = { capturedRecording(it, previewFirst = false, destination = voiceDestination()) },
         onDictationActive = { stickerPanelOpen = false },
     )
     ChatMessageActionEffects(messageActions, conversation, chat.id, actionMessage?.id, reactionOwner?.id) {
@@ -1181,7 +1181,7 @@ fun ChatScreen(
         val kind = (currentMessages.firstOrNull { it.id == id } ?: mediaWindow.messages.firstOrNull { it.id == id })?.media?.kind
         viewerPosition = kind?.let { conversation.mediaPosition(chat.id, id, it).getOrNull() }
     }
-    BackHandler(enabled = !threadOpen && (stickerPanelOpen || search.searching || search.searchMatchSession.isActive || actionMessage != null || editMessage != null || attachments.menuOpen || attachments.active || selection.selectionMode)) {
+    BackHandler(enabled = !threadOpen && (stickerPanelOpen || search.searching || search.searchMatchSession.isActive || actionMessage != null || editId != null || attachments.menuOpen || attachments.active || selection.selectionMode)) {
         when {
             selection.selectionDeleteOpen -> { selection.selectionDeleteOpen = false; selection.selectionDeleteError = null }
             selection.selectionForwardOpen -> { if (!forwardBusy) { selection.selectionForwardOpen = false; selection.frozenForwardSelection = longArrayOf(); forwardError = null; forwardAsCopy = false } }
@@ -1190,13 +1190,20 @@ fun ChatScreen(
             deleting -> { deleting = false; deleteError = null }
             reactionPickerOpen -> { reactionPickerOpen = false }
             actionMessage != null -> closeActions()
-            editMessage != null -> closeEdit()
+            editId != null -> closeEdit()
             stickerPanelOpen -> stickerPanelOpen = false
             else -> attachments.backFromComposer()
         }
     }
     BackHandler(enabled = openStickerSetId != null) { openStickerSetId = null }
-    BackHandler(enabled = !threadOpen && !selection.selectionMode && actionMessage == null && editMessage == null && !attachments.menuOpen && !attachments.active && !search.searching && !search.searchMatchSession.isActive && openStickerSetId == null && !stickerPanelOpen, onBack = onBack)
+    val chatBack = dictationBackNavigation(
+        dictation = dictation,
+        handlesSystemBack = !threadOpen && !selection.selectionMode && actionMessage == null && editId == null &&
+            !attachments.menuOpen && !attachments.active && !search.searching && !search.searchMatchSession.isActive &&
+            openStickerSetId == null && !stickerPanelOpen,
+        secure = chat.isSecret || chat.hasProtectedContent,
+        onBack = onBack,
+    )
     BackHandler(enabled = !threadOpen && (videoNote.active || audioNote.active)) {
         videoNote.stopForRecovery()
         audioNote.stopForRecovery()
@@ -1496,7 +1503,7 @@ fun ChatScreen(
         paidTextConfirmationState = paidTextConfirmationState, sendWaitingForDelayState = sendWaitingForDelayState,
         paidTextContextProvider = { paidTextContext }, paidTextDestinationProvider = { paidTextDestination },
         isCurrentSendOptions = { currentSendOptionsState === sendOptionsState },
-        editIdProvider = { editId }, inlineSendingProvider = { inlineSending }, botKeyboardProvider = { botKeyboard },
+        editIdProvider = { editDraft?.messageId }, inlineSendingProvider = { inlineSending }, botKeyboardProvider = { botKeyboard },
         textLimit = { limits.text }, noteLocalSend = { noteLocalSend() }, updateDraft = { transform -> updateDraft(transform) },
         retryLocalTextAttempt = { attemptId, sendNowConsent -> retryLocalTextAttempt(attemptId, sendNowConsent) },
         quoteState = quoteState, attachments = attachments, composerLaunch = composerLaunch,
@@ -1605,16 +1612,18 @@ fun ChatScreen(
             onSearchQueryChange = { search.searchQuery = it },
             onSearchFilterChange = { search.searchFilter = it },
             onSearchClose = { search.closeSearch() },
-            onBack = onBack,
+            onBack = chatBack.back,
             onChatInfo = { scrollPosition.visitContinues = true; onChatInfo() },
             onSearch = search::openSearch,
             onDownloadFile = onDownloadFile,
             onSelectMessages = { selection.enterSelection() },
             onMarkUnread = {
-                scope.launch {
-                    conversation.markChatUnread(chat.id)
-                        .onSuccess { Toast.makeText(context, context.getString(R.string.chat_mark_unread_done), Toast.LENGTH_SHORT).show(); onBack() }
+                chatBack.afterSuccessfulAction {
+                    val outcome = conversation.markChatUnread(chat.id)
+                    currentCoroutineContext().ensureActive()
+                    outcome.onSuccess { Toast.makeText(context, context.getString(R.string.chat_mark_unread_done), Toast.LENGTH_SHORT).show() }
                         .onFailure { error = it.userMessage(context, R.string.err_chat_mark_unread_failed) }
+                        .isSuccess
                 }
             },
             onJumpUnread = ::jumpToFirstUnread,
@@ -1695,7 +1704,7 @@ fun ChatScreen(
                     onRetry = { capabilitiesAttempt++ },
                     onReply = { quoteState.clear(); setReplyTarget(actionMessage.id); replyFocusRequest++; closeActions() },
                     onCopy = { clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.chat_message), actionMessage.text)); closeActions() },
-                    onEdit = { editId = actionMessage.id; editText = actionMessage.text; closeActions() },
+                    onEdit = { openEdit(actionMessage); closeActions() },
                     onDelete = { deleteEveryone = capabilities?.canDeleteForSelf == false; deleting = true },
                     onTogglePin = {
                         if (chat.isChannel && !actionMessage.isPinned) pinConfirm = true
@@ -1962,7 +1971,7 @@ fun ChatScreen(
                 sendForumTopicId = sendForumTopicId, feedSendTarget = feedSendTarget,
                 observeFile = observeFile, onDownloadFile = onDownloadFile, allowViewOnce = allowViewOnce,
                 replyId = replyId, replyFocusRequest = replyFocusRequest, draft = draft, draftEntities = draftEntities,
-                quoteState = quoteState, editMessage = editMessage, editText = editText, editEntities = editEntities,
+                quoteState = quoteState, editDraft = editDraft, editMessage = editMessage,
                 editLimit = editLimit, editError = editError, editBusy = editBusy,
                 hidingComposerForLaunch = hidingComposerForLaunch, sending = sending, inlineSending = inlineSending,
                 textQueueWriting = textQueueWriting, attachments = attachments, limits = limits,
@@ -1983,8 +1992,8 @@ fun ChatScreen(
             onReplyFocusRequest = { replyFocusRequest++ },
             setSendOptionsOpen = { sendOptionsOpen = it },
             setPendingSticker = { pendingSticker = it },
-            setEditText = { editText = it },
-            setEditEntities = { editEntities = it },
+            setEditText = { text -> editDraft = editDraft?.copy(text = text) },
+            setEditEntities = { entities -> editDraft = editDraft?.copy(entities = entities) },
             typedDraft = { typedDraft(it) },
             updateDraft = { transform -> updateDraft(transform) },
             clearReply = { clearReply() },
@@ -2007,12 +2016,12 @@ fun ChatScreen(
     videoPreview?.let { video ->
         RecordingPreviewDialog(
             mediaList = video.media,
-            selectedIndex = recordingPreviewIndex,
+            selectedIndex = videoPreviewIndex,
             sentPaths = video.media.take(video.nextIndex).mapTo(mutableSetOf()) { it.path },
             sending = video.sending,
             failure = video.failure,
             progress = (video.nextIndex + 1).coerceAtMost(video.media.size),
-            onSelect = recordingRecovery::select,
+            onSelect = { videoPreviewIndex = it },
             onDelete = { VideoNoteExportCenter.discard(video.chatId, video.sessionName, accountId) },
             onSend = {
                 noteLocalSend()
@@ -2024,14 +2033,16 @@ fun ChatScreen(
         )
     }
     if (videoPreview == null) recordingPreview?.let { preview -> RecordingPreviewDialog(
-        mediaList = preview.media,
-        selectedIndex = recordingPreviewIndex,
-        sentPaths = sentRecordingPaths,
+        mediaList = listOf(preview.media),
+        selectedIndex = 0,
+        sentPaths = emptySet(),
         sending = recordingQueueSending,
-        progress = recordingQueueProgress,
-        onSelect = recordingRecovery::select,
-        onDelete = { preview.media.firstOrNull()?.let { java.io.File(it.path).parentFile?.deleteRecursively() }; sentRecordingPaths = emptySet(); recordingRecovery.dismissPreview() },
-        onSend = { sendRecordedMedia(preview.media, preview.destination) }
+        progress = 1,
+        onSelect = {},
+        onDelete = { voiceSends.discard(preview, voiceClaim) },
+        onSend = {
+            if (voiceSends.retry(preview, voiceClaim, ::sendVoiceTake, ::reportVoiceSendFailure)) noteLocalSend()
+        }
     ) }
     val viewedRights = selectedMediaId?.let { MediaViewerPolicy.rightsFor(it, viewerRights) }
     // A view-once message is deleted by TDLib right after OpenMessageContent. Keep the already opened item for this
@@ -2096,7 +2107,7 @@ fun ChatScreen(
             canEdit = viewedRights?.canEdit == true && !viewed.isViewOnce,
             canDelete = viewedRights?.let { it.canDeleteForSelf || it.canDeleteForAll } == true,
             onForward = { forwardAsCopy = false; forwardId = viewed.id; selectedMediaId = null },
-            onEdit = { editId = viewed.id; editText = viewed.text; selectedMediaId = null },
+            onEdit = { openEdit(viewed); selectedMediaId = null },
             onDelete = {
                 messageActions.open(viewed.id)
                 deleteEveryone = viewedRights?.canDeleteForSelf == false

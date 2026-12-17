@@ -8,14 +8,19 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.SystemClock
 import android.view.Surface
+import androidx.annotation.VisibleForTesting
 import androidx.camera.core.CameraSelector
 import androidx.lifecycle.LifecycleOwner
 import com.beykus.beygram.data.media.GpuVideoNoteFormat
+import com.beykus.beygram.data.media.VIDEO_NOTE_SEGMENT_MS
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CancellationException
 import kotlin.math.min
+
+/** Same payload target as legacy export; 500ms for mux sample tails before TDLib's 60s cap. */
+internal const val GPU_VIDEO_NOTE_MAX_CAPTURE_MS = VIDEO_NOTE_SEGMENT_MS
 
 /**
  * Single-take AVC/AAC writer. Camera frames are masked before they reach the encoder surface;
@@ -85,7 +90,7 @@ internal object GpuVideoNoteWriter {
         stopRequested: () -> Boolean = { false }
     ): GpuCaptureTiming {
         require(facing == CameraSelector.LENS_FACING_FRONT || facing == CameraSelector.LENS_FACING_BACK)
-        require(durationMs in 1000..59_500)
+        require(durationMs in 1_000L..GPU_VIDEO_NOTE_MAX_CAPTURE_MS)
         return withEncoders(output) { gl, mux, video, audio ->
             gl.cameraInput().use { input ->
                 GpuCameraPreviewSource(context, lifecycleOwner, input, facing, Surface.ROTATION_0).use { preview ->
@@ -107,10 +112,11 @@ internal object GpuVideoNoteWriter {
         camera: GpuCameraVideoPreflightSource,
         durationMs: Long,
         cancelled: () -> Boolean = { false },
-        stopRequested: () -> Boolean = { false }
+        stopRequested: () -> Boolean = { false },
+        onCaptureOrigin: (Long) -> Unit = {}
     ): GpuCaptureTiming {
         require(!output.exists())
-        require(durationMs in 1000..59_500)
+        require(durationMs in 1_000L..GPU_VIDEO_NOTE_MAX_CAPTURE_MS)
         checkCancellation(cancelled)
         check(!stopRequested()) { "GPU video note was cancelled before encoder startup" }
         val videoFormat = videoFormat()
@@ -138,7 +144,7 @@ internal object GpuVideoNoteWriter {
                 val preview = checkNotNull(camera.preview)
                 val input = checkNotNull(camera.input)
                 val gl = checkNotNull(camera.maskedSurface)
-                check(preview.failure.get() == null) { "CameraX Surface was lost before the take started" }
+                check(preview.observedProducerLoss() == null) { "CameraX Surface was lost before the take started" }
                 check(!stopRequested()) { "GPU video note was cancelled before microphone start" }
                 val firstFrameNs = awaitPreparedFrame(input, preview, cancelled)
                 check(!stopRequested()) { "GPU video note was cancelled before microphone start" }
@@ -146,6 +152,7 @@ internal object GpuVideoNoteWriter {
                     check(!stopRequested()) { "GPU video note was cancelled before microphone start" }
                     mic.start()
                     gl.drawCamera(input, checkNotNull(preview.geometry.get()), 1L)
+                    onCaptureOrigin(firstFrameNs)
                     timing = capture(gl, input, preview, mic, mux, video, audioCodec, firstFrameNs,
                         durationMs, cancelled, stopRequested)
                 }
@@ -171,7 +178,7 @@ internal object GpuVideoNoteWriter {
         val deadline = SystemClock.elapsedRealtime() + CODEC_TIMEOUT_MS
         while (true) {
             checkCancellation(cancelled)
-            preview.failure.get()?.let { throw it }
+            preview.observedProducerLoss()?.let { throw it }
             if (preview.geometry.get() != null) {
                 input.nextTimestamp()?.let { timestamp ->
                     check(timestamp > 0) { "Prepared CameraX Surface returned an invalid frame timestamp" }
@@ -187,10 +194,50 @@ internal object GpuVideoNoteWriter {
         val deadline = SystemClock.elapsedRealtime() + CODEC_TIMEOUT_MS
         while (true) {
             checkCancellation(cancelled)
-            preview.failure.get()?.let { throw it }
+            preview.observedProducerLoss()?.let { throw it }
             if (preview.geometry.get() != null && input.nextTimestamp() != null) return
             check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for a real preview frame" }
             Thread.sleep(2)
+        }
+    }
+
+    /** Instrumentation supplies only pixels/PCM, while the production shader, codecs and muxer run unchanged. */
+    @VisibleForTesting
+    internal fun encodeTestPattern(
+        output: File,
+        durationMs: Long,
+        audioSample: (Int) -> Short,
+        simulateCameraLossAfterFrames: Int? = null,
+        cancelled: () -> Boolean = { false }
+    ): Boolean {
+        require(durationMs in 1_000L..GPU_VIDEO_NOTE_MAX_CAPTURE_MS)
+        val frameCount = (durationMs * FPS / 1_000L).toInt()
+        require(simulateCameraLossAfterFrames == null || simulateCameraLossAfterFrames in 1 until frameCount)
+        return withEncoders(output) { gl, mux, video, audio ->
+            var nextSample = 0
+            val framesToWrite = simulateCameraLossAfterFrames ?: frameCount
+            repeat(framesToWrite) { frame ->
+                checkCancellation(cancelled)
+                mux.drain()
+                gl.draw(frame, frame.toLong() * 1_000_000_000L / FPS)
+                val frameEnd = ((frame + 1L) * SAMPLE_RATE / FPS).toInt()
+                while (nextSample < frameEnd) {
+                    val first = nextSample
+                    val count = minOf(AAC_FRAME_SAMPLES, frameEnd - first)
+                    queuePcm(audio, mux, first.toLong() * 1_000_000L / SAMPLE_RATE, count, cancelled) {
+                        audioSample(first + it)
+                    }
+                    nextSample += count
+                }
+            }
+            finishCapturedGpuNote(
+                hasTimestampedVideo = framesToWrite > 0,
+                hasTimestampedAudio = nextSample > 0,
+                cameraLoss = if (simulateCameraLossAfterFrames != null) {
+                    IllegalStateException("Synthetic CameraX interruption")
+                } else null,
+                cancelled = cancelled,
+            ) { finish(mux, video, audio, nextSample.toLong() * 1_000_000L / SAMPLE_RATE, cancelled) }
         }
     }
 
@@ -286,14 +333,21 @@ internal object GpuVideoNoteWriter {
         var videoLast = -1L
         var frames = 0
         var dropped = 0
+        var cameraLoss: Exception? = null
         // Bounded grace lets already captured buffers drain through the producer after cutoff.
         while (true) {
             checkCancellation(cancelled)
             val now = SystemClock.elapsedRealtimeNanos()
             if (stopRequested() && stoppedAt == Long.MAX_VALUE) stoppedAt = now
             val captureEnd = minOf(end, stoppedAt)
+            val failure = preview.observedProducerLoss()
+            if (failure != null) {
+                // Stored AVC frames have already been masked; stop taking new frames/PCM,
+                // then try the same bounded EOS/mux validation on the data already queued.
+                cameraLoss = failure
+                break
+            }
             if (now >= captureEnd + 100_000_000L) break
-            preview.failure.get()?.let { throw it }
             mux.drain()
             val timestamp = input.nextTimestamp()
             val geometry = preview.geometry.get()
@@ -342,10 +396,17 @@ internal object GpuVideoNoteWriter {
             }
             Thread.sleep(2)
         }
-        check(videoFirst >= 0 && audioFirst >= 0) { "Preview or microphone produced no timestamped data" }
-        finish(mux, video, audio, audioEnd / 1000L, cancelled)
+        val cameraInterrupted = finishCapturedGpuNote(
+            hasTimestampedVideo = videoFirst >= 0,
+            hasTimestampedAudio = audioFirst >= 0 && audioEnd > audioFirst,
+            cameraLoss = cameraLoss,
+            cancelled = cancelled,
+            // Capture loss recorded during bounded EOS and atomically fence the subsequent
+            // CameraX unbind/normal return before finalization can be treated as ordinary send.
+            sealCameraProducer = preview::beginIntentionalClose,
+        ) { finish(mux, video, audio, audioEnd / 1000L, cancelled) }
         return GpuCaptureTiming(frames, dropped, audioFirst - videoFirst, mic.clockDriftNs,
-            audioEnd - videoLast - 1_000_000_000L / FPS)
+            audioEnd - videoLast - 1_000_000_000L / FPS, cameraInterrupted)
     }
 
     private fun finish(
@@ -401,8 +462,31 @@ internal data class GpuCaptureTiming(
     val discardedFrames: Int,
     val audioStartOffsetNs: Long,
     val audioClockDriftNs: Long,
-    val audioEndOffsetNs: Long
+    val audioEndOffsetNs: Long,
+    val cameraInterrupted: Boolean = false,
 )
+
+/**
+ * Explicit CameraX loss may preserve already captured AVC/AAC, but it never skips EOS, mask or
+ * minimum-duration validation. User/lifecycle cancellation wins; codec/mux errors are not recoverable.
+ */
+internal fun finishCapturedGpuNote(
+    hasTimestampedVideo: Boolean,
+    hasTimestampedAudio: Boolean,
+    cameraLoss: Exception?,
+    cancelled: () -> Boolean,
+    sealCameraProducer: () -> Exception? = { null },
+    finalize: () -> Unit,
+): Boolean {
+    if (cancelled()) throw CancellationException("GPU video note take cancelled")
+    if (!hasTimestampedVideo || !hasTimestampedAudio) {
+        throw cameraLoss ?: IllegalStateException("Preview or microphone produced no timestamped data")
+    }
+    finalize()
+    val sealedLoss = sealCameraProducer()
+    if (cancelled()) throw CancellationException("GPU video note take cancelled")
+    return cameraLoss != null || sealedLoss != null
+}
 
 private class GpuMp4Writer(output: File, video: MediaCodec, audio: MediaCodec) : AutoCloseable {
     private val muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)

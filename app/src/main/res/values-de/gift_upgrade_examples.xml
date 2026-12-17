@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gifts_upgrade_samples">Beispiele für Aufwertungen</string>
+    <string name="gifts_upgrade_samples_note">Dies sind mögliche Merkmale, nicht das Ergebnis einer Aufwertung.</string>
+    <string name="gifts_upgrade_samples_unavailable">Beispiele für Aufwertungen sind nicht verfügbar.</string>
+</resources>

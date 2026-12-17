@@ -51,3 +51,4 @@ key.properties
 
 __pycache__/
 *.pyc
+/app/src/androidTest/assets/soundcloud-fixture/

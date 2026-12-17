@@ -6,6 +6,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
@@ -15,7 +22,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -25,6 +35,7 @@ import com.beykus.beygram.data.appearance.ChatWallpaper
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.GlassPanel
 import com.beykus.beygram.ui.design.LocalDesignSystem
+import com.beykus.beygram.ui.design.styledShape
 import com.beykus.beygram.ui.design.usesGlassPanels
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -111,18 +122,51 @@ internal fun chatDaySeparators(
 
 @Composable
 internal fun ChatHistoryDateSeparator(day: LocalDate) {
-    val palette = beyGramPalette()
     val context = LocalContext.current
-    val shape = RoundedCornerShape(50)
-    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-        Text(
-            formatFloatingDay(context, day, LocalDate.now(), stringResource(R.string.chat_date_today), stringResource(R.string.chat_date_yesterday)),
-            color = palette.textSecondary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.clip(shape).background(palette.surface)
-                .border(1.dp, palette.divider, shape).padding(horizontal = 12.dp, vertical = 4.dp),
-        )
+    val label = formatFloatingDay(
+        context, day, LocalDate.now(), stringResource(R.string.chat_date_today), stringResource(R.string.chat_date_yesterday)
+    )
+    ChatEditorialDateLabel(label)
+}
+
+/** Matte, non-interactive date chapter; still a single readable label at large fonts. */
+@Composable
+internal fun ChatEditorialDateLabel(label: String) {
+    val palette = beyGramPalette()
+    val shape = styledShape(17.dp)
+    val face = lerp(palette.surface.copy(alpha = 1f), palette.accent.copy(alpha = 1f), 0.07f)
+    val ink = chatEditorialLegibleColor(palette.textPrimary, palette.textSecondary, face, 4.5f)
+    val marker = chatEditorialLegibleColor(palette.accent, palette.textPrimary, face, 3f)
+    val rail = palette.textSecondary.copy(alpha = if (LocalChatWallpaper.current == ChatWallpaper.None) 0.27f else 0.38f)
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        val withRails = maxWidth >= 310.dp && fontScale <= 1.3f
+        Row(
+            Modifier.widthIn(max = 360.dp).then(if (withRails) Modifier.fillMaxWidth(0.92f) else Modifier)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (withRails) {
+                Spacer(Modifier.weight(1f).height(1.dp).background(rail))
+                Spacer(Modifier.width(10.dp))
+            }
+            Row(
+                Modifier.clip(shape).background(face).border(1.dp, marker.copy(alpha = 0.35f), shape)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (withRails) {
+                    // Pure decoration: no icon semantics and no additional focus stops.
+                    Spacer(Modifier.size(5.dp).clip(RoundedCornerShape(percent = 50)).background(marker))
+                    Spacer(Modifier.width(7.dp))
+                }
+                Text(label, color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            }
+            if (withRails) {
+                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.weight(1f).height(1.dp).background(rail))
+            }
+        }
     }
 }
 

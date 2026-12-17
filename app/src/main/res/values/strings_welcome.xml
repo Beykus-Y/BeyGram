@@ -1,0 +1,20 @@
+<resources>
+    <string name="wallpaper_preset_first_light">Рассвет</string>
+    <string name="wallpaper_preset_silk_tide">Шёлк</string>
+    <string name="welcome_intro">Войдите с аккаунтом Telegram, чтобы продолжить общение.</string>
+    <string name="welcome_news">Что нового в BeyGram</string>
+    <string name="welcome_teaser">Два новых фона для чатов</string>
+    <string name="welcome_first_story">Днём в горах светло, а в тёмной теме загораются звёзды. Фон меняется вместе с темой.</string>
+    <string name="welcome_second_story">Тонкие линии на мягком градиенте. В настройках можно приглушить узор или убрать его совсем.</string>
+    <string name="welcome_try">Примерить фон</string>
+    <string name="welcome_other">Дальше</string>
+    <string name="welcome_sample_a">Успеем к рассвету?</string>
+    <string name="welcome_sample_b">Я уже на вершине!</string>
+    <string name="welcome_silk_a">Море сегодня тихое</string>
+    <string name="welcome_silk_b">Идеально для прогулки</string>
+    <string name="welcome_again">Сначала</string>
+    <string name="wallpaper_preset_polar_lights">Сияние · живой</string>
+    <string name="wallpaper_preset_lagoon">Лагуна · живой</string>
+    <string name="wallpaper_live_hint">Откройте на весь экран, чтобы увидеть движение. При экономии заряда или отключённых анимациях фон остаётся неподвижным.</string>
+    <string name="wallpaper_still_hint">На этом устройстве фон неподвижен. Анимация доступна с Android 13.</string>
+</resources>

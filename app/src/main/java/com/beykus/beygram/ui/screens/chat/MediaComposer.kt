@@ -1,6 +1,7 @@
 package com.beykus.beygram.ui.screens.chat
 
 import android.content.Context
+import android.os.Bundle
 import androidx.compose.foundation.layout.ColumnScope
 import com.beykus.beygram.ui.components.GlassNotice
 import com.beykus.beygram.ui.components.NoticeTone
@@ -189,13 +190,16 @@ internal class AttachmentState(
     private val sendExtra: suspend (MessageExtraDraft, MessageSendOptions) -> Result<Unit>,
     internal val mediaLaunchController: ComposerMediaLaunchController? = null,
     private val discardConfirmState: MutableState<Boolean> = mutableStateOf(false),
+    internal val cameraPermissionOwnerKey: Pair<String, Long> = "" to chatId,
+    private val cameraRecoveryState: MutableState<CameraPermissionRecovery?> = mutableStateOf(null),
     private val preparePickerMedia: suspend (android.net.Uri, Boolean) -> OutgoingMedia = { uri, document ->
         importer.prepare(uri, document)
     },
 ) {
     var menuOpen by mutableStateOf(false)
-    var cameraOpen by mutableStateOf(false)
-        private set
+    private var freshCameraOpen by mutableStateOf(false)
+    val cameraPermissionRecovery: CameraPermissionRecovery? get() = cameraRecoveryState.value
+    val cameraOpen: Boolean get() = freshCameraOpen || cameraPermissionRecovery != null
     var editor: PhotoEditorSession?
         get() = editorState.value
         private set(value) { editorState.value = value }
@@ -452,22 +456,31 @@ internal class AttachmentState(
         }
         menuOpen = false
         errorState.value = null
-        cameraOpen = true
+        freshCameraOpen = true
     }
 
     fun closeCamera() {
-        cameraOpen = false
+        freshCameraOpen = false
+        cameraRecoveryState.value = null
+    }
+
+    fun updateCameraPermissionRecovery(recovery: CameraPermissionRecovery?) {
+        if (!cameraOpen) return
+        // A restored permission surface can become a fresh preview after a grant (or stay
+        // visible for an explicit retry). No controller, mode, or recording is restored.
+        freshCameraOpen = true
+        cameraRecoveryState.value = recovery
     }
 
     /** A camera photo opens the editor before adding the edited or optimized photo. */
     fun capturePhoto(file: File) {
-        cameraOpen = false
+        closeCamera()
         editorError = null
         editor = PhotoEditorSession(file.absolutePath, temporary = true)
     }
 
     fun acceptVideoCapture(file: File) {
-        cameraOpen = false
+        closeCamera()
         importCaptureFile(file)
     }
 
@@ -1100,7 +1113,7 @@ internal class AttachmentState(
         notice = null
         errorState.value = null
         menuOpen = false
-        cameraOpen = false
+        closeCamera()
         scope.launch { discarded.filter { it.path.isNotBlank() }.forEach { importer.discard(it) } }
     }
 
@@ -1262,6 +1275,28 @@ internal fun OutgoingMedia.samePendingAttachment(other: OutgoingMedia): Boolean 
     else -> remoteFileId != 0 && remoteFileId == other.remoteFileId
 }
 
+internal enum class CameraPermissionRecovery { WaitingForResult, NeedsSettings }
+
+private fun cameraPermissionRecoverySaver(accountId: String, chatId: Long) =
+    Saver<CameraPermissionRecovery?, Bundle>(
+        save = { recovery ->
+            recovery?.let {
+                Bundle().apply {
+                    putString("account", accountId)
+                    putLong("chat", chatId)
+                    putString("recovery", it.name)
+                }
+            }
+        },
+        restore = { saved ->
+            // Inputs alone don't validate the owner written by the previous composition.
+            if (saved.getString("account") == accountId && saved.containsKey("chat") &&
+                saved.getLong("chat") == chatId
+            ) CameraPermissionRecovery.entries.firstOrNull { it.name == saved.getString("recovery") }
+            else null
+        }
+    )
+
 @Composable
 internal fun rememberAttachmentState(
     chatId: Long,
@@ -1277,6 +1312,9 @@ internal fun rememberAttachmentState(
     val pending = rememberSaveable(accountId, chatId) { mutableStateOf(arrayListOf<OutgoingMedia>()) }
     val error = rememberSaveable(accountId, chatId) { mutableStateOf<String?>(null) }
     val discardConfirm = rememberSaveable(accountId, chatId) { mutableStateOf(false) }
+    val cameraRecovery = rememberSaveable(accountId, chatId, stateSaver = cameraPermissionRecoverySaver(accountId, chatId)) {
+        mutableStateOf<CameraPermissionRecovery?>(null)
+    }
     val viewOnce = rememberSaveable(accountId, chatId) { mutableStateOf(false) }
     // The editor owns the only reference to an un-staged camera take; keep it across rotation.
     val editor = rememberSaveable(accountId, chatId) { mutableStateOf<PhotoEditorSession?>(null) }
@@ -1297,7 +1335,9 @@ internal fun rememberAttachmentState(
             sendSticker = { media, options -> currentSticker(media, options) },
             sendExtra = { draft, options -> currentSendExtra(draft, options) },
             mediaLaunchController = mediaLaunchController,
-            discardConfirmState = discardConfirm)
+            discardConfirmState = discardConfirm,
+            cameraPermissionOwnerKey = accountId to chatId,
+            cameraRecoveryState = cameraRecovery)
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MediaLimits.MAX_ATTACHMENTS)) {
         state.prepare(it, asDocument = false, fromVisualPicker = true)

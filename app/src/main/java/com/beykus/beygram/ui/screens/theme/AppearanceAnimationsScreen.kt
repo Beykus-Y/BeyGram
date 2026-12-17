@@ -375,6 +375,7 @@ private fun PresetGroups(
     val groups = listOf(
         R.string.appearance_animations_group_basic to listOf(
             MessageAnimationPreset.None,
+            MessageAnimationPreset.Settle,
             MessageAnimationPreset.Fade,
             MessageAnimationPreset.Slide,
             MessageAnimationPreset.Spring,
@@ -601,6 +602,7 @@ private data class ThumbnailSpec(
 )
 
 private fun MessageAnimationPreset.thumbnailSpec(): ThumbnailSpec = when (this) {
+    MessageAnimationPreset.Settle -> ThumbnailSpec(12f, 4f, 12f, -2f, ghostScale = 0.9f, ghostAlpha = 0.42f)
     MessageAnimationPreset.Fade -> ThumbnailSpec(12f, 0f, 12f, 0f, ghostScale = 1f, ghostAlpha = 0.35f)
     MessageAnimationPreset.Slide -> ThumbnailSpec(-1f, 0f, 28f, 0f)
     MessageAnimationPreset.Spring -> ThumbnailSpec(4f, 6f, 24f, -3f, ghostScale = 0.78f, finalScale = 1.02f)

@@ -57,6 +57,7 @@ import com.beykus.beygram.data.media.CameraExposurePreference
 import com.beykus.beygram.data.media.CameraTakeOutcome
 import com.beykus.beygram.data.media.cameraCaptureFileName
 import com.beykus.beygram.data.media.cameraExposureIndexForBinding
+import com.beykus.beygram.data.media.cameraFocusOperationOrNull
 import com.beykus.beygram.data.media.cameraRemainingSeconds
 import com.beykus.beygram.data.media.cameraVideoLimitSeconds
 import com.beykus.beygram.data.media.CameraZoomRange
@@ -266,6 +267,7 @@ internal class CameraCaptureController(
         private set
     private var boundVideoSelector: CameraSelector? = null
     private val videoPreviewFailures = CameraVideoPreviewFailures()
+    private val manualVideoPreferences = CameraManualVideoPreferences()
     private val videoTakes = CameraVideoTakeSlot()
     private val activeTake get() = videoTakes.active
     private var takeStartedAt = 0L
@@ -406,29 +408,35 @@ internal class CameraCaptureController(
         videoLimitSeconds = cameraVideoLimitSeconds(seconds)
     }
 
+    val videoProfileSelectionEnabled: Boolean
+        get() = mode == CameraCaptureMode.Video && videoShutterState == CameraVideoShutterState.Start && activeTake == null
+
     fun selectCompactVideo(compact: Boolean) {
-        if (mode != CameraCaptureMode.Video || activeTake != null ||
-            (compact == compactVideo && manualVideoProfile == null)
+        if (!videoProfileSelectionEnabled || (compact == compactVideo && manualVideoProfile == null)
         ) return
+        val cameraKey = currentVideoCameraKey() ?: return
         compactVideo = compact
-        manualVideoProfile = null
+        manualVideoPreferences.set(cameraKey, null)
         rebindVideoProfile()
     }
 
     fun selectManualVideoProfile(profile: VideoProfile) {
-        if (mode != CameraCaptureMode.Video || activeTake != null || !ready ||
-            profile !in manualVideoProfiles || profile == manualVideoProfile
+        if (!videoProfileSelectionEnabled || profile !in manualVideoProfiles || profile == manualVideoProfile
         ) return
+        val cameraKey = currentVideoCameraKey() ?: return
         compactVideo = false
-        manualVideoProfile = profile
-        rebindVideoProfile(preferCurrentCamera = true)
+        manualVideoPreferences.set(cameraKey, profile)
+        rebindVideoProfile()
     }
 
-    private fun rebindVideoProfile(preferCurrentCamera: Boolean = false) {
+    private fun currentVideoCameraKey(): Any? =
+        boundVideoSelector?.let { selector -> camera?.cameraInfo?.cameraIdentifier ?: selector }
+
+    private fun rebindVideoProfile() {
         camcorderTorchOff()
         flashEnabled = false
         boundMode = null
-        bindCurrentMode(preferCurrentCamera)
+        bindCurrentMode(preferCurrentVideoCamera = true)
     }
 
     private fun videoProfileQualities(info: () -> CameraInfo): List<Quality> = try {
@@ -536,18 +544,26 @@ internal class CameraCaptureController(
         bindCurrentMode()
     }
 
+    private inline fun <T> optionalFocusControl(stage: String, operation: () -> T): T? =
+        cameraFocusOperationOrNull(
+            onUnavailable = { Log.w("BGCamera", "optional_camera_control_unavailable stage=$stage type=${it.javaClass.simpleName}") },
+            operation = operation,
+        )
+
     /** Project only observed CameraX state into the rail. Passive reads never rewrite an EV preference. */
-    private fun readExposure(bound: Camera, appliedIndex: Int? = null): CameraExposure? {
-        val state = bound.cameraInfo.exposureState
-        val range = state.exposureCompensationRange
-        val exposureRange = range.lower..range.upper
-        val index = cameraExposureIndexForBinding(
-            supported = state.isExposureCompensationSupported,
-            range = exposureRange,
-            preferredIndex = appliedIndex ?: state.exposureCompensationIndex,
-        ) ?: return null
-        return CameraExposure(exposureRange, index)
-    }
+    private fun readExposure(bound: Camera, appliedIndex: Int? = null): CameraExposure? =
+        optionalFocusControl("exposure_state") {
+            val state = bound.cameraInfo.exposureState
+            if (!state.isExposureCompensationSupported) return@optionalFocusControl null
+            val range = state.exposureCompensationRange
+            val exposureRange = range.lower..range.upper
+            val index = cameraExposureIndexForBinding(
+                supported = true,
+                range = exposureRange,
+                preferredIndex = appliedIndex ?: state.exposureCompensationIndex,
+            ) ?: return@optionalFocusControl null
+            CameraExposure(exposureRange, index)
+        }
 
     /** Restore against the current capabilities after CameraX attaches controls to the new binding. */
     private fun applyPendingExposure() {
@@ -557,23 +573,30 @@ internal class CameraCaptureController(
         val observed = readExposure(bound)
         exposure = observed
         if (observed == null) return
-        val desired = exposurePreference.restoreIndex(cameraKey(bound.cameraInfo), observed.range) ?: return
+        val key = optionalFocusControl("exposure_identity") { cameraKey(bound.cameraInfo) } ?: return
+        val desired = exposurePreference.restoreIndex(key, observed.range) ?: return
         if (desired != observed.index) applyExposure(bound, desired)
     }
 
     private fun applyExposure(bound: Camera, index: Int) {
         val request = ++exposureRequest
-        val future = runCatching { bound.cameraControl.setExposureCompensationIndex(index) }.getOrNull()
+        val future = optionalFocusControl("apply_exposure") { bound.cameraControl.setExposureCompensationIndex(index) }
         if (future == null) {
             exposure = readExposure(bound)
             return
         }
-        future.addListener({
-            if (camera === bound && exposureRequest == request && !closing && !disposed) {
-                val applied = runCatching { future.get() }.getOrNull()
-                exposure = readExposure(bound, applied)
-            }
-        }, executor)
+        val observing = optionalFocusControl("observe_exposure") {
+            future.addListener({
+                if (camera === bound && exposureRequest == request && !closing && !disposed) {
+                    val applied = runCatching { future.get() }.getOrNull()
+                    exposure = readExposure(bound, applied)
+                }
+            }, executor)
+            true
+        }
+        if (observing == null && camera === bound && exposureRequest == request && !closing && !disposed) {
+            exposure = readExposure(bound)
+        }
     }
 
     fun focusAt(position: Offset) {
@@ -583,15 +606,18 @@ internal class CameraCaptureController(
         if (position.x !in 0f..<view.width.toFloat() || position.y !in 0f..<view.height.toFloat()) return
 
         exposure = readExposure(bound)
-        val point = view.meteringPointFactory.createPoint(position.x, position.y)
-        val info = bound.cameraInfo
-        val autofocus = info.isFocusMeteringSupported(
-            FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF).build()
-        )
-        val flags = if (autofocus) FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-            else FocusMeteringAction.FLAG_AE
-        val action = FocusMeteringAction.Builder(point, flags).build()
-        if (!info.isFocusMeteringSupported(action)) {
+        val meter = optionalFocusControl("metering_capability") {
+            val point = view.meteringPointFactory.createPoint(position.x, position.y)
+            val info = bound.cameraInfo
+            val autofocus = info.isFocusMeteringSupported(
+                FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF).build()
+            )
+            val flags = if (autofocus) FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                else FocusMeteringAction.FLAG_AE
+            val action = FocusMeteringAction.Builder(point, flags).build()
+            if (info.isFocusMeteringSupported(action)) action to autofocus else null
+        }
+        if (meter == null) {
             if (exposure != null) {
                 focusIndicator = CameraFocusIndicator(position, ++focusRequest, CameraFocusStatus.Unfocused)
                 scheduleFocusDismissal()
@@ -599,13 +625,23 @@ internal class CameraCaptureController(
             return
         }
 
+        val (action, autofocus) = meter
         val request = ++focusRequest
         focusIndicator = CameraFocusIndicator(position, request, CameraFocusStatus.Pending)
         scheduleFocusDismissal()
-        val future = bound.cameraControl.startFocusAndMetering(action)
-        future.addListener({
+        fun present(status: CameraFocusStatus) {
             val indicator = focusIndicator
-            if (camera === bound && indicator?.request == request) {
+            if (camera === bound && indicator?.request == request && !closing && !disposed) {
+                focusIndicator = indicator.copy(status = status)
+            }
+        }
+        val future = optionalFocusControl("start_metering") { bound.cameraControl.startFocusAndMetering(action) }
+        if (future == null) {
+            present(CameraFocusStatus.Unfocused)
+            return
+        }
+        val observing = optionalFocusControl("observe_metering") {
+            future.addListener({
                 val status = runCatching { future.get() }.fold(
                     onSuccess = {
                         when {
@@ -616,9 +652,11 @@ internal class CameraCaptureController(
                     },
                     onFailure = { CameraFocusStatus.Unfocused }
                 )
-                focusIndicator = indicator.copy(status = status)
-            }
-        }, executor)
+                present(status)
+            }, executor)
+            true
+        }
+        if (observing == null) present(CameraFocusStatus.Unfocused)
     }
 
     fun adjustExposure(value: Int) {
@@ -628,7 +666,8 @@ internal class CameraCaptureController(
         scheduleFocusDismissal()
         val index = value.coerceIn(config.range)
         if (index == config.index) return
-        exposurePreference.select(cameraKey(bound.cameraInfo), index)
+        val key = optionalFocusControl("exposure_identity") { cameraKey(bound.cameraInfo) } ?: return
+        exposurePreference.select(key, index)
         exposure = config.copy(index = index)
         applyExposure(bound, index)
     }
@@ -801,6 +840,7 @@ internal class CameraCaptureController(
         videoCapture = null
         boundVideoProfile = null
         boundVideoSelector = null
+        manualVideoProfile = null
         manualVideoProfiles = emptyList()
         videoBudget = null
         refreshPhotoFlash()
@@ -847,6 +887,7 @@ internal class CameraCaptureController(
         val previousGlobalZoom = zoomRatio.takeIf { boundZoom != null }
         val previousFacing = frontCamera
         ready = false
+        manualVideoProfile = null
         manualVideoProfiles = emptyList()
         photoBusy = false
         pendingExposureCamera = null
@@ -862,7 +903,6 @@ internal class CameraCaptureController(
             val preferredCamera = requestedCamera
             val activePreferredCamera = preferredCamera?.takeIf { (mode to it) !in rejectedCameras }
             val requestedPhoto = photoMode.takeIf { mode == CameraCaptureMode.Photo }
-            val requestedVideo = manualVideoProfile.takeIf { mode == CameraCaptureMode.Video }
             val previousSelector = boundVideoSelector.takeIf { mode == CameraCaptureMode.Video && preferCurrentVideoCamera }
             val videoQualities = mutableMapOf<CameraSelector, List<Quality>>()
             val videoCameraKeys = mutableMapOf<CameraSelector, Any>()
@@ -904,7 +944,8 @@ internal class CameraCaptureController(
                             cameraProvider.getCameraInfo(selector).also { videoCameraKeys[selector] = it.cameraIdentifier ?: selector }
                         }
                     }
-                    val profiles = cameraVideoProfileOrder(compactVideo, requestedVideo, qualities, rejectedVideoProfiles(selector))
+                    val requested = manualVideoPreferences.requested(videoCameraKeys[selector], compactVideo)
+                    val profiles = cameraVideoProfileOrder(compactVideo, requested, qualities, rejectedVideoProfiles(selector))
                     profiles.asSequence().flatMap { profile ->
                         cameraVideoCandidatesForProfile(
                             profile = profile,
@@ -1007,13 +1048,16 @@ internal class CameraCaptureController(
             boundVideoSelector = candidate.selector.takeIf { candidate.profile != null }
             if (candidate.profile != null) {
                 val qualities = videoQualities[candidate.selector] ?: videoProfileQualities { bound.cameraInfo }
-                val rejected = videoPreviewFailures.rejectedProfiles(bound.cameraInfo.cameraIdentifier ?: candidate.selector)
+                val cameraKey = bound.cameraInfo.cameraIdentifier ?: candidate.selector
+                val requested = manualVideoPreferences.requested(cameraKey, compactVideo)
+                val rejected = videoPreviewFailures.rejectedProfiles(cameraKey)
                 manualVideoProfiles = manualCameraVideoProfiles(qualities, rejected).filterNot {
-                    it == requestedVideo && requestedVideo != candidate.profile
+                    it == requested && requested != candidate.profile
                 }
-                if (requestedVideo != null && requestedVideo != candidate.profile) {
-                    manualVideoProfile = null
+                if (manualVideoPreferences.rejectIfNotBound(cameraKey, requested, candidate.profile)) {
                     onError(context.getString(R.string.camera_video_profile_unavailable))
+                } else {
+                    manualVideoProfile = requested
                 }
             }
             refreshVideoBudget()
@@ -1056,8 +1100,10 @@ internal class CameraCaptureController(
             val restore = pendingRebindZoom ?: previousGlobalZoom.takeIf { previousFacing == frontCamera }
             pendingRebindZoom = null
             zoomRatio = actual?.let {
-                (restore ?: (bound.cameraInfo.zoomState.value?.zoomRatio ?: 1f) * it.intrinsic)
-                    .coerceIn(it.global.start, it.global.endInclusive)
+                cameraZoomTarget(
+                    restore ?: (bound.cameraInfo.zoomState.value?.zoomRatio ?: 1f) * it.intrinsic,
+                    1f, it.global.start, it.global.endInclusive,
+                )
             } ?: 1f
             watchPreview(candidate.view, requestAt)
         } catch (cancellation: CancellationException) {
@@ -1339,6 +1385,7 @@ internal class CameraCaptureController(
                 } else null
                 if (videoCameraKey != null && videoPreviewFailures.record(videoCameraKey, manualVideoProfile, boundVideoProfile)) {
                     // A successful bind is not a usable session until Preview starts streaming.
+                    manualVideoPreferences.set(videoCameraKey, null)
                     manualVideoProfile = null
                     pendingRebindZoom = zoomRatio
                     boundMode = null
@@ -1590,6 +1637,29 @@ internal fun cameraVideoProfileOrder(
         CameraCaptureController.VideoProfile.Hd,
     )).filter { it.resolutionLabel != null && it.quality in qualities && it !in rejected }.distinct() +
         CameraCaptureController.VideoProfile.Compact
+}
+
+/** Session-local intent: a different camera's Auto/fallback never erases a manual resolution. */
+internal class CameraManualVideoPreferences {
+    private val byCamera = mutableMapOf<Any, CameraCaptureController.VideoProfile>()
+
+    fun requested(cameraKey: Any?, compact: Boolean = false): CameraCaptureController.VideoProfile? =
+        if (compact || cameraKey == null) null else byCamera[cameraKey]
+
+    fun set(cameraKey: Any, profile: CameraCaptureController.VideoProfile?) {
+        if (profile == null) byCamera.remove(cameraKey) else byCamera[cameraKey] = profile
+    }
+
+    /** Reject only an attempted manual choice on the lens that actually bound. */
+    fun rejectIfNotBound(
+        cameraKey: Any,
+        requested: CameraCaptureController.VideoProfile?,
+        actual: CameraCaptureController.VideoProfile?,
+    ): Boolean {
+        if (requested == null || requested == actual || requested != byCamera[cameraKey]) return false
+        set(cameraKey, null)
+        return true
+    }
 }
 
 /** A manually bound quality whose preview never streamed must not be retried by Auto on that camera. */

@@ -72,5 +72,14 @@ class ReleaseNotesTests(unittest.TestCase):
             validate_release_notes(self.root, "0.0.0.7")
 
 
+class StablePromotionVersionTest(unittest.TestCase):
+    def test_android_code_must_increase_for_main(self):
+        from release_notes import require_monotonic_version
+
+        require_monotonic_version("0.0.7.3", "0.0.8.0")
+        for invalid in ("0.0.7.3", "0.0.7.2", "0.0.08.0", "0.0.7.10000", "0.0.100.0"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                require_monotonic_version("0.0.7.3", invalid)
+
 if __name__ == "__main__":
     unittest.main()

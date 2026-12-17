@@ -15,7 +15,7 @@ class MemberMarkTest {
         assertEquals(MemberMark.Staff(isOwner = true, tag = ""), memberMark(member(ProfileMemberRole.Owner)))
     }
 
-    @Test fun adminTagReplacesRoleLabel() {
+    @Test fun knownAdminKeepsCustomTitleInAdditionToConfirmedRole() {
         assertEquals(MemberMark.Staff(isOwner = false, tag = "Модератор"), memberMark(member(ProfileMemberRole.Admin, "Модератор")))
     }
 

@@ -49,8 +49,12 @@ internal fun chatListItemKeys(
     pinnedIds: List<Long>,
     showLocalSearchHeader: Boolean,
     regularIds: List<Long>,
-    showFolderFooter: Boolean
+    showFolderFooter: Boolean,
+    showUpdateOffer: Boolean = false,
+    showWelcome: Boolean = false
 ): List<String> = buildList {
+    if (showUpdateOffer) add(systemRowKey("update_banner"))
+    if (showWelcome) add(systemRowKey("welcome"))
     if (showStoryBar) add(systemRowKey("story_bar"))
     if (showArchiveRow) add(systemRowKey("archive_row"))
     if (pinnedIds.isNotEmpty()) {

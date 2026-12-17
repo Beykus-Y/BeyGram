@@ -78,11 +78,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -143,7 +147,9 @@ import java.io.File
 internal fun CameraCaptureScreen(
     onClose: () -> Unit,
     onPhoto: (File) -> Unit,
-    onVideo: (File, Boolean) -> Unit
+    onVideo: (File, Boolean) -> Unit,
+    cameraPermissionRecovery: CameraPermissionRecovery?,
+    onCameraPermissionRecovery: (CameraPermissionRecovery?) -> Unit,
 ) {
     val context = LocalContext.current
     val hostView = LocalView.current
@@ -161,7 +167,8 @@ internal fun CameraCaptureScreen(
     var audioGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     }
-    var cameraPermissionSettingsRequired by remember { mutableStateOf(false) }
+    var audioPermissionSettingsRequired by rememberSaveable { mutableStateOf(false) }
+    var audioPermissionPending by remember { mutableStateOf(false) }
     val activity = remember(context) { context.findActivity() }
     val cameraPreviewDescription = stringResource(R.string.camera_preview_description)
     val currentPhoto by rememberUpdatedState(onPhoto)
@@ -180,21 +187,32 @@ internal fun CameraCaptureScreen(
     val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         AppLockManager.get(context).clearExpectedExternalActivity()
         cameraGranted = granted
-        cameraPermissionSettingsRequired = cameraPermissionNeedsSettings(
+        val needsSettings = cameraPermissionNeedsSettings(
             granted = granted,
             showRationale = activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
         )
+        onCameraPermissionRecovery(CameraPermissionRecovery.NeedsSettings.takeIf { needsSettings })
         error = if (granted) null else context.getString(R.string.camera_permission_denied)
     }
     val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         AppLockManager.get(context).clearExpectedExternalActivity()
+        audioPermissionPending = false
         audioGranted = granted
+        audioPermissionSettingsRequired = cameraPermissionNeedsSettings(
+            granted = granted,
+            showRationale = activity != null && ActivityCompat.shouldShowRequestPermissionRationale(
+                activity, Manifest.permission.RECORD_AUDIO
+            ),
+        )
+    }
+    fun requestCameraPermission() {
+        if (cameraPermissionRecovery != null) return
+        onCameraPermissionRecovery(CameraPermissionRecovery.WaitingForResult)
+        AppLockManager.get(context).expectExternalActivity()
+        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
     }
     LaunchedEffect(Unit) {
-        if (!cameraGranted) {
-            AppLockManager.get(context).expectExternalActivity()
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
+        if (!cameraGranted) requestCameraPermission()
     }
     // Returning from the system permission dialog or app settings is the only reliable signal that
     // access was granted or revoked while this screen stayed composed.
@@ -203,14 +221,15 @@ internal fun CameraCaptureScreen(
         val cameraNowGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         cameraGranted = cameraNowGranted
         audioGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (cameraNowGranted) {
-            cameraPermissionSettingsRequired = false
-            if (!wasGranted) error = null
-        }
+        if (audioGranted) audioPermissionSettingsRequired = false
+        if (cameraNowGranted && !wasGranted) error = null
         onPauseOrDispose { }
     }
     LaunchedEffect(cameraGranted, controller) {
-        if (cameraGranted) controller.start()
+        if (cameraGranted) {
+            if (cameraPermissionRecovery != null) onCameraPermissionRecovery(null)
+            controller.start()
+        }
     }
     LaunchedEffect(controller, controller.mode, controller.videoLimitSeconds, audioGranted) {
         controller.refreshVideoBudget(audioGranted)
@@ -305,23 +324,35 @@ internal fun CameraCaptureScreen(
                     )
                 }
             }
+            fun canNavigateForAudio() = controller.mode == CameraCaptureMode.Video && !audioGranted &&
+                !audioPermissionPending && !controller.recording && !controller.startingRecording &&
+                controller.videoShutterState != CameraVideoShutterState.Finalizing
             CameraChrome(
                 controller = controller,
                 settingsExpanded = settingsExpanded,
                 onBottomControlsTopChanged = { bottomChromeTopPx = it },
                 onSettingsExpandedChange = { settingsExpanded = it },
                 audioGranted = audioGranted,
+                audioPermissionSettingsRequired = audioPermissionSettingsRequired,
+                audioPermissionPending = audioPermissionPending,
                 error = error,
                 onDismissError = { error = null },
-                onRequestAudio = { AppLockManager.get(context).expectExternalActivity(); audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                onRequestAudio = {
+                    if (canNavigateForAudio()) {
+                        audioPermissionPending = true
+                        AppLockManager.get(context).expectExternalActivity()
+                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                onOpenAudioSettings = { if (canNavigateForAudio()) context.openAppSettings() },
                 onClose = { controller.close(); onClose() }
             )
             if (controller.countdown > 0) CountdownOverlay(controller)
         } else {
             CameraPermissionPanel(
                 error = error,
-                settingsRequired = cameraPermissionSettingsRequired,
-                onRequest = { AppLockManager.get(context).expectExternalActivity(); cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                settingsRequired = cameraPermissionRecovery == CameraPermissionRecovery.NeedsSettings,
+                onRequest = ::requestCameraPermission,
                 onOpenSettings = { context.openAppSettings() },
                 onClose = onClose
             )
@@ -355,9 +386,12 @@ private fun CameraChrome(
     onBottomControlsTopChanged: (Float) -> Unit,
     onSettingsExpandedChange: (Boolean) -> Unit,
     audioGranted: Boolean,
+    audioPermissionSettingsRequired: Boolean,
+    audioPermissionPending: Boolean,
     error: String?,
     onDismissError: () -> Unit,
     onRequestAudio: () -> Unit,
+    onOpenAudioSettings: () -> Unit,
     onClose: () -> Unit
 ) {
     val recording = controller.recording || controller.startingRecording
@@ -405,6 +439,7 @@ private fun CameraChrome(
                                 manualVideoProfile = controller.manualVideoProfile,
                                 manualVideoProfiles = controller.manualVideoProfiles,
                                 onSelectManualVideoProfile = controller::selectManualVideoProfile,
+                                videoProfilesEnabled = controller.videoProfileSelectionEnabled,
                             )
                             Spacer(Modifier.height(8.dp))
                         }
@@ -439,13 +474,15 @@ private fun CameraChrome(
                         CameraIconControl(Icons.Rounded.Close, stringResource(R.string.common_close), onDismissError)
                     }
                 }
-                if (controller.mode == CameraCaptureMode.Video && !audioGranted) {
-                    Text(
-                        stringResource(R.string.camera_permission_audio_missing),
-                        color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    )
-                }
+                CameraAudioPermissionNotice(
+                    mode = controller.mode,
+                    granted = audioGranted,
+                    settingsRequired = audioPermissionSettingsRequired,
+                    pending = audioPermissionPending,
+                    takeActive = recording || controller.videoShutterState == CameraVideoShutterState.Finalizing,
+                    onRequest = onRequestAudio,
+                    onOpenSettings = onOpenAudioSettings,
+                )
                 if (recording) {
                     val elapsed = (controller.elapsedMs / 1000L).toInt()
                     Text(
@@ -474,8 +511,8 @@ private fun CameraChrome(
                     Spacer(Modifier.height(8.dp))
                 }
                 if (!recording) {
-                    ModeSwitch(controller, audioGranted, onRequestAudio)
-                    CameraCaptureSummary(controller)
+                    CameraModeSwitch(controller.mode, controller::selectMode)
+                    if (!settingsExpanded) CameraCaptureSummary(controller)
                     Spacer(Modifier.height(6.dp))
                 } else {
                     Text(
@@ -623,6 +660,7 @@ internal fun CameraQuickSettingsPanel(
     manualVideoProfile: CameraCaptureController.VideoProfile? = null,
     manualVideoProfiles: List<CameraCaptureController.VideoProfile> = emptyList(),
     onSelectManualVideoProfile: (CameraCaptureController.VideoProfile) -> Unit = {},
+    videoProfilesEnabled: Boolean = true,
 ) {
     val design = LocalDesignSystem.current
     val surface = MaterialTheme.colorScheme.surface
@@ -660,8 +698,13 @@ internal fun CameraQuickSettingsPanel(
                 }
             } else {
                 CameraVideoProfileChips(
-                    compactVideo, boundVideoProfile, onSelectCompactVideo,
-                    manualVideoProfile, manualVideoProfiles, onSelectManualVideoProfile,
+                    compact = compactVideo,
+                    boundProfile = boundVideoProfile,
+                    onSelectCompact = onSelectCompactVideo,
+                    manualProfile = manualVideoProfile,
+                    availableProfiles = manualVideoProfiles,
+                    onSelectProfile = onSelectManualVideoProfile,
+                    enabled = videoProfilesEnabled,
                 )
                 CameraDurationChips(videoLimitSeconds, onSetVideoLimit)
                 CameraVideoStorageEstimate(estimatedVideoSeconds, videoLimitSeconds)
@@ -843,6 +886,7 @@ internal fun CameraVideoProfileChips(
     manualProfile: CameraCaptureController.VideoProfile? = null,
     availableProfiles: List<CameraCaptureController.VideoProfile> = emptyList(),
     onSelectProfile: (CameraCaptureController.VideoProfile) -> Unit = {},
+    enabled: Boolean = true,
 ) {
     val autoLabel = cameraVideoProfileLabel(compact, boundProfile.takeIf { manualProfile == null })
     val compactLabel = stringResource(R.string.camera_video_compact)
@@ -851,11 +895,15 @@ internal fun CameraVideoProfileChips(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CameraValueChip(autoLabel, !compact && manualProfile == null, autoLabel) { onSelectCompact(false) }
-        CameraValueChip(compactLabel, compact, compactLabel) { onSelectCompact(true) }
+        CameraValueChip(autoLabel, !compact && manualProfile == null, autoLabel, enabled = enabled) {
+            onSelectCompact(false)
+        }
+        CameraValueChip(compactLabel, compact, compactLabel, enabled = enabled) { onSelectCompact(true) }
         availableProfiles.forEach { profile ->
             profile.resolutionLabel?.let { label ->
-                CameraValueChip(label, manualProfile == profile && boundProfile == profile, label) { onSelectProfile(profile) }
+                CameraValueChip(label, manualProfile == profile && boundProfile == profile, label, enabled = enabled) {
+                    onSelectProfile(profile)
+                }
             }
         }
     }
@@ -874,8 +922,12 @@ internal fun CameraZoomControls(
     onZoomBy: (Float) -> Unit,
     onSelect: (Float) -> Unit,
 ) {
-    val currentLabel = stringResource(R.string.recorder_zoom_value, current)
-    val adjustableRange = range?.takeIf { it.endInclusive > it.start }
+    val adjustableRange = range?.takeIf {
+        it.start.isFinite() && it.endInclusive.isFinite() && it.start > 0f && it.endInclusive > it.start
+    }
+    val observed = current.takeIf { it.isFinite() && it > 0f } ?: 1f
+    val currentScale = adjustableRange?.let { observed.coerceIn(it.start, it.endInclusive) } ?: observed
+    val currentLabel = stringResource(R.string.recorder_zoom_value, currentScale)
     val hasOptions = adjustableRange != null
     val description = stringResource(R.string.camera_zoom_menu)
     val zoomIn = stringResource(R.string.camera_zoom_in)
@@ -889,7 +941,7 @@ internal fun CameraZoomControls(
 
     Box {
         Row(
-            Modifier.width(124.dp).defaultMinSize(minHeight = 48.dp)
+            Modifier.widthIn(min = 88.dp, max = 132.dp).defaultMinSize(minHeight = 48.dp)
                 .clip(shape).background(background)
                 .then(if (hasOptions) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
                 .pointerInput(Unit) {
@@ -934,7 +986,7 @@ internal fun CameraZoomControls(
                 CameraZoomMenuHeader(description)
                 // Convert to the active camera only in the controller, not in the viewfinder.
                 Slider(
-                    value = current.coerceIn(adjustableRange.start, adjustableRange.endInclusive),
+                    value = currentScale,
                     onValueChange = onSetZoom,
                     valueRange = adjustableRange,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -947,7 +999,7 @@ internal fun CameraZoomControls(
                     ratios.forEach { ratio ->
                         val label = stringResource(R.string.recorder_zoom_value, ratio)
                         // The formatted label is rounded; it must not select a different continuous zoom value.
-                        CameraZoomMenuOption(label, selected = abs(current - ratio) <= 0.0001f) {
+                        CameraZoomMenuOption(label, selected = abs(currentScale - ratio) <= 0.0001f) {
                             expanded = false
                             onSelect(ratio)
                         }
@@ -1040,24 +1092,67 @@ private fun CameraDurationChips(videoLimitSeconds: Int, onSetVideoLimit: (Int) -
     }
 }
 
+/** Selecting an optional recording mode never requests the microphone. */
 @Composable
-private fun ModeSwitch(controller: CameraCaptureController, audioGranted: Boolean, onRequestAudio: () -> Unit) {
+internal fun CameraModeSwitch(
+    mode: CameraCaptureMode,
+    onSelectMode: (CameraCaptureMode) -> Unit,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         CameraValueChip(
             text = stringResource(R.string.camera_mode_photo),
-            selected = controller.mode == CameraCaptureMode.Photo,
+            selected = mode == CameraCaptureMode.Photo,
             description = stringResource(R.string.camera_mode_photo_description),
-            onClick = { controller.selectMode(CameraCaptureMode.Photo) }
+            onClick = { onSelectMode(CameraCaptureMode.Photo) }
         )
         CameraValueChip(
             text = stringResource(R.string.camera_mode_video),
-            selected = controller.mode == CameraCaptureMode.Video,
+            selected = mode == CameraCaptureMode.Video,
             description = stringResource(R.string.camera_mode_video_description),
-            onClick = {
-                controller.selectMode(CameraCaptureMode.Video)
-                if (!audioGranted) onRequestAudio()
-            }
+            onClick = { onSelectMode(CameraCaptureMode.Video) }
         )
+    }
+}
+
+/** Actionable recovery for optional video audio, without blocking silent recording. */
+@Composable
+internal fun CameraAudioPermissionNotice(
+    mode: CameraCaptureMode,
+    granted: Boolean,
+    settingsRequired: Boolean,
+    pending: Boolean,
+    takeActive: Boolean,
+    onRequest: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    if (mode != CameraCaptureMode.Video || granted) return
+    val explanation = stringResource(R.string.camera_permission_audio_missing)
+    FlowRow(
+        modifier = Modifier.padding(bottom = 6.dp).clip(styledShape(16.dp))
+            .background(Color.Black.copy(alpha = 0.72f)).padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.camera_permission_audio_status),
+            color = Color.White, fontSize = 12.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(vertical = 8.dp).clearAndSetSemantics { contentDescription = explanation },
+        )
+        if (!takeActive) {
+            TextButton(
+                onClick = if (settingsRequired) onOpenSettings else onRequest,
+                enabled = !pending,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("camera_audio_permission_action"),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (settingsRequired) R.string.camera_permission_settings_action else R.string.camera_permission_audio_action,
+                    ),
+                    color = Color.White.copy(alpha = if (pending) 0.55f else 1f),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
 }
 
@@ -1073,9 +1168,20 @@ private fun CameraShutter(controller: CameraCaptureController) {
         else -> stringResource(R.string.camera_record_start_description)
     }
     val enabled = if (video) videoShutter.enabled else controller.ready && !controller.photoBusy
+    CameraShutterFace(video, videoShutter, description, enabled, controller::shutter)
+}
+
+@Composable
+internal fun CameraShutterFace(
+    video: Boolean,
+    videoShutter: CameraVideoShutterState,
+    description: String,
+    enabled: Boolean,
+    onShutter: () -> Unit,
+) {
     Box(
         Modifier.size(76.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f))
-            .clickable(enabled = enabled, role = Role.Button, onClick = controller::shutter)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onShutter)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
@@ -1086,12 +1192,26 @@ private fun CameraShutter(controller: CameraCaptureController) {
             if (videoShutter == CameraVideoShutterState.Finalizing) {
                 CircularProgressIndicator(modifier = Modifier.size(26.dp), color = Color(0xFFE53935), strokeWidth = 2.dp)
             } else if (video) {
-                val stoppingAvailable = videoShutter == CameraVideoShutterState.Stop
+                val target = if (videoShutter == CameraVideoShutterState.Stop) 1f else 0f
+                val motion = rememberMotionSpec(MotionToken.MicroFeedback)
+                val animatedProgress = if (motion.isInstant) null else animateFloatAsState(
+                    targetValue = target,
+                    animationSpec = motion.animationSpec(),
+                    label = "camera shutter morph"
+                )
+                // Keep the 76dp button and 60dp ring stationary; only invalidate drawing for the morph.
                 Box(
-                    Modifier
-                        .size(if (stoppingAvailable) 26.dp else 44.dp)
-                        .clip(if (stoppingAvailable) RoundedCornerShape(6.dp) else CircleShape)
-                        .background(Color(0xFFE53935))
+                    Modifier.size(44.dp).drawBehind {
+                        val progress = animatedProgress?.value ?: target
+                        val side = (44.dp - 18.dp * progress).toPx()
+                        val radius = (22.dp - 16.dp * progress).toPx()
+                        drawRoundRect(
+                            color = Color(0xFFE53935),
+                            topLeft = Offset((size.width - side) / 2f, (size.height - side) / 2f),
+                            size = Size(side, side),
+                            cornerRadius = CornerRadius(radius)
+                        )
+                    }
                 )
             }
         }
@@ -1120,7 +1240,13 @@ private fun CameraPill(
 }
 
 @Composable
-private fun CameraValueChip(text: String, selected: Boolean, description: String, onClick: () -> Unit) {
+private fun CameraValueChip(
+    text: String,
+    selected: Boolean,
+    description: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val background = if (selected) colors.primary else colors.surfaceVariant.copy(alpha = 0.96f)
     val foreground = if (selected) colors.onPrimary else colors.onSurfaceVariant
@@ -1128,12 +1254,15 @@ private fun CameraValueChip(text: String, selected: Boolean, description: String
     Box(
         Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp)
             .clip(shape).background(background)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .selectable(selected = selected, role = Role.RadioButton, enabled = enabled, onClick = onClick)
             .semantics { contentDescription = description }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, color = foreground, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+        Text(
+            text, color = if (enabled) foreground else foreground.copy(alpha = 0.56f),
+            fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+        )
     }
 }
 
@@ -1156,7 +1285,10 @@ private fun Context.openAppSettings() {
         .setData(Uri.parse("package:$packageName"))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { startActivity(intent) }
-        .onFailure { Log.w("BGCamera", "camera_permission_settings_unavailable") }
+        .onFailure {
+            AppLockManager.get(this).clearExpectedExternalActivity()
+            Log.w("BGCamera", "camera_permission_settings_unavailable")
+        }
 }
 
 internal const val CameraRecordedPreviewTag = "cameraRecordedPreview"

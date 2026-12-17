@@ -1,4 +1,5 @@
 <resources>
+    <string name="speech_foreground_only">Background playback is unavailable. Audio will keep playing while the app is open.</string>
     <string name="bg_speech_title">BG Speech</string>
     <string name="bg_speech_intro">Transcription and dictation process audio on this device. After downloading a language pack, you can use it offline.</string>
     <string name="bg_speech_unsupported">BG Speech is unavailable on this device.</string>
@@ -87,11 +88,15 @@
     <string name="bg_speech_model_unavailable_detail">Choose an available model or language in BG Speech settings.</string>
     <string name="bg_speech_edit_transcript">Edit transcript</string>
     <string name="bg_speech_review_transcript">Recognized text</string>
-    <string name="bg_speech_model_ready">Model ready</string>
     <string name="bg_speech_model_needs_download">Model download required</string>
     <string name="bg_speech_model_checking">Checking model…</string>
     <string name="bg_speech_draft_target_changed">The draft or reply changed. Your text and recording remain in this panel.</string>
     <string name="bg_speech_copy_text">Copy text</string>
     <string name="bg_speech_insert_into_draft">Insert into draft</string>
     <string name="bg_speech_review_draft_hint">Text goes into the composer. Send it separately when ready.</string>
+    <string name="bg_speech_leave_title">Leave this chat?</string>
+    <string name="bg_speech_leave_message">Your recording hasn’t been sent. Leaving discards the recording and any transcribed text.</string>
+    <string name="bg_speech_leave_discard">Discard and leave</string>
+    <string name="bg_speech_leave_stay">Stay</string>
+    <string name="bg_speech_leave_mark_unread_title">Mark unread and leave this chat?</string>
 </resources>

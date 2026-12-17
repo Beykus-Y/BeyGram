@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="recorder_light_unavailable">Flash unavailable for this camera</string>
     <string name="recorder_torch_on">Turn on camera flash</string>
@@ -362,7 +362,7 @@
     <string name="folder_save_not_applied">The changes were not applied. You can save them again.</string>
     <string name="folder_delete_unconfirmed">Deletion could not be confirmed. Go back to the folder list and check the result before trying again.</string>
     <string name="wallpaper_curated_title">Pattern wallpapers</string>
-    <string name="wallpaper_curated_subtitle">16 original BeyGram patterns. Colors adapt to your theme.</string>
+    <string name="wallpaper_curated_subtitle">%1$d original BeyGram patterns. Colors adapt to your theme.</string>
     <string name="wallpaper_preview_input">Message…</string>
     <string name="wallpaper_preset_lavender_flow">Lavender Flow</string>
     <string name="wallpaper_preset_arctic_blue">Arctic Blue</string>
@@ -986,8 +986,8 @@
     <string name="settings_experiments_intro">Features that are still being refined. You can turn them on and off at any time.</string>
     <string name="settings_experiments_group_video_notes">Video messages</string>
     <string name="settings_experiments_gpu_video_notes_title">GPU mask for video notes</string>
-    <string name="settings_experiments_gpu_video_notes_desc">Experimental short mode: 480×480, 30 FPS, AVC/AAC. Off by default.</string>
-    <string name="settings_experiments_gpu_video_notes_status">Camera and codec compatibility is checked when recording starts. If preflight fails, the reason is shown and the regular recorder starts after GPU resources are released. The backend never changes after recording starts; losing the preview cancels the GPU take. Up to 15 seconds; camera switching and long segments are not supported.</string>
+    <string name="settings_experiments_gpu_video_notes_desc">Experimental mode: 480×480, 30 FPS, AVC/AAC. Off by default.</string>
+    <string name="settings_experiments_gpu_video_notes_status">Camera and codec compatibility is checked when recording starts. If preflight fails, the reason is shown and the regular recorder starts after GPU resources are released. The backend never changes after recording starts; losing the preview cancels the GPU take. Up to one minute; camera switching and long segments are not supported.</string>
     <string name="video_note_gpu_fallback">GPU video note unavailable (%1$s). Starting the regular recorder.</string>
     <string name="video_note_gpu_cleanup_failed">Could not confirm GPU camera resources were released. The regular camera was not started.</string>
     <string name="recorder_gpu_saving">Finishing GPU video note…</string>
@@ -1056,6 +1056,7 @@
     <string name="audio_details_section_title">Audio details</string>
     <string name="audio_details_source_telegram">Telegram</string>
     <string name="audio_details_source_yandex">Yandex Music</string>
+    <string name="audio_details_source_soundcloud">SoundCloud</string>
     <string name="audio_details_source_local">Local file</string>
     <string name="audio_details_bitrate_exact">%1$d kbps</string>
     <string name="audio_details_bitrate_estimated">~%1$d kbps (est.)</string>
@@ -1216,4 +1217,7 @@
     <string name="chat_reaction_search">Search reactions</string>
     <string name="settings_chat_list_stories">Stories in chat list</string>
     <string name="settings_chat_list_stories_detail">Show the stories row above chats</string>
+    <string name="message_edit_target_unavailable">Message unavailable. Save is paused.</string>
+    <string name="profile_group_about">About the group</string>
+    <string name="profile_group_hide_details">Hide details</string>
 </resources>

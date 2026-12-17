@@ -95,6 +95,7 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.components.SearchField
 import com.beykus.beygram.ui.screens.chat.LocalAutoDownloadFile
 import com.beykus.beygram.ui.screens.music.AddToPlaylistSheet
+import com.beykus.beygram.ui.screens.music.MusicHomeSource
 import com.beykus.beygram.ui.screens.music.ProviderMusicHosts
 import com.beykus.beygram.ui.text.userMessage
 import kotlinx.coroutines.Job
@@ -133,7 +134,7 @@ internal fun MusicSearchScreen(
     pickChatId: Long = 0L,
     onPick: ((MessageExtraDraft) -> Unit)? = null,
     focusOnOpen: Boolean = false,
-    providerFirst: Boolean = false
+    homeSource: MusicHomeSource? = null
 ) {
     val palette = beyGramPalette()
     val context = LocalContext.current
@@ -165,8 +166,9 @@ internal fun MusicSearchScreen(
     var publicSearchedQuery by remember(accountId) { mutableStateOf<String?>(null) }
     val publicJob = remember(accountId) { mutableStateOf<Job?>(null) }
     val publicRequestGeneration = remember(accountId) { AtomicLong() }
-    // Optional music source (DEV build only). Its results sit below the local ones and play through the shared queue.
+    // Optional music sources. Their results sit below the local ones and play through the shared queue.
     val providerHost = remember { ProviderMusicHosts.yandex() }
+    val soundCloudHost = remember { ProviderMusicHosts.soundcloud() }
     // Covers of chat tracks are small pictures fetched on their own, never a download the user asked for.
     val backgroundDownload = remember(conversation) { (conversation as? TelegramRepository)?.let { it::downloadFileInBackground } }
 
@@ -387,10 +389,9 @@ internal fun MusicSearchScreen(
     }
 
     val hasProvider = providerHost != null && onPick == null
-    val sources = remember(hasProvider) { musicSearchSources(hasProvider) }
-    var source by rememberSaveable(accountId) {
-        mutableStateOf(if (providerFirst && hasProvider) MusicSearchSource.Provider else MusicSearchSource.All)
-    }
+    val hasSoundCloud = soundCloudHost != null && onPick == null
+    val sources = remember(hasProvider, hasSoundCloud) { musicSearchSources(hasProvider, hasSoundCloud) }
+    var source by rememberSaveable(accountId, homeSource) { mutableStateOf(initialMusicSearchSource(homeSource, sources)) }
     if (source !in sources) source = MusicSearchSource.All
     val historyFlow = remember(context, accountId) { MusicSearchHistory.observe(context, accountId) }
     val history by historyFlow.collectAsStateWithLifecycle()
@@ -512,6 +513,7 @@ internal fun MusicSearchScreen(
                             MusicSearchSource.All -> stringResource(R.string.music_search_filter_all)
                             MusicSearchSource.Chats -> stringResource(R.string.music_search_filter_chats)
                             MusicSearchSource.Provider -> providerHost?.tabLabel().orEmpty()
+                            MusicSearchSource.SoundCloud -> soundCloudHost?.tabLabel().orEmpty()
                             MusicSearchSource.Public -> stringResource(R.string.music_search_filter_public)
                         },
                         selected = source == option,
@@ -575,6 +577,14 @@ internal fun MusicSearchScreen(
                                 onMore = { source = MusicSearchSource.Provider }
                             )
                         }
+                        if (hasSoundCloud) item(key = "soundcloud_overview") {
+                            soundCloudHost?.SearchResults(
+                                query = query,
+                                onPlay = providerPlay,
+                                limit = MUSIC_SEARCH_PREVIEW_ROWS,
+                                onMore = { source = MusicSearchSource.SoundCloud }
+                            )
+                        }
                         item(key = "public_overview") {
                             MusicSearchSection(
                                 title = stringResource(R.string.music_public_title),
@@ -608,6 +618,9 @@ internal fun MusicSearchScreen(
                     MusicSearchSource.Provider -> item(key = "provider_source") {
                         providerHost?.SearchResults(query = query, onPlay = providerPlay, limit = null, onMore = null)
                     }
+                    MusicSearchSource.SoundCloud -> item(key = "soundcloud_source") {
+                        soundCloudHost?.SearchResults(query = query, onPlay = providerPlay, limit = null, onMore = null)
+                    }
                     MusicSearchSource.Public -> {
                         item(key = "public_header") {
                             MusicSearchSection(
@@ -631,10 +644,20 @@ internal fun MusicSearchScreen(
 }
 
 /** The sources the music search can show; the optional source only where the build has one and not when attaching. */
-internal enum class MusicSearchSource { All, Chats, Provider, Public }
+internal enum class MusicSearchSource { All, Chats, Provider, SoundCloud, Public }
 
-internal fun musicSearchSources(hasProvider: Boolean): List<MusicSearchSource> =
-    MusicSearchSource.entries.filter { it != MusicSearchSource.Provider || hasProvider }
+internal fun initialMusicSearchSource(home: MusicHomeSource?, available: List<MusicSearchSource>): MusicSearchSource =
+    when (home) {
+        MusicHomeSource.Telegram -> MusicSearchSource.Chats
+        MusicHomeSource.Provider -> MusicSearchSource.Provider
+        MusicHomeSource.SoundCloud -> MusicSearchSource.SoundCloud
+        null -> MusicSearchSource.All
+    }.takeIf { it in available } ?: MusicSearchSource.All
+
+internal fun musicSearchSources(hasProvider: Boolean, hasSoundCloud: Boolean = false): List<MusicSearchSource> =
+    MusicSearchSource.entries.filter {
+        (it != MusicSearchSource.Provider || hasProvider) && (it != MusicSearchSource.SoundCloud || hasSoundCloud)
+    }
 
 /** The small cover of a chat track, downloaded in the background. Protected and secret tracks show the placeholder. */
 @Composable

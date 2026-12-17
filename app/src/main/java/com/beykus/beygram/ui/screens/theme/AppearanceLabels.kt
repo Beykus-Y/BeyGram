@@ -122,6 +122,7 @@ internal fun MessageLineSpacing.labelRes(): Int = when (this) {
 @StringRes
 internal fun MessageAnimationPreset.labelRes(): Int = when (this) {
     MessageAnimationPreset.None -> R.string.theme_animations_preset_none
+    MessageAnimationPreset.Settle -> R.string.theme_animations_preset_settle
     MessageAnimationPreset.Fade -> R.string.theme_animations_preset_fade
     MessageAnimationPreset.Slide -> R.string.theme_animations_preset_slide
     MessageAnimationPreset.Spring -> R.string.theme_animations_preset_spring
@@ -138,6 +139,7 @@ internal fun MessageAnimationPreset.labelRes(): Int = when (this) {
 @StringRes
 internal fun MessageAnimationPreset.descriptionRes(): Int = when (this) {
     MessageAnimationPreset.None -> R.string.theme_animations_desc_none
+    MessageAnimationPreset.Settle -> R.string.theme_animations_desc_settle
     MessageAnimationPreset.Fade -> R.string.theme_animations_desc_fade
     MessageAnimationPreset.Slide -> R.string.theme_animations_desc_slide
     MessageAnimationPreset.Spring -> R.string.theme_animations_desc_spring
@@ -171,6 +173,10 @@ internal fun MessageAnimationEasing.labelRes(): Int = when (this) {
 
 @StringRes
 internal fun wallpaperPresetNameRes(id: String): Int = when (id) {
+    "first-light" -> R.string.wallpaper_preset_first_light
+    "silk-tide" -> R.string.wallpaper_preset_silk_tide
+    "polar-lights" -> R.string.wallpaper_preset_polar_lights
+    "lagoon" -> R.string.wallpaper_preset_lagoon
     "lavender-flow" -> R.string.wallpaper_preset_lavender_flow
     "arctic-blue" -> R.string.wallpaper_preset_arctic_blue
     "mint-air" -> R.string.wallpaper_preset_mint_air

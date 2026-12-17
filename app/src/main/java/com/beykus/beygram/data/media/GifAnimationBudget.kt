@@ -91,21 +91,23 @@ internal class GifAnimationBudget(
         fun default(context: Context): GifAnimationBudget {
             instance?.let { return it }
             return synchronized(this) {
-                instance ?: run {
-                    val application = context.applicationContext ?: context
-                    // The cap follows battery saver: the tier is re-read on every change, not only at process start.
-                    val tiers = MediaPerformanceTierSource.of(application) { tier ->
-                        instance?.updateMaxConcurrent(maxConcurrentGifAnimations(tier))
-                    }
-                    GifAnimationBudget(maxConcurrent = maxConcurrentGifAnimations(tiers.tier))
-                        .also { budget ->
-                            instance = budget
-                            // A battery-saver change that landed before `instance` was published reached no budget:
-                            // re-apply the current tier once so the cap cannot stay stale.
-                            budget.updateMaxConcurrent(maxConcurrentGifAnimations(tiers.tier))
-                        }
-                }
+                instance ?: followingTier { applyTier ->
+                    MediaPerformanceTierSource.of(context, applyTier)
+                }.also { instance = it }
             }
+        }
+
+        internal fun followingTier(
+            connect: ((MediaPerformanceTier) -> Unit) -> MediaPerformanceTierSource,
+        ): GifAnimationBudget {
+            val budget = GifAnimationBudget(maxConcurrentGifAnimations(MediaPerformanceTier.Low))
+            val applyTier: (MediaPerformanceTier) -> Unit = { tier ->
+                budget.updateMaxConcurrent(maxConcurrentGifAnimations(tier))
+            }
+            // The receiver can retune this budget before its singleton is visible. Serialize the
+            // initial snapshot delivery with callbacks so this write cannot restore an older cap.
+            connect(applyTier).applyCurrentTier(applyTier)
+            return budget
         }
     }
 }

@@ -1,4 +1,5 @@
 <resources>
+    <string name="speech_foreground_only">Фоновое воспроизведение недоступно. Голос продолжит играть, пока приложение открыто.</string>
     <string name="bg_speech_title">BG Speech</string>
     <string name="bg_speech_intro">Для расшифровки и диктовки аудио обрабатывается на устройстве. После загрузки языкового пакета интернет не нужен.</string>
     <string name="bg_speech_unsupported">BG Speech недоступен на этом устройстве.</string>
@@ -87,11 +88,15 @@
     <string name="bg_speech_model_unavailable_detail">Выберите доступную модель или язык в настройках BG Speech.</string>
     <string name="bg_speech_edit_transcript">Править текст</string>
     <string name="bg_speech_review_transcript">Распознанный текст</string>
-    <string name="bg_speech_model_ready">Модель готова</string>
     <string name="bg_speech_model_needs_download">Нужно скачать модель</string>
     <string name="bg_speech_model_checking">Проверяем модель…</string>
     <string name="bg_speech_draft_target_changed">Черновик или ответ изменился. Текст и запись сохранены в этой панели.</string>
     <string name="bg_speech_copy_text">Копировать текст</string>
     <string name="bg_speech_insert_into_draft">Вставить в черновик</string>
     <string name="bg_speech_review_draft_hint">Текст попадёт в поле сообщения. Отправка отдельной кнопкой.</string>
+    <string name="bg_speech_leave_title">Выйти из чата?</string>
+    <string name="bg_speech_leave_message">Запись не отправлена. Если выйти, запись и распознанный текст будут удалены.</string>
+    <string name="bg_speech_leave_discard">Удалить и выйти</string>
+    <string name="bg_speech_leave_stay">Остаться</string>
+    <string name="bg_speech_leave_mark_unread_title">Пометить чат непрочитанным и выйти?</string>
 </resources>

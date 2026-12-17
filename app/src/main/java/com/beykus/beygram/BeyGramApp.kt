@@ -231,6 +231,11 @@ import com.beykus.beygram.ui.screens.settings.ActiveSessionsScreen
 import com.beykus.beygram.ui.screens.settings.LanguageScreen
 import com.beykus.beygram.ui.screens.settings.StableUpdatesScreen
 import com.beykus.beygram.ui.screens.start.StartScreen
+import com.beykus.beygram.ui.screens.start.WelcomeEntry
+import com.beykus.beygram.ui.screens.start.WelcomeTour
+import com.beykus.beygram.ui.screens.start.WelcomeAction
+import com.beykus.beygram.ui.screens.start.rememberWelcomeNavigation
+import com.beykus.beygram.data.appearance.WelcomeHistory
 import com.beykus.beygram.ui.screens.profile.ChannelStatisticsScreen
 import com.beykus.beygram.ui.screens.profile.ChatMembersScreen
 import com.beykus.beygram.ui.screens.profile.GiftFileAccess
@@ -293,6 +298,7 @@ import com.beykus.beygram.ui.screens.music.LocalOpenProviderPlaylist
 import com.beykus.beygram.ui.screens.music.LocalOpenMusicSettings
 import com.beykus.beygram.ui.screens.music.MusicSettingsScreen
 import com.beykus.beygram.ui.screens.music.MyMusicScreen
+import com.beykus.beygram.ui.screens.music.MusicHomeSource
 import com.beykus.beygram.ui.screens.music.MusicPlaylistScreen
 import com.beykus.beygram.ui.screens.music.ChatLibraryLink
 import com.beykus.beygram.ui.screens.music.chatCollectionId
@@ -501,6 +507,18 @@ internal fun BeyGramAppContent(
     val updateCoordinator = remember(context) { UpdateCoordinator.get(context) }
     val updateUiState by updateCoordinator.state.collectAsStateWithLifecycle()
     val updateNoticeStore = remember(context) { UpdateNoticeStore(context) }
+    val welcome = remember(context) { WelcomeHistory.open(context) }
+    val welcomeNav = rememberWelcomeNavigation(welcome, selectedAccountId)
+    var newsAvailable by remember(welcome) { mutableStateOf(welcome.hasNews) }
+    var tourOpen by rememberSaveable(selectedAccountId) { mutableStateOf(false) }
+    val dismissNews = {
+        welcome.acknowledge()
+        newsAvailable = false
+    }
+    val openTour = {
+        dismissNews()
+        tourOpen = true
+    }
     var updateSnoozeRevision by remember { mutableIntStateOf(0) }
     // The installed version decides whether an offer is still an offer; it changes only after an install.
     val installedUpdateCode = remember(updateUiState.status) {
@@ -579,7 +597,7 @@ internal fun BeyGramAppContent(
     // Set when the music screen opened the search from its field: the keyboard comes up at once.
     var musicSearchFocusOnOpen by rememberSaveable { mutableStateOf(false) }
     // Set when that field was on the source tab: the source's results come first.
-    var musicSearchProviderFirst by rememberSaveable { mutableStateOf(false) }
+    var musicSearchHomeSource by rememberSaveable { mutableStateOf<MusicHomeSource?>(null) }
     // Collection screens of the optional music source, one per line: an album opened from a playlist stacks on it,
     // and Back returns through them to the route the first one was opened from.
     var musicCollectionStack by rememberSaveable { mutableStateOf("") }
@@ -1832,6 +1850,11 @@ internal fun BeyGramAppContent(
         )
     }
     val routeMove = routeHistory.visit(route)
+    val canShowTour = !locked && authState == AuthState.Ready &&
+        (route == AppRoute.Chats || route == AppRoute.Updates) &&
+        incomingShare == null && notificationRequest == null && pendingDeepLink == null &&
+        !openUpdates && !accountSwitcherVisible && deepLinkInvite == null && deepLinkProxy == null
+    LaunchedEffect(canShowTour) { if (!canShowTour) tourOpen = false }
     val selectTwoPaneTab: (MainTab) -> Unit = { tab ->
         if (tab != MainTab.Chats && route != MainTab.Chats.route) {
             routeHistory.prepareTabSwitch(MainTab.Chats.route)
@@ -1877,8 +1900,9 @@ internal fun BeyGramAppContent(
         val currentRoute = route
         when (authState) {
             is AuthState.WaitingForPhone -> {
-                // Попадаем сюда только если были на начальном экране или пришли из ошибки
-                if (currentRoute == AppRoute.Start || currentRoute == AppRoute.LoginPhone) {
+                // Stay on the first-run screen until the user chooses Sign in. QR, code, 2FA and
+                // restored sessions below always win; no timer or re-authorization is required.
+                if (welcomeNav.redirectToPhone(currentRoute)) {
                     routeName = AppRoute.LoginPhone.name
                 }
             }
@@ -1898,6 +1922,7 @@ internal fun BeyGramAppContent(
                 routeName = AppRoute.LoginPassword.name
             }
             is AuthState.Ready -> {
+                welcomeNav.finish()
                 if (currentRoute in listOf(AppRoute.Start, AppRoute.LoginPhone, AppRoute.LoginCode, AppRoute.LoginPassword)) routeName = AppRoute.Chats.name
             }
             else -> Unit // Idle, Loading, Error — навигацию не трогаем
@@ -2044,6 +2069,9 @@ internal fun BeyGramAppContent(
                 chatBackRouteName = AppRoute.Chats.name
                 routeName = AppRoute.Chat.name
             },
+            welcome = if (newsAvailable && canShowTour && route == AppRoute.Chats) {
+                { WelcomeEntry(onOpen = openTour, onDismiss = dismissNews) }
+            } else null,
             updateBanner = updateBanner,
             onUpdateBannerOpen = { routeName = AppRoute.Updates.name },
             onUpdateBannerSnooze = {
@@ -2126,10 +2154,10 @@ internal fun BeyGramAppContent(
             accountId = selectedAccountId,
             telegram = repository,
             onBack = { routeName = myMusicReturnRouteName },
-            onSearch = { providerFirst ->
+            onSearch = { source ->
                 musicSearchReturnRouteName = AppRoute.MyMusic.name
                 musicSearchFocusOnOpen = true
-                musicSearchProviderFirst = providerFirst
+                musicSearchHomeSource = source
                 routeName = AppRoute.MusicSearch.name
             },
             onOpenPlaylist = { playlistId ->
@@ -2812,7 +2840,7 @@ internal fun BeyGramAppContent(
             onDispose { if (chatInfoSecure) changeSecureScreenClaims(-1) }
         }
         val infoFlow = remember(repository, selectedChatId) { repository.observeChatInfo(selectedChatId) }
-        val info by infoFlow.collectAsStateWithLifecycle()
+        val info = key(selectedAccountId, repository, selectedChatId) { infoFlow.collectAsStateWithLifecycle().value }
         LaunchedEffect(repository, selectedChatId) { repository.refreshChatInfo(selectedChatId) }
         // The chat's tracks in the library, as a collection of their own. No row for a protected chat, nor while the chat is loading.
         val openChatMusic: (Long) -> Unit = { chatId ->
@@ -2867,75 +2895,82 @@ internal fun BeyGramAppContent(
                 chatShowcaseGifts = emptyList()
             }
         }
-        ProfileScreen(info, false, repository::observeFile, repository::downloadFile, onOpenMessageEntity = openMessageEntity,
-            onBack = { routeName = AppRoute.Chat.name }, onRefresh = { repository.refreshChatInfo(selectedChatId) },
-            profileTransition = chatProfileTarget,
-            accountId = selectedAccountId,
-            onMembers = { routeName = AppRoute.ChatMembers.name }, onOpenUser = { userId -> openUserProfile(userId, AppRoute.ChatInfo) },
-            onManage = { routeName = AppRoute.ChatManagement.name },
-            chatLibrary = if (selectedChat == null || chatInfoSecure) null else ChatLibraryLink(selectedAccountId, openChatMusic),
-            onStatistics = if (canOpenGroupStatistics(info.info)) {
-                {
-                    statisticsReturnRouteName = AppRoute.ChatInfo.name
-                    statisticsHeaderTitleRes = R.string.group_statistics_title
-                    routeName = AppRoute.ChannelStatistics.name
-                }
-            } else null,
-            onEdit = { routeName = AppRoute.MyProfile.name }, setPhoto = repository::setMyProfilePhoto,
-            loadProfilePhotos = repository::loadProfilePhotos, deleteMyProfilePhoto = repository::deleteMyProfilePhoto,
-            setPreviousProfilePhoto = repository::setPreviousProfilePhoto,
-            onSetBlocked = { blocked ->
-                repository.setPrivateChatBlocked(selectedChatId, blocked)
-                    .onSuccess { repository.refreshChatInfo(selectedChatId) }
-            },
-            onReportSpam = { repository.reportSpam(selectedChatId) },
-            onDelete = { repository.deleteChatForSelf(selectedChatId) },
-            onDeleted = { routeName = AppRoute.Chats.name },
-            onOpenLinkedChannel = { channelId ->
-                selectedChatId = channelId
-                chatBackRouteName = AppRoute.Chats.name
-                routeName = AppRoute.Chat.name
-            },
-            lastSeenStyle = lastSeenStyle,
-            sharedMessages = { kind, fromMessageId, newer ->
-                // A retained music queue keeps paging its original chat, even after navigation.
-                mediaRepository.sharedMessages(mediaChatId, kind, fromMessageId, newer)
-            },
-            confirmExport = { messageId -> repository.messageCapabilities(selectedChatId, messageId).getOrNull()?.canSave == true },
-            messageRights = { messageId -> repository.messageCapabilities(selectedChatId, messageId).getOrNull() },
-            forwardMessage = { messageId, toChatId -> mediaRepository.forwardMessage(mediaChatId, messageId, toChatId) }, chats = chats + forwardArchivedChats,
-            recipientRepository = mediaRepository,
-            loadForwardTopics = { mediaRepository.forumTopics(it) },
-            forwardToTopic = { messageId, toChatId, topicId ->
-                mediaRepository.forwardMessage(mediaChatId, messageId, toChatId, messageThreadId = topicId)
-            },
-            onContentOpened = { messageId -> repository.openMessageContent(selectedChatId, messageId) },
-            onOpenMessage = { messageId, topicId ->
-                if (topicId > 0L) {
-                    selectedTopicChatId = selectedChatId
-                    selectedForumTopicId = topicId
-                    trustedForumTopicId = topicId
-                }
-                chatFocusMessageId = messageId
-                routeName = AppRoute.Chat.name
-            },
-            onGifts = { profileId, self, title -> openGifts(profileId, self, title, AppRoute.ChatInfo) },
-            onSendGift = { profileId, title -> openGiftShop(profileId, title, AppRoute.ChatInfo) },
-            autoDownloadFile = repository::autoDownloadFile,
-            protectedContent = chatInfoSecure,
-            startSecretChat = repository::createSecretChat,
-            onSecretChatOpened = { chatId ->
-                selectedChatId = chatId
-                chatBackRouteName = AppRoute.Chats.name
-                routeName = AppRoute.Chat.name
-            },
-            profileGifts = chatShowcaseGifts)
+        // The layout slot can host another peer in two-pane mode; its collapse and media state must not follow it.
+        key(selectedAccountId, repository, selectedChatId) {
+            ProfileScreen(info, false, repository::observeFile, repository::downloadFile, onOpenMessageEntity = openMessageEntity,
+                onBack = { routeName = AppRoute.Chat.name }, onRefresh = { repository.refreshChatInfo(selectedChatId) },
+                profileTransition = chatProfileTarget,
+                accountId = selectedAccountId,
+                onMembers = { if (info.info?.canListMembers == true) routeName = AppRoute.ChatMembers.name },
+                onManage = { routeName = AppRoute.ChatManagement.name },
+                chatLibrary = if (selectedChat == null || chatInfoSecure) null else ChatLibraryLink(selectedAccountId, openChatMusic),
+                onStatistics = if (canOpenGroupStatistics(info.info)) {
+                    {
+                        statisticsReturnRouteName = AppRoute.ChatInfo.name
+                        statisticsHeaderTitleRes = R.string.group_statistics_title
+                        routeName = AppRoute.ChannelStatistics.name
+                    }
+                } else null,
+                onEdit = { routeName = AppRoute.MyProfile.name }, setPhoto = repository::setMyProfilePhoto,
+                loadProfilePhotos = repository::loadProfilePhotos, deleteMyProfilePhoto = repository::deleteMyProfilePhoto,
+                setPreviousProfilePhoto = repository::setPreviousProfilePhoto,
+                onSetBlocked = { blocked ->
+                    repository.setPrivateChatBlocked(selectedChatId, blocked)
+                        .onSuccess { repository.refreshChatInfo(selectedChatId) }
+                },
+                onReportSpam = { repository.reportSpam(selectedChatId) },
+                onDelete = { repository.deleteChatForSelf(selectedChatId) },
+                onDeleted = { routeName = AppRoute.Chats.name },
+                onOpenLinkedChannel = { channelId ->
+                    selectedChatId = channelId
+                    chatBackRouteName = AppRoute.Chats.name
+                    routeName = AppRoute.Chat.name
+                },
+                lastSeenStyle = lastSeenStyle,
+                sharedMessages = { kind, fromMessageId, newer ->
+                    // A retained music queue keeps paging its original chat, even after navigation.
+                    mediaRepository.sharedMessages(mediaChatId, kind, fromMessageId, newer)
+                },
+                confirmExport = { messageId -> repository.messageCapabilities(selectedChatId, messageId).getOrNull()?.canSave == true },
+                messageRights = { messageId -> repository.messageCapabilities(selectedChatId, messageId).getOrNull() },
+                forwardMessage = { messageId, toChatId -> mediaRepository.forwardMessage(mediaChatId, messageId, toChatId) }, chats = chats + forwardArchivedChats,
+                recipientRepository = mediaRepository,
+                loadForwardTopics = { mediaRepository.forumTopics(it) },
+                forwardToTopic = { messageId, toChatId, topicId ->
+                    mediaRepository.forwardMessage(mediaChatId, messageId, toChatId, messageThreadId = topicId)
+                },
+                onContentOpened = { messageId -> repository.openMessageContent(selectedChatId, messageId) },
+                onOpenMessage = { messageId, topicId ->
+                    if (topicId > 0L) {
+                        selectedTopicChatId = selectedChatId
+                        selectedForumTopicId = topicId
+                        trustedForumTopicId = topicId
+                    }
+                    chatFocusMessageId = messageId
+                    routeName = AppRoute.Chat.name
+                },
+                onGifts = { profileId, self, title -> openGifts(profileId, self, title, AppRoute.ChatInfo) },
+                onSendGift = { profileId, title -> openGiftShop(profileId, title, AppRoute.ChatInfo) },
+                autoDownloadFile = repository::autoDownloadFile,
+                protectedContent = chatInfoSecure,
+                startSecretChat = repository::createSecretChat,
+                onSecretChatOpened = { chatId ->
+                    selectedChatId = chatId
+                    chatBackRouteName = AppRoute.Chats.name
+                    routeName = AppRoute.Chat.name
+                },
+                profileGifts = chatShowcaseGifts,
+                showChatReturnAction = true)
+        }
     }
 
     val chatMembersRoute: @Composable () -> Unit = {
-        key(selectedChatId) {
+        key(selectedAccountId, repository, selectedChatId) {
+            val membersInfo by remember(repository, selectedChatId) { repository.observeChatInfo(selectedChatId) }
+                .collectAsStateWithLifecycle()
             ChatMembersScreen(loadPage = { offset, limit -> repository.loadChatMembers(selectedChatId, offset, limit) },
                 observeFile = repository::observeFile, downloadFile = repository::downloadFile,
+                canListMembers = membersInfo.info?.canListMembers == true,
                 onOpenUser = { userId -> openUserProfile(userId, AppRoute.ChatMembers) },
                 onBack = { routeName = AppRoute.ChatInfo.name })
         }
@@ -2954,7 +2989,7 @@ internal fun BeyGramAppContent(
     }
     val memberProfileRoute: @Composable () -> Unit = {
         val infoFlow = remember(repository, memberChatId) { repository.observeChatInfo(memberChatId) }
-        val info by infoFlow.collectAsStateWithLifecycle()
+        val info = key(selectedAccountId, repository, memberChatId) { infoFlow.collectAsStateWithLifecycle().value }
         LaunchedEffect(repository, memberChatId) { repository.refreshChatInfo(memberChatId) }
         var memberShowcaseGifts by remember(selectedAccountId, memberChatId) {
             mutableStateOf(emptyList<com.beykus.beygram.domain.model.ReceivedGiftItem>())
@@ -3012,7 +3047,7 @@ internal fun BeyGramAppContent(
         LocalOpenMusicSearch provides {
             musicSearchReturnRouteName = routeName
             musicSearchFocusOnOpen = false
-            musicSearchProviderFirst = false
+            musicSearchHomeSource = null
             routeName = AppRoute.MusicSearch.name
         },
         LocalOpenProviderAlbum provides { albumId: String ->
@@ -3179,6 +3214,20 @@ GlobalSearchScreen(
             // of the previous one instead of drawing them with the new account's state.
             val modalHost = remember(selectedAccountId) { BeyGramModalHost() }
             BeyGramModalHostProvider(host = modalHost) {
+            if (tourOpen && canShowTour) {
+                com.beykus.beygram.ui.components.BeyGramSheet(onDismissRequest = { tourOpen = false }) {
+                    WelcomeTour(onClose = { tourOpen = false }) { action ->
+                        tourOpen = false
+                        when (action) {
+                            is WelcomeAction.TryWallpaper -> {
+                                appearanceDraft = appearance.copy(wallpaper = action.wallpaper)
+                                appearanceReturnRouteName = route.name
+                                routeName = AppRoute.Appearance.name
+                            }
+                        }
+                    }
+                }
+            }
             Column(Modifier.fillMaxSize()) {
                 val externalPlayerBar = route !in playerBarHostRoutes
                 val externalPlayerBarVisible = externalPlayerBar &&
@@ -3375,10 +3424,10 @@ GlobalSearchScreen(
                             authState = authState,
                             onProxySettings = { openProxy(AppRoute.Start) },
                             onStartClick = {
-                                repository.startAuthorization()
+                                if (authState != AuthState.WaitingForPhone) repository.startAuthorization()
                                 // Явно переходим на экран телефона, не дожидаясь LaunchedEffect
                                 // (startAuthorization не всегда меняет authState синхронно в real impl)
-                                routeName = AppRoute.LoginPhone.name
+                                routeName = welcomeNav.continueToPhone().name
                             }
                         )
 
@@ -3389,7 +3438,7 @@ GlobalSearchScreen(
                             onProxySettings = { openProxy(AppRoute.LoginPhone) },
                             onBack = {
                                 repository.resetError()
-                                routeName = AppRoute.Start.name
+                                routeName = welcomeNav.backToStart().name
                             },
                             onContinue = { submittedPhone ->
                                 phone = submittedPhone
@@ -3646,6 +3695,7 @@ GlobalSearchScreen(
                                 loadAuctionHistory = repository::giftAuctionHistory,
                                 submitBid = repository::submitGiftAuctionBid,
                                 loadResale = repository::resaleGifts,
+                                loadUpgradeExamples = repository::giftUpgradeExamples,
                                 buyResale = repository::buyResoldGift,
                                 toggleGiftSaved = repository::toggleGiftSaved,
                                 setPinnedGifts = repository::setPinnedGifts,
@@ -3660,6 +3710,9 @@ GlobalSearchScreen(
                             }
                         }
                         AppRoute.Appearance -> ThemeSettingsScreen(
+                            initialPageName = if (appearanceReturnRouteName == AppRoute.Chats.name ||
+                                appearanceReturnRouteName == AppRoute.Updates.name
+                            ) com.beykus.beygram.ui.screens.theme.AppearancePage.Wallpapers.name else "",
                             saved = appearance,
                             draft = appearanceDraft ?: appearance,
                             onDraftChange = { appearanceDraft = it },
@@ -3678,7 +3731,7 @@ GlobalSearchScreen(
                             downloadFile = repository::downloadFile,
                             onBack = { routeName = musicSearchReturnRouteName },
                             focusOnOpen = musicSearchFocusOnOpen,
-                            providerFirst = musicSearchProviderFirst
+                            homeSource = musicSearchHomeSource
                         )
                         AppRoute.MyMusic -> {
                             if (musicTabInDock && !routeTwoPane) {
@@ -3724,7 +3777,7 @@ GlobalSearchScreen(
                             onSearch = {
                                 musicSearchReturnRouteName = AppRoute.MusicPlaylist.name
                                 musicSearchFocusOnOpen = false
-                                musicSearchProviderFirst = false
+                                musicSearchHomeSource = null
                                 routeName = AppRoute.MusicSearch.name
                             }
                         )
@@ -3910,7 +3963,10 @@ GlobalSearchScreen(
                                 routeName = AppRoute.Chat.name
                             }
                         )
-                        AppRoute.Updates -> StableUpdatesScreen(onBack = { routeName = AppRoute.Settings.name })
+                        AppRoute.Updates -> StableUpdatesScreen(
+                            onBack = { routeName = AppRoute.Settings.name },
+                            onReplayWelcome = if (canShowTour) openTour else null
+                        )
                         AppRoute.Diagnostics -> DiagnosticsScreen(
                             connectionState = connectionState,
                             repository = repository,

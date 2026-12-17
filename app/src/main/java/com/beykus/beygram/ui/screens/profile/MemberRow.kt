@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -30,7 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** Пометка рядом с именем участника. Текст выбирает интерфейс: строки живут в ресурсах. */
 internal sealed interface MemberMark {
-    /** Владелец или администратор: [tag] заменяет подпись роли, если он задан. */
+    /** Explicit TDLib staff status; a custom tag never replaces the visible role. */
     data class Staff(val isOwner: Boolean, val tag: String) : MemberMark
 
     /** Обычный участник с тегом. */
@@ -64,21 +65,27 @@ internal fun MemberRow(
     ) {
         TelegramAvatar(member.initials, avatarColor, 48.dp, member.photo, observeFile, downloadFile, Modifier.clearAndSetSemantics {})
         Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
+        val mark = memberMark(member)
+        val stacked = LocalDensity.current.fontScale >= 1.45f
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 member.name.ifBlank { stringResource(R.string.user_name_unknown) }, color = nameColor,
                 fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             if (member.isBot) Text(stringResource(R.string.presence_bot), color = palette.textSecondary, fontSize = 14.sp, maxLines = 1)
             else if (member.online) Text(stringResource(R.string.presence_online), color = palette.accent, fontSize = 14.sp, maxLines = 1)
+            if (mark is MemberMark.Staff && mark.tag.isNotBlank()) {
+                Text(mark.tag, color = palette.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (stacked && mark != null) MemberMarkPill(mark, stacked = true)
         }
-        memberMark(member)?.let { mark -> MemberMarkPill(mark) }
+        if (!stacked && mark != null) MemberMarkPill(mark, stacked = false)
     }
 }
 
 /** Таблетка с званием или тегом: владелец — залитая акцентом, администратор — мягкий акцент, тег участника — нейтральная. */
 @Composable
-private fun MemberMarkPill(mark: MemberMark) {
+private fun MemberMarkPill(mark: MemberMark, stacked: Boolean) {
     val palette = beyGramPalette()
     val (container, contentColor) = when {
         mark is MemberMark.Staff && mark.isOwner -> palette.accent to palette.onAccent
@@ -86,12 +93,12 @@ private fun MemberMarkPill(mark: MemberMark) {
         else -> palette.surface2 to palette.textSecondary
     }
     val text = when (mark) {
-        is MemberMark.Staff -> if (mark.tag.isNotBlank()) mark.tag else stringResource(if (mark.isOwner) R.string.profile_admin_owner else R.string.profile_admin_role)
+        is MemberMark.Staff -> stringResource(if (mark.isOwner) R.string.profile_admin_owner else R.string.profile_admin_role)
         is MemberMark.Tag -> mark.tag
     }
     Text(
-        text, color = contentColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(start = 8.dp).widthIn(max = 150.dp).clip(RoundedCornerShape(percent = 50)).background(container)
+        text, color = contentColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = if (stacked) 2 else 1, overflow = TextOverflow.Ellipsis,
+        modifier = (if (stacked) Modifier else Modifier.padding(start = 8.dp).widthIn(max = 150.dp)).clip(RoundedCornerShape(16.dp)).background(container)
             .padding(horizontal = 10.dp, vertical = 4.dp)
     )
 }

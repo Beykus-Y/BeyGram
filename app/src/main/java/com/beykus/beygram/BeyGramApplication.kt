@@ -9,6 +9,7 @@ import com.beykus.beygram.media.bgwave.BgWaveListenerKeepAlive
 import com.beykus.beygram.data.music.MusicHistoryRecorder
 import com.beykus.beygram.data.music.MusicHistoryStartup
 import com.beykus.beygram.data.music.MusicLibraries
+import com.beykus.beygram.data.speech.MessageSpeechCache
 import com.beykus.beygram.data.tdlib.TdAccountRegistry
 import com.beykus.beygram.data.tdlib.TdLibBootstrap
 import com.beykus.beygram.data.tdlib.TdLibTelegramRepository
@@ -53,6 +54,10 @@ class BeyGramApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         PendingTextSendSessions.scheduleStartupQuarantine(this)
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching { MessageSpeechCache.purgeLegacy(cacheDir) }
+                .onFailure { Log.w("BeyGramSpeech", "Obsolete local transcript cache could not be removed") }
+        }
         MultiAccountDiagnostics.initialize(this)
         BgWaveHub.attachAudioManager(getSystemService(android.media.AudioManager::class.java), this)
         BgWaveHub.attachConnectivityManager(getSystemService(android.net.ConnectivityManager::class.java))

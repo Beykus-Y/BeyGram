@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gifts_upgrade_samples">Примеры улучшения</string>
+    <string name="gifts_upgrade_samples_note">Это возможные варианты, а не результат улучшения.</string>
+    <string name="gifts_upgrade_samples_unavailable">Примеры улучшения недоступны.</string>
+</resources>

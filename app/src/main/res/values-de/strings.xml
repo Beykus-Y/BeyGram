@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="recorder_light_unavailable">Für diese Kamera ist kein Blitz verfügbar</string>
     <string name="recorder_torch_on">Kamerablitz einschalten</string>
@@ -342,7 +342,7 @@
     <string name="folder_save_not_applied">Die Änderungen wurden nicht übernommen. Sie können sie erneut speichern.</string>
     <string name="folder_delete_unconfirmed">Das Löschen konnte nicht bestätigt werden. Kehren Sie zur Ordnerliste zurück und prüfen Sie das Ergebnis, bevor Sie es erneut versuchen.</string>
     <string name="wallpaper_curated_title">Muster-Hintergründe</string>
-    <string name="wallpaper_curated_subtitle">16 originale BeyGram-Muster. Die Farben passen sich Ihrem Design an.</string>
+    <string name="wallpaper_curated_subtitle">%1$d originale BeyGram-Muster. Die Farben passen sich Ihrem Design an.</string>
     <string name="wallpaper_preview_input">Nachricht…</string>
     <string name="wallpaper_preset_lavender_flow">Lavendelfluss</string>
     <string name="wallpaper_preset_arctic_blue">Arktisches Blau</string>
@@ -1049,6 +1049,7 @@
     <string name="audio_details_section_title">Audiodetails</string>
     <string name="audio_details_source_telegram">Telegram</string>
     <string name="audio_details_source_yandex">Yandex Music</string>
+    <string name="audio_details_source_soundcloud">SoundCloud</string>
     <string name="audio_details_source_local">Lokale Datei</string>
     <string name="audio_details_bitrate_exact">%1$d kbps</string>
     <string name="audio_details_bitrate_estimated">~%1$d kbps (geschätzt)</string>
@@ -1209,11 +1210,14 @@
     <string name="chat_reaction_search">Reaktionen suchen</string>
     <string name="settings_experiments_group_video_notes">Videonachrichten</string>
     <string name="settings_experiments_gpu_video_notes_title">GPU-Maske für Videonachrichten</string>
-    <string name="settings_experiments_gpu_video_notes_desc">Experimenteller Kurzmodus: 480×480, 30 FPS, AVC/AAC. Standardmäßig aus.</string>
-    <string name="settings_experiments_gpu_video_notes_status">Die Kompatibilität von Kamera und Codecs wird beim Start der Aufnahme geprüft. Schlägt die Vorabprüfung fehl, wird der Grund angezeigt und der normale Recorder startet nach Freigabe der GPU-Ressourcen. Nach Aufnahmebeginn wechselt das Backend nicht mehr; geht die Vorschau verloren, wird die GPU-Aufnahme abgebrochen. Bis zu 15 Sekunden; kein Kamerwechsel und keine langen Segmente.</string>
+    <string name="settings_experiments_gpu_video_notes_desc">Experimenteller Modus: 480×480, 30 FPS, AVC/AAC. Standardmäßig aus.</string>
+    <string name="settings_experiments_gpu_video_notes_status">Die Kompatibilität von Kamera und Codecs wird beim Start der Aufnahme geprüft. Schlägt die Vorabprüfung fehl, wird der Grund angezeigt und der normale Recorder startet nach Freigabe der GPU-Ressourcen. Nach Aufnahmebeginn wechselt das Backend nicht mehr; geht die Vorschau verloren, wird die GPU-Aufnahme abgebrochen. Bis zu einer Minute; kein Kamerwechsel und keine langen Segmente.</string>
     <string name="video_note_gpu_fallback">GPU-Videonachricht nicht verfügbar (%1$s). Der normale Recorder wird gestartet.</string>
     <string name="video_note_gpu_cleanup_failed">Die Freigabe der GPU-Kameraressourcen konnte nicht bestätigt werden. Die normale Kamera wurde nicht gestartet.</string>
     <string name="recorder_gpu_saving">GPU-Videonachricht wird abgeschlossen…</string>
     <string name="settings_chat_list_stories">Storys in der Chatliste</string>
     <string name="settings_chat_list_stories_detail">Story-Leiste über den Chats anzeigen</string>
+    <string name="message_edit_target_unavailable">Nachricht nicht verfügbar. Speichern ist derzeit nicht möglich.</string>
+    <string name="profile_group_about">Über die Gruppe</string>
+    <string name="profile_group_hide_details">Details ausblenden</string>
 </resources>

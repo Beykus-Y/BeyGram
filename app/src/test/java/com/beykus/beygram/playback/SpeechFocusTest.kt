@@ -2,6 +2,7 @@ package com.beykus.beygram.playback
 
 import android.app.Application
 import android.media.AudioManager
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.MediaKind
@@ -27,7 +28,7 @@ import org.robolectric.shadows.ShadowToast
 /**
  * Audio focus of voice messages and video notes. Speech asks for focus even when the other audio is set to Continue,
  * so a call or an alarm pauses it, and only a transient loss may be resumed by a later gain.
- * No ExoPlayer is created here: the speech state is set directly, as in [PlaybackEngineFocusTest].
+ * Focus-only tests may set speech state directly, as in [PlaybackEngineFocusTest]. Local WAV tests use ExoPlayer.
  */
 @RunWith(RobolectricTestRunner::class)
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -182,6 +183,99 @@ class SpeechFocusTest {
     }
 
     @Test
+    fun delayedSpeechKeepsItsExternalPauseRequestAndResumesFromThatCallback() {
+        AudioCoexistenceSettings.update(context) {
+            it.copy(policies = it.policies + (
+                CoexistenceAction.PlayVoice to
+                    CoexistencePolicy(MusicInterference.Continue, external = ExternalAudioInterference.Pause)
+                ))
+        }
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val item = localSpeechFixture(voice)
+        engine.toggle(context, item)
+
+        assertTrue(engine.speechState.value.waitingForFocus)
+        val request = checkNotNull(audio.lastAudioFocusRequest)
+        // The rejected first attempt used to be replaced with MAY_DUCK when the renderer went idle.
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, request.durationHint)
+        assertNull(audio.lastAbandonedAudioFocusRequest)
+        assertEquals(context.getString(R.string.speech_waiting_for_focus), ShadowToast.getTextOfLatestToast())
+
+        request.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(request.audioFocusRequest, audio.lastAudioFocusRequest.audioFocusRequest)
+        assertTrue(engine.speechState.value.intentPlaying)
+        assertFalse(engine.speechState.value.waitingForFocus)
+    }
+
+    @Test
+    fun preferenceChangeWhileQueuedKeepsTheCallbackAndAppliesOnTheNextPlay() {
+        AudioCoexistenceSettings.update(context) {
+            it.copy(policies = it.policies + (
+                CoexistenceAction.PlayVoice to
+                    CoexistencePolicy(MusicInterference.Continue, external = ExternalAudioInterference.Pause)
+                ))
+        }
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val item = localSpeechFixture(voice)
+        engine.toggle(context, item)
+        assertTrue(engine.speechState.value.waitingForFocus)
+        val queued = checkNotNull(audio.lastAudioFocusRequest)
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, queued.durationHint)
+
+        // If preferences replaced the queued request now, the OS would refuse the new one and
+        // never notify it of GAIN. The already accepted transient request remains authoritative.
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        AudioCoexistenceSettings.update(context) {
+            it.copy(policies = it.policies + (
+                CoexistenceAction.PlayVoice to
+                    CoexistencePolicy(MusicInterference.Continue, external = ExternalAudioInterference.Continue)
+                ))
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(engine.speechState.value.waitingForFocus)
+        assertEquals(queued.audioFocusRequest, audio.lastAudioFocusRequest.audioFocusRequest)
+        assertNull(audio.lastAbandonedAudioFocusRequest)
+
+        queued.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(engine.speechState.value.intentPlaying)
+        assertFalse(engine.speechState.value.waitingForFocus)
+        assertEquals(queued.audioFocusRequest, audio.lastAudioFocusRequest.audioFocusRequest)
+
+        engine.stopSpeech(item.key)
+        assertEquals(queued.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.toggle(context, item)
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, audio.lastAudioFocusRequest.durationHint)
+        assertTrue(engine.speechState.value.intentPlaying)
+    }
+
+    @Test
+    fun newPreferenceChangeAfterTheDelayedGainRetunesPlayingSpeech() {
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val item = localSpeechFixture(voice)
+        engine.toggle(context, item)
+        assertTrue(engine.speechState.value.waitingForFocus)
+        val queued = checkNotNull(audio.lastAudioFocusRequest)
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, queued.durationHint)
+
+        queued.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(engine.speechState.value.intentPlaying)
+        assertFalse(engine.speechState.value.waitingForFocus)
+
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        AudioCoexistenceSettings.update(context) {
+            it.copy(policies = it.policies + (
+                CoexistenceAction.PlayVoice to
+                    CoexistencePolicy(MusicInterference.Continue, external = ExternalAudioInterference.Pause)
+                ))
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(queued.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+        assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, audio.lastAudioFocusRequest.durationHint)
+        assertTrue(engine.speechState.value.intentPlaying)
+    }
+
+    @Test
     fun programmaticSpeechStartWithDelayedFocusWaitsWithoutTheManualToast() {
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
         val circle = localSpeechFixture(voice.copy(key = "speech-focus-circle", kind = MediaKind.VideoNote))
@@ -209,6 +303,49 @@ class SpeechFocusTest {
         assertTrue(engine.speechState.value.intentPlaying)
         assertFalse(engine.speechState.value.waitingForFocus)
         assertEquals(toastCount, ShadowToast.shownToastCount())
+    }
+
+    @Test
+    fun recordingCancelsPendingSpeechFocusWithoutDiscardingTheMessage() {
+        AudioCoexistenceSettings.update(context) {
+            it.copy(policies = it.policies + (
+                CoexistenceAction.RecordVoice to
+                    CoexistencePolicy(MusicInterference.Continue, external = ExternalAudioInterference.Continue)
+                ))
+        }
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val item = localSpeechFixture(voice)
+        engine.toggle(context, item)
+        assertTrue("fixture must hold a real delayed-focus speech request", engine.speechState.value.waitingForFocus)
+        val delayed = audio.lastAudioFocusRequest
+        // Cold start initially exposes optimistic play intent until the first player publication.
+        // Another tap on this still-queued message publishes the real paused player synchronously.
+        engine.toggle(context, item)
+        assertTrue(engine.speechState.value.waitingForFocus)
+        assertFalse(engine.speechState.value.intentPlaying)
+        assertEquals(delayed.audioFocusRequest, audio.lastAudioFocusRequest.audioFocusRequest)
+        assertTrue(field("focusQueued").getBoolean(engine))
+        assertEquals(item.key, field("resumeSpeechOnFocus").get(engine))
+
+        try {
+            engine.updateRecording(context, owner, CoexistenceAction.RecordVoice)
+            assertFalse("a take must clear the old speech wait", engine.speechState.value.waitingForFocus)
+            assertNull(field("resumeSpeechOnFocus").get(engine))
+            assertEquals(delayed.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+
+            delayed.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            assertFalse(engine.speechState.value.intentPlaying)
+        } finally {
+            engine.updateRecording(context, owner, null)
+        }
+
+        delayed.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(item.key, engine.speechState.value.item?.key)
+        assertFalse(engine.speechState.value.waitingForFocus)
+        assertFalse(engine.speechState.value.intentPlaying)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        engine.toggle(context, item)
+        assertTrue("explicit Play after recording must still work", engine.speechState.value.intentPlaying)
     }
 
     // Real local PCM keeps the media source valid; the test asserts focus and play intent, not rendered audio.
@@ -304,6 +441,7 @@ class SpeechFocusTest {
         field("musicWantsFocus").setBoolean(engine, false)
         field("resumeMusicOnFocus").setBoolean(engine, false)
         field("resumeSpeechOnFocus").set(engine, null)
+        field("delayedSpeechPolicy").set(engine, null)
         field("speechAction").set(engine, null)
         field("systemFocusGain").setFloat(engine, 1f)
         field("actionFocus").set(engine, null)

@@ -1,5 +1,6 @@
 package com.beykus.beygram.playback
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
@@ -8,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.session.PlaybackState as PlatformPlaybackState
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -27,7 +29,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.FlagSet
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.beykus.beygram.diagnostics.SoundCloudPlaybackTicket
+import com.beykus.beygram.diagnostics.SoundCloudTraceBuffer.Phase
 import com.beykus.beygram.diagnostics.recordAppEvent
 import com.beykus.beygram.diagnostics.report.EventKind
 import com.beykus.beygram.diagnostics.report.Severity
@@ -546,6 +549,14 @@ object PlaybackEngine {
     private var focusSuspended = false
     private var resumeMusicOnFocus = false
     private var resumeSpeechOnFocus: String? = null
+    // Do not replace Android's only accepted request during the wait or its GAIN handoff.
+    // Once playing, a new policy edit supersedes any edit deferred during the wait.
+    private data class DelayedSpeechPolicy(
+        val key: String,
+        val requested: ExternalAudioInterference,
+        val configuredWhenGranted: ExternalAudioInterference? = null,
+    )
+    private var delayedSpeechPolicy: DelayedSpeechPolicy? = null
     private var headsetPausedSpeechKey: String? = null
     private var headsetPauseExpiry: Job? = null
     private val _speechTransportState = MutableStateFlow(PlatformPlaybackState.STATE_NONE)
@@ -570,20 +581,29 @@ object PlaybackEngine {
         invalidateInterruptionResume()
         resumeMusicOnFocus = false
         resumeSpeechOnFocus = null
+        // Media3 can report route loss even while playWhenReady is already false. Dropping
+        // only the retry key would leave delayed focus and the speech service requested.
+        if (speechState.value.waitingForFocus) speech.abandonFocusWait()
     }
 
     private fun onSpeechActivityChanged(item: PlaybackItem?) {
         // A terminal player event or privacy stop can close the session without calling stopSpeech().
         // Keep a transient resume only for the same, still-owned session; otherwise release focus now.
-        if (resumeSpeechOnFocus != speechState.value.item?.key) resumeSpeechOnFocus = null
-        if (headsetPausedSpeechKey != speechState.value.item?.key) clearHeadsetSpeechPause()
-        speechAction = when (item?.kind) {
-            MediaKind.Voice -> CoexistenceAction.PlayVoice
-            MediaKind.VideoNote -> CoexistenceAction.PlayVideoNote
-            else -> null
-        }
+        val snapshot = speechState.value
+        if (resumeSpeechOnFocus != snapshot.item?.key) resumeSpeechOnFocus = null
+        if (headsetPausedSpeechKey != snapshot.item?.key) clearHeadsetSpeechPause()
+        if (delayedSpeechPolicy?.key != snapshot.item?.key ||
+            (item == null && !snapshot.waitingForFocus && resumeSpeechOnFocus == null)
+        ) delayedSpeechPolicy = null
+        speechAction = speechCoexistenceAction(item)
         syncSpeechService()
         refreshCoexistence()
+    }
+
+    private fun speechCoexistenceAction(item: PlaybackItem?): CoexistenceAction? = when (item?.kind) {
+        MediaKind.Voice -> CoexistenceAction.PlayVoice
+        MediaKind.VideoNote -> CoexistenceAction.PlayVideoNote
+        else -> null
     }
 
     private fun ensureCoexistence(context: Context) {
@@ -604,8 +624,7 @@ object PlaybackEngine {
         val policies = (recordingOwners.values + listOfNotNull(speechAction)).map(preferences::policy)
         if (policies.any { it.music == MusicInterference.Pause }) beginInterruption(coexistencePauseOwner)
         else endInterruption(coexistencePauseOwner)
-        val external = policies.maxOfOrNull { it.external } ?: ExternalAudioInterference.Continue
-        reconcileFocus(external)
+        reconcileFocus()
         val target = coexistenceAttenuation(policies)
         if (target == coexistenceTarget) return
         coexistenceTarget = target
@@ -627,7 +646,12 @@ object PlaybackEngine {
         else {
             recordingOwners[owner] = action
             clearHeadsetSpeechPause()
-            if (speechState.value.intentPlaying) speechState.value.item?.key?.let(speech::toggle)
+            // A voice awaiting delayed focus is not playing yet. Recording cancels that pending
+            // resume as well, so a GAIN during the take cannot leave a stale waiting voice behind.
+            resumeSpeechOnFocus = null
+            val speechBeforeRecording = speechState.value
+            if (speechBeforeRecording.intentPlaying) speech.pause()
+            else if (speechBeforeRecording.waitingForFocus) speech.abandonFocusWait()
         }
         refreshCoexistence()
         if (action != null && AudioCoexistenceSettings.state.value.policy(action).music == MusicInterference.Pause) {
@@ -678,6 +702,9 @@ object PlaybackEngine {
         if (recordingOwners.isNotEmpty() || (item.viewOnce && item.key in consumedViewOnceSpeech)) return
         clearHeadsetSpeechPause()
         resumeSpeechOnFocus = null
+        delayedSpeechPolicy = null
+        speechServiceRejectedKey = null
+        speechServiceGeneration++
         val media = mediaItemFor(item)
         val firstStart = if (item.viewOnce) {
             {
@@ -710,6 +737,10 @@ object PlaybackEngine {
         if (speechState.value.item?.key == key) clearHeadsetSpeechPause()
         resumeSpeechOnFocus = null
         val manualPlay = speechState.value.item?.key == key && !speechState.value.intentPlaying
+        if (manualPlay) {
+            speechServiceRejectedKey = null
+            speechServiceGeneration++
+        }
         if (manualPlay && focusSuspended) {
             // Ручной Play снимает приостановку после потери фокуса, иначе кнопка молча ничего не делает.
             focusSuspended = false
@@ -813,8 +844,8 @@ object PlaybackEngine {
         scope.launch {
             speechServicePending = false
             val state = speechPlatformState()
-            _speechTransportState.value = state
             applySpeechService(state != PlatformPlaybackState.STATE_NONE)
+            _speechTransportState.value = if (speechServiceRunning) state else PlatformPlaybackState.STATE_NONE
         }
     }
 
@@ -832,18 +863,87 @@ object PlaybackEngine {
 
     private fun applySpeechService(wanted: Boolean) {
         val context = coexistenceContext ?: return
-        if (wanted == speechServiceRunning) return
+        if (!wanted) speechServiceRejectedKey = null
+        // Do not stop a queued FGS before onStartCommand calls startForeground. The service
+        // stops that startId itself if the speech request is no longer current at promotion.
+        if (speechServiceStarting != null || wanted == speechServiceRunning) return
         val intent = Intent(context, SpeechForegroundService::class.java)
-        if (wanted) {
-            runCatching { ContextCompat.startForegroundService(context, intent) }
-                .onSuccess { speechServiceRunning = true }
-        } else {
+        if (!wanted) {
             runCatching { context.stopService(intent) }
             speechServiceRunning = false
+            return
         }
+        val item = speechState.value.item ?: return
+        if (speechServiceRejectedKey == item.key) return // Wait for explicit Play, not renderer callbacks.
+        val start = SpeechServiceStart(++speechServiceGeneration, item.key)
+        speechServiceStarting = start
+        val rejection = try {
+            val component = ContextCompat.startForegroundService(
+                context, intent.putExtra(SPEECH_SERVICE_GENERATION, start.generation),
+            )
+            if (component == null) "no_component" else null
+        } catch (error: SecurityException) {
+            error.javaClass.simpleName
+        } catch (error: IllegalStateException) {
+            // Older Android used IllegalStateException for restricted service launches.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                error !is ForegroundServiceStartNotAllowedException
+            ) throw error
+            error.javaClass.simpleName
+        }
+        if (rejection != null) finishSpeechServiceStart(start.generation, rejection)
     }
+
+    /** Resolves only this pending start. Success means startForeground itself returned. */
+    internal fun finishSpeechServiceStart(generation: Long, rejection: String?): Boolean {
+        val start = speechServiceStarting?.takeIf { it.generation == generation } ?: return false
+        speechServiceStarting = null
+        val state = speechPlatformState()
+        if (generation != speechServiceGeneration || speechState.value.item?.key != start.key ||
+            state == PlatformPlaybackState.STATE_NONE
+        ) {
+            // A newer Play may have waited for this old start to finish.
+            syncSpeechService()
+            return false
+        }
+        if (rejection == null) {
+            speechServiceRunning = true
+            _speechTransportState.value = state
+            return true
+        }
+        speechServiceRejectedKey = start.key
+        Log.w("SpeechForegroundService", "start_rejected reason=$rejection foreground=$foreground")
+        if (foreground) {
+            coexistenceContext?.let { Toast.makeText(it, R.string.speech_foreground_only, Toast.LENGTH_SHORT).show() }
+        } else {
+            pauseSpeechWithoutForegroundService()
+        }
+        return false
+    }
+
+    private fun pauseSpeechWithoutForegroundService() {
+        val snapshot = speechState.value
+        val item = snapshot.item ?: return
+        if (item.systemPrivate) return
+        val unconfirmed = speechServiceStarting != null || speechServiceRejectedKey == item.key
+        if (!unconfirmed || speechServiceRunning) return
+        // A later acknowledgement must not rearm the speech that Home paused.
+        speechServiceGeneration++
+        clearHeadsetSpeechPause()
+        if (!speechPlayRequested(snapshot, item.key) && !snapshot.playing) return
+        // This is a forced interruption, not the user's Pause / handoff back to music.
+        invalidateInterruptionResume()
+        resumeMusicOnFocus = false
+        resumeSpeechOnFocus = null
+        speech.pause()
+    }
+
+    private data class SpeechServiceStart(val generation: Long, val key: String)
+    private var speechServiceGeneration = 0L
+    private var speechServiceStarting: SpeechServiceStart? = null
     private var speechServiceRunning = false
     private var speechServicePending = false
+    private var speechServiceRejectedKey: String? = null
 
     private fun resolveSpeechFocusWait(key: String, tellUserAboutDelay: Boolean = false) {
         if (speechState.value.item?.key != key || !speechState.value.waitingForFocus) return
@@ -900,10 +1000,13 @@ object PlaybackEngine {
             target.getMediaItemAt(it).mediaId == current.systemMediaId
         } ?: return
         // During BG Mix ExoPlayer holds the placeholder; its metadata is what the notification and the lock screen show.
-        val replacement = if (bgMixActive()) placeholderItem(current) else mediaItemFor(current)
+        val existing = target.getMediaItemAt(index)
+        val replacement = if (bgMixActive()) placeholderItem(current) else mediaItemFor(current).let { updated ->
+            existing.soundCloudTicket?.let { updated.buildUpon().setTag(it).build() } ?: updated
+        }
         // Only the metadata changed. Media3 updates an item with the same address in place, so the playhead is not
         // touched: an explicit seek here would flush the decoder buffers and cause a glitch in a fresh track.
-        val existingUri = target.getMediaItemAt(index).localConfiguration?.uri
+        val existingUri = existing.localConfiguration?.uri
         val sameSource = existingUri == replacement.localConfiguration?.uri
         val position = target.currentPosition
         val wasPlaying = target.isPlaying
@@ -929,7 +1032,7 @@ object PlaybackEngine {
         ensureCoexistence(context)
         val created = ExoPlayer.Builder(context.applicationContext)
             .setRenderersFactory(BgWaveRenderersFactory(context.applicationContext))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(PlaybackDataSourceFactory(context.applicationContext)))
+            .setMediaSourceFactory(PlaybackMediaSourceFactory(context))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ false
@@ -970,7 +1073,20 @@ object PlaybackEngine {
                     _state.update { it.copy(intentPlaying = true) }
                     return
                 }
-                if (playbackState == Player.STATE_IDLE) prepare()
+                if (playbackState == Player.STATE_IDLE) {
+                    val selected = _state.value.item
+                    if (playerError != null && selected != null && isSoundCloudTrack(selected.key) &&
+                        currentMediaItem?.mediaId == selected.systemMediaId
+                    ) {
+                        // Start a new signed-link resolution, even if the failed media source survived in the timeline.
+                        val index = currentMediaItemIndex
+                        val positionMs = currentPosition.coerceAtLeast(0)
+                        replaceMediaItem(index, mediaItemFor(selected))
+                        seekTo(index, positionMs)
+                    }
+                    currentMediaItem?.soundCloudTicket?.tap()
+                    prepare()
+                }
                 if (playbackState == Player.STATE_ENDED) {
                     // Секретный файл после конца не повторяется ни кнопкой уведомления, ни мини-плеером.
                     if (_state.value.item?.systemPrivate == true) return
@@ -1438,7 +1554,7 @@ object PlaybackEngine {
     fun setForeground(active: Boolean) {
         foreground = active
         speech.setForeground(active)
-        if (active) fireStartedCallback()
+        if (active) fireStartedCallback() else pauseSpeechWithoutForegroundService()
     }
 
     /** True only while MainActivity is the top-resumed Activity (or resumed on pre-Q devices). */
@@ -1548,6 +1664,7 @@ object PlaybackEngine {
         val requestedStart = (startPositionMs ?: 0L).coerceAtLeast(0L)
         val defer = shouldDeferGrowingSeek(item.growing, requestedStart)
         val mediaItems = resolvedQueue.map(::mediaItemFor)
+        if (autoPlay) mediaItems[queue.index].soundCloudTicket?.tap()
         target.setMediaItems(mediaItems, queue.index, if (defer) 0L else requestedStart)
         installShuffleOrder(target, resolvedQueue.size, currentIndex = queue.index)
         applyPlayerModes(target, music = true)
@@ -1632,7 +1749,8 @@ object PlaybackEngine {
         val resolved = resolvedItem(item)
         val requestedStart = (startPositionMs ?: 0L).coerceAtLeast(0L)
         val defer = shouldDeferGrowingSeek(resolved.growing, requestedStart)
-        target.setMediaItems(listOf(mediaItemFor(resolved)), 0, if (defer) 0L else requestedStart)
+        val mediaItem = mediaItemFor(resolved).also { it.soundCloudTicket?.tap() }
+        target.setMediaItems(listOf(mediaItem), 0, if (defer) 0L else requestedStart)
         applyPlayerModes(target, music = resolved.isMusic && !resolved.systemPrivate, speech = resolved.kind != MediaKind.Audio)
         applySpeed(target, resolved)
         updateWaveCaptureEligibility(resolved)
@@ -1812,7 +1930,12 @@ object PlaybackEngine {
         val needsSource = item.fileId != null || item.growing != null ||
             LazyTrackRegistry.isLazyKey(item.key) || !item.hasReadyLocalCopy ||
             BgVideoNoteFile.eligible(item)
-        val uri = if (needsSource) PlaybackSources.uri(mediaId) else Uri.fromFile(File(item.path))
+        val soundCloud = isSoundCloudTrack(item.key)
+        val uri = when {
+            soundCloud -> SOUND_CLOUD_STREAM_URI
+            needsSource -> PlaybackSources.uri(mediaId)
+            else -> Uri.fromFile(File(item.path))
+        }
         val mime = item.mimeType.ifBlank {
             when (item.kind) {
                 MediaKind.Audio -> "audio/mpeg"
@@ -1824,7 +1947,10 @@ object PlaybackEngine {
         return MediaItem.Builder()
             .setMediaId(mediaId)
             .setUri(uri)
-            .apply { if (mime.isNotBlank()) setMimeType(mime) }
+            .apply {
+                if (soundCloud) setTag(SoundCloudPlaybackTicket())
+                else if (mime.isNotBlank()) setMimeType(mime)
+            }
             .setMediaMetadata(
                 MediaMetadata.Builder().apply {
                     if (metadata.title.isNotBlank()) setTitle(metadata.title)
@@ -2378,12 +2504,25 @@ object PlaybackEngine {
     private val speechNeedsFocus: Boolean
         get() = speechAction != null || speechState.value.waitingForFocus
 
-    private fun reconcileFocus(
-        mode: ExternalAudioInterference = (recordingOwners.values + listOfNotNull(speechAction))
-            .maxOfOrNull { AudioCoexistenceSettings.state.value.policy(it).external }
-            ?: ExternalAudioInterference.Continue,
-    ): Boolean {
+    private fun reconcileFocus(): Boolean {
         val audio = coexistenceContext?.getSystemService(AudioManager::class.java) ?: return false
+        val speechSnapshot = speechState.value
+        // A delayed request still belongs to this speech item. Keep its external gain while waiting,
+        // without applying the in-app music policy until the speech actually requests playback again.
+        val focusSpeechAction = speechAction ?: if (speechSnapshot.waitingForFocus) {
+            speechCoexistenceAction(speechSnapshot.item)
+        } else null
+        val preferences = AudioCoexistenceSettings.state.value
+        val configuredSpeech = focusSpeechAction?.let { preferences.policy(it).external }
+            ?: ExternalAudioInterference.Continue
+        val delayed = delayedSpeechPolicy?.takeIf { it.key == speechSnapshot.item?.key }
+        if (delayed?.configuredWhenGranted?.let { it != configuredSpeech } == true) delayedSpeechPolicy = null
+        val speechPolicy = delayedSpeechPolicy?.takeIf {
+            focusSpeechAction != null && it.key == speechSnapshot.item?.key
+        }?.requested ?: configuredSpeech
+        val recordingPolicy = recordingOwners.values.maxOfOrNull { preferences.policy(it).external }
+            ?: ExternalAudioInterference.Continue
+        val mode = maxOf(speechPolicy, recordingPolicy)
         val gain = when {
             musicWantsFocus -> AudioManager.AUDIOFOCUS_GAIN
             interruption?.owners?.any { it !== coexistencePauseOwner } == true -> 0
@@ -2432,7 +2571,10 @@ object PlaybackEngine {
         focusQueued = result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
         // A delayed request stays registered so that its callback arrives. It is abandoned once speech no longer needs
         // the focus (stop, pause) or the gain changes, see the early return above.
-        if (focusGranted || result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) actionFocus = request
+        if (focusGranted || focusQueued) actionFocus = request
+        if (focusQueued && speechNeedsFocus && !musicWantsFocus && focusSpeechAction != null) {
+            speechSnapshot.item?.let { delayedSpeechPolicy = DelayedSpeechPolicy(it.key, speechPolicy) }
+        }
         return focusGranted
     }
 
@@ -2449,7 +2591,16 @@ object PlaybackEngine {
                 val restoreSpeech = resumeSpeechOnFocus
                 resumeMusicOnFocus = false
                 resumeSpeechOnFocus = null
-                if (restoreSpeech != null && recordingOwners.isEmpty()) speech.toggle(restoreSpeech)
+                if (restoreSpeech != null && recordingOwners.isEmpty()) {
+                    val delayed = delayedSpeechPolicy?.takeIf { it.key == restoreSpeech }
+                    val action = speechCoexistenceAction(speechState.value.item)
+                    if (delayed != null && action != null) {
+                        val configured = AudioCoexistenceSettings.state.value.policy(action).external
+                        delayedSpeechPolicy = if (configured == delayed.requested) null
+                        else delayed.copy(configuredWhenGranted = configured)
+                    }
+                    speech.toggle(restoreSpeech)
+                }
                 if (restoreMusic) {
                     if (bgMixActive()) bgMixPlay() else controls?.play()
                 }
@@ -2942,6 +3093,7 @@ object PlaybackEngine {
      */
     private fun scheduleBgMixHandover(rejectedKey: String? = null) {
         cancelBgMixHandover()
+        if (_state.value.item?.let { isSoundCloudTrack(it.key) } == true) return
         val context = appContext ?: return
         BgMixSettingsStore.load(context)
         if (!BgMixSettingsStore.enabled.value) {
@@ -4387,7 +4539,10 @@ object PlaybackEngine {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (bgMixActive()) return
             updateAudioSessionId()
-            if (playbackState == Player.STATE_READY) applyPendingStartFraction()
+            if (playbackState == Player.STATE_READY) {
+                exo?.currentMediaItem?.soundCloudTicket?.current?.step(Phase.Ready)
+                applyPendingStartFraction()
+            }
             val endedNow = playbackState == Player.STATE_ENDED
             _state.update {
                 it.copy(
@@ -4449,6 +4604,7 @@ object PlaybackEngine {
                             speed = speed,
                             ended = false,
                             failed = false,
+                            soundCloudFailure = null,
                             started = exo?.isPlaying == true,
                             isBuffering = exo?.playbackState == Player.STATE_BUFFERING,
                             intentPlaying = exo?.playWhenReady ?: it.intentPlaying
@@ -4481,8 +4637,12 @@ object PlaybackEngine {
             clearDeferredSeek()
             val target = exo
             val snapshot = _state.value
+            val cloudFailure = target?.currentMediaItem?.soundCloudTicket?.let { ticket ->
+                ticket.current?.playerFailure(soundCloudPlayerFailure(error.errorCode))
+                soundCloudPlaybackFailure(error)
+            }
             val musicQueue = snapshot.item?.let { it.isMusic && !it.systemPrivate } == true
-            if (musicQueue && target != null) {
+            if (musicQueue && target != null && cloudFailure == null) {
                 val kind = classifyPlaybackError(error)
                 val now = SystemClock.elapsedRealtime()
                 if (kind == PlaybackErrorKind.NetworkWait && networkWaitSince == 0L) networkWaitSince = now
@@ -4502,7 +4662,10 @@ object PlaybackEngine {
             networkWaitJob?.cancel()
             networkWaitSince = 0L
             _state.update {
-                it.copy(playing = false, intentPlaying = false, failed = true, waitingForNetwork = false, isBuffering = false)
+                it.copy(
+                    playing = false, intentPlaying = false, failed = true, waitingForNetwork = false, isBuffering = false,
+                    soundCloudFailure = cloudFailure,
+                )
                     .withTimelineNavigation(exo)
             }
             // Голосовое или кружок, которые не открылись, не должны оставить прерванную музыку навсегда на паузе.
@@ -4704,6 +4867,7 @@ object PlaybackEngine {
                 syncPosition()
                 settleFinishedDownload()
                 val target = exo ?: break
+                if (target.isPlaying) target.currentMediaItem?.soundCloudTicket?.current?.playingAt(target.currentPosition)
                 crossfader.watch(target)
                 measureBeforeTransition(target)
                 skipTrailingSilence(target)
@@ -4758,7 +4922,7 @@ object PlaybackEngine {
         val generation = queuePageGeneration
         val currentAccount = snapshot.item.accountId
         // Source tracks (such as «Моя волна») belong to no Telegram account, so the account switch check skips them.
-        val providerItem = snapshot.item.key.startsWith(com.beykus.beygram.data.music.provider.YANDEX_TRACK_KEY_PREFIX)
+        val providerItem = com.beykus.beygram.data.music.provider.ProviderTracks.isProviderKey(snapshot.item.key)
         _queuePageLoading.value = true
         queuePageJob = scope.launch {
             try {
@@ -5056,7 +5220,7 @@ object PlaybackEngine {
         return ExoPlayer.Builder(context)
             // Keep BgWaveHostTap fed solely by the primary player so the overlapping tail never double-pushes at 2x speed.
             .setRenderersFactory(BgWaveRenderersFactory(context, tapEnabled = false))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(PlaybackDataSourceFactory(context)))
+            .setMediaSourceFactory(PlaybackMediaSourceFactory(context))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ false

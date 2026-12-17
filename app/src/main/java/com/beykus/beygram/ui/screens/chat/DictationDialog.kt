@@ -2,6 +2,7 @@ package com.beykus.beygram.ui.screens.chat
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,7 +33,10 @@ import com.beykus.beygram.domain.model.ChatActivity
 import com.beykus.beygram.domain.model.MessageDraft
 import com.beykus.beygram.domain.model.OutgoingMedia
 import com.beykus.beygram.domain.repository.ConversationRepository
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import com.beykus.beygram.playback.CoexistenceAction
 import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.security.AppLockManager
@@ -157,13 +161,15 @@ internal fun rememberComposerDictation(
         },
         onTargetAbandoned = cursor::clearDictationTarget,
         onText = { recognized ->
-            if (!composerAvailable || !cursor.commitDictationDraft(owner, recognized, { draft.value }, updateDraft)) {
-                false
-            } else {
-                conversation.startChatActivity(owner.chatId, ChatActivity.Typing)
-                onDraftAccepted()
-                true
-            }
+            val accepted = composerAvailable && cursor.commitDictationDraft(
+                owner = owner,
+                recognized = recognized,
+                readDraft = { draft.value },
+                onDraftChanged = { conversation.startChatActivity(owner.chatId, ChatActivity.Typing) },
+                updateDraft = updateDraft,
+            )
+            if (accepted) onDraftAccepted()
+            accepted
         },
         canHandOffVoice = {
             composerAvailable && cursor.matchesDictationOwner(owner) && draft.value.replyToMessageId == owner.replyToMessageId
@@ -189,8 +195,7 @@ internal fun rememberComposerDictation(
 /** One inline dictation session for the current chat/topic/language; the composer owns the visible controls. */
 internal class ChatDictation(
     val ui: State<DictationUiState>,
-    val start: (() -> Unit)?,
-    /** Opt-in voice-note capture sharing its one PCM source with TinyASR. */
+    /** Voice-note capture sharing its one PCM source with TinyASR; available only when the model is ready. */
     val startVoiceNote: (() -> Unit)?,
     val pause: () -> Unit,
     val resume: () -> Unit,
@@ -200,8 +205,101 @@ internal class ChatDictation(
     val insertPartial: () -> Unit,
     val editText: (String) -> Unit = {},
     val acceptText: () -> Boolean = { false },
-    val entryStatus: Int? = null,
 )
+
+internal class DictationChatBack(
+    val back: () -> Unit,
+    val afterSuccessfulAction: (suspend () -> Boolean) -> Unit,
+)
+
+private class DictationExitRequest(val beforeLeave: (suspend () -> Boolean)?)
+
+/**
+ * The shared capture is owned by this composer. Pause and stay unless explicitly told to discard and leave.
+ * An action such as mark unread runs once, after confirmation, and a failed action preserves the take and route.
+ */
+@Composable
+internal fun dictationBackNavigation(
+    dictation: ChatDictation,
+    handlesSystemBack: Boolean,
+    secure: Boolean,
+    onBack: () -> Unit,
+): DictationChatBack {
+    var pending by remember(dictation.ui) { mutableStateOf<DictationExitRequest?>(null) }
+    var actionInProgress by remember(dictation.ui) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val currentSession by rememberUpdatedState(dictation.ui)
+    val currentOnBack by rememberUpdatedState(onBack)
+    val currentCancel by rememberUpdatedState(dictation.cancel)
+
+    fun leave(request: DictationExitRequest, discard: Boolean) {
+        if (actionInProgress || currentSession !== dictation.ui) return
+        val beforeLeave = request.beforeLeave
+        if (beforeLeave == null) {
+            pending = null
+            if (discard) currentCancel()
+            currentOnBack()
+            return
+        }
+        actionInProgress = true
+        scope.launch {
+            try {
+                val succeeded = beforeLeave()
+                currentCoroutineContext().ensureActive()
+                if (succeeded && currentSession === dictation.ui) {
+                    // With no take at request time, a newly started capture is not covered by this authorization.
+                    if (discard || !dictation.ui.value.isActive) {
+                        if (discard && dictation.ui.value.isActive) currentCancel()
+                        currentOnBack()
+                    }
+                }
+            } finally {
+                actionInProgress = false
+                pending = null
+            }
+        }
+    }
+
+    fun requestBack(beforeLeave: (suspend () -> Boolean)? = null) {
+        if (pending != null || actionInProgress || currentSession !== dictation.ui) return
+        val request = DictationExitRequest(beforeLeave)
+        if (dictation.ui.value.isActive) {
+            pending = request
+            dictation.pause()
+        } else {
+            leave(request, discard = false)
+        }
+    }
+
+    BackHandler(enabled = handlesSystemBack) { requestBack() }
+    pending?.let { request ->
+        if (!actionInProgress && !dictation.ui.value.isActive) {
+            // A previously explicit Send / Insert may finish before the user answers the confirmation.
+            LaunchedEffect(request) { if (pending === request) pending = null }
+        } else {
+            BeyGramDialog(
+                title = stringResource(
+                    if (request.beforeLeave == null) R.string.bg_speech_leave_title else R.string.bg_speech_leave_mark_unread_title
+                ),
+                message = stringResource(R.string.bg_speech_leave_message),
+                onDismissRequest = { if (!actionInProgress) pending = null },
+                confirmText = stringResource(R.string.bg_speech_leave_discard),
+                onConfirm = { if (pending === request) leave(request, discard = true) },
+                confirmEnabled = !actionInProgress,
+                dismissText = stringResource(R.string.bg_speech_leave_stay),
+                dismissEnabled = !actionInProgress,
+                dismissOnBackPress = !actionInProgress,
+                dismissOnClickOutside = !actionInProgress,
+                destructive = true,
+                secure = secure,
+            )
+        }
+    }
+    return DictationChatBack(
+        back = { requestBack() },
+        afterSuccessfulAction = { requestBack(it) },
+    )
+}
 
 @Composable
 internal fun rememberChatDictation(
@@ -266,15 +364,10 @@ internal fun rememberChatDictation(
     }
     var permissionPending by remember { mutableStateOf(false) }
     var pendingVoiceNoteStart by remember { mutableStateOf(false) }
-    var entryStatus by remember(session) { mutableStateOf(R.string.bg_speech_model_checking) }
+    var modelReady by remember(session) { mutableStateOf(false) }
     LaunchedEffect(session, enabled) {
         if (enabled) {
-            val check = session.inspectSetup()
-            entryStatus = when {
-                check == null -> R.string.bg_speech_model_ready
-                check.modelAvailable -> R.string.bg_speech_model_needs_download
-                else -> check.failure ?: R.string.bg_speech_model_missing
-            }
+            modelReady = session.inspectSetup() == null
         }
     }
     val permissionRequest = remember { PendingDictationPermissionStart() }
@@ -346,7 +439,7 @@ internal fun rememberChatDictation(
         ) abandonTarget()
     }
     LaunchedEffect(setup?.readyToStart) {
-        if (setup?.readyToStart == true) entryStatus = R.string.bg_speech_model_ready
+        if (setup?.readyToStart == true) modelReady = true
     }
     if (setup != null) {
         DictationSetupDialog(
@@ -360,21 +453,14 @@ internal fun rememberChatDictation(
             },
         )
     }
-    fun requestStart() {
-        if (session.ui.value.isActive || setup != null || !canCapture() || permissionPending) return
-        onStartRequested()
-        session.start(onReady = { requestMicrophone() })
-    }
     fun requestVoiceNote() {
         if (session.ui.value.isActive || setup != null || !canCapture() || permissionPending) return
         onStartRequested()
         requestMicrophone(voiceNote = true)
     }
-    val start: (() -> Unit)? = if (enabled && composerAvailable) ::requestStart else null
-    val startVoiceNote: (() -> Unit)? = if (enabled && composerAvailable) ::requestVoiceNote else null
+    val startVoiceNote: (() -> Unit)? = if (enabled && composerAvailable && modelReady) ::requestVoiceNote else null
     ChatDictation(
         ui = session.ui,
-        start = start,
         startVoiceNote = startVoiceNote,
         pause = session::pause,
         resume = session::resume,
@@ -387,6 +473,5 @@ internal fun rememberChatDictation(
         insertPartial = session::reviewPartial,
         editText = session::editReviewedText,
         acceptText = session::acceptReviewedText,
-        entryStatus = entryStatus,
     )
 }

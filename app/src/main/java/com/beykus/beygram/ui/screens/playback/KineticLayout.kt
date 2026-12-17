@@ -76,6 +76,7 @@ internal data class KineticScene(
     val layoutNote: String = "segmented",
     val style: KineticSceneStyle = KineticSceneStyle.Default,
     val composition: KineticComposition? = null,
+    val sourceWords: Boolean = false,
 )
 
 /** Keep shaping in a full line when source segments divide a word or run right-to-left. */
@@ -286,7 +287,10 @@ internal fun measureKineticPhraseScene(
     section: KineticSection = KineticSection.Verse,
     refrainAware: Boolean = false,
     strokeWidthPx: Float = 2f,
+    direction: KineticDirection = KineticDirection.Studio,
 ): KineticScene? = measureKineticCuesScene(
+    direction = direction,
+    sourceWords = !phrase.estimatedWords && phrase.cues.size > 1,
     measurer = measurer,
     index = phrase.index,
     text = phrase.text,
@@ -316,9 +320,11 @@ private fun measureKineticCuesScene(
     section: KineticSection,
     refrainAware: Boolean,
     strokeWidthPx: Float,
+    direction: KineticDirection = KineticDirection.Studio,
+    sourceWords: Boolean = false,
 ): KineticScene? {
     if (viewport.width <= 0 || viewport.height <= 0 || text.isBlank() || cues.isEmpty()) return null
-    val sceneStyle = kineticSceneStyle(seed, section)
+    val sceneStyle = kineticArtStyle(direction, seed, section)
     val glyphSafeStyle = if (sceneStyle.accent.typeface == KineticTypeface.Cursive && text.hasNonCursiveScript()) {
         sceneStyle.copy(
             accent = KineticTypeSpec(KineticTypeface.Serif, FontWeight.Black, italic = true),
@@ -332,9 +338,15 @@ private fun measureKineticCuesScene(
         glyphSafeStyle
     }
     if (cues.size > 1) {
-        for (attempt in SEGMENTED_ATTEMPTS) {
+        val attempts = when (direction) {
+            KineticDirection.Studio -> SEGMENTED_ATTEMPTS
+            KineticDirection.Ink -> INK_ATTEMPTS
+            KineticDirection.Pulse -> PULSE_ATTEMPTS
+        }
+        for (attempt in attempts) {
             measureSegmented(
                 measurer, index, cues, seed, viewport, style, gap, section, refrainAware, attempt, effectiveStyle, strokeWidthPx,
+                direction, sourceWords,
             )?.let { return it }
         }
     }
@@ -364,8 +376,10 @@ private fun measureSegmented(
     attempt: SegmentedAttempt,
     sceneStyle: KineticSceneStyle,
     strokeWidthPx: Float,
+    direction: KineticDirection,
+    sourceWords: Boolean,
 ): KineticScene? {
-    val composition = kineticComposition(seed, cues.size, section, refrainAware)
+    val composition = kineticArtComposition(direction, seed, cues.size, section, refrainAware)
     val nonCursive = cues.any { it.text.hasNonCursiveScript() }
     val layouts = cues.mapIndexed { tokenIndex, cue ->
         val ransom = composition == KineticComposition.Ransom
@@ -419,6 +433,7 @@ private fun measureSegmented(
         layoutNote = "segmented-${composition.name.lowercase()}-${attempt.label}-${sceneStyle.main.typeface.name.lowercase()}",
         style = sceneStyle,
         composition = composition,
+        sourceWords = sourceWords,
     )
 }
 
@@ -525,6 +540,10 @@ private val SEGMENTED_ATTEMPTS = listOf(
     SegmentedAttempt(0.9f, "compact"),
     SegmentedAttempt(0.82f, "dense"),
 )
+
+// Use spare space for short lines; every candidate still passes measured bounds.
+private val INK_ATTEMPTS = listOf(SegmentedAttempt(1.20f, "ink")) + SEGMENTED_ATTEMPTS
+private val PULSE_ATTEMPTS = listOf(SegmentedAttempt(1.40f, "pulse")) + SEGMENTED_ATTEMPTS
 
 private val WHOLE_LINE_ATTEMPTS = listOf(
     WholeLineAttempt(1.28f, 1, false, "hero"),

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +50,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -55,6 +58,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -126,22 +131,9 @@ internal fun BgKineticStage(
     artworkIdentity: String? = null,
 ) {
     val phrases = remember(document) { KineticPhraseTimeline(document) }
-    val earlyEntryEnabled = kineticMotionActive(motion) && !motion.powerSaver
-    val index by remember(phrases, position, earlyEntryEnabled) {
-        derivedStateOf {
-            if (earlyEntryEnabled) {
-                kineticDisplayPhraseAt(phrases, position.value)
-            } else {
-                phrases.activePhraseAt(position.value)
-            }
-        }
-    }
-    val latestStarted by remember(phrases, position) {
-        derivedStateOf { phrases.latestStartedPhraseAt(position.value) }
-    }
-    val phrase = phrases.phrases.getOrNull(index)
+    // Cinema reveals the incoming phrase at its true boundary, never before its timestamp.
+    val cinema = motion.cinemaEnabled()
     val sections = remember(document) { KineticSectionDetector.analyze(document) }
-    val section = sections.sectionAt(phrase?.lineIndex ?: -1)
     val palette = beyGramPalette()
     val tracing = BuildConfig.DEBUG && motion.diagnostics
     val density = LocalDensity.current
@@ -182,6 +174,12 @@ internal fun BgKineticStage(
         visualSceneCoverEnabled && artworkIdentity == trackKey
     }
     val sceneArtworkImage = remember(sceneArtwork) { sceneArtwork?.asImageBitmap() }
+    val copyright = document.attribution.copyrightHolder
+    val attribution = if (copyright.isNullOrBlank()) {
+        stringResource(R.string.lyrics_source_attribution, document.attribution.sourceDisplayName)
+    } else {
+        stringResource(R.string.lyrics_copyright, copyright)
+    }
     BoxWithConstraints(
         // Draw the wash behind the padded text layer: it fills the whole scene without moving any content.
         modifier.fillMaxSize()
@@ -190,11 +188,78 @@ internal fun BgKineticStage(
             .clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
-        val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - with(density) { 28.dp.roundToPx() }).coerceAtLeast(0))
+        // Reserve once per viewport, not per phrase. No jumping when the next line is absent.
+        // The optional 2.5D camera already carries its own adjacent scenes.
+        val directed = motion.direction != KineticDirection.Studio
+        // Long provider credits can wrap. Keep a separate one-entry measurer on the UI
+        // thread; the lyric measurer belongs to the worker. Studio keeps its old geometry.
+        val minCredit = with(density) { 28.dp.roundToPx() }
+        val credit = if (directed) {
+            val creditMeasurer = rememberTextMeasurer(cacheSize = 1)
+            val creditStyle = LocalTextStyle.current.copy(fontSize = 12.sp)
+            val width = constraints.maxWidth
+            remember(attribution, creditMeasurer, creditStyle, width, minCredit) {
+                val measured = creditMeasurer.measure(
+                    text = AnnotatedString(attribution),
+                    style = creditStyle,
+                    constraints = Constraints(maxWidth = width),
+                )
+                maxOf(minCredit, measured.size.height)
+            }
+        } else minCredit
+        val showCaption = directed && density.fontScale <= 1.4f &&
+            constraints.maxHeight - credit >= with(density) { 312.dp.roundToPx() } &&
+            !(motion.followCamera && kineticBackdropAnimated(motion))
+        val footer = credit + if (showCaption) with(density) { 46.dp.roundToPx() } else 0
+        val viewport = IntSize(constraints.maxWidth, (constraints.maxHeight - footer).coerceAtLeast(0))
         val viewportHeightDp = with(density) { viewport.height.toDp() }
-        val cache = remember(document, trackKey, viewport, style, measurer, gap, strokeWidthPx) {
+        val cinemaAllowed = cinema && density.fontScale <= 1.4f &&
+            viewport.width >= with(density) { 262.dp.roundToPx() } &&
+            viewport.height >= with(density) { 286.dp.roundToPx() }
+        val earlyEntryEnabled = kineticMotionActive(motion) && !motion.powerSaver && !cinemaAllowed
+        val index by remember(phrases, position, earlyEntryEnabled) {
+            derivedStateOf {
+                if (earlyEntryEnabled) {
+                    kineticDisplayPhraseAt(phrases, position.value)
+                } else {
+                    phrases.activePhraseAt(position.value)
+                }
+            }
+        }
+        val latestStarted by remember(phrases, position) {
+            derivedStateOf { phrases.latestStartedPhraseAt(position.value) }
+        }
+        val phrase = phrases.phrases.getOrNull(index)
+        val section = sections.sectionAt(phrase?.lineIndex ?: -1)
+        val layoutOwner = remember(document, trackKey, viewport, style, measurer, gap, strokeWidthPx, motion.direction) { Any() }
+        val cache = remember(layoutOwner) {
             object : LinkedHashMap<Int, KineticStageState>(5, .75f, true) {
                 override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, KineticStageState>?): Boolean = size > 4
+            }
+        }
+        // Track continuous playback only while cinema is selected. Scrubs, seeks and fresh
+        // documents must not resurrect an old outgoing card, even for an adjacent phrase.
+        var cinemaCrossing by remember(layoutOwner, cinemaAllowed) { mutableIntStateOf(-1) }
+        LaunchedEffect(layoutOwner, cinemaAllowed, position) {
+            if (!cinemaAllowed) return@LaunchedEffect
+            var before = position.value
+            var lastStarted = phrases.latestStartedPhraseAt(before)
+            snapshotFlow { position.value }.collect { at ->
+                val now = phrases.latestStartedPhraseAt(at)
+                if (at != before) {
+                    if (!kineticCinemaContinuous(before, at)) {
+                        cinemaCrossing = -1
+                    } else if (now != lastStarted) {
+                        val previousEnd = phrases.phrases.getOrNull(lastStarted)?.endMs
+                        val start = phrases.phrases.getOrNull(now)?.startMs
+                        cinemaCrossing = if (now == lastStarted + 1 &&
+                            previousEnd != null && start != null &&
+                            before < start && start - previousEnd in 0L..KINETIC_GAP_HOLD_MS
+                        ) now else -1
+                    }
+                }
+                before = at
+                lastStarted = now
             }
         }
         val cacheVersion = remember(document, trackKey) { mutableIntStateOf(0) }
@@ -216,43 +281,50 @@ internal fun BgKineticStage(
                 sections.sectionAt(cue.lineIndex),
                 sections.hasRefrain,
                 strokeWidthPx,
+                motion.direction,
             )
             return if (scene == null) KineticStageState.Unfit else KineticStageState.Ready(scene)
         }
-        val stageState by produceState<KineticStageState>(
-            initialValue = cache[index] ?: KineticStageState.Loading,
-            trackKey,
-            document,
-            index,
-            cache,
-        ) {
-            if (cueAt(index) == null || viewport.width <= 0 || viewport.height <= 0) {
-                value = KineticStageState.Unfit
-                return@produceState
-            }
-            value = cache[index] ?: withContext(worker) { measure(index) }.also { cache[index] = it }
-            val next = index + 1
-            if (!cache.containsKey(next) && cueAt(next) != null) {
-                cache[next] = withContext(worker) { measure(next) }
-                cacheVersion.intValue++
+        // produceState restarts its producer on key changes but retains the old value.
+        // Phrase indices are local to a document: never paint track A's phrase 0 for track B.
+        // Snapshot the request on the UI thread. A seek may change the derived index while
+        // text is measured; never publish an old layout under a newer phrase's cache key.
+        val requestedIndex = index
+        val stageState by key(layoutOwner) {
+            produceState<KineticStageState>(
+                initialValue = cache[requestedIndex] ?: KineticStageState.Loading,
+                requestedIndex,
+                layoutOwner,
+            ) {
+                if (cueAt(requestedIndex) == null || viewport.width <= 0 || viewport.height <= 0) {
+                    value = KineticStageState.Unfit
+                    return@produceState
+                }
+                value = cache[requestedIndex] ?: withContext(worker) { measure(requestedIndex) }
+                    .also { cache[requestedIndex] = it }
+                val next = requestedIndex + 1
+                if (!cache.containsKey(next) && cueAt(next) != null) {
+                    cache[next] = withContext(worker) { measure(next) }
+                    cacheVersion.intValue++
+                }
             }
         }
         val current = (stageState as? KineticStageState.Ready)?.scene?.takeIf { it.index == index }
         // Remembers which phrase was really on screen. This rejects a stale cached scene after a seek
         // and tells a real line change apart from a jump over an instrumental line.
-        val lastShownIndex = remember(document, trackKey, viewport, style) { mutableIntStateOf(-1) }
-        var lastShownScene by remember(document, trackKey, viewport, style) { mutableStateOf<KineticScene?>(null) }
+        val lastShownIndex = remember(layoutOwner) { mutableIntStateOf(-1) }
+        var lastShownScene by remember(layoutOwner) { mutableStateOf<KineticScene?>(null) }
         val lineStart = phrase?.startMs ?: current?.glyphs?.firstOrNull()?.cue?.startMs
         val lineDuration = phrase?.let { (it.endMs - it.startMs).coerceAtLeast(1L) } ?: 3_000L
-        // The outgoing scene is captured once per line, at the moment the line changes. If the new
-        // scene was not prepared yet, there is no outgoing scene at all: the new line appears as
-        // plain text and later fades in, so the old phrase can never reappear after a loading gap.
-        val previous = remember(index, document, trackKey, cache) {
+        // The outgoing scene is captured once per boundary. If the incoming scene is still measuring,
+        // render its plain fallback immediately; when ready it uses the remaining original window.
+        val previous = remember(index, layoutOwner) {
             if (index <= 0) {
                 null
             } else {
-                val currentAtChange = (cache[index] as? KineticStageState.Ready)?.scene
-                val previousAtChange = (cache[index - 1] as? KineticStageState.Ready)?.scene
+                // Keep the last actually displayed scene while the incoming layout is prepared.
+                // The playback clock still limits the handoff; a late result cannot restart it.
+                val previousAtChange = lastShownScene?.takeIf { it.index == index - 1 }
                 val previousEnd = previousAtChange?.let { scene ->
                     phrases.phrases.getOrNull(scene.index)?.endMs
                         ?: scene.glyphs.maxOfOrNull { it.cue.endMs ?: Long.MIN_VALUE }
@@ -264,7 +336,7 @@ internal fun BgKineticStage(
                     0L
                 }
                 val continuous = lastShownIndex.intValue == index - 1
-                if (currentAtChange != null && previousAtChange != null && continuous &&
+                if (previousAtChange != null && continuous &&
                     !kineticGapSuppressesTransition(gap)
                 ) {
                     previousAtChange
@@ -398,9 +470,21 @@ internal fun BgKineticStage(
             0L
         }
         val transitionStart = lineStart?.minus(entryLeadMs)
-        val transitionDuration = if (entryLeadMs > 0L) entryLeadMs else kineticTransitionDurationMs(lineDuration)
-        val nextScene = (cache[index + 1] as? KineticStageState.Ready)?.scene
-            ?.takeIf { it.index == index + 1 && cacheVersion.intValue >= 0 }
+        val transitionDuration = when {
+            entryLeadMs > 0L -> entryLeadMs
+            directed -> minOf(kineticTransitionDurationMs(lineDuration), 240L)
+            else -> kineticTransitionDurationMs(lineDuration)
+        }
+        // Observe the prefetch completion even when the first lookup missed. A safe call
+        // inside takeIf alone cannot subscribe to updates when there is no scene yet.
+        val nextScene = if (directed) {
+            remember(layoutOwner, index, cacheVersion.intValue) {
+                (cache[index + 1] as? KineticStageState.Ready)?.scene?.takeIf { it.index == index + 1 }
+            }
+        } else {
+            (cache[index + 1] as? KineticStageState.Ready)?.scene
+                ?.takeIf { it.index == index + 1 && cacheVersion.intValue >= 0 }
+        }
         val nextVisible by remember(phrases, index, nextScene, position) {
             derivedStateOf {
                 val nextStart = phrases.phrases.getOrNull(index + 1)?.startMs
@@ -427,36 +511,47 @@ internal fun BgKineticStage(
             viewport,
             position,
         ) {
+            val center = Offset(viewport.width / 2f, viewport.height / 2f)
+            val slot = worldLayout.placements.getOrNull(index)
+            // Measure once per layout, never during the playback-clock update.
+            val frame = if (directed && motion.followCamera && current?.sourceWords == true &&
+                slot != null && kineticCinematicComposition(current.composition)
+            ) {
+                var x = 0f
+                var y = 0f
+                for (glyph in current.glyphs) {
+                    x = maxOf(x, center.x - glyph.origin.x, glyph.origin.x + glyph.layout.size.width - center.x)
+                    y = maxOf(y, center.y - glyph.origin.y, glyph.origin.y + glyph.layout.size.height - center.y)
+                }
+                KineticPhraseFrame(center, Offset(x, y) * slot.scale)
+            } else null
             derivedStateOf {
                 val scene = current ?: return@derivedStateOf null
                 val currentPhrase = phrase ?: return@derivedStateOf null
                 val placement = worldLayout.placements.getOrNull(index) ?: return@derivedStateOf null
                 val at = position.value
-                val center = Offset(viewport.width / 2f, viewport.height / 2f)
                 val lineProgress = ((at - currentPhrase.startMs) /
                     (currentPhrase.endMs - currentPhrase.startMs).coerceAtLeast(1L).toFloat())
                     .coerceIn(0f, 1f)
-                val activeIndex = scene.glyphs.indexOfLast { glyph ->
-                    glyph.cue.startMs?.let { at >= it } == true
-                }
-                val activeGlyph = scene.glyphs.getOrNull(activeIndex) ?: scene.glyphs.firstOrNull()
-                val focus = kineticFocus(scene.glyphs, at, center)
-                val focusZoom = activeGlyph?.let {
-                    kineticFocusZoom(
-                        it.layout.size.width.toFloat(),
-                        it.layout.size.height.toFloat(),
-                        viewport,
-                        ceiling = 1.30f,
-                    )
-                } ?: 1f
+                val followWords = motion.direction.canFollowWords(scene.sourceWords) &&
+                    kineticCinematicComposition(scene.composition)
+                val focus = if (followWords) kineticFocus(scene.glyphs, at, center) else center
+                val requestedZoom = if (followWords) {
+                    val activeGlyph = scene.glyphs.lastOrNull { glyph ->
+                        glyph.cue.startMs?.let { at >= it } == true
+                    } ?: scene.glyphs.firstOrNull()
+                    val zoom = activeGlyph?.let {
+                        kineticFocusZoom(
+                            it.layout.size.width.toFloat(),
+                            it.layout.size.height.toFloat(),
+                            viewport,
+                            ceiling = 1.30f,
+                        )
+                    } ?: 1f
+                    zoom + 0.02f * (beatSignal?.pulseAt(at) ?: 0f)
+                } else 1f
+                val targetZoom = frame?.zoom(requestedZoom) ?: requestedZoom
                 val energetic = motion.style == LyricsMotionStyle.Dynamic || beatSignal?.fast == true
-                val targetZoom = 1f + (focusZoom - 1f) *
-                    (if (kineticCinematicComposition(scene.composition)) 1f else 0f) +
-                    (if (kineticCinematicComposition(scene.composition)) {
-                        0.02f * (beatSignal?.pulseAt(at) ?: 0f)
-                    } else {
-                        0f
-                    })
                 val reveal = kineticRevealEased(lineProgress)
                 val progress = if (transitionEnabled && transitionStart != null) {
                     kineticTransitionProgress(at, transitionStart, transitionDuration)
@@ -467,12 +562,12 @@ internal fun BgKineticStage(
                 kineticWorldCameraPose(
                     current = placement,
                     previous = previousPlacement,
-                    focus = focus,
+                    focus = frame?.focus(focus, targetZoom) ?: focus,
                     viewport = viewport,
                     transitionProgress = progress,
                     transitionActive = transitionEnabled && previousPlacement != null,
                     targetZoom = targetZoom,
-                    focusStrength = kineticFocusStrength(scene.composition, energetic),
+                    focusStrength = if (followWords) kineticFocusStrength(scene.composition, energetic) else 0f,
                     reveal = reveal,
                 )
             }
@@ -492,13 +587,26 @@ internal fun BgKineticStage(
                 )
             }
         }
-        val copyright = document.attribution.copyrightHolder
-        val attribution = if (copyright.isNullOrBlank()) {
-            stringResource(R.string.lyrics_source_attribution, document.attribution.sourceDisplayName)
-        } else {
-            stringResource(R.string.lyrics_copyright, copyright)
-        }
+        val cinemaPhrase = displayedScene?.let { phrases.phrases.getOrNull(it.index) }
         val showPlainFallback = phrase != null && !worldMode && (displayedScene == null || displayedText == null)
+        if (showCaption && current != null && phrase != null && nextVisible) {
+            val upcoming = phrases.phrases.getOrNull(index + 1)
+            if (upcoming != null && kineticPreviewAllowed(phrase, upcoming)) {
+                Text(
+                    text = upcoming.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 17.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = viewportHeightDp)
+                        .fillMaxWidth().height(40.dp).clipToBounds()
+                        .testTag("bg-kinetic-upcoming").clearAndSetSemantics { },
+                )
+            }
+        }
         if (!showPlainFallback) {
             Text(
                 text = attribution,
@@ -507,7 +615,42 @@ internal fun BgKineticStage(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
-        if (worldMode && current != null && phrase != null) {
+        if (cinemaAllowed && displayedScene != null && displayedText != null && cinemaPhrase != null) {
+            val place = worldLayout.placements.getOrNull(displayedScene.index)
+            val comingFrom = worldLayout.placements.getOrNull(displayedScene.index - 1)
+            val side = if (place != null && comingFrom != null && place.x != comingFrom.x) {
+                if (place.x < comingFrom.x) -1f else 1f
+            } else if (displayedScene.index % 2 == 0) 1f else -1f
+            val lastLine = phrases.phrases.getOrNull(displayedScene.index - 1)?.lineIndex
+            val sectionChanged = lastLine != null &&
+                sections.sectionAt(cinemaPhrase.lineIndex) != sections.sectionAt(lastLine)
+            val move = kineticCinemaMove(sectionChanged, displayedScene.index % 2 != 0)
+            Box(
+                Modifier.fillMaxWidth().height(viewportHeightDp).align(Alignment.TopCenter).clipToBounds()
+                    .testTag("bg-kinetic-canvas").semantics { text = AnnotatedString(displayedText) },
+            ) {
+                KineticCinemaShot(
+                    scene = displayedScene,
+                    outgoing = previous.takeIf {
+                        current != null && transitionEnabled && cinemaCrossing == displayedScene.index
+                    },
+                    outgoingEndMs = phrases.phrases.getOrNull(displayedScene.index - 1)?.endMs,
+                    phraseStartMs = cinemaPhrase.startMs,
+                    phraseDuration = (cinemaPhrase.endMs - cinemaPhrase.startMs).coerceAtLeast(1L),
+                    move = move,
+                    side = side,
+                    viewport = viewport,
+                    position = position,
+                    options = sceneMotion,
+                    beatSignal = beatSignal,
+                    foreground = palette.textPrimary,
+                    accent = palette.accent,
+                    inGap = current == null,
+                    gapEnd = gapEnd,
+                    gapNextStart = gapNextStart,
+                )
+            }
+        } else if (worldMode && current != null && phrase != null) {
             val currentScene = current
             val currentPlacement = worldLayout.placements.getOrNull(index)
             if (currentPlacement != null) {

@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -35,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
-import com.beykus.beygram.data.media.ComposerRecordingMode
 import com.beykus.beygram.data.presence.LastSeenStyle
 import com.beykus.beygram.domain.UiText
 import com.beykus.beygram.domain.model.ChatMessage
@@ -52,7 +52,7 @@ import com.beykus.beygram.ui.screens.chat.DictationInlineReview
 import com.beykus.beygram.ui.screens.chat.DictationUiState
 import com.beykus.beygram.ui.screens.chat.DictationVoiceRecordingDock
 import com.beykus.beygram.ui.screens.chat.MessageBubble
-import com.beykus.beygram.ui.screens.chat.RecordingControlButton
+import com.beykus.beygram.ui.screens.chat.ChatComposerSubmitButton
 import com.beykus.beygram.ui.screens.chat.chatBottomInsets
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.LightTokens
@@ -76,9 +76,10 @@ class DictationPortraitScreenshotTest {
     @Test
     fun portraitChatShowsListeningAndEditableDictationInContext() {
         val phase = mutableStateOf(DictationPhase.Reviewing)
+        var sends = 0
         compose.setContent {
             BeyGramTheme(darkTheme = false, tokens = LightTokens, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {
-                PortraitChatFixture(phase.value)
+                PortraitChatFixture(phase.value) { sends++ }
             }
         }
 
@@ -86,17 +87,26 @@ class DictationPortraitScreenshotTest {
         compose.onNodeWithText(messages.last().text).assertIsDisplayed()
         compose.onNodeWithTag("dictation_review_text").assertIsDisplayed()
         compose.onNodeWithTag("dictation_review_accept_text").assertIsDisplayed()
-        compose.onNodeWithTag("dictation_review_send_voice").assertIsDisplayed()
+        compose.onNodeWithText("В черновик").assertIsDisplayed()
+        compose.onNodeWithTag("dictation_review_send_voice").assertDoesNotExist()
+        val primary = compose.onNodeWithTag("dictation_primary_send_voice").assertIsDisplayed()
+        val review = compose.onNodeWithTag("dictation_review").fetchSemanticsNode().boundsInRoot
+        assertTrue(primary.fetchSemanticsNode().boundsInRoot.left >= review.right)
         capture("editable-review")
 
         compose.runOnIdle { phase.value = DictationPhase.Listening }
         compose.onNodeWithText(chat.title).assertIsDisplayed()
         compose.onNodeWithText(messages.last().text).assertIsDisplayed()
         compose.onNodeWithTag("dictation_voice_recording_dock").assertIsDisplayed()
-        compose.onNodeWithTag("recording_control_dictation_indicator", useUnmergedTree = true).assertIsDisplayed()
+        primary.assertIsDisplayed()
+        compose.onNodeWithTag("dictation_live_send_voice").assertDoesNotExist()
         compose.onNodeWithTag("dictation_locked_preview").assertIsDisplayed()
         compose.onNodeWithTag("dictation_pause").assertIsDisplayed()
         capture("listening")
+        compose.runOnIdle { assertEquals(0, sends) }
+        primary.performClick()
+        primary.assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(1, sends) }
     }
 
     private fun capture(state: String) {
@@ -108,9 +118,15 @@ class DictationPortraitScreenshotTest {
     }
 
     @Composable
-    private fun PortraitChatFixture(phase: DictationPhase) {
+    private fun PortraitChatFixture(phase: DictationPhase, onVoice: () -> Unit) {
         val palette = beyGramPalette()
         var transcript by remember { mutableStateOf("Пришли, пожалуйста, обновлённый план до обеда.") }
+        var sending by remember(phase) { mutableStateOf(false) }
+        val ui = DictationUiState(
+            phase = phase, elapsedMs = 12_400, level = 0.62f, hasVoice = true,
+            stableText = transcript, reviewedText = if (phase == DictationPhase.Reviewing) transcript else "",
+            sendingVoice = sending,
+        )
         Column(
             Modifier
                 .size(360.dp, 780.dp)
@@ -144,26 +160,38 @@ class DictationPortraitScreenshotTest {
                     Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    if (phase == DictationPhase.Reviewing) {
-                        DictationInlineReview(
-                            ui = DictationUiState(phase = phase, reviewedText = transcript, hasVoice = true),
-                            focusEditor = false, allowCopy = true,
-                            onEdit = { transcript = it }, onAccept = {}, onSendVoice = {}, onCancel = {},
-                        )
-                    } else {
-                        DictationVoiceRecordingDock(
-                            ui = DictationUiState(phase = phase, stableText = transcript, elapsedMs = 12_400, level = 0.62f, hasVoice = true),
-                            locked = true, modifier = Modifier.weight(1f),
-                            onPause = {}, onResume = {}, onCancel = {}, onUseText = {}, onSendVoice = {}, inlineTranscript = true,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        RecordingControlButton(
-                            mode = ComposerRecordingMode.Voice, active = true, canceling = false, enabled = true,
-                            onTap = {}, onStart = {}, onAccessibleStart = {}, onCanceling = {}, onLock = {}, onRelease = {},
-                            activeDescription = stringResource(R.string.bg_speech_dictation),
-                            activeIcon = Icons.Rounded.GraphicEq, activeEnabled = false, activeIndicator = true,
-                        )
+                    Column(Modifier.weight(1f)) {
+                        if (phase == DictationPhase.Reviewing) {
+                            DictationInlineReview(
+                                ui = ui, focusEditor = false, allowCopy = true,
+                                onEdit = { transcript = it }, onAccept = {},
+                                onSendVoice = { error("review must not contain a second voice Send") },
+                                onCancel = {}, externalVoiceSend = true,
+                            )
+                        } else {
+                            DictationVoiceRecordingDock(
+                                ui = ui, locked = true,
+                                onPause = {}, onResume = {}, onCancel = {}, onUseText = {},
+                                onSendVoice = { error("dock must not contain a second voice Send") },
+                                inlineTranscript = true, externalVoiceSend = true,
+                            )
+                        }
                     }
+                    Spacer(Modifier.width(8.dp))
+                    ChatComposerSubmitButton(
+                        busy = sending,
+                        canSend = ui.canSendVoice && !sending,
+                        editing = false,
+                        onOpenOptions = null,
+                        onClick = {
+                            if (!sending) {
+                                sending = true
+                                onVoice()
+                            }
+                        },
+                        label = androidx.compose.ui.res.stringResource(R.string.bg_speech_send_voice),
+                        voiceSend = true,
+                    )
                 }
             }
         }

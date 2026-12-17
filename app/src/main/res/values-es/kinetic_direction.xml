@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="kinetic_direction">Estilo de BG Kinetic</string>
+    <string name="kinetic_direction_studio">Estudio</string>
+    <string name="kinetic_direction_ink">Tinta</string>
+    <string name="kinetic_direction_pulse">Pulso</string>
+    <string name="kinetic_cinema_camera">Cine 3D</string>
+</resources>

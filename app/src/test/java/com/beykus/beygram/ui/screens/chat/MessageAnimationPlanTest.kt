@@ -35,6 +35,24 @@ class MessageAnimationPlanTest {
         assertNotNull(messageAnimationPlan(config, animate = true, outgoing = true, motionEnabled = true))
     }
 
+    @Test fun defaultSettlesUpWithNoHorizontalTravelAndMakesTextOpaqueEarly() {
+        val config = MessageAnimationConfig()
+        val sent = messageAnimationPlan(config, animate = true, outgoing = true)!!
+        val received = messageAnimationPlan(config, animate = true, outgoing = false)!!
+        assertEquals(7.7f, sent.offsetYDp, 0.0001f)
+        assertEquals(5.5f, received.offsetYDp, 0.0001f)
+        assertEquals(0f, sent.offsetXDp, 0f)
+        assertEquals(0f, received.offsetXDp, 0f)
+        assertEquals(210, sent.durationMillis)
+        assertEquals(185, received.durationMillis)
+        assertEquals(MessageAnimationEasing.EaseOut, sent.easing)
+        assertEquals(0.68f, sent.alphaCompletionProgress, 0f)
+        assertEquals(0.68f, received.alphaCompletionProgress, 0f)
+        val explicitFade = messageAnimationPlan(direction(MessageAnimationPreset.Fade), outgoing = true)!!
+        assertEquals(0f, explicitFade.offsetYDp, 0f)
+        assertEquals(1f, explicitFade.alphaCompletionProgress, 0f)
+    }
+
     @Test fun fadeStartsTransparentAndSlightlySmaller() {
         val plan = messageAnimationPlan(
             direction(MessageAnimationPreset.Fade, MessageAnimationTuning(intensity = 0.5f, scale = 0.9f)),

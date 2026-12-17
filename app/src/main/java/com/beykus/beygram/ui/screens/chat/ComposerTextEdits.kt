@@ -79,6 +79,7 @@ internal class ComposerCursor {
         owner: DictationDraftOwner,
         recognized: String,
         readDraft: () -> MessageDraft,
+        onDraftChanged: () -> Unit = {},
         updateDraft: ((MessageDraft) -> MessageDraft) -> Unit,
     ): Boolean {
         if (recognized.isBlank()) return false
@@ -86,6 +87,14 @@ internal class ComposerCursor {
         if (before.replyToMessageId != owner.replyToMessageId) return false
         val selection = dictationSelection(owner, before.text) ?: return false
         val edit = insertDictationText(before.text, selection, recognized)
+        if (edit.text == before.text && edit.replaced?.collapsed == false) {
+            // The confirmed text is already present. Consume the selected range without a write:
+            // treating it as a replacement could discard the existing formatting inside that range.
+            if (readDraft() != before) return false
+            applyEdit(before.text, edit)
+            clearDictationTarget()
+            return true
+        }
         val edited = before.copy(text = edit.text, entities = validTextEntities(
             edit.text, edit.entitiesAfter(before.text, before.entities)
         ))
@@ -102,6 +111,7 @@ internal class ComposerCursor {
         if (!applied || readDraft() != edited) return false
         applyEdit(before.text, edit)
         clearDictationTarget()
+        onDraftChanged()
         return true
     }
 

@@ -87,11 +87,15 @@
     <string name="bg_speech_model_unavailable_detail">Wähle in den BG Speech-Einstellungen ein verfügbares Modell oder eine Sprache.</string>
     <string name="bg_speech_edit_transcript">Text bearbeiten</string>
     <string name="bg_speech_review_transcript">Erkannter Text</string>
-    <string name="bg_speech_model_ready">Modell bereit</string>
     <string name="bg_speech_model_needs_download">Modell muss heruntergeladen werden</string>
     <string name="bg_speech_model_checking">Modell wird geprüft…</string>
     <string name="bg_speech_draft_target_changed">Entwurf oder Antwort wurde geändert. Text und Aufnahme bleiben hier erhalten.</string>
     <string name="bg_speech_copy_text">Text kopieren</string>
     <string name="bg_speech_insert_into_draft">In Entwurf einfügen</string>
     <string name="bg_speech_review_draft_hint">Der Text wird ins Eingabefeld eingefügt und danach separat gesendet.</string>
+    <string name="bg_speech_leave_title">Chat verlassen?</string>
+    <string name="bg_speech_leave_message">Die Aufnahme wurde nicht gesendet. Beim Verlassen werden die Aufnahme und der erkannte Text gelöscht.</string>
+    <string name="bg_speech_leave_discard">Verwerfen und verlassen</string>
+    <string name="bg_speech_leave_stay">Bleiben</string>
+    <string name="bg_speech_leave_mark_unread_title">Als ungelesen markieren und Chat verlassen?</string>
 </resources>

@@ -105,6 +105,7 @@ import com.beykus.beygram.data.media.camera.note.gpu.canStartGpuVideoNote
 import com.beykus.beygram.data.media.camera.note.gpu.isCurrentGpuVideoNoteLifecycleCallback
 import com.beykus.beygram.data.media.camera.note.gpu.GpuVideoNotePreviewOutput
 import com.beykus.beygram.data.media.camera.note.gpu.GpuResourceReleaseTimeoutException
+import com.beykus.beygram.data.media.camera.note.gpu.GPU_VIDEO_NOTE_MAX_CAPTURE_MS
 import com.beykus.beygram.data.media.camera.note.gpu.GpuCaptureTimingSource
 import com.beykus.beygram.data.media.camera.note.gpu.GpuCaptureDiagnosticLifecycle
 import com.beykus.beygram.data.media.camera.note.gpu.toDiagnosticEntry
@@ -123,11 +124,14 @@ import com.beykus.beygram.data.media.VideoQualityPreset
 import com.beykus.beygram.data.media.videoMirrorToggleSupported
 import com.beykus.beygram.ui.components.beyGramPalette
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -150,14 +154,70 @@ private const val CANCEL_DRAG_DP = 96f
 private const val TAG = "BeyGramRecorder"
 // The FPS check settles a pending open (5 s) and then waits for the close callback (2 s).
 private const val FPS_CHECK_RELEASE_TIMEOUT_MS = 8_000L
-private const val GPU_MAX_DURATION_MS = 15_000L
+private const val GPU_CAPTURE_ORIGIN_TIMEOUT_NS = 15_000_000_000L
 private const val GPU_PREVIEW_TIMEOUT_MS = 8_000L
 private const val GPU_PREVIEW_RELEASE_TIMEOUT_MS = 20_000L
-internal fun videoNoteRecordingDurationLimitMs(settings: VideoMessageSettings): Long = when {
-    settings.gpuVideoNotesEnabled -> GPU_MAX_DURATION_MS
+internal fun videoNoteRecordingDurationLimitMs(
+    settings: VideoMessageSettings,
+    usingGpu: Boolean = settings.gpuVideoNotesEnabled
+): Long = when {
+    usingGpu -> GPU_VIDEO_NOTE_MAX_CAPTURE_MS
     settings.longRecordingEnabled -> LONG_MAX_DURATION_MS
     else -> NORMAL_MAX_DURATION_MS
 }
+/** The GPU deadline and UI progress share the capture origin; encoder/preview warmup is not recorded time. */
+internal fun gpuVideoNoteElapsedMs(originNs: Long?, nowNs: Long, limitMs: Long): Long =
+    originNs?.let { ((nowNs - it) / 1_000_000L).coerceIn(0L, limitMs) } ?: 0L
+
+/** The same owner performs the terminal action or starts the real capture clock, never both. */
+internal suspend fun watchGpuVideoNoteOrigin(
+    timing: GpuCaptureTimingSource,
+    nowNs: () -> Long,
+    ownsTake: () -> Boolean,
+    onOrigin: (Long) -> Unit,
+    onStartupFailure: () -> Unit,
+) {
+    val waitingSince = nowNs()
+    while (ownsTake()) {
+        currentCoroutineContext().ensureActive()
+        val origin = timing.captureOriginNs
+        if (origin != null) {
+            onOrigin(origin)
+            return
+        }
+        if (timing.captureFailedBeforeOrigin || nowNs() - waitingSince >= GPU_CAPTURE_ORIGIN_TIMEOUT_NS) {
+            onStartupFailure()
+            return
+        }
+        delay(100L)
+    }
+}
+
+/** Post-origin worker completion may happen well before the duration cap (camera loss or codec failure). */
+internal suspend fun watchGpuVideoNoteCompletion(
+    timing: GpuCaptureTimingSource,
+    originNs: Long,
+    limitMs: Long,
+    nowNs: () -> Long,
+    ownsTake: () -> Boolean,
+    onElapsed: (Long) -> Unit,
+    onFinish: () -> Unit,
+) {
+    while (ownsTake()) {
+        currentCoroutineContext().ensureActive()
+        val elapsed = gpuVideoNoteElapsedMs(originNs, nowNs(), limitMs)
+        onElapsed(elapsed)
+        if (timing.captureTerminated || elapsed >= limitMs) {
+            onFinish()
+            return
+        }
+        delay(100L)
+    }
+}
+
+internal fun gpuVideoNoteNeedsPreview(previewRequested: Boolean, cameraInterrupted: Boolean): Boolean =
+    previewRequested || cameraInterrupted
+
 /** Кадр обрезается по кругу при обработке (маска в VideoNoteProcessor), поэтому запись кружков включена. */
 internal const val VIDEO_NOTE_RECORDING_ENABLED = true
 
@@ -204,34 +264,65 @@ private fun Throwable.hasGpuCleanupTimeout(): Boolean = generateSequence(this) {
 
 internal sealed interface GpuLegacyStart {
     data object Started : GpuLegacyStart
-    data class NotStarted(val failure: Throwable?, val retryRequired: Boolean) : GpuLegacyStart
+    data class NotStarted(
+        val failure: Throwable?,
+        val retryRequired: Boolean,
+        val insufficientStorage: Boolean = false
+    ) : GpuLegacyStart
 }
 
 /**
  * A prepared GPU session owns the camera lease until [releaseGpu] acknowledges cleanup. The
- * existing take may enter the legacy CameraX path only after that acknowledgement; a failed
- * release keeps the same take identity and reports a retry instead of binding the regular camera.
+ * existing take may enter the legacy CameraX path only after that acknowledgement and a disk
+ * check for the actual legacy duration. Never carry the single-clip GPU budget
+ * into a legacy take. A failed release keeps the same identity and reports a retry.
  */
 internal suspend fun <T> releaseGpuThenStartLegacy(
     take: T,
+    settings: VideoMessageSettings,
     releaseGpu: suspend () -> Throwable?,
-    startLegacy: suspend (T) -> Boolean
+    availableBytes: () -> Long,
+    startLegacy: suspend (take: T, durationLimitMs: Long) -> Boolean
 ): GpuLegacyStart {
     val releaseFailure = releaseGpu()
+    // A non-interruptible CameraX/GL release may return only after the gesture was cancelled.
+    currentCoroutineContext().ensureActive()
+    if (releaseFailure is CancellationException) throw releaseFailure
     if (releaseFailure != null) {
         return GpuLegacyStart.NotStarted(
             failure = releaseFailure,
             retryRequired = releaseFailure.hasGpuCleanupTimeout()
         )
     }
-    return if (startLegacy(take)) GpuLegacyStart.Started
+    val durationLimitMs = videoNoteRecordingDurationLimitMs(settings, usingGpu = false)
+    val requiredBytes = videoPeakStorageBytes(videoCameraBitrate(settings), durationLimitMs / 1000)
+    val freeBytes = runCatching(availableBytes).getOrElse {
+        return GpuLegacyStart.NotStarted(failure = it, retryRequired = false)
+    }
+    if (freeBytes < requiredBytes) {
+        return GpuLegacyStart.NotStarted(failure = null, retryRequired = false, insufficientStorage = true)
+    }
+    return if (startLegacy(take, durationLimitMs)) GpuLegacyStart.Started
     else GpuLegacyStart.NotStarted(failure = null, retryRequired = false)
+}
+
+/** Cancellation during a startup failure's suspending fallback still belongs to the startup job. */
+internal suspend fun runGpuVideoNoteStartup(onCancellation: suspend () -> Unit, start: suspend () -> Unit) {
+    try {
+        start()
+    } catch (cancelled: CancellationException) {
+        withContext(NonCancellable) { onCancellation() }
+        throw cancelled
+    }
 }
 
 /** Explicit cleanup retry when the prepared GPU lease cannot prove that its camera was released. */
 internal fun gpuLegacyFailureMessage(cleanupUnconfirmed: Boolean, fallback: GpuLegacyStart.NotStarted): Int =
-    if (cleanupUnconfirmed || fallback.retryRequired) R.string.video_note_gpu_cleanup_failed
-    else R.string.recorder_start_failed
+    when {
+        cleanupUnconfirmed || fallback.retryRequired -> R.string.video_note_gpu_cleanup_failed
+        fallback.insufficientStorage -> R.string.recorder_storage_low
+        else -> R.string.recorder_start_failed
+    }
 
 /** Запись кружка через CameraX: квадратный кадр по центру (ViewPort 1:1). Отпускание отправляет, сдвиг влево отменяет. */
 internal class VideoNoteRecorder(
@@ -500,7 +591,7 @@ internal class VideoNoteRecorder(
         Log.i(TAG, "video_start_requested preset=${settings.preset} long=${settings.longRecordingEnabled}")
         maxDurationMs = videoNoteRecordingDurationLimitMs(settings)
         // Проверяем пиковый объём: RAW с камеры и перекодированные сегменты живут на диске одновременно.
-        val requiredBytes = videoPeakStorageBytes(videoCameraBitrate(settings), maxDurationMs / 1000)
+        val requiredBytes = videoPeakStorageBytes(videoCameraBitrate(settings), (maxDurationMs + 999L) / 1000L)
         if (StatFs(context.filesDir.absolutePath).availableBytes < requiredBytes) {
             recordAppEvent(EventKind.UI, "video_note_storage_low", "Кружок: мало места на устройстве", Severity.WARNING)
             onError(context.getString(R.string.recorder_storage_low))
@@ -662,7 +753,19 @@ internal class VideoNoteRecorder(
         val lifecycleRegistration = GpuVideoNoteLifecycleRegistration(lifecycleOwner) {
             finishGpuDiagnostic(current, cancelled = true, failed = false)
             if (isCurrentGpuVideoNoteLifecycleCallback(currentAttempt, attempt, current, take)) {
-                gpuStartJob?.cancel()
+                val startup = gpuStartJob
+                if (startup != null) {
+                    startup.cancel()
+                } else if (current.gpuStarted) {
+                    current.discard = true
+                    current.stopRequested = true
+                    active = false
+                    started = false
+                    timer?.cancel()
+                    timer = null
+                    onCoexistence(null)
+                    finishGpuTake(current, cancel = true)
+                }
             }
         }
         val request = VideoNoteCaptureRequest(
@@ -676,131 +779,153 @@ internal class VideoNoteRecorder(
             gpuFactory = { GpuVideoNoteBackendFactory(context, lifecycleOwner, lifecycleRegistration) },
             gpuAvailability = { GpuVideoNoteBackendFactory(context, lifecycleOwner).availability(it) }
         )
-        gpuStartJob = scope.launch {
+        // Enter the cancellation guard before a same-gesture release can cancel this job.
+        val startup = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var selection: VideoNoteBackendSelection? = null
-            try {
-                val preparedSelection = withContext(Dispatchers.IO) {
-                    runInterruptible { dispatcher.prepareGpuOnly(request) }
-                }
-                selection = preparedSelection
-                current.gpuSelection = preparedSelection
-                if (!active || currentAttempt != attempt) throw CancellationException("GPU take was cancelled during preparation")
-
-                val previewOutput = preparedSelection.session as? GpuVideoNotePreviewOutput
-                    ?: error("GPU session has no masked preview output")
-                val deadline = SystemClock.elapsedRealtime() + GPU_PREVIEW_TIMEOUT_MS
-                var attached = false
-                while (!attached) {
-                    val remainingMs = deadline - SystemClock.elapsedRealtime()
-                    check(remainingMs > 0) { "Timed out waiting for the GPU preview Surface" }
-                    val preview = withTimeoutOrNull(remainingMs) { gpuPreviewSurface.filterNotNull().first() }
-                        ?: error("Timed out waiting for the GPU preview Surface")
-                    val attach = previewOutput.attachPreviewSurface(
-                        preview.surface, preview.width, preview.height, preview.generation
-                    ) ?: error("GPU preview Surface attach was rejected")
-                    val applied = try {
-                        withContext(Dispatchers.IO) {
-                            runInterruptible { attach.get(remainingMs, TimeUnit.MILLISECONDS) }
-                        }
-                    } catch (cancelled: CancellationException) {
-                        attach.cancel(true)
-                        throw cancelled
-                    }
-                    if (!active || currentAttempt != attempt) throw CancellationException("GPU take was cancelled before start")
-                    attached = applied && gpuPreviewSurface.value?.generation == preview.generation
-                }
-
-                // Claim the fixed backend before codec/microphone startup. Any subsequent failure
-                // is visible and cancels GPU; it cannot silently switch to the CameraX recorder.
-                current.gpuStarted = true
-                preparedSelection.start()
-                current.gpuDiagnosticLifecycle.beginRecording {
-                    VideoNoteDiagnostics.beginGpu(context, sessionName, settings)
-                }
-                started = true
-                gpuStartJob = null
-                startClock()
-                recordStarted()
-            } catch (cancelled: CancellationException) {
+            runGpuVideoNoteStartup(onCancellation = {
                 finishGpuDiagnostic(current, cancelled = true, failed = false)
-                lifecycleRegistration.cancel()
-                withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { selection?.cancelBeforeStart() }
-                }
-                withContext(Dispatchers.Main.immediate) {
-                    if (take === current) take = null
-                    current.file.parentFile?.deleteRecursively()
-                    gpuStartJob = null
-                    gpuPreviewVisible = false
-                    gpuPreviewFinalizing = false
-                    active = false
-                    started = false
-                    timer?.cancel()
-                    timer = null
-                    onCoexistence(null)
-                }
-            } catch (failure: Exception) {
-                Log.w(TAG, "gpu_video_note_prestart_fallback", failure)
-                val cleanupUnconfirmed = failure.hasGpuCleanupTimeout()
-                if (active && currentAttempt == attempt && !lifecycleRegistration.hasLifecycleEnded && !current.gpuStarted && selection?.hasStarted != true && !cleanupUnconfirmed) {
-                    val fallbackStart = releaseGpuThenStartLegacy(
-                        take = current,
-                        releaseGpu = {
-                            withContext(Dispatchers.IO) {
-                                runCatching { selection?.let { dispatcher.releaseGpuBeforeLegacyFallback(it) {} } }
-                                    .exceptionOrNull()
-                            }
-                        },
-                        startLegacy = { fallbackTake ->
-                            withContext(Dispatchers.Main.immediate) {
-                                if (active && currentAttempt == attempt && !lifecycleRegistration.hasLifecycleEnded) {
-                                    current.gpuSelection = null
-                                    current.gpuRequested = false
-                                    take = null
-                                    legacyFallbackTake = fallbackTake
-                                    gpuStartJob = null
-                                    gpuPreviewVisible = false
-                                    gpuPreviewFinalizing = false
-                                    onError(context.getString(R.string.video_note_gpu_fallback, failure.message ?: failure.javaClass.simpleName))
-                                    openCamera(currentAttempt, settings)
-                                    true
-                                } else false
-                            }
-                        }
-                    )
-                    if (fallbackStart is GpuLegacyStart.NotStarted) {
-                        withContext(Dispatchers.Main.immediate) {
-                            finishGpuDiagnostic(current, cancelled = false, failed = true)
+                try {
+                    lifecycleRegistration.cancel()
+                    withContext(Dispatchers.IO) { runCatching { selection?.cancelBeforeStart() } }
+                } finally {
+                    withContext(Dispatchers.Main.immediate) {
+                        try {
                             current.file.parentFile?.deleteRecursively()
-                            if (take === current) take = null
-                            active = false
-                            gpuPreviewVisible = false
-                            gpuStartJob = null
-                            onCoexistence(null)
-                            onError(context.getString(
-                                gpuLegacyFailureMessage(cleanupUnconfirmed, fallbackStart)
-                            ))
+                        } finally {
+                            resetGpuStartupIfOwned(currentAttempt, current)
                         }
                     }
-                } else {
-                    finishGpuDiagnostic(current, cancelled = false, failed = true)
-                    lifecycleRegistration.cancel()
-                    withContext(NonCancellable + Dispatchers.IO) { runCatching { selection?.cancelBeforeStart() } }
-                    withContext(Dispatchers.Main.immediate) {
-                        current.file.parentFile?.deleteRecursively()
-                        if (take === current) take = null
-                        gpuPreviewVisible = false
-                        gpuStartJob = null
-                        active = false
-                        started = false
-                        onCoexistence(null)
-                        onError(context.getString(
-                            if (cleanupUnconfirmed) R.string.video_note_gpu_cleanup_failed else R.string.recorder_start_failed
-                        ))
+                }
+            }) {
+                try {
+                    val preparedSelection = withContext(Dispatchers.IO) {
+                        runInterruptible { dispatcher.prepareGpuOnly(request) }
+                    }
+                    selection = preparedSelection
+                    current.gpuSelection = preparedSelection
+                    if (!active || currentAttempt != attempt) throw CancellationException("GPU take was cancelled during preparation")
+
+                    val previewOutput = preparedSelection.session as? GpuVideoNotePreviewOutput
+                        ?: error("GPU session has no masked preview output")
+                    val deadline = SystemClock.elapsedRealtime() + GPU_PREVIEW_TIMEOUT_MS
+                    var attached = false
+                    while (!attached) {
+                        val remainingMs = deadline - SystemClock.elapsedRealtime()
+                        check(remainingMs > 0) { "Timed out waiting for the GPU preview Surface" }
+                        val preview = withTimeoutOrNull(remainingMs) { gpuPreviewSurface.filterNotNull().first() }
+                            ?: error("Timed out waiting for the GPU preview Surface")
+                        val attach = previewOutput.attachPreviewSurface(
+                            preview.surface, preview.width, preview.height, preview.generation
+                        ) ?: error("GPU preview Surface attach was rejected")
+                        val applied = try {
+                            withContext(Dispatchers.IO) {
+                                runInterruptible { attach.get(remainingMs, TimeUnit.MILLISECONDS) }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            attach.cancel(true)
+                            throw cancelled
+                        }
+                        if (!active || currentAttempt != attempt) throw CancellationException("GPU take was cancelled before start")
+                        attached = applied && gpuPreviewSurface.value?.generation == preview.generation
+                    }
+
+                    // Claim the fixed backend before codec/microphone startup. Any subsequent failure
+                    // is visible and cancels GPU; it cannot silently switch to the CameraX recorder.
+                    val timing = checkNotNull(preparedSelection.session as? GpuCaptureTimingSource)
+                    current.gpuStarted = true
+                    preparedSelection.start()
+                    current.gpuDiagnosticLifecycle.beginRecording {
+                        VideoNoteDiagnostics.beginGpu(context, sessionName, settings)
+                    }
+                    gpuStartJob = null
+                    waitForGpuRecordingOrigin(currentAttempt, current, timing)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    Log.w(TAG, "gpu_video_note_prestart_fallback", failure)
+                    val cleanupUnconfirmed = failure.hasGpuCleanupTimeout()
+                    if (canHandOffGpuTake(currentAttempt, current, lifecycleRegistration) &&
+                        !current.gpuStarted && selection?.hasStarted != true && !cleanupUnconfirmed
+                    ) {
+                        val fallbackStart = releaseGpuThenStartLegacy(
+                            take = current,
+                            settings = current.settings,
+                            releaseGpu = {
+                                withContext(Dispatchers.IO) {
+                                    runCatching { selection?.let { dispatcher.releaseGpuBeforeLegacyFallback(it) {} } }
+                                        .exceptionOrNull()
+                                }
+                            },
+                            availableBytes = { StatFs(context.filesDir.absolutePath).availableBytes },
+                            startLegacy = { fallbackTake, durationLimitMs ->
+                                withContext(Dispatchers.Main.immediate) {
+                                    if (canHandOffGpuTake(currentAttempt, current, lifecycleRegistration)) {
+                                        current.gpuSelection = null
+                                        current.gpuRequested = false
+                                        maxDurationMs = durationLimitMs
+                                        take = null
+                                        legacyFallbackTake = fallbackTake
+                                        gpuStartJob = null
+                                        gpuPreviewVisible = false
+                                        gpuPreviewFinalizing = false
+                                        onError(context.getString(R.string.video_note_gpu_fallback, failure.message ?: failure.javaClass.simpleName))
+                                        openCamera(currentAttempt, settings)
+                                        true
+                                    } else false
+                                }
+                            }
+                        )
+                        if (fallbackStart is GpuLegacyStart.NotStarted) {
+                            withContext(Dispatchers.Main.immediate) {
+                                finishGpuDiagnostic(current, cancelled = false, failed = true)
+                                current.file.parentFile?.deleteRecursively()
+                                if (resetGpuStartupIfOwned(currentAttempt, current)) {
+                                    onError(context.getString(
+                                        gpuLegacyFailureMessage(cleanupUnconfirmed, fallbackStart)
+                                    ))
+                                }
+                            }
+                        }
+                    } else {
+                        finishGpuDiagnostic(current, cancelled = false, failed = true)
+                        lifecycleRegistration.cancel()
+                        withContext(NonCancellable + Dispatchers.IO) { runCatching { selection?.cancelBeforeStart() } }
+                        withContext(Dispatchers.Main.immediate) {
+                            current.file.parentFile?.deleteRecursively()
+                            if (resetGpuStartupIfOwned(currentAttempt, current)) {
+                                onError(context.getString(
+                                    if (cleanupUnconfirmed) R.string.video_note_gpu_cleanup_failed else R.string.recorder_start_failed
+                                ))
+                            }
+                        }
                     }
                 }
             }
         }
+        if (take === current && !current.gpuStarted && !startup.isCompleted) gpuStartJob = startup
+    }
+
+    private fun canHandOffGpuTake(
+        currentAttempt: Int,
+        current: VideoTake,
+        lifecycleRegistration: GpuVideoNoteLifecycleRegistration
+    ): Boolean = active && !current.discard && !lifecycleRegistration.hasLifecycleEnded &&
+        canStartGpuVideoNote(lifecycleOwner.lifecycle.currentState) &&
+        isCurrentGpuVideoNoteLifecycleCallback(currentAttempt, attempt, current, take)
+
+    /** Called only by the startup owner on main; late callbacks cannot clear a newer take. */
+    private fun resetGpuStartupIfOwned(currentAttempt: Int, current: VideoTake): Boolean {
+        if (!isCurrentGpuVideoNoteLifecycleCallback(currentAttempt, attempt, current, take)) return false
+        take = null
+        gpuStartJob = null
+        gpuPreviewVisible = false
+        gpuPreviewFinalizing = false
+        active = false
+        started = false
+        timer?.cancel()
+        timer = null
+        onCoexistence(null)
+        return true
     }
 
     /** Палец ушёл влево за порог: при отпускании запись будет отменена. */
@@ -868,9 +993,14 @@ internal class VideoNoteRecorder(
             onCoexistence(null)
             timer?.cancel()
             timer = null
-            gpuStartJob?.cancel()
+            val startup = gpuStartJob
             val current = gpuTake
             current?.discard = true
+            if (startup != null) {
+                // The startup coroutine owns cleanup even if it is already awaiting fallback release.
+                startup.cancel()
+                return
+            }
             // Once stop owns terminal cleanup, do not race it with a second cancel/delete path.
             // The finalizer will observe discard and suppress delivery before releasing its file.
             if (!shouldStartGpuDisposeCleanup(current?.gpuFinalizationStarted == true)) return
@@ -886,11 +1016,12 @@ internal class VideoNoteRecorder(
                     }
                     withContext(Dispatchers.Main.immediate) {
                         current.file.parentFile?.deleteRecursively()
-                        if (take === current) take = null
-                        gpuStartJob = null
-                        gpuPreviewFinalizing = false
-                        gpuPreviewVisible = false
-                        onCoexistence(null)
+                        if (take === current) {
+                            take = null
+                            gpuPreviewFinalizing = false
+                            gpuPreviewVisible = false
+                            onCoexistence(null)
+                        }
                     }
                 }
             } else if (gpuStartJob == null) {
@@ -971,18 +1102,20 @@ internal class VideoNoteRecorder(
         }
     }
 
-    private fun finishGpuTake(current: VideoTake, cancel: Boolean) {
+    private fun finishGpuTake(current: VideoTake, cancel: Boolean, startupFailed: Boolean = false) {
         if (current.gpuFinalizationStarted) return
         current.gpuFinalizationStarted = true
         val selection = current.gpuSelection
         if (selection == null) {
             finishGpuDiagnostic(current, cancelled = cancel, failed = !cancel)
             current.file.parentFile?.deleteRecursively()
-            if (take === current) take = null
-            gpuPreviewVisible = false
-            active = false
-            started = false
-            onCoexistence(null)
+            if (take === current) {
+                take = null
+                gpuPreviewVisible = false
+                active = false
+                started = false
+                onCoexistence(null)
+            }
             return
         }
         gpuPreviewFinalizing = true
@@ -990,36 +1123,50 @@ internal class VideoNoteRecorder(
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     if (cancel) {
-                        selection.cancelBeforeStart()
+                        // A startup timeout may be stuck in codec work: signal its existing
+                        // interruptible close before waiting for the camera-release acknowledgement.
+                        try {
+                            if (startupFailed) selection.session.close()
+                        } finally {
+                            selection.cancelBeforeStart()
+                        }
                         null
                     } else {
                         val result = selection.session.stop()
-                        if (current.settings.diagnosticsEnabled) {
-                            (selection.session as? GpuCaptureTimingSource)?.captureTiming?.let { timing ->
-                                VideoNoteDiagnostics.append(current.sessionName, timing.toDiagnosticEntry())
-                            }
+                        val timing = (selection.session as? GpuCaptureTimingSource)?.captureTiming
+                        if (current.settings.diagnosticsEnabled && timing != null) {
+                            VideoNoteDiagnostics.append(current.sessionName, timing.toDiagnosticEntry())
                         }
-                        result
+                        result to (timing?.cameraInterrupted == true)
                     }
                 }
             }
             withContext(Dispatchers.Main.immediate) {
-                timer?.cancel()
-                timer = null
                 val stillCurrent = take === current
-                if (stillCurrent) take = null
                 current.gpuSelection = null
-                gpuStartJob = null
-                gpuPreviewFinalizing = false
-                gpuPreviewVisible = false
-                active = false
-                started = false
-                locked = false
-                canceling = false
-                onCoexistence(null)
+                if (stillCurrent) {
+                    timer?.cancel()
+                    timer = null
+                    take = null
+                    gpuStartJob = null
+                    gpuPreviewFinalizing = false
+                    gpuPreviewVisible = false
+                    active = false
+                    started = false
+                    locked = false
+                    canceling = false
+                    onCoexistence(null)
+                }
+                if (startupFailed) {
+                    val report = stillCurrent && !current.discard
+                    finishGpuDiagnostic(current, cancelled = !report, failed = report)
+                    current.file.parentFile?.deleteRecursively()
+                    if (report) onError(context.getString(R.string.recorder_start_failed))
+                    return@withContext
+                }
                 outcome.fold(
-                    onSuccess = { result ->
-                        if (result == null || !shouldDeliverGpuVideoNoteResult(
+                    onSuccess = { capture ->
+                        if (capture == null || !shouldDeliverGpuVideoNoteResult(
                                 cancelRequested = cancel,
                                 discarded = current.discard,
                                 stillCurrent = stillCurrent
@@ -1027,6 +1174,7 @@ internal class VideoNoteRecorder(
                             finishGpuDiagnostic(current, cancelled = true, failed = false)
                             current.file.parentFile?.deleteRecursively()
                         } else {
+                            val (result, cameraInterrupted) = capture
                             val valid = result.isValidFor(current.file, minimumDurationMs = MIN_DURATION_SECONDS * 1000L)
                             if (!valid) {
                                 finishGpuDiagnostic(current, cancelled = false, failed = true)
@@ -1034,8 +1182,11 @@ internal class VideoNoteRecorder(
                                 onError(context.getString(R.string.recorder_save_failed))
                             } else {
                                 current.gpuResult = result
+                                // No auto-send for a partial take, even if the original gesture was tap-and-send.
+                                val preview = gpuVideoNoteNeedsPreview(current.previewFirst, cameraInterrupted)
                                 onTakeReady(current.file, current.settings, current.sessionName,
-                                    current.previewFirst, current.destination, result)
+                                    preview, current.destination, result)
+                                if (cameraInterrupted) onError(context.getString(R.string.video_note_gpu_interrupted_preview))
                             }
                         }
                     },
@@ -1207,7 +1358,53 @@ internal class VideoNoteRecorder(
         bound.cameraControl.setZoomRatio(zoomRatio)
     }
 
-    /** Отсчёт идёт с момента, когда CameraX сообщил о старте записи, а не с нажатия: открытие камеры в минуту не входит. */
+    private fun waitForGpuRecordingOrigin(currentAttempt: Int, current: VideoTake, timing: GpuCaptureTimingSource) {
+        timer?.cancel()
+        timer = scope.launch {
+            watchGpuVideoNoteOrigin(
+                timing = timing,
+                nowNs = SystemClock::elapsedRealtimeNanos,
+                ownsTake = {
+                    active && !current.discard && !current.gpuFinalizationStarted &&
+                        isCurrentGpuVideoNoteLifecycleCallback(currentAttempt, attempt, current, take)
+                },
+                onOrigin = { origin ->
+                    started = true
+                    startGpuClock(currentAttempt, current, timing, origin)
+                    recordStarted()
+                },
+                onStartupFailure = {
+                    // GPU has already claimed this take. Cancel through its sole terminal owner.
+                    active = false
+                    current.stopRequested = true
+                    onCoexistence(null)
+                    finishGpuTake(current, cancel = true, startupFailed = true)
+                }
+            )
+        }
+    }
+
+    /** GPU starts at the writer's first captured BOOTTIME frame and shares the same cutoff. */
+    private fun startGpuClock(currentAttempt: Int, current: VideoTake, timing: GpuCaptureTimingSource, originNs: Long) {
+        timer?.cancel()
+        val limit = maxDurationMs
+        timer = scope.launch {
+            watchGpuVideoNoteCompletion(
+                timing = timing,
+                originNs = originNs,
+                limitMs = limit,
+                nowNs = SystemClock::elapsedRealtimeNanos,
+                ownsTake = {
+                    active && !current.discard && !current.gpuFinalizationStarted &&
+                        isCurrentGpuVideoNoteLifecycleCallback(currentAttempt, attempt, current, take)
+                },
+                onElapsed = { elapsedMs = it },
+                onFinish = { stop(preview = locked || canceling) },
+            )
+        }
+    }
+
+    /** Legacy starts at CameraX's Start event. */
     private fun startClock() {
         startedAt = SystemClock.elapsedRealtime()
         timer?.cancel()

@@ -213,6 +213,10 @@ interface TelegramRepository : ConversationRepository, NotificationRepository, R
     suspend fun receivedGifts(offset: String): Result<ReceivedGiftsPage> =
         Result.failure(UnsupportedOperationException())
 
+    /** Read-only server examples, not a quotation or the outcome of an upgrade. */
+    suspend fun giftUpgradeExamples(regularGiftId: Long): Result<com.beykus.beygram.domain.model.GiftUpgradeExamples> =
+        Result.failure(UnsupportedOperationException())
+
     /** Read-only received gifts for any user profile (#1144). */
     suspend fun receivedGiftsForUser(userId: Long, offset: String): Result<ReceivedGiftsPage> =
         Result.failure(UnsupportedOperationException())

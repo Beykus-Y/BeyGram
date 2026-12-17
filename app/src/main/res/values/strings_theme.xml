@@ -63,6 +63,8 @@
     <string name="theme_animations_sent">Отправленные</string>
     <string name="theme_animations_received">Полученные</string>
     <string name="theme_animations_preset_none">Без анимации</string>
+    <string name="theme_animations_preset_settle">Мягкий подъём</string>
+    <string name="theme_animations_desc_settle">Пузырь слегка поднимается, а текст быстро становится чётким</string>
     <string name="theme_animations_preset_fade">Плавная</string>
     <string name="theme_animations_preset_slide">Скольжение</string>
     <string name="theme_animations_preset_spring">Пружина</string>

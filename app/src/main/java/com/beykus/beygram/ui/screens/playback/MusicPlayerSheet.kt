@@ -1439,7 +1439,12 @@ private fun PlayerStatusLine(player: MusicPlayerUi) {
             Modifier.padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(stringResource(R.string.player_failed), color = palette.danger, fontSize = 13.sp)
+            Text(
+                stringResource(musicPlaybackFailureLabel(player.soundCloudFailure)),
+                Modifier.weight(1f, fill = false),
+                color = palette.danger,
+                fontSize = 13.sp,
+            )
             TextButton(onClick = { PlaybackEngine.togglePlayPauseFromUi() }) {
                 Text(stringResource(R.string.player_retry))
             }
