@@ -475,7 +475,7 @@ fun ProfileScreen(
                             showAttachmentTabs = withTabs,
                             selectedKind = if (withTabs) null else horizonSection,
                             onSelectKind = if (withTabs) null else ({ kind -> horizonSection = kind }),
-                            compact = compactChatProfileAttachments(detailViewport),
+                            compactAttachmentTabs = compactChatProfileAttachments(detailViewport),
                         )
                     }
                 }
