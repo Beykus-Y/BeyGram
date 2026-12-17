@@ -1,5 +1,17 @@
 package com.beykus.beygram.ui.screens.profile
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Path as AndroidPath
+import android.graphics.RuntimeShader
+import android.os.Build
+import android.os.PowerManager
+import androidx.annotation.RequiresApi
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,6 +22,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -17,15 +38,33 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.styledShape
+import com.beykus.beygram.ui.motion.AutoplayVisibility
+import com.beykus.beygram.ui.motion.LocalMotionSettings
+import com.beykus.beygram.ui.motion.MotionCategory
+import com.beykus.beygram.ui.motion.MotionSettings
+import com.beykus.beygram.ui.motion.rememberAutoplayEligible
+import kotlinx.coroutines.delay
 
 /** Measured in the actual detail pane, not the full Android window. Text and actions are never height-clamped. */
 internal data class ChatProfileHorizonGeometry(val avatar: Dp, val artworkHeight: Dp, val sideInset: Dp)
@@ -58,6 +97,8 @@ internal fun ChatProfileFrame(
     modifier: Modifier = Modifier,
     viewportHeight: Dp? = null,
     onIdentityHeightPx: (Int) -> Unit = {},
+    // The host knows its in-window overlays and flights. Missing proof means a static cover.
+    coverMotionPermitted: (() -> Boolean)? = null,
 ) {
     val palette = beyGramPalette()
     val fontScale = LocalDensity.current.fontScale
@@ -79,7 +120,7 @@ internal fun ChatProfileFrame(
                 Box(Modifier.fillMaxWidth().height(geometry.avatar + 8.dp), contentAlignment = Alignment.Center) {
                     ChatProfileHorizonCover(
                         modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(geometry.artworkHeight).clip(coverShape),
-                        matte = matte, accent = palette.accent,
+                        matte = matte, accent = palette.accent, coverMotionPermitted = coverMotionPermitted,
                     )
                     avatar(geometry.avatar)
                 }
@@ -106,8 +147,60 @@ internal fun ChatProfileFrame(
 }
 
 @Composable
-private fun ChatProfileHorizonCover(modifier: Modifier, matte: Color, accent: Color) {
-    Box(modifier.drawWithCache {
+private fun ChatProfileHorizonCover(
+    modifier: Modifier,
+    matte: Color,
+    accent: Color,
+    coverMotionPermitted: (() -> Boolean)?,
+) {
+    val permit = rememberUpdatedState(coverMotionPermitted)
+    // The host can read collapse position and flight/overlay state. Only a Boolean transition
+    // invalidates composition; scrolling values and the glow clock never recompose the frame.
+    val hostPermitted by remember { derivedStateOf { permit.value?.invoke() == true } }
+    val motion = LocalMotionSettings.current
+    val reducedMotion = LocalSystemReducedMotion.current
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val view = LocalView.current
+    val sdk = Build.VERSION.SDK_INT
+    val hardware = view.isHardwareAccelerated
+    val platformSupported = sdk >= 33 && hardware
+    val saver = if (platformSupported && coverMotionPermitted != null) profileHorizonPowerSaver() else true
+    val potentiallyActive = profileCoverMotionAllowed(sdk, hardware, hostPermitted, focused, saver, reducedMotion, motion)
+    val autoplay = if (potentiallyActive) rememberAutoplayEligible(category = MotionCategory.Chats) else null
+    val visible = autoplay?.eligible?.value == true
+    val attempt = remember(platformSupported, accent) { mutableStateOf(false) }
+    val rendererState = remember(platformSupported, accent) { mutableStateOf<ProfileCoverGlow?>(null) }
+    if (platformSupported && visible && !attempt.value) {
+        LaunchedEffect(platformSupported, accent) {
+            attempt.value = true
+            rendererState.value = runCatching { Api33ProfileCoverGlow(accent.toArgb()) }.getOrNull()
+        }
+    }
+    val renderer = rendererState.value
+    val drawFailed = remember(platformSupported, accent) { mutableStateOf(false) }
+    val phase = remember { mutableFloatStateOf(0f) }
+    if (potentiallyActive && visible && renderer != null && !drawFailed.value) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(lifecycle, renderer, motion.speed) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                try {
+                    var previous = withFrameNanos { it }
+                    while (true) {
+                        delay(PROFILE_COVER_FRAME_DELAY_MILLIS)
+                        val now = withFrameNanos { it }
+                        phase.floatValue = advanceProfileCoverPhase(phase.floatValue, now - previous, motion.speed)
+                        previous = now
+                    }
+                } finally {
+                    phase.floatValue = 0f
+                }
+            }
+        }
+    }
+
+    val animatedRenderer = if (potentiallyActive && visible && !drawFailed.value) renderer else null
+    val glowStrength = 0.18f * (motion.intensityPercent / 100f).coerceIn(0f, 1f)
+    Box(modifier.then(autoplay?.modifier ?: Modifier).graphicsLayer().drawWithCache {
         val w = size.width
         val h = size.height
         // Points live in the detail pane. Art never follows/pushes the real identity or text.
@@ -126,10 +219,118 @@ private fun ChatProfileHorizonCover(modifier: Modifier, matte: Color, accent: Co
         val edge = Brush.horizontalGradient(listOf(accent.copy(alpha = 0f), accent.copy(alpha = 0.41f)))
         val band = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
         val line = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+        // Android paths are the very same painted arcs as the static fallback, not another layout.
+        val upperStroke = if (animatedRenderer != null) upper.asAndroidPath() else null
+        val lowerStroke = if (animatedRenderer != null) lower.asAndroidPath() else null
+        var drawFailedThisCache = false
         onDrawBehind {
             drawRect(wash)
             drawPath(upper, ribbon, style = band)
             drawPath(lower, edge, style = line)
+            if (animatedRenderer != null && !drawFailedThisCache && upperStroke != null && lowerStroke != null &&
+                size.minDimension > 0f
+            ) {
+                val native = drawContext.canvas.nativeCanvas
+                val at = phase.floatValue
+                if (native.isHardwareAccelerated && at > 0f) {
+                    try {
+                        animatedRenderer.draw(native, upperStroke, lowerStroke, w, h, at, glowStrength, band.width, line.width)
+                    } catch (_: RuntimeException) {
+                        // Never retry an OEM draw failure from its frame callback.
+                        drawFailedThisCache = true
+                        view.post { drawFailed.value = true }
+                    }
+                }
+            }
         }
     })
 }
+
+internal const val PROFILE_COVER_FRAME_DELAY_MILLIS = 70L
+
+internal fun profileCoverMotionAllowed(
+    sdk: Int, hardware: Boolean, permitted: Boolean, focused: Boolean, saver: Boolean,
+    reducedMotion: Boolean, motion: MotionSettings,
+): Boolean = sdk >= 33 && hardware && permitted && focused && !saver &&
+    motion.intensityPercent > 0 && AutoplayVisibility.motionAllows(motion, reducedMotion, MotionCategory.Chats)
+
+internal fun advanceProfileCoverPhase(phase: Float, elapsedNanos: Long, speed: Float): Float {
+    val seconds = (elapsedNanos / 1e9f).coerceIn(0f, 0.10f)
+    val cycleSeconds = 9f * speed.coerceIn(0.5f, 2f)
+    return (phase + seconds / cycleSeconds) % 1f
+}
+
+@Composable
+private fun profileHorizonPowerSaver(): Boolean {
+    val context = LocalContext.current
+    val power = remember(context) { context.getSystemService(PowerManager::class.java) }
+    val saver = remember(power) { mutableStateOf(true) }
+    DisposableEffect(context, power) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                saver.value = power?.isPowerSaveMode != false
+            }
+        }
+        val watched = runCatching {
+            ContextCompat.registerReceiver(
+                context, receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }.isSuccess
+        // If battery-saver changes cannot be tracked, stay on the static cover.
+        saver.value = !watched || power?.isPowerSaveMode != false
+        onDispose { if (watched) context.unregisterReceiver(receiver) }
+    }
+    return saver.value
+}
+
+private interface ProfileCoverGlow {
+    fun draw(
+        canvas: AndroidCanvas, upper: AndroidPath, lower: AndroidPath, w: Float, h: Float,
+        phase: Float, strength: Float, band: Float, line: Float,
+    )
+}
+
+// API-33 class is isolated from every signature and render path accessed on Android 10–12.
+@RequiresApi(33)
+private class Api33ProfileCoverGlow(accent: Int) : ProfileCoverGlow {
+    private val shader = RuntimeShader(PROFILE_HORIZON_GLOW).apply { setColorUniform("tint", accent) }
+    private val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+        style = AndroidPaint.Style.STROKE
+        strokeCap = AndroidPaint.Cap.ROUND
+        shader = this@Api33ProfileCoverGlow.shader
+    }
+
+    override fun draw(
+        canvas: AndroidCanvas, upper: AndroidPath, lower: AndroidPath, w: Float, h: Float,
+        phase: Float, strength: Float, band: Float, line: Float,
+    ) {
+        shader.setFloatUniform("extent", w, h)
+        shader.setFloatUniform("phase", phase)
+        shader.setFloatUniform("strength", strength)
+        paint.strokeWidth = band * 0.93f
+        canvas.drawPath(upper, paint)
+        paint.strokeWidth = line * 1.05f
+        canvas.drawPath(lower, paint)
+    }
+}
+
+private const val PROFILE_HORIZON_GLOW = """
+uniform float2 extent;
+uniform float phase;
+uniform float strength;
+layout(color) uniform half4 tint;
+
+half4 main(float2 pixel) {
+    float2 uv = pixel / max(extent, float2(1.0));
+    // The neutral phase at 0/1 is identical to the static cover; a single slow
+    // split glint drifts along the two existing arc strokes, not the avatar or text.
+    float air = 6.28318530718 * phase;
+    float envelope = (1.0 - cos(air)) * 0.5;
+    float center = 0.50 + 0.39 * sin(air - 1.0);
+    float d = uv.x + 0.24 * (uv.y - 0.5) - center;
+    float glint = exp(-44.0 * d * d);
+    float a = strength * envelope * glint;
+    return half4(tint.rgb * a, a);
+}
+"""
