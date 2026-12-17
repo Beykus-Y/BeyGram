@@ -89,7 +89,9 @@ internal fun AdvancedMusicSourcePill(
         val scrollable = naturalWidth > maxWidth
         val extra = if (scrollable) 0.dp else (maxWidth - naturalWidth) / options.size
         val scroll = rememberScrollState()
-        val scrollReady = scrollable && scroll.maxValue in 1 until Int.MAX_VALUE
+        // Keep the finite measured extent in the effect key: a narrower viewport can clip the
+        // selected tail even while both sizes have a scrollable rail.
+        val scrollExtent = scroll.maxValue.takeIf { scrollable && it in 1 until Int.MAX_VALUE }
         Row(
             Modifier.testTag("advanced_music_sources").selectableGroup()
                 .then(if (scrollable) Modifier.horizontalScroll(scroll) else Modifier),
@@ -104,7 +106,7 @@ internal fun AdvancedMusicSourcePill(
                     labelStyle = labelStyle,
                     width = cellWidths[index] + extra,
                     padding = cellPadding,
-                    autoReveal = scrollReady,
+                    scrollExtent = scrollExtent,
                     onClick = { onSelect(source) },
                 )
             }
@@ -121,7 +123,7 @@ private fun AdvancedMusicSourceTab(
     labelStyle: TextStyle,
     width: Dp,
     padding: Dp,
-    autoReveal: Boolean,
+    scrollExtent: Int?,
     onClick: () -> Unit,
 ) {
     val palette = beyGramPalette()
@@ -133,13 +135,13 @@ private fun AdvancedMusicSourceTab(
     )
     val requester = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(selected, autoReveal) {
-        if (selected && autoReveal) requester.bringIntoView()
+    LaunchedEffect(selected, scrollExtent) {
+        if (selected && scrollExtent != null) requester.bringIntoView()
     }
     Box(
         Modifier.width(width).heightIn(min = 48.dp).clip(CircleShape).background(fill)
             .bringIntoViewRequester(requester)
-            .onFocusChanged { if (it.isFocused && autoReveal) scope.launch { requester.bringIntoView() } }
+            .onFocusChanged { if (it.isFocused && scrollExtent != null) scope.launch { requester.bringIntoView() } }
             .testTag("advanced_music_source_${source.storageKey}")
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .padding(horizontal = padding, vertical = 4.dp),

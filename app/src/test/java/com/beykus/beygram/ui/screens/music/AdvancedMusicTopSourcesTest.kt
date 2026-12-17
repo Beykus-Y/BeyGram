@@ -44,14 +44,16 @@ import org.robolectric.annotation.GraphicsMode
 class AdvancedMusicTopSourcesTest {
     @get:Rule val compose = createComposeRule()
     private val selected = mutableStateOf(MusicHomeSource.Telegram)
+    private val widthDp = mutableStateOf(360)
     private val app get() = RuntimeEnvironment.getApplication()
     private fun source(value: MusicHomeSource) = compose.onNodeWithTag("advanced_music_source_${value.storageKey}")
 
     private fun show(width: Int, fontScale: Float, withSoundCloud: Boolean = true) {
+        widthDp.value = width
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
                 BeyGramTheme {
-                    Box(Modifier.width(width.dp)) {
+                    Box(Modifier.width(widthDp.value.dp)) {
                         MusicFloatingChromeBar(
                             title = "Music title",
                             scrolledFraction = 0f, showSourceSwitch = true, selectedSource = selected.value,
@@ -102,6 +104,27 @@ class AdvancedMusicTopSourcesTest {
         assertEquals(back.center.y, visible.center.y, 1f)
         rail.performSemanticsAction(SemanticsActions.ScrollBy) { it(-500f, 0f) }
         source(MusicHomeSource.Telegram).assertIsDisplayed().assertWidthIsAtLeast(48.dp).performClick().assertIsSelected()
+    }
+
+    @Test
+    fun selectedSoundCloudIsRevealedAgainWhenAnOverflowingRailNarrows() {
+        selected.value = MusicHomeSource.SoundCloud
+        show(340, 2f)
+        val rail = compose.onNodeWithTag("advanced_music_sources")
+        val cloud = source(MusicHomeSource.SoundCloud)
+        fun scrollBounds() =
+            rail.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange]
+        val first = scrollBounds()
+        assertTrue(first.maxValue() > 0f)
+        assertEquals(first.maxValue(), first.value(), 1f)
+        val widthBefore = cloud.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.width
+        val extentBefore = first.maxValue()
+
+        compose.runOnIdle { widthDp.value = 320 }
+        val narrower = scrollBounds()
+        assertTrue(narrower.maxValue() > extentBefore)
+        assertEquals(narrower.maxValue(), narrower.value(), 1f)
+        assertEquals(widthBefore, cloud.assertIsSelected().assertIsDisplayed().fetchSemanticsNode().boundsInRoot.width, 1f)
     }
 
     @Test
