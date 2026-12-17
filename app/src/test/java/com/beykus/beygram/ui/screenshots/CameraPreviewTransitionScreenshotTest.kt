@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,7 +19,6 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -113,35 +110,27 @@ class CameraPreviewTransitionScreenshotTest {
     }
 
     @Test
-    fun modeSelectionAndShutterReadinessStayImmediateDuringSharedMotion() {
+    fun modeAndShutterRespondToTouchesWhileTheArtworkIsBetweenModes() {
         val mode = mutableStateOf(CameraCaptureMode.Photo)
         val ready = mutableStateOf(true)
-        val settings = mutableStateOf(MotionSettings())
-        val reduced = mutableStateOf(false)
+        // Hold the draw-only state mid-transition without freezing Compose/Android input clocks.
+        val reveal = mutableStateOf(0.35f)
         var shutterCalls = 0
-        lateinit var visualReveal: State<Float>
         compose.setContent {
             BeyGramTheme {
-                CompositionLocalProvider(
-                    LocalMotionSettings provides settings.value,
-                    LocalSystemReducedMotion provides reduced.value,
-                ) {
-                    val reveal = rememberCameraModeReveal(mode.value)
-                    SideEffect { visualReveal = reveal }
-                    Column {
-                        CameraModeSwitch(mode.value, { next ->
-                            mode.value = next
-                            ready.value = false
-                        }, reveal)
-                        CameraShutterFace(
-                            video = mode.value == CameraCaptureMode.Video,
-                            videoShutter = CameraVideoShutterState.Start,
-                            description = "Test shutter",
-                            enabled = ready.value,
-                            onShutter = { shutterCalls++ },
-                            videoReveal = reveal,
-                        )
-                    }
+                Column {
+                    CameraModeSwitch(mode.value, { next ->
+                        mode.value = next
+                        ready.value = false
+                    }, reveal)
+                    CameraShutterFace(
+                        video = mode.value == CameraCaptureMode.Video,
+                        videoShutter = CameraVideoShutterState.Start,
+                        description = "Test shutter",
+                        enabled = ready.value,
+                        onShutter = { shutterCalls++ },
+                        videoReveal = reveal,
+                    )
                 }
             }
         }
@@ -151,46 +140,64 @@ class CameraPreviewTransitionScreenshotTest {
         photo.assertIsSelected()
         shutter.assertIsEnabled()
         val bounds = shutter.fetchSemanticsNode().boundsInRoot
-        compose.mainClock.autoAdvance = false
 
-        // Invoke the accessibility action while the frame clock is stopped; touch dispatch has
-        // its own timing and can still be pending when the manual animation frames are advanced.
-        video.performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
-        compose.runOnUiThread { assertEquals(CameraCaptureMode.Video, mode.value) }
-        compose.mainClock.advanceTimeBy(64L)
+        video.performTouchInput { click() }
         video.assertIsSelected()
-        shutter.assertIsNotEnabled()
-        assertEquals(bounds, shutter.fetchSemanticsNode().boundsInRoot)
-        compose.runOnUiThread {
-            assertTrue(visualReveal.value > 0f && visualReveal.value < 1f)
-        }
-
-        // Motion Off takes effect even for an in-flight transition; readiness remains independent.
-        compose.runOnUiThread { settings.value = settings.value.withPreset(MotionPreset.Off) }
-        compose.mainClock.advanceTimeByFrame()
-        compose.runOnUiThread { assertEquals(1f, visualReveal.value, 0f) }
         shutter.assertIsNotEnabled().performTouchInput { click() }
-        compose.runOnUiThread { assertEquals(0, shutterCalls) }
-
-        // With the system preference, the reverse switch is instant even when app motion is on.
-        compose.runOnUiThread {
-            settings.value = MotionSettings()
-            reduced.value = true
-        }
-        compose.mainClock.advanceTimeByFrame()
-        photo.performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
-        compose.runOnUiThread { assertEquals(CameraCaptureMode.Photo, mode.value) }
-        compose.mainClock.advanceTimeByFrame()
-        photo.assertIsSelected()
-        compose.runOnUiThread {
-            assertEquals(0f, visualReveal.value, 0f)
+        compose.runOnIdle {
+            assertEquals(CameraCaptureMode.Video, mode.value)
+            assertEquals(0, shutterCalls)
             ready.value = true
         }
-        compose.mainClock.advanceTimeByFrame()
-        compose.mainClock.autoAdvance = true
         shutter.assertIsEnabled().performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, shutterCalls) }
         assertEquals(bounds, shutter.fetchSemanticsNode().boundsInRoot)
+
+        photo.performTouchInput { click() }
+        photo.assertIsSelected()
+        shutter.assertIsNotEnabled().performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(CameraCaptureMode.Photo, mode.value)
+            assertEquals(1, shutterCalls)
+            assertEquals(0.35f, reveal.value, 0f)
+        }
+        assertEquals(bounds, shutter.fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test
+    fun motionOffAndSystemReducedMotionPublishOnlyTheImmediateArtworkTarget() {
+        val mode = mutableStateOf(CameraCaptureMode.Photo)
+        val settings = mutableStateOf(MotionSettings(preset = MotionPreset.Off))
+        val reduced = mutableStateOf(false)
+        val published = mutableListOf<Float>()
+        compose.setContent {
+            BeyGramTheme {
+                CompositionLocalProvider(
+                    LocalMotionSettings provides settings.value,
+                    LocalSystemReducedMotion provides reduced.value,
+                ) {
+                    val progress = rememberCameraModeReveal(mode.value).value
+                    // Read progress in composition so intermediate animation states, if emitted, are observed.
+                    SideEffect { published.add(progress) }
+                }
+            }
+        }
+        compose.runOnIdle {
+            published.clear()
+            mode.value = CameraCaptureMode.Video
+        }
+        compose.runOnIdle {
+            assertTrue(published.isNotEmpty() && published.all { it == 1f })
+            settings.value = MotionSettings()
+            reduced.value = true
+        }
+        compose.runOnIdle {
+            published.clear()
+            mode.value = CameraCaptureMode.Photo
+        }
+        compose.runOnIdle {
+            assertTrue(published.isNotEmpty() && published.all { it == 0f })
+        }
     }
 
     private fun label(id: Int) = RuntimeEnvironment.getApplication().getString(id)
