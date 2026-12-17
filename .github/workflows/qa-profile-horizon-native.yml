@@ -1,0 +1,40 @@
+name: Verify the profile Horizon on Android
+on:
+  push:
+    branches: ['qa/profile-horizon-native-proof']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [34, 30]
+    env:
+      SDK: '${{ matrix.sdk }}'
+    steps:
+      - name: Check out the isolated proof workflow
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify the exact candidate and baseline CI APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: bash .github/qa/profile-horizon/fetch-apks.sh
+      - name: Capture the Android profile with its network disabled
+        shell: bash
+        run: bash .github/qa/profile-horizon/run-native.sh
+      - name: Retain the original frames, clip and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: profile-horizon-api-${{ matrix.sdk }}
+          path: proof/
+          retention-days: 7
+          if-no-files-found: error
