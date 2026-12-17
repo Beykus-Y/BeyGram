@@ -1,0 +1,33 @@
+name: Verify the profile About control is unreachable until fully visible
+on:
+  push:
+    branches: ['qa/profile-about-clip-proof']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      SDK: '34'
+    steps:
+      - name: Check out the isolated proof workflow
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify the exact independently built DEV-target debug APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/qa/profile-style-native/fetch-apk.sh
+      - name: Reproduce the cropped action and tap it after actual scroll
+        run: bash .github/qa/profile-style-native/run-native.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-about-clip-api-34
+          path: proof/
+          retention-days: 7
+          if-no-files-found: error
