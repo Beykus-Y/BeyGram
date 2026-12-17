@@ -51,6 +51,7 @@ import com.beykus.beygram.ui.motion.expandedBadgesAlpha
 import com.beykus.beygram.ui.motion.expandedHeaderIdentityAlpha
 import com.beykus.beygram.ui.motion.lerpRect
 import com.beykus.beygram.ui.text.resolve
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -103,6 +104,8 @@ internal fun GroupProfileScreen(
     showChatReturnAction: Boolean = false,
     protectedContent: Boolean? = null,
     chatHorizonEnabled: Boolean = false,
+    profileAudioPlayback: Flow<Boolean>? = null,
+    parentCoverBlocked: Boolean = false,
 ) {
     val palette = beyGramPalette()
     // This screen is only reached from a chat or non-self group detail, never Settings My Profile.
@@ -261,6 +264,12 @@ internal fun GroupProfileScreen(
                         status = statusSlot.takeIf { compactStatus.isNotBlank() },
                         badges = badgeSlot.takeIf { info.isVerified || info.isPremium },
                         primaryAction = actionSlot, modifier = header, viewportHeight = viewportHeight,
+                        profileAudioPlayback = profileAudioPlayback,
+                        coverMotionPermitted = {
+                            !parentCoverBlocked && !state.isLoading && state.error == null && activeTab == null &&
+                                viewing == null && collapse.value <= 0f &&
+                                profileTransition?.flightActive() != true && (profileTransition?.headerVisibility() ?: 1f) >= 1f
+                        },
                     )
                 } else {
                     Column(

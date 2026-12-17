@@ -89,6 +89,8 @@ import com.beykus.beygram.deeplink.MessageEntityLink
 import com.beykus.beygram.domain.model.*
 import com.beykus.beygram.domain.repository.TelegramRepository
 import com.beykus.beygram.navigation.MainTab
+import com.beykus.beygram.playback.LocalPlaybackAccountId
+import com.beykus.beygram.playback.PlaybackEngine
 import com.beykus.beygram.ui.accessibility.errorAnnouncement
 import com.beykus.beygram.ui.accessibility.rememberSystemReducedMotion
 import com.beykus.beygram.ui.components.*
@@ -225,6 +227,19 @@ fun ProfileScreen(
         }
     }
     val groupInfo = state.info?.takeIf { it.kind == ProfileKind.Group }
+    val activePlaybackAccount = LocalPlaybackAccountId.current
+    val coverOwner = state.info
+    val coverFileIds = remember(coverOwner?.profileAudios) { coverOwner?.profileAudios.orEmpty().map { it.fileId } }
+    val realCoverPlayback = if (coverOwner != null && profileCoverMayObserveAudio(
+            routeAllowsMotion = useChatProfileHorizon(chatHorizonEnabled, protectedContent, isOwnProfile, sceneC && groupInfo == null),
+            profileAccountId = accountId, currentAccountId = activePlaybackAccount,
+            ownerId = coverOwner.id, loadedFileIds = coverFileIds,
+        )
+    ) {
+        remember(accountId, coverOwner.id, coverFileIds) {
+            profileCoverAudiblePlayback(PlaybackEngine.state, accountId, coverOwner.id, coverFileIds)
+        }
+    } else null
     val photo = state.info?.photo
     var photoExpanded by rememberSaveable(accountId, state.info?.id, photo?.photoId, sceneC) { mutableStateOf(false) }
     val inlineHistory = if (sceneC && groupInfo == null && photo != null && pendingPhoto == null) {
@@ -244,6 +259,8 @@ fun ProfileScreen(
         loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository,
         profileTransition = profileTransition, showChatReturnAction = showChatReturnAction && !isOwnProfile,
         protectedContent = protectedContent, chatHorizonEnabled = chatHorizonEnabled && !isOwnProfile,
+        profileAudioPlayback = realCoverPlayback,
+        parentCoverBlocked = showPhoto || saving || preparing,
     ) else if (pendingPhoto == null) {
         // The identity block collapses with the real scroll offset: the avatar shrinks into the
         // compact toolbar identity and the title swaps in place of the static screen label (#999).
@@ -690,6 +707,12 @@ fun ProfileScreen(
                             badges = badgesSlot.takeIf { info.isVerified || info.isPremium },
                             primaryAction = actionSlot, viewportHeight = detailViewport,
                             onIdentityHeightPx = { identityHeightPx = it },
+                            profileAudioPlayback = realCoverPlayback,
+                            coverMotionPermitted = {
+                                !showPhoto && !secretChatConfirm && !saving && !preparing &&
+                                    !state.isLoading && state.error == null && horizonSection == null && collapse.value <= 0f &&
+                                    profileTransition?.flightActive() != true && (profileTransition?.headerVisibility() ?: 1f) >= 1f
+                            },
                         )
                     } else {
                         Column(
