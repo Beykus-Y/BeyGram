@@ -22,12 +22,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +65,10 @@ import com.beykus.beygram.domain.model.ProfilePresence
 import com.beykus.beygram.domain.model.ProfileState
 import com.beykus.beygram.domain.model.SharedCounts
 import com.beykus.beygram.domain.model.SharedMediaKind
+import com.beykus.beygram.playback.PlaybackItem
+import com.beykus.beygram.playback.PlaybackState
+import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
+import com.beykus.beygram.ui.accessibility.rememberSystemReducedMotion
 import com.beykus.beygram.ui.components.ChatAvatar
 import com.beykus.beygram.ui.design.rememberDesign
 import com.beykus.beygram.ui.motion.ChatProfileBackOrchestration
@@ -70,18 +76,28 @@ import com.beykus.beygram.ui.motion.ChatProfileFlightVisuals
 import com.beykus.beygram.ui.motion.ChatProfilePushOrchestration
 import com.beykus.beygram.ui.motion.ChatProfileTransitionOverlay
 import com.beykus.beygram.ui.motion.ChatProfileWindowFingerprint
+import com.beykus.beygram.ui.motion.LocalMotionSettings
+import com.beykus.beygram.ui.motion.MotionPreset
+import com.beykus.beygram.ui.motion.MotionSettings
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberChatProfileTransitionController
 import com.beykus.beygram.ui.motion.rememberMotionSpec
 import com.beykus.beygram.ui.screens.chat.ChatTopBar
 import com.beykus.beygram.ui.screens.chat.chatPresenceLine
 import com.beykus.beygram.ui.screens.profile.ChatMembersScreen
+import com.beykus.beygram.ui.screens.profile.ChatProfileFrame
 import com.beykus.beygram.ui.screens.profile.ProfileScreen
+import com.beykus.beygram.ui.screens.profile.profileAudioPlaybackKey
+import com.beykus.beygram.ui.screens.profile.profileCoverAudiblePlayback
+import com.beykus.beygram.ui.screens.profile.profileCoverMayObserveAudio
 import com.beykus.beygram.ui.text.resolve
 import com.beykus.beygram.ui.theme.BeyGramTheme
 import com.beykus.beygram.ui.theme.resolveTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import java.io.File
 import java.util.Locale
 
@@ -107,6 +123,9 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
             "channel", "protected-channel", "unknown-channel" -> ProfileKind.Channel
             else -> ProfileKind.Person
         }
+        val coverProof = intent.getStringExtra("coverProof")
+        // No real account, protected source, path, or injectable playback identity in this isolated fixture.
+        if (coverProof != null) require(fixture == "user" && coverProof in coverProofModes)
         val own = fixture == "self" // Settings -> own profile, with no chat to return to.
         val saved = fixture == "saved" // ChatInfo -> self peer, not the Settings route.
         val isUnknown = fixture == "unknown" || fixture == "unknown-user" || fixture == "unknown-channel"
@@ -148,7 +167,11 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                     design = rememberDesign(appearance),
                 ) {
                     Surface(Modifier.fillMaxSize()) {
-                        Demo(kind, canList, withAttachments, own, saved, newHero, isProtected, revokeInMembers = fixture == "revoked")
+                        if (coverProof == null) {
+                            Demo(kind, canList, withAttachments, own, saved, newHero, isProtected, revokeInMembers = fixture == "revoked")
+                        } else {
+                            CoverPlaybackDemo(coverProof)
+                        }
                     }
                 }
             }
@@ -298,6 +321,74 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Runs the same cover renderer and exact-key projection as production, with a private local
+     * flow of immutable playback snapshots. No engine singleton, media file, audio, or account.
+     * The ordinary harness retains the real host navigation; this entry point isolates the cover.
+     */
+    @Composable
+    private fun CoverPlaybackDemo(scenario: String) {
+        val syntheticState = remember(scenario) { MutableStateFlow(coverSnapshot(scenario)) }
+        val loadedFiles = if (scenario == "no-track") emptyList() else listOf(COVER_FILE)
+        val projection = remember(scenario, syntheticState) {
+            val eligible = profileCoverMayObserveAudio(true, COVER_ACCOUNT, COVER_ACCOUNT, COVER_OWNER, loadedFiles)
+            if (!eligible) null
+            else profileCoverAudiblePlayback(syntheticState, COVER_ACCOUNT, COVER_OWNER, loadedFiles)
+                .onStart { Log.i("BGProfileCoverFixture", "observe start scenario=$scenario") }
+                .onEach { Log.i("BGProfileCoverFixture", "projection audible=$it scenario=$scenario") }
+                .onCompletion { Log.i("BGProfileCoverFixture", "observe stop scenario=$scenario") }
+        }
+        val reduced = rememberSystemReducedMotion()
+        val motion = remember(scenario) {
+            if (scenario == "motion-off") MotionSettings(preset = MotionPreset.Off) else MotionSettings()
+        }
+        val peer = remember {
+            ChatPreview(COVER_OWNER, "Лена Волкова", "ЛВ", UiText.Raw(""), "", 0, 0xff7560ce)
+        }
+        LaunchedEffect(scenario, reduced) {
+            Log.i("BGProfileCoverFixture", "scenario=$scenario systemReducedMotion=$reduced localOnly=true")
+        }
+        CompositionLocalProvider(LocalSystemReducedMotion provides reduced, LocalMotionSettings provides motion) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                ChatProfileFrame(
+                    avatar = { size -> ChatAvatar(peer, size, { file }, {}) },
+                    title = { Text("Лена Волкова", style = MaterialTheme.typography.headlineSmall) },
+                    status = { Text("в сети", style = MaterialTheme.typography.bodyMedium) },
+                    badges = null,
+                    primaryAction = { TextButton(onClick = {}) { Text("Перейти в чат") } },
+                    profileAudioPlayback = projection,
+                    coverMotionPermitted = { scenario != "covered" },
+                )
+                // Stable label/geometry makes before/after screenshots comparable. This control does not start audio.
+                TextButton(
+                    onClick = {
+                        if (scenario == "playing") {
+                            val previous = syntheticState.value
+                            syntheticState.value = previous.copy(playing = !previous.playing, intentPlaying = !previous.playing)
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter).height(48.dp),
+                ) { Text("Тест: пауза / продолжить") }
+            }
+        }
+    }
+
+    private fun coverSnapshot(scenario: String): PlaybackState {
+        val account = if (scenario == "other-account") "offline-other-account" else COVER_ACCOUNT
+        val owner = if (scenario == "other-owner") COVER_OWNER + 1L else COVER_OWNER
+        val audioId = if (scenario == "other-file") COVER_FILE + 1 else COVER_FILE
+        return PlaybackState(
+            item = PlaybackItem(
+                key = profileAudioPlaybackKey(account, owner, audioId),
+                kind = MediaKind.Audio, path = "", title = "Синтетический трек", durationSeconds = 60,
+                accountId = account, fileId = audioId,
+            ),
+            playing = scenario != "paused" && scenario != "buffering",
+            intentPlaying = scenario != "paused",
+            started = scenario != "buffering",
+        )
+    }
+
     private fun observeOfflineFile(id: Int) = if (id == PHOTO_ID) photo else file
 
     private suspend fun loadOfflineAttachments(
@@ -361,6 +452,12 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
 
     private companion object {
         const val PHOTO_ID = 501
+        const val COVER_ACCOUNT = "offline-profile-sample"
+        const val COVER_OWNER = 203L
+        const val COVER_FILE = 603
+        val coverProofModes = setOf(
+            "playing", "paused", "buffering", "other-owner", "other-account", "other-file", "no-track", "covered", "motion-off",
+        )
         val demoFileIds = setOf(PHOTO_ID, 502)
         val demoLocales = setOf("ru-RU", "en-US", "de-DE", "es-ES", "fr-FR")
     }
