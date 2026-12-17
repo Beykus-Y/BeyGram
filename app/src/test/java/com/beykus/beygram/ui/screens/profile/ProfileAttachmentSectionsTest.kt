@@ -79,6 +79,50 @@ class ProfileAttachmentSectionsTest {
     }
 
     @Test
+    fun hostCanSeparateTheStripAndOwnNullSelectionWithoutStartingOrDuplicatingAPage() {
+        val selected = mutableStateOf<SharedMediaKind?>(null)
+        val access = mutableStateOf(ProfileAttachmentAccess.Ordinary)
+        val requested = mutableListOf<SharedMediaKind>()
+        compose.setContent {
+            BeyGramTheme {
+                SharedMediaSection(
+                    chatId = 42L, counts = null,
+                    load = { kind, _, _ -> requested += kind; Result.success(MessageSearchPage(emptyList(), 0L)) },
+                    observeFile = { MutableStateFlow(MediaFileState(it)) }, downloadFile = {},
+                    confirmExport = { false }, messageRights = { null },
+                    forwardMessage = { _, _ -> Result.failure(IllegalStateException()) }, chats = emptyList(),
+                    onContentOpened = {}, onOpenMessage = { _, _ -> }, access = access.value,
+                    showAttachmentTabs = false, selectedKind = selected.value, onSelectKind = { selected.value = it },
+                )
+            }
+        }
+        compose.onNodeWithTag("chat_profile_attachment_files").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(requested.isEmpty()); selected.value = SharedMediaKind.Files }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(listOf(SharedMediaKind.Files), requested)
+            access.value = ProfileAttachmentAccess.Unknown
+            selected.value = SharedMediaKind.Links
+        }
+        compose.onNodeWithText("Открыть в чате").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(SharedMediaKind.Files), requested) }
+    }
+
+    @Test
+    fun shortHostUsesOneSelectorEvenAtWideDefaultFont() {
+        compose.setContent {
+            BeyGramTheme {
+                Box(Modifier.width(360.dp)) {
+                    ProfileAttachmentTabs(SharedMediaKind.entries, null, null, onSelect = {}, compact = true)
+                }
+            }
+        }
+        compose.onNodeWithTag("chat_profile_attachment_selector").assertIsDisplayed()
+        compose.onNodeWithTag("chat_profile_attachment_files").assertDoesNotExist()
+        compose.onNodeWithTag("chat_profile_attachment_more").assertDoesNotExist()
+    }
+
+    @Test
     fun sectionStartsNoQueryAndUnknownAccessDoesNotRetrieveAnAttachmentPage() {
         val access = mutableStateOf(ProfileAttachmentAccess.Unknown)
         val requested = mutableListOf<SharedMediaKind>()

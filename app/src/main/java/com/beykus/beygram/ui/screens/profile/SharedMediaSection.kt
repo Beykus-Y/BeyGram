@@ -121,8 +121,8 @@ private val PAGER_MIN_HEIGHT = 360.dp
 internal val chatSharedKinds: List<SharedMediaKind> = SharedMediaKind.entries
 
 /**
- * Вкладки «Медиа», «Файлы», «Ссылки» и «Голосовые» под разделами профиля чата. Каждая листается свайпом и грузит страницы по мере прокрутки.
- * Состояние держится в разделе, а не на странице, поэтому загруженное не теряется при свайпе.
+ * Profile attachment pages share one retained set of windows. Hosts may place the section's
+ * controls before other profile details and keep the result surface at the original position.
  */
 @Composable
 internal fun SharedMediaSection(
@@ -138,14 +138,19 @@ internal fun SharedMediaSection(
     onOpenMessageEntity: ((MessageEntityLink) -> Unit)? = null,
     loadForwardTopics: (suspend (Long) -> Result<List<ForumTopic>?>)? = null,
     forwardToTopic: (suspend (Long, Long, Long) -> Result<Unit>)? = null,
-    recipientRepository: TelegramRepository? = null
+    recipientRepository: TelegramRepository? = null,
+    showAttachmentTabs: Boolean = true,
+    selectedKind: SharedMediaKind? = null,
+    onSelectKind: ((SharedMediaKind) -> Unit)? = null,
 ) {
     val mediaAccess = if (protectedContent == true) ProfileAttachmentAccess.Protected else access
     val palette = beyGramPalette()
     val scope = rememberCoroutineScope()
-    val tabs = rememberSharedMediaWindows(chatId, load)
+    val tabs = key(mediaAccess) { rememberSharedMediaWindows(chatId, load) }
     val accountId = LocalPlaybackAccountId.current
-    var activeKind by rememberSaveable(accountId, chatId) { mutableStateOf<SharedMediaKind?>(null) }
+    var localKind by rememberSaveable(accountId, chatId) { mutableStateOf<SharedMediaKind?>(null) }
+    // A non-null callback chooses the external owner, even when its selection explicitly is null.
+    val activeKind = if (onSelectKind != null) selectedKind else localKind
     // Удаления и новые сообщения приходят из репозитория событиями, без опроса: открытые вкладки обновляются по ним.
     val deletedFlow = remember(chatId, recipientRepository) {
         recipientRepository?.observeDeletedMessages(chatId) ?: MutableStateFlow(emptySet<Long>())
@@ -169,18 +174,21 @@ internal fun SharedMediaSection(
         if (mediaAccess != ProfileAttachmentAccess.Unknown) scope.launch { tabs.getValue(kind).loadOlder() }
     }
 
-    Text(stringResource(R.string.profile_shared_header), color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp))
-    ProfileAttachmentTabs(chatSharedKinds, activeKind, counts, onSelect = { activeKind = it })
-    val selectedKind = activeKind
-    if (selectedKind != null) {
+    if (showAttachmentTabs) {
+        Text(stringResource(R.string.profile_shared_header), color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp))
+        ProfileAttachmentTabs(chatSharedKinds, activeKind, counts, onSelect = { kind ->
+            if (onSelectKind != null) onSelectKind(kind) else localKind = kind
+        })
+    }
+    if (activeKind != null) {
         if (mediaAccess == ProfileAttachmentAccess.Unknown) {
             Text(stringResource(R.string.profile_sections_open_in_chat), color = palette.textSecondary, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp))
         } else {
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth().height(pagerHeight)) {
-                SharedMediaPageContent(selectedKind, chatId, tabs.getValue(selectedKind), onMore = { loadMore(selectedKind) },
+                SharedMediaPageContent(activeKind, chatId, tabs.getValue(activeKind), onMore = { loadMore(activeKind) },
                     observeFile = observeFile, downloadFile = downloadFile, confirmExport = confirmExport, onContentOpened = onContentOpened,
                     onOpenMedia = { messageId -> viewing = messageId }, onOpenMessage = openMessage, autoDownloadFile = autoDownloadFile,
                     access = mediaAccess, onOpenMessageEntity = onOpenMessageEntity, scroll = scroll)

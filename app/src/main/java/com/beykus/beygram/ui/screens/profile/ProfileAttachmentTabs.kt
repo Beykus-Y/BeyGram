@@ -73,13 +73,14 @@ internal fun ProfileAttachmentTabs(
     counts: SharedCounts?,
     onSelect: (SharedMediaKind) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     if (kinds.isEmpty()) return
     val scale = LocalDensity.current.fontScale
     val primary = listOf(SharedMediaKind.Media, SharedMediaKind.Files, SharedMediaKind.Links).filter { it in kinds }
     val secondary = kinds.filterNot { it in primary }
-    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp)) {
-        if (maxWidth < 272.dp || scale > 1.30f) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 0.dp else 7.dp)) {
+        if (compact || maxWidth < 272.dp || scale > 1.30f) {
             ProfileAttachmentSelector(kinds, selected, counts, onSelect)
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

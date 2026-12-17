@@ -101,15 +101,17 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         val fixture = intent.getStringExtra("kind").orEmpty()
         val kind = when (fixture) {
             "group", "hidden", "protected", "unknown", "revoked" -> ProfileKind.Group
-            "channel" -> ProfileKind.Channel
+            "channel", "protected-channel", "unknown-channel" -> ProfileKind.Channel
             else -> ProfileKind.Person
         }
-        val own = fixture == "self"
-        val canList = kind != ProfileKind.Person && fixture != "hidden" && fixture != "unknown"
+        val own = fixture == "self" // Settings -> own profile, with no chat to return to.
+        val saved = fixture == "saved" // ChatInfo -> self peer, not the Settings route.
+        val isUnknown = fixture == "unknown" || fixture == "unknown-user" || fixture == "unknown-channel"
+        val canList = kind != ProfileKind.Person && fixture != "hidden" && !isUnknown
         val newHero = intent.getBooleanExtra("horizon", false)
-        val isProtected: Boolean? = when (fixture) {
-            "protected" -> true
-            "unknown" -> null
+        val isProtected: Boolean? = when {
+            fixture == "protected" || fixture == "protected-user" || fixture == "protected-channel" -> true
+            isUnknown -> null
             else -> false
         }
         val withAttachments = !own && intent.getBooleanExtra("attachments", false)
@@ -132,7 +134,7 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                     design = rememberDesign(appearance),
                 ) {
                     Surface(Modifier.fillMaxSize()) {
-                        Demo(kind, canList, withAttachments, own, newHero, isProtected, revokeInMembers = fixture == "revoked")
+                        Demo(kind, canList, withAttachments, own, saved, newHero, isProtected, revokeInMembers = fixture == "revoked")
                     }
                 }
             }
@@ -141,23 +143,26 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
 
     @Composable
     private fun Demo(
-        kind: ProfileKind, initialCanList: Boolean, withAttachments: Boolean, own: Boolean, newHero: Boolean,
+        kind: ProfileKind, initialCanList: Boolean, withAttachments: Boolean, own: Boolean, saved: Boolean, newHero: Boolean,
         isProtected: Boolean?, revokeInMembers: Boolean,
     ) {
         var canList by rememberSaveable(kind, initialCanList) { mutableStateOf(initialCanList) }
         val counts = if (withAttachments && isProtected != null) SharedCounts(1, 1, 1, 0, 0) else null
-        val peer = remember(kind, canList, withAttachments, own, counts) {
+        val peer = remember(kind, canList, withAttachments, own, saved, counts) {
             when (kind) {
                 ProfileKind.Group -> ProfileInfo(201L, "Команда «Маяк»", kind, memberCount = 42, canListMembers = canList,
                     bio = "Обсуждаем дизайн, релизы и идеи для следующей недели.",
                     memberPreview = if (withAttachments && canList) demoMembers else emptyList(),
                     sharedCounts = counts, isVerified = withAttachments)
                 ProfileKind.Channel -> ProfileInfo(202L, "Новости Маяка", kind, memberCount = 120, canListMembers = canList,
-                    username = "lighthouse_sample", bio = "Обновления, анонсы и короткие заметки о разработке.", sharedCounts = counts)
-                else -> if (own) ProfileInfo(204L, "Мой профиль", kind, firstName = "Лена", username = "my_lighthouse_sample",
-                    status = ProfilePresence.Online, bio = "Личный профиль для проверки навигации.", ownIdentityKnown = true, isSelf = true)
+                    username = "lighthouse_sample", bio = "Обновления, анонсы и короткие заметки о разработке.",
+                    inviteLink = "https://example.invalid/lighthouse-invite", sharedCounts = counts)
+                else -> if (own || saved) ProfileInfo(204L, if (saved) "Избранное" else "Мой профиль", kind,
+                    firstName = "Лена", username = "my_lighthouse_sample", status = ProfilePresence.Online,
+                    bio = "Личный профиль для проверки навигации.", ownIdentityKnown = true, isSelf = true, sharedCounts = counts)
                 else ProfileInfo(203L, "Лена Волкова", kind, firstName = "Лена", username = "lena_sample",
-                    status = ProfilePresence.Online, bio = "Дизайн и короткие записки о путешествиях.", ownIdentityKnown = true, sharedCounts = counts)
+                    status = ProfilePresence.Online, bio = "Дизайн и короткие записки о путешествиях.", ownIdentityKnown = true,
+                    phone = "+1 202 555 0146", commonGroupCount = 5, sharedCounts = counts)
             }
         }
         val chat = remember(peer) {
@@ -215,6 +220,11 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                     setPhoto = { error("Synthetic profile never uploads media") },
                     lastSeenStyle = LastSeenStyle.Relative, accountId = "offline-profile-sample",
                     onMembers = { if (canList) route = "members" },
+                    // Supply (but never execute) the foreign-peer callbacks for the self-at-chat negative control.
+                    onSetBlocked = { error("Offline fixture never blocks a user") },
+                    onReportSpam = { error("Offline fixture never reports a user") },
+                    onSendGift = { _, _ -> error("Offline fixture never sends a gift") },
+                    startSecretChat = { error("Offline fixture never starts a secret chat") },
                     sharedMessages = if (withAttachments) { kind, anchor, newer ->
                         check(isProtected != null) { "Unknown capability attempted a shared message request" }
                         loadOfflineAttachments(peer.id, kind, anchor, newer, restricted = isProtected != false)
