@@ -137,26 +137,43 @@ internal fun MyMusicScreen(
         }
     }
 
-    val providerHost = remember(context) { ProviderMusicHosts.yandex()?.takeIf { it.isAvailable(context) } }
+    val yandexHost = remember(context) { ProviderMusicHosts.yandex()?.takeIf { it.isAvailable(context) } }
+    val soundCloudHost = remember(context) { ProviderMusicHosts.soundcloud()?.takeIf { it.isAvailable(context) } }
     var source by remember(context) { mutableStateOf(MusicHomeSourceStore.read(context)) }
-    val shownSource = if (providerHost == null) MusicHomeSource.Telegram else source
-    val providerAccount = if (shownSource == MusicHomeSource.Provider) providerHost?.rememberLibraryAccount() else null
-    val providerTab = shownSource == MusicHomeSource.Provider && providerHost != null
+    val hostFor: (MusicHomeSource) -> ProviderMusicHost? = { selected ->
+        when (selected) {
+            MusicHomeSource.Telegram -> null
+            MusicHomeSource.Provider -> yandexHost
+            MusicHomeSource.SoundCloud -> soundCloudHost
+        }
+    }
+    val shownSource = when {
+        hostFor(source) != null -> source
+        source == MusicHomeSource.Provider && soundCloudHost != null -> MusicHomeSource.SoundCloud
+        yandexHost != null -> MusicHomeSource.Provider
+        soundCloudHost != null -> MusicHomeSource.SoundCloud
+        else -> MusicHomeSource.Telegram
+    }
+    val providerHost = hostFor(shownSource)
+    val providerAccount = providerHost?.rememberLibraryAccount()
+    val providerTab = shownSource != MusicHomeSource.Telegram && providerHost != null
     val refreshing = providerHost?.isRefreshing() == true
     val allTelegramTracks = remember(favorites, recent) {
         (favorites + recent).distinctBy { it.trackKey }
     }
 
     MyMusicShell(
-        showSourceSwitch = providerHost != null,
+        showSourceSwitch = yandexHost != null || soundCloudHost != null,
         selectedSource = shownSource,
-        providerLabel = providerHost?.tabLabel().orEmpty(),
+        providerLabel = yandexHost?.tabLabel().orEmpty(),
+        soundCloudLabel = soundCloudHost?.tabLabel().orEmpty(),
+        showSoundCloud = soundCloudHost != null,
         onSelectSource = { next ->
             source = next
             MusicHomeSourceStore.write(context, next)
         },
         onBack = onBack,
-        onSearch = { onSearch(shownSource == MusicHomeSource.Provider) },
+        onSearch = { onSearch(shownSource != MusicHomeSource.Telegram) },
         onSettings = onOpenSettings,
         refreshEnabled = providerTab,
         refreshing = refreshing,
@@ -177,7 +194,7 @@ internal fun MyMusicScreen(
             }
         },
     ) { insets, columns ->
-        if (shownSource == MusicHomeSource.Provider && providerHost != null) {
+        if (providerTab && providerHost != null) {
             with(providerHost) {
                 libraryItems(
                     account = providerAccount,
@@ -241,6 +258,8 @@ internal fun MyMusicShell(
     selectedSource: MusicHomeSource,
     providerLabel: String,
     onSelectSource: (MusicHomeSource) -> Unit,
+    soundCloudLabel: String = "",
+    showSoundCloud: Boolean = false,
     onBack: () -> Unit,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
@@ -268,6 +287,8 @@ internal fun MyMusicShell(
                 showSourceSwitch = showSourceSwitch,
                 selectedSource = selectedSource,
                 providerLabel = providerLabel,
+                soundCloudLabel = soundCloudLabel,
+                showSoundCloud = showSoundCloud,
                 onSelectSource = onSelectSource,
                 onBack = onBack,
                 onSearch = onSearch,
@@ -762,7 +783,13 @@ private fun StorageErrorBanner() {
  * [MusicCompactSourcePill] directly inside [MusicFloatingChromeBar].
  */
 @Composable
-internal fun MusicSourceSwitch(selected: MusicHomeSource, providerLabel: String, onSelect: (MusicHomeSource) -> Unit) {
+internal fun MusicSourceSwitch(
+    selected: MusicHomeSource,
+    providerLabel: String,
+    onSelect: (MusicHomeSource) -> Unit,
+    soundCloudLabel: String = "",
+    showSoundCloud: Boolean = false,
+) {
     val palette = beyGramPalette()
     Row(
         Modifier.fillMaxWidth()
@@ -781,6 +808,11 @@ internal fun MusicSourceSwitch(selected: MusicHomeSource, providerLabel: String,
             label = providerLabel,
             selected = selected == MusicHomeSource.Provider,
             onClick = { onSelect(MusicHomeSource.Provider) }
+        )
+        if (showSoundCloud) MusicSourceSegment(
+            label = soundCloudLabel,
+            selected = selected == MusicHomeSource.SoundCloud,
+            onClick = { onSelect(MusicHomeSource.SoundCloud) }
         )
     }
 }
