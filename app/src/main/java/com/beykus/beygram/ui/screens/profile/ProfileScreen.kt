@@ -170,6 +170,7 @@ fun ProfileScreen(
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
+    val attachments = ProfileAttachmentAccess.fromProtected(protectedContent)
     val loadingText = stringResource(R.string.a11y_state_loading)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -831,7 +832,7 @@ fun ProfileScreen(
                 }
                 if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
                 chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
-                if (sharedMessages != null) SharedMediaSection(info.id, info.sharedCounts, sharedMessages, observeFile, downloadFile, confirmExport, messageRights, forwardMessage, chats, onContentOpened, onOpenMessage, autoDownloadFile = autoDownloadFile, protectedContent = protectedContent != false, onOpenMessageEntity = onOpenMessageEntity, loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository)
+                if (sharedMessages != null) SharedMediaSection(info.id, info.sharedCounts, sharedMessages, observeFile, downloadFile, confirmExport, messageRights, forwardMessage, chats, onContentOpened, onOpenMessage, autoDownloadFile = autoDownloadFile, access = attachments, onOpenMessageEntity = onOpenMessageEntity, loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository)
             }
             // Hidden tabs are local navigation, not profile data. Keep their escape hatch available
             // when the profile is still loading or when its network refresh could not fill in info.
