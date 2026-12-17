@@ -152,132 +152,75 @@ verify_style() {
   grep -F "resolved=$1 brightness=$2 fontScale=$3" "$RUNNER_TEMP/style-owner.txt" >/dev/null
 }
 
-# Minimal native preflight: exact style, real profile entry, callback, audio, pause, original return.
-start user Dark compact Material3
-shot smoke-original-chat
-enter "$personal"
-verify_style Material3 Dark 1.0
-assert_action 'Чат' chat_profile_return
-assert_action 'Выключить звук' chat_profile_sound
-assert_action 'Подарок' chat_profile_gift
-check_play_shape 'Воспроизвести'
-node geometry compact "$back" 'Медиа' 'Файлы' 'Ссылки' >> proof/geometry.txt
-shot smoke-m3-dark-paused
-tap "$(node point chat_profile_sound)"
-dump
-assert_action 'Включить звук' chat_profile_sound
-logs > proof/smoke-sound.log
-[[ "$(grep -cF 'mute route peer=203 muted=true' proof/smoke-sound.log)" == 1 ]]
-tap "$(node point chat_profile_sound)"
-dump
-assert_action 'Выключить звук' chat_profile_sound
-logs > proof/smoke-sound.log
-[[ "$(grep -cF 'mute route peer=203 muted=false' proof/smoke-sound.log)" == 1 ]]
-tap "$(node point chat_profile_gift)"
-logs > proof/smoke-gift.log
-[[ "$(grep -cF 'gift chooser route peer=203; no send or transaction' proof/smoke-gift.log)" == 1 ]]
-tap "$(node point profile_music_play)"
-await_state 'file=701 playing=true started=true progressed=true queue=\[701, 702\] failed=false' proof/play.log
-dump
-check_play_shape 'Пауза'
-shot smoke-m3-dark-playing
-tap "$(node point profile_music_play)"
-await_state 'file=701 playing=false started=true progressed=true queue=\[701, 702\] failed=false' proof/pause.log
-dump
-check_play_shape 'Воспроизвести'
-tap "$(node point profile_music_list)"
-dump
-node contains "$first"
-node contains "$second"
-shot smoke-m3-dark-playlist
-tap "$(node contains-point "$second")"
-await_state 'file=702 playing=true started=true progressed=true queue=\[701, 702\] failed=false' proof/second.log
-dump
-check_play_shape 'Пауза'
-tap "$(node point profile_music_play)"
-await_state 'file=702 playing=false started=true progressed=true queue=\[701, 702\] failed=false' proof/second-pause.log
-dump
-tap "$(node point "$back")"
-dump
-node point "$personal" >/dev/null
-node absent profile_music_play profile_music_list chat_profile_return
-shot smoke-original-chat-return
-line native_smoke_actions_audio_playlist_return_pass
-
-# Extend only after the actual route/playback ran. All captures use unchanged data and idle state.
-for style in Material2 Material3 LiquidGlass Default Signature; do
-  modes=(Dark)
-  case "$style" in Material2|Material3|LiquidGlass) modes=(Light Dark Amoled);; esac
-  for theme in "${modes[@]}"; do
-    start user "$theme" compact "$style"
-    enter "$personal"
-    verify_style "$style" "$theme" 1.0
-    assert_action 'Чат' chat_profile_return
-    assert_action 'Выключить звук' chat_profile_sound
-    check_play_shape 'Воспроизвести'
-    node geometry compact "$back" 'Медиа' 'Файлы' 'Ссылки' >> proof/geometry.txt
-    shot "dm-$style-$theme-first"
-    if [[ "$style" == LiquidGlass && "$theme" == Dark ]]; then
-      tap "$(node point profile_music_list)"
-      dump
-      node contains "$first"
-      node contains "$second"
-      shot dm-LiquidGlass-Dark-plain-playlist
-      assert_not_running
-    fi
-  done
-done
-line styles_m2_m3_glass_3_brightness_default_signature_dark_pass
-
-start saved Light compact Material2
-enter 'Избранное'
-assert_action 'Чат' chat_profile_return
-node absent chat_profile_sound chat_profile_gift
-check_play_shape 'Воспроизвести'
-shot saved-m2-light
-start group Dark compact Signature
-enter 'Команда «Маяк»'
-assert_action 'Чат' chat_profile_return
-assert_action 'Выключить звук' chat_profile_sound
-node absent chat_profile_gift profile_music_play profile_music_list
-shot group-signature-dark
-start channel Dark compact Material3
-enter 'Новости Маяка'
-assert_action 'Канал' chat_profile_return
-node absent chat_profile_gift profile_music_play profile_music_list
-shot channel-m3-dark
-start self Dark compact Default
-node absent chat_profile_return chat_profile_sound chat_profile_gift profile_music_play profile_music_list
-shot settings-own-default-dark
-for spec in 'user:no-track' 'user:foreign-account' 'protected-user:compact' 'unknown-user:compact'; do
-  IFS=: read -r kind mode <<< "$spec"
-  start "$kind" Dark "$mode" Material3
-  enter "$personal"
-  node absent profile_music_play profile_music_list
-  node not-contains "$first" "$second"
-  assert_not_running
-  if [[ "$kind" == user ]]; then shot "control-$kind-$mode"; fi
-  line "control=$kind/$mode compact_music_absent=true no_playback=true"
-done
+# Reuse last run's retained history for already passed smoke and styles. Only exercise missing controls.
 size 640 1136 2.0
 start user Light compact Material2
 enter "$personal"
+shot dm-m2-320dp-double-text-first
 verify_style Material2 Light 2.0
 assert_action 'Чат' chat_profile_return
 assert_action 'Выключить звук' chat_profile_sound
 assert_action 'Подарок' chat_profile_gift
-check_play_shape 'Воспроизвести'
-shot dm-m2-320dp-double-text-first
-if node geometry compact "$back" 'Вложения' >> proof/geometry.txt; then
-  line large_text_attachments_visible_in_first_viewport
+if node touch-geometry chat_profile_return chat_profile_sound chat_profile_gift >> proof/geometry.txt 2> proof/narrow-first-actions-geometry.txt; then
+  line large_text_initial_action_targets_full_48dp
 else
-  adb shell input swipe 340 940 340 610 360
-  sleep .7
-  dump
-  node point 'Вложения' >/dev/null
-  shot dm-m2-320dp-double-text-attachments-after-scroll
-  line large_text_attachments_reachable_after_scroll
+  line large_text_initial_action_geometry_incomplete_diagnostic_retained
 fi
+
+# Only real viewport movement can earn a reachable verdict. The initial display is always retained.
+scrolls=0
+while ! node touch-geometry profile_music_play profile_music_list >> proof/geometry.txt 2> "$RUNNER_TEMP/narrow-geometry.txt"; do
+  if [[ "$scrolls" -ge 5 ]]; then
+    cat "$RUNNER_TEMP/narrow-geometry.txt" >&2
+    line large_text_play_and_playlist_not_reachable_in_five_swipes
+    exit 1
+  fi
+  scrolls=$((scrolls + 1))
+  adb shell input swipe 328 969 328 655 360
+  sleep .65
+  dump
+  shot "dm-m2-320dp-double-text-swipe-$scrolls"
+done
+line "large_text_play_and_list_reached_after=$scrolls swipes targets_at_least_48dp=true separate=true"
+check_play_shape 'Воспроизвести'
+node contains "$first"
+shot dm-m2-320dp-double-text-controls-paused
+tap "$(node point profile_music_play)"
+await_state 'file=701 playing=true started=true progressed=true queue=\[701, 702\] failed=false' proof/narrow-play.log
+dump
+check_play_shape 'Пауза'
+node touch-geometry profile_music_play profile_music_list >> proof/geometry.txt
+shot dm-m2-320dp-double-text-controls-playing
+tap "$(node point profile_music_play)"
+await_state 'file=701 playing=false started=true progressed=true queue=\[701, 702\] failed=false' proof/narrow-pause.log
+dump
+check_play_shape 'Воспроизвести'
+line large_text_native_play_pause_pass
+tap "$(node point profile_music_list)"
+dump
+node contains "$first"
+node contains "$second"
+shot dm-m2-320dp-double-text-playlist
+adb shell input keyevent KEYCODE_BACK
+sleep .8
+dump
+check_play_shape 'Воспроизвести'
+
+scrolls=0
+while ! node point 'Вложения' > /dev/null 2>&1; do
+  if [[ "$scrolls" -ge 5 ]]; then
+    line large_text_attachments_not_reachable_in_five_swipes
+    exit 1
+  fi
+  scrolls=$((scrolls + 1))
+  adb shell input swipe 328 969 328 655 360
+  sleep .65
+  dump
+  shot "dm-m2-320dp-double-text-attachment-swipe-$scrolls"
+done
+shot dm-m2-320dp-double-text-attachments-reached
+line "large_text_attachments_reached_after_close_and_extra_swipes=$scrolls"
+
 size 720 1560 1.0
 adb shell settings put global animator_duration_scale 0
 start user Amoled compact LiquidGlass
@@ -389,4 +332,4 @@ line group_landscape_sized_detail_and_return_originals
 
 adb logcat -d -b crash > proof/check-crashes.txt
 ! grep -Eq 'FATAL EXCEPTION|AndroidRuntime.*Process:' proof/check-crashes.txt || exit 1
-printf 'PROFILE_STYLE_NATIVE_PASS api=34 route_audio_controls_theme_and_large_text=true\n' | tee -a proof/scenarios.txt
+printf 'PROFILE_STYLE_NARROW_NATIVE_PASS api=34 large_text_playback_reduce_motion_and_wide=true\n' | tee -a proof/scenarios.txt

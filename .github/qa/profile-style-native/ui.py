@@ -65,6 +65,22 @@ elif cmd=="wanted":
     found=list(matching(tag))
     assert len(found)==1 and action(found[0]) is not None,(tag,found)
     assert any(text in labels(n) for n in found[0].iter("node")),(tag,text)
+elif cmd=="touch-geometry":
+    # The runner has already set 320 dpi; 48dp == 96 actual pixels.
+    targets={}
+    for tag in args:
+        matches=list(matching(tag))
+        assert len(matches)==1, (tag, boxes(tag), "expected exactly one visible tagged control")
+        n=matches[0]
+        b=bbox(n)
+        assert action(n) is n, (tag, b, "must have its own enabled click action")
+        l,t,r,d=b
+        assert r-l>=96 and d-t>=96, (tag, b, "clipped or below 48dp")
+        for prior,(pl,pt,pr,pd) in targets.items():
+            overlap=min(r,pr)>max(l,pl) and min(d,pd)>max(t,pt)
+            assert not overlap, (tag,prior,b,targets[prior],"positive-area overlapping targets")
+        targets[tag]=b
+    print(f"width={width} height={height} min_dp=48 targets={targets}")
 elif cmd=="geometry":
     kind,back,*attachments=args
     back_y=center(single(back))[1]
