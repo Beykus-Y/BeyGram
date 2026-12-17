@@ -254,7 +254,13 @@ internal fun CustomEmojiImage(
             modifier = modifier,
             fallback = fallback
         )
-        path != null && emoji.mimeType == WEBP_MIME -> LocalMediaImage(path, modifier, fit = true, maxDimension = maxDimensionPx, animate = playing)
+        path != null && emoji.mimeType == WEBP_MIME -> key(emoji.fileId, path) {
+            // A replacement is a different asset, not the animated/still version of the same drawable.
+            LocalMediaImage(
+                path, modifier, fit = true, maxDimension = maxDimensionPx, animate = playing,
+                failurePlaceholder = fallback,
+            )
+        }
         posterFileId != null -> CustomEmojiPoster(posterFileId, modifier, maxDimensionPx, observeFile, downloadFile, fallback)
         else -> fallback()
     }

@@ -366,6 +366,13 @@ internal class YandexMusicProvider(
     private val collectionRequestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val collectionRequests = mutableMapOf<CollectionRequestKey, Deferred<ProviderResult<YandexCollectionBlock>>>()
 
+    /** A query submitted for this exact login must never acquire a later login's token while waiting. */
+    suspend fun searchForLogin(identity: YandexAccountIdentity, query: String, limit: Int): ProviderResult<List<ProviderTrack>> =
+        withSessionGen(identity.generation) { session, _ ->
+            if (session.uid != identity.uid) ProviderResult.Failure(MusicProviderFailure.NotSignedIn)
+            else api.search(session.accessToken, query, limit)
+        }
+
     /** One page of a collection block by its source uri (DEV), cached per account and cleared on generation bump. */
     suspend fun collectionEntities(sourceUri: String, page: Int, pageSize: Int): ProviderResult<YandexCollectionBlock> =
         withSessionGen { s, gen ->

@@ -1,0 +1,12 @@
+<resources>
+    <string name="simple_home_empty">On écoute quoi ?</string>
+    <string name="simple_home_empty_hint">Retrouvez ici vos titres récents et enregistrés ainsi que les sélections déjà ouvertes. Recherchez un titre pour commencer.</string>
+    <string name="simple_home_feature">Pour commencer</string>
+    <string name="simple_home_play">Écouter</string>
+    <string name="simple_home_more">À écouter aussi</string>
+    <string name="simple_home_search_external">Rechercher sur %1$s</string>
+    <string name="simple_home_search_partial">Certains catalogues sont indisponibles. Les résultats affichés restent accessibles.</string>
+    <string name="simple_home_search_empty">Aucun résultat pour le moment.</string>
+    <string name="simple_home_simple">Accueil : simple</string>
+    <string name="simple_home_advanced">Accueil : avancé</string>
+</resources>
