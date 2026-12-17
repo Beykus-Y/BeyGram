@@ -605,7 +605,10 @@ data class GiftUpgradeExamples(
     val models: List<String>,
     val symbols: List<String>,
     val backdrops: List<String>,
+    /** Server-supplied opaque RGB endpoints keyed by each retained backdrop name; absent means names only. */
+    val backdropColors: Map<String, BackdropColors> = emptyMap(),
 ) {
+    data class BackdropColors(val centerRgb: Int, val edgeRgb: Int)
     val isEmpty: Boolean get() = models.isEmpty() && symbols.isEmpty() && backdrops.isEmpty()
 }
 

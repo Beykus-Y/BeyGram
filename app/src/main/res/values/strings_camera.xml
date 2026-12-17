@@ -192,6 +192,7 @@
     <string name="camera_exposure_reset">Сбросить экспозицию</string>
     <string name="camera_number">Камера %1$d</string>
     <string name="camera_preview_timeout">Предпросмотр камеры недоступен</string>
+    <string name="camera_preview_preparing">Подготавливаем видоискатель…</string>
     <string name="camera_preview_retry">Повторить запуск камеры</string>
     <string name="camera_ultra_hdr_group">Камера</string>
     <string name="camera_ultra_hdr_title">Ultra HDR фото</string>

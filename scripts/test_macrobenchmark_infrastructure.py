@@ -309,6 +309,33 @@ class FakeBenchmark {
         self.assertIn("includeInStartupProfile = true", source)
         self.assertIn("generateBaselineProfile", source)
 
+    def test_account_free_fixture_stays_in_dev_benchmark_and_shell_only(self):
+        component = "com.beykus.beygram.benchmarkfixture.ChatProfileFixtureActivity"
+        app_src = ROOT / "app" / "src"
+        fixture = ET.fromstring(_read(app_src / "devBenchmark" / "AndroidManifest.xml"))
+        activities = fixture.findall("application/activity")
+        namespace = "{http://schemas.android.com/apk/res/android}"
+        self.assertEqual(1, len(activities))
+        self.assertEqual(component, activities[0].get(f"{namespace}name"))
+        self.assertEqual("android.permission.DUMP", activities[0].get(f"{namespace}permission"))
+        self.assertFalse(activities[0].findall("intent-filter"))
+        for manifest in app_src.glob("*/AndroidManifest.xml"):
+            if manifest.parent.name != "devBenchmark":
+                self.assertNotIn(component, _read(manifest))
+
+    def test_synthetic_profile_is_not_a_startup_profile_or_auto_copied(self):
+        source = _strip_comments(_read(MACROBENCHMARK_SRC / "BaselineProfileGenerator.kt"))
+        self.assertIn("check(openFirstChat()", source)
+        self.assertIn('scrollUntilFirstHidden("bg_profile_chat_list", "bg_profile_chat_1")', source)
+        self.assertIn('scrollUntilFirstHidden("bg_profile_history", "bg_profile_message_1")', source)
+        self.assertIn("includeInStartupProfile = false", source)
+        self.assertIn("Lcom/beykus/beygram/benchmarkfixture/", source)
+        script = _read(ROOT / "scripts" / "baseline-profile.ps1")
+        self.assertIn("BaselineProfileGenerator#generateBaselineProfile", script)
+        self.assertIn("testInstrumentationRunnerArguments.targetPackage=$targetPackage", script)
+        self.assertIn("Name -notmatch 'synthetic-chat'", script)
+        self.assertIn("assets/dexopt/baseline.profm", script)
+
     def test_target_package_guard_rejects_product_packages(self):
         source = _read(MACROBENCHMARK_SRC / "Benchmarks.kt")
         self.assertIn('BENCHMARK_PACKAGE_SUFFIX = ".benchmark"', source)

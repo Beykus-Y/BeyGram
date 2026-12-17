@@ -8,6 +8,7 @@ import com.beykus.beygram.data.music.provider.ProviderResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -35,6 +36,12 @@ class YandexMusicProviderAccountTest {
         val likedTokens = CopyOnWriteArrayList<String>()
         val lyricsTokens = CopyOnWriteArrayList<String>()
         val waveTokens = CopyOnWriteArrayList<String>()
+        val searchTrackTokens = CopyOnWriteArrayList<String>()
+
+        override fun searchTrackPage(token: String, text: String, page: Int): ProviderResult<YandexTrackSearchPage> {
+            searchTrackTokens.add(token)
+            return ProviderResult.Success(YandexTrackSearchPage(emptyList(), 0, 0, null))
+        }
         @Volatile var likedHandler: (String) -> ProviderResult<Unit> = { ProviderResult.Success(Unit) }
         @Volatile var lyricsHandler: (String, String) -> ProviderResult<ProviderLyrics> =
             { token, _ -> ProviderResult.Success(lyricsOf(token)) }
@@ -302,6 +309,43 @@ class YandexMusicProviderAccountTest {
         // The same call under the current generation reaches the service with the current token.
         f.provider.waveNext(f.provider.accountGeneration()!!, "session", emptyList())
         assertEquals(listOf("tokB"), f.api.waveTokens.toList())
+    }
+
+    @Test
+    fun trackPageCannotBorrowAReplacementAccountSession() = runBlocking {
+        val f = Fixture()
+        f.signIn("tokA", refresh = null)
+        val generationA = requireNotNull(f.provider.accountGeneration())
+        f.provider.signOut()
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), f.provider.searchTrackPage("fixture", 1, generationA))
+        f.signIn("tokB", refresh = null)
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), f.provider.searchTrackPage("fixture", 1, generationA))
+        assertTrue(f.api.searchTrackTokens.isEmpty())
+        f.provider.searchTrackPage("fixture", 1, requireNotNull(f.provider.accountGeneration()))
+        assertEquals(listOf("tokB"), f.api.searchTrackTokens.toList())
+    }
+
+    @Test
+    fun paginatedRowOwnerInvalidatesOnQueryAndOnSameAccountSignIn() = runBlocking {
+        val f = Fixture()
+        f.signIn("tokA", refresh = null)
+        val visible = requireNotNull(f.provider.accountIdentityState.value)
+        val owner = YandexTrackSearchOwner("first query", visible)
+        assertTrue(owner.matches("first query", f.provider.accountIdentity()))
+        assertFalse(owner.matches("second query", f.provider.accountIdentity()))
+        val sameAccountSummary = f.provider.state.value
+
+        // Replacing a sign-in can leave the public account summary equal; its observable identity must still change.
+        f.signIn("tokA", refresh = null)
+        val replacement = requireNotNull(f.provider.accountIdentityState.value)
+        assertEquals(sameAccountSummary, f.provider.state.value)
+        assertEquals(visible.uid, replacement.uid)
+        assertTrue(visible.generation != replacement.generation)
+        assertFalse(owner.matches("first query", f.provider.accountIdentity()))
+        assertTrue(YandexTrackSearchOwner("first query", replacement).matches("first query", f.provider.accountIdentity()))
+        f.provider.signOut()
+        assertNull(f.provider.accountIdentityState.value)
+        assertFalse(owner.matches("first query", f.provider.accountIdentity()))
     }
 
     @Test
