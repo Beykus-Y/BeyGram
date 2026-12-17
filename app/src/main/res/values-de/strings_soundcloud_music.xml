@@ -12,4 +12,16 @@
     <string name="soundcloud_tracks_one">%1$d Titel</string>
     <string name="soundcloud_tracks_few">%1$d Titel</string>
     <string name="soundcloud_tracks_many">%1$d Titel</string>
+    <string name="soundcloud_catalog_hint">Öffentlicher Katalog: Trends und Playlists ohne Anmeldung</string>
+    <string name="soundcloud_loading">SoundCloud wird geladen…</string>
+    <string name="soundcloud_diag_title">SoundCloud-Diagnose</string>
+    <string name="soundcloud_diag_switch">Wiedergabeschritte aufzeichnen</string>
+    <string name="soundcloud_diag_privacy">Nur im Arbeitsspeicher. Es wird nichts gesendet. Ausschalten löscht das Protokoll.</string>
+    <string name="soundcloud_diag_open">Wiedergabeprotokoll öffnen</string>
+    <string name="soundcloud_diag_help">Drücke in SoundCloud auf Wiedergabe und kehre hierher zurück.</string>
+    <string name="soundcloud_diag_empty">Noch keine Ereignisse. Starte einen SoundCloud-Track.</string>
+    <string name="soundcloud_diag_clear">Löschen</string>
+    <string name="soundcloud_track_unavailable">Dieser Titel ist auf SoundCloud nicht verfügbar</string>
+    <string name="soundcloud_rate_limited">SoundCloud bittet um einen späteren Versuch</string>
+    <string name="soundcloud_playback_network">Keine Verbindung zu SoundCloud</string>
 </resources>

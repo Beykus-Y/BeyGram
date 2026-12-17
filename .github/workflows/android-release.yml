@@ -273,10 +273,27 @@ jobs:
           path: ${{ runner.temp }}/beygram-openssl
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
-      - name: Build debug, release and instrumented-test APKs (no device tests)
+      - name: Generate synthetic SoundCloud test media
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'fix/soundcloud-')
+        run: bash scripts/make-soundcloud-playback-fixture.sh
+
+      - name: Build debug, release and instrumented-test APKs
         env:
           BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
         run: ./gradlew --no-daemon :app:assembleDevDebug :app:assembleProdRelease :app:assembleDevDebugAndroidTest
+
+      - name: Verify SoundCloud playback and catalog on Android
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'fix/soundcloud-')
+        run: bash scripts/run-soundcloud-android-proof.sh
+
+      - name: Upload native SoundCloud playback proof and full-screen captures
+        if: always() && github.event_name == 'pull_request' && startsWith(github.head_ref, 'fix/soundcloud-')
+        uses: actions/upload-artifact@v4
+        with:
+          name: soundcloud-native-android-proof
+          path: app/build/soundcloud-proof/
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Compile the macrobenchmark module
         # A PR used to never compile this module, so its scenarios could rot between manual device runs (A-18). The

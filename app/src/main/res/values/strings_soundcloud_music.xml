@@ -15,4 +15,13 @@
     <string name="soundcloud_tracks_one">%1$d трек</string>
     <string name="soundcloud_tracks_few">%1$d трека</string>
     <string name="soundcloud_tracks_many">%1$d треков</string>
+    <string name="soundcloud_catalog_hint">Открытый каталог: тренды и подборки без входа</string>
+    <string name="soundcloud_loading">Загрузка из SoundCloud…</string>
+    <string name="soundcloud_diag_title">Диагностика SoundCloud</string>
+    <string name="soundcloud_diag_switch">Записывать этапы воспроизведения</string>
+    <string name="soundcloud_diag_privacy">Только в памяти. Ничего не отправляется. Выключение очищает журнал.</string>
+    <string name="soundcloud_diag_open">Открыть журнал</string>
+    <string name="soundcloud_diag_help">Нажмите Play в SoundCloud, затем вернитесь сюда.</string>
+    <string name="soundcloud_diag_empty">Пока нет событий. Запустите трек SoundCloud.</string>
+    <string name="soundcloud_diag_clear">Очистить</string>
 </resources>

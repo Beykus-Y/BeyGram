@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -782,34 +781,47 @@ internal fun MusicSourceSwitch(
     showSoundCloud: Boolean = false,
 ) {
     val palette = beyGramPalette()
-    Row(
-        Modifier.fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .glassCard(LocalDesignSystem.current, palette.surface2, palette.textSecondary, styledShape(14.dp))
-            .padding(4.dp)
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        MusicSourceSegment(
-            label = stringResource(R.string.music_source_telegram),
-            selected = selected == MusicHomeSource.Telegram,
-            onClick = { onSelect(MusicHomeSource.Telegram) }
-        )
-        if (providerLabel.isNotBlank()) MusicSourceSegment(
-            label = providerLabel,
-            selected = selected == MusicHomeSource.Provider,
-            onClick = { onSelect(MusicHomeSource.Provider) }
-        )
-        if (showSoundCloud) MusicSourceSegment(
-            label = soundCloudLabel,
-            selected = selected == MusicHomeSource.SoundCloud,
-            onClick = { onSelect(MusicHomeSource.SoundCloud) }
-        )
+    val telegramLabel = stringResource(R.string.music_source_telegram)
+    val options = buildList {
+        add(MusicHomeSource.Telegram to telegramLabel)
+        if (providerLabel.isNotBlank()) add(MusicHomeSource.Provider to providerLabel)
+        if (showSoundCloud) add(MusicHomeSource.SoundCloud to soundCloudLabel)
+    }
+    val group = Modifier.fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 4.dp)
+        .glassCard(LocalDesignSystem.current, palette.surface2, palette.textSecondary, styledShape(14.dp))
+        .padding(4.dp)
+        .selectableGroup()
+    if (LocalDensity.current.fontScale >= 1.5f) {
+        Column(group, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            options.forEach { (source, label) ->
+                MusicSourceSegment(
+                    label, selected == source, { onSelect(source) }, Modifier.fillMaxWidth(),
+                    roomForSoundCloud = true, maxLines = 2,
+                )
+            }
+        }
+    } else {
+        Row(group, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            options.forEach { (source, label) ->
+                MusicSourceSegment(
+                    label, selected == source, { onSelect(source) }, Modifier.weight(1f),
+                    roomForSoundCloud = options.size > 2,
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun RowScope.MusicSourceSegment(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun MusicSourceSegment(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    roomForSoundCloud: Boolean,
+    maxLines: Int = 1,
+) {
     val palette = beyGramPalette()
     val motion = rememberMotionSpec(MotionToken.TabSelect)
     val fill by animateColorAsState(
@@ -818,12 +830,11 @@ private fun RowScope.MusicSourceSegment(label: String, selected: Boolean, onClic
         label = "music-source-fill"
     )
     Box(
-        Modifier.weight(1f)
-            .heightIn(min = 40.dp)
+        modifier.heightIn(min = if (roomForSoundCloud) 48.dp else 40.dp)
             .clip(styledShape(11.dp))
             .background(fill)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = if (roomForSoundCloud) 6.dp else 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -831,7 +842,7 @@ private fun RowScope.MusicSourceSegment(label: String, selected: Boolean, onClic
             color = if (selected) palette.accentInk else palette.textSecondary,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             fontSize = 15.sp,
-            maxLines = 1,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis
         )
     }

@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Poll
@@ -52,14 +54,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.R
 import com.beykus.beygram.analytics.AnalyticsSync
 import com.beykus.beygram.diagnostics.ConnectionFailureEntry
 import com.beykus.beygram.diagnostics.ConnectionFailureLog
 import com.beykus.beygram.diagnostics.MultiAccountDiagnostics
+import com.beykus.beygram.diagnostics.SoundCloudPlaybackDiagnostics
 import com.beykus.beygram.diagnostics.connectionDiagnosticsText
 import com.beykus.beygram.diagnostics.resources.ResourceSample
 import com.beykus.beygram.diagnostics.resources.ResourceSampler
@@ -220,6 +225,7 @@ fun DiagnosticsScreen(
             }
             shareError?.let { Text(it, color = palette.danger, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 6.dp)) }
 
+            SoundCloudDiagnosticSettings()
             SettingsGroup(stringResource(R.string.diag_group_settings)) {
                 AnalyticsToggle()
                 SettingsRowDivider()
@@ -250,6 +256,57 @@ fun DiagnosticsScreen(
             scrollableContent = false,
             confirmText = stringResource(R.string.diagnostics_view_close),
             onConfirm = { viewingData = null }
+        )
+    }
+}
+
+@Composable
+private fun SoundCloudDiagnosticSettings() {
+    val active by SoundCloudPlaybackDiagnostics.enabled.collectAsStateWithLifecycle()
+    var viewing by remember { mutableStateOf(false) }
+    SettingsGroup(stringResource(R.string.soundcloud_diag_title)) {
+        SettingsToggle(
+            icon = Icons.Rounded.GraphicEq,
+            title = stringResource(R.string.soundcloud_diag_switch),
+            subtitle = stringResource(R.string.soundcloud_diag_privacy),
+            checked = active,
+            onCheckedChange = { enabled ->
+                SoundCloudPlaybackDiagnostics.setEnabled(enabled)
+                if (!enabled) viewing = false
+            },
+        )
+        if (active) {
+            SettingsRowDivider()
+            DiagnosticsLink(
+                icon = Icons.Rounded.History,
+                title = stringResource(R.string.soundcloud_diag_open),
+                hint = stringResource(R.string.soundcloud_diag_help),
+                onClick = { viewing = true },
+            )
+        }
+    }
+    if (active && viewing) {
+        val entries by SoundCloudPlaybackDiagnostics.entries.collectAsStateWithLifecycle()
+        val trace = remember(entries) { entries.joinToString("\n") { it.line() } }
+        BeyGramDialog(
+            onDismissRequest = { viewing = false },
+            title = stringResource(R.string.soundcloud_diag_title),
+            content = {
+                Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                    if (trace.isEmpty()) {
+                        Text(stringResource(R.string.soundcloud_diag_empty))
+                    } else {
+                        SelectionContainer {
+                            Text(trace, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp)
+                        }
+                    }
+                }
+            },
+            scrollableContent = false,
+            confirmText = stringResource(R.string.diagnostics_view_close),
+            onConfirm = { viewing = false },
+            neutralText = if (trace.isNotEmpty()) stringResource(R.string.soundcloud_diag_clear) else null,
+            onNeutral = { SoundCloudPlaybackDiagnostics.clear() },
         )
     }
 }

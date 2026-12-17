@@ -434,7 +434,7 @@ internal data class ScPlaylistDetails(
 
 internal fun scArtwork(url: String?): String? {
     val raw = url?.takeIf { it.isNotBlank() } ?: return null
-    return raw.replace("-large.", "-t500x500.")
+    return raw.replace("-large.", "-t200x200.")
 }
 
 internal fun parseTrack(obj: JSONObject): ScTrack? {

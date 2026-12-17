@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+proof=app/build/soundcloud-proof
+mkdir -p -- "$proof"
+export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+avdmanager="${sdkmanager%/sdkmanager}/avdmanager"
+image="system-images;android-34;google_apis;x86_64"
+test -n "$sdkmanager"
+test -w /dev/kvm || sudo chmod 666 /dev/kvm
+"$sdkmanager" --install emulator platform-tools "$image" </dev/null
+emulator -accel-check
+timeout 45 "$avdmanager" create avd --name soundcloud-fixture --package "$image" --device pixel_2 </dev/null
+emulator -avd soundcloud-fixture -no-window -no-audio -no-snapshot -no-boot-anim -accel on \
+  -gpu swiftshader_indirect -port 5554 > "$proof/emulator.txt" 2>&1 &
+pid=$!
+trap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || kill "$pid" 2>/dev/null || true' EXIT
+export ANDROID_SERIAL=emulator-5554
+timeout 90 adb wait-for-device
+timeout 150 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
+adb shell input keyevent 82
+# No live providers, user sign-in, account data, or telemetry in this fixture.
+adb shell cmd connectivity airplane-mode enable
+adb shell svc wifi disable
+adb shell svc data disable
+adb shell wm size 720x1560
+adb shell wm density 360
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
+
+app=app/build/outputs/apk/dev/debug/app-dev-debug.apk
+testapk=app/build/outputs/apk/androidTest/dev/debug/app-dev-debug-androidTest.apk
+sha256sum "$app" "$testapk" > "$proof/apk-sha256.txt"
+printf 'tested_git_sha=%s\nsdk=%s\nrendered_size=720x1560\n' \
+  "$(git rev-parse HEAD)" "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" > "$proof/provenance.txt"
+adb install -t "$app"
+adb install -t "$testapk"
+classes='com.beykus.beygram.playback.SoundCloudNativePlaybackTest,com.beykus.beygram.playback.SoundCloudCatalogNativeUiTest'
+timeout 225 adb shell am instrument -w -e class "$classes" \
+  com.beykus.beygram.dev.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$proof/verification.txt"
+grep -Fx 'OK (7 tests)' "$proof/verification.txt"
+for name in soundcloud-m2 soundcloud-m3 soundcloud-glass soundcloud-glass-scale2 soundcloud-partial-error; do
+  adb exec-out run-as com.beykus.beygram.dev cat "cache/$name.png" > "$proof/$name.png"
+  python3 - "$proof/$name.png" <<'PY'
+import struct
+import sys
+from pathlib import Path
+
+data = Path(sys.argv[1]).read_bytes()
+assert len(data) > 10000 and data[:8] == b"\x89PNG\r\n\x1a\n", "missing or invalid screenshot"
+assert struct.unpack(">II", data[16:24]) == (720, 1560), "unexpected screenshot dimensions"
+PY
+done
