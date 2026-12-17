@@ -17,7 +17,7 @@ set(BGMEDIA_BUILD_DESKTOP OFF CACHE BOOL "" FORCE)
 set(BGMEDIA_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 
 # Pinned commit of BG Media dev (fallback when the submodule is absent). Keep equal to the third_party/bg-media pointer.
-set(BGMEDIA_PINNED_COMMIT "14e6aa0a9d8e03dae622c2e7faf428aff47c1b58")
+set(BGMEDIA_PINNED_COMMIT "70c994a6f5d4c33e0b496e47150ce3758ec20425")
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/bg-media/CMakeLists.txt")
     set(BGMEDIA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/bg-media")
@@ -59,6 +59,7 @@ endif()
 add_library(bgbeat_jni SHARED
     bgbeat_jni.cpp
     bgmix_jni.cpp
+    bgvox_stream_jni.cpp
     bgwave_jni.cpp
     bgwave_session_jni.cpp
     bgmotion_jni.cpp
@@ -125,6 +126,17 @@ if(NOT TARGET bgmedia_core)
         log
     )
     target_compile_definitions(bgbeat_jni PRIVATE HAVE_BGMEDIA=1 MA_NO_DEVICE_IO)
+    if(TARGET BGMedia::Vox AND EXISTS "${BGMEDIA_DIR}/include/bgmedia/vox/vox_stream_capi.h")
+        # A local BGMEDIA_ROOT may provide an older stream API without denoise.
+        file(STRINGS "${BGMEDIA_DIR}/include/bgmedia/vox/vox_stream_capi.h"
+            BGMEDIA_VOX_DENOISE_DECL LIMIT_COUNT 1 REGEX "BGM_VOX_STREAM_DENOISE[ \t]*=")
+        if(BGMEDIA_VOX_DENOISE_DECL)
+            # Its own prefixed KissFFT cannot collide with BG Media core.
+            set_target_properties(bgmedia_vox PROPERTIES POSITION_INDEPENDENT_CODE ON)
+            target_link_libraries(bgbeat_jni PRIVATE BGMedia::Vox)
+            target_compile_definitions(bgbeat_jni PRIVATE HAVE_BGVOX_STREAM=1)
+        endif()
+    endif()
     if(BEYGRAM_WAVE_P2P)
         # Real P2P session layer: BG-Media pipeline + Opus + libdatachannel WebRTC.
         target_compile_definitions(bgbeat_jni PRIVATE BGWAVE_P2P=1)

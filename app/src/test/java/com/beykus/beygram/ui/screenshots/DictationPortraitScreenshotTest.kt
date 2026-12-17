@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
@@ -59,6 +60,7 @@ import com.beykus.beygram.ui.theme.LightTokens
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.compose.ui.res.stringResource
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,6 +109,32 @@ class DictationPortraitScreenshotTest {
         primary.performClick()
         primary.assertIsNotEnabled()
         compose.runOnIdle { assertEquals(1, sends) }
+    }
+
+    @Test
+    fun chatOverflowOffersSpeechSettingsOnlyWhenTheIdleOwnerProvidesTheAction() {
+        val idle = mutableStateOf(false)
+        var settingsOpens = 0
+        lateinit var moreText: String
+        lateinit var settingsText: String
+        compose.setContent {
+            moreText = stringResource(R.string.feature_more_actions)
+            settingsText = stringResource(R.string.bg_speech_open_settings)
+            BeyGramTheme(darkTheme = false, tokens = LightTokens, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {
+                ChatTopBar(
+                    chat = chat, info = profile, lastSeenStyle = LastSeenStyle.Relative,
+                    onBack = {}, onInfo = {}, onSearch = {}, observeFile = { unusedFile }, downloadFile = {},
+                    onDictationSettings = if (idle.value) ({ settingsOpens++ }) else null,
+                )
+            }
+        }
+        compose.onNodeWithContentDescription(moreText).performClick()
+        compose.onNodeWithText(settingsText).assertDoesNotExist()
+        // The currently open menu reflects the owner becoming eligible without reopening the composer.
+        compose.runOnIdle { idle.value = true }
+        compose.onNodeWithText(settingsText).assertIsDisplayed().performClick()
+        compose.onNodeWithText(settingsText).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, settingsOpens) }
     }
 
     private fun capture(state: String) {

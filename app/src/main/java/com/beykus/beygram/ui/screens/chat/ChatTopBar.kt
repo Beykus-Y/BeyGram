@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -87,7 +88,8 @@ internal fun ChatTopBar(
     /** The all-messages feed: the subtitle names the feed instead of the chat's presence. */
     forumAllMessages: Boolean = false,
     /** The shared-element transition to the profile (#999); null keeps the header reporting off. */
-    profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderSource? = null
+    profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderSource? = null,
+    onDictationSettings: (() -> Unit)? = null,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -290,6 +292,11 @@ internal fun ChatTopBar(
                         text = stringResource(R.string.chat_settings_title),
                         leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, tint = palette.textSecondary) },
                         onClick = { menuOpen = false; onChatSettings() }
+                    )
+                    if (onDictationSettings != null) BeyGramPopoverItem(
+                        text = stringResource(R.string.bg_speech_open_settings),
+                        leadingIcon = { Icon(Icons.Rounded.Translate, contentDescription = null, tint = palette.textSecondary) },
+                        onClick = { menuOpen = false; onDictationSettings() }
                     )
                     if (forumNavigationMode != null && onForumNavigationMode != null) BeyGramPopoverItem(
                         text = stringResource(R.string.forum_navigation_title),
