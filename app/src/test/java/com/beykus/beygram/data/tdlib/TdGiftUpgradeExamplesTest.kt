@@ -1,5 +1,6 @@
 package com.beykus.beygram.data.tdlib
 
+import com.beykus.beygram.domain.model.GiftUpgradeExamples
 import com.beykus.beygram.domain.model.ReceivedGiftItem
 import com.beykus.beygram.ui.screens.profile.upgradeExampleId
 import org.drinkless.tdlib.TdApi
@@ -21,6 +22,33 @@ class TdGiftUpgradeExamplesTest {
         assertEquals(listOf("Blue"), examples.backdrops)
         assertFalse(examples.isEmpty)
         assertTrue(TdApi.GiftUpgradePreview().toGiftUpgradeExamples().isEmpty)
+    }
+
+    @Test
+    fun keepsOnlyTheServerColorsForTheRetainedSampleAndNeverSynthesizesMissingColors() {
+        fun sample(label: String, center: Int? = null, edge: Int? = null) = TdApi.UpgradedGiftBackdrop().apply {
+            name = label
+            if (center != null && edge != null) {
+                colors = TdApi.UpgradedGiftBackdropColors().apply { centerColor = center; edgeColor = edge }
+            }
+        }
+        val examples = TdApi.GiftUpgradePreview().apply {
+            backdrops = arrayOf(
+                sample(" ", 0, 0xFFFFFF),
+                sample("Night", 0, 0x123456),
+                sample(" Night ", 0xFFFFFF, 0x101010),
+                sample("No colors"),
+                sample("Invalid", 0x1000000, -1),
+                sample("Pearl", 0xFFFFFF, 0x777777),
+                sample("Fifth", 0x445566, 0xFFFFFF),
+                sample("Sixth", 0x123456, 0x013579),
+                sample("Capped", 0, 0),
+            )
+        }.toGiftUpgradeExamples()
+        assertEquals(listOf("Night", "No colors", "Invalid", "Pearl", "Fifth", "Sixth"), examples.backdrops)
+        assertEquals(setOf("Night", "Pearl", "Fifth", "Sixth"), examples.backdropColors.keys)
+        assertEquals(GiftUpgradeExamples.BackdropColors(0, 0x123456), examples.backdropColors["Night"])
+        assertEquals(GiftUpgradeExamples.BackdropColors(0xFFFFFF, 0x777777), examples.backdropColors["Pearl"])
     }
 
     @Test

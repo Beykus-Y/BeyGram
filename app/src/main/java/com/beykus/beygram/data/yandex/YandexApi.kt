@@ -101,6 +101,28 @@ internal open class YandexApi(
         }
     }
 
+    /** Page the existing track search; no new endpoint, scopes or authentication. */
+    open fun searchTrackPage(token: String, text: String, page: Int): ProviderResult<YandexTrackSearchPage> {
+        if (page !in 0 until YANDEX_TRACK_SEARCH_PAGE_LIMIT || text.isBlank()) {
+            return ProviderResult.Failure(MusicProviderFailure.ServiceChanged)
+        }
+        val query = "text=${encode(text)}&type=track&page=$page&nocorrect=false"
+        return call(token, "/search", query) { root ->
+            val section = root.result().optJSONObject("tracks") ?: return@call null
+            val rows = section.optJSONArray("results") ?: return@call null
+            // A malformed response must not be mistaken for an empty last page.
+            if (rows.length() > YANDEX_TRACK_SEARCH_RESULT_LIMIT) return@call null
+            val tracks = rows.tracks()
+            if (rows.length() > 0 && tracks.isEmpty()) return@call null
+            YandexTrackSearchPage(
+                tracks = tracks,
+                rawCount = rows.length(),
+                total = section.optInt("total", -1).takeIf { it >= rows.length() },
+                perPage = section.optInt("perPage", 0).takeIf { it > 0 && it >= rows.length() },
+            )
+        }
+    }
+
     /** Liked track ids, newest first as the service returns them. */
     fun likedTrackIds(token: String, uid: String): ProviderResult<List<String>> =
         call(token, "/users/$uid/likes/tracks") { root -> parseLibraryTrackIds(root) }

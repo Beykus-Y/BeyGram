@@ -2,6 +2,9 @@ package com.beykus.beygram.ui.screens.profile
 
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.ProfileAudio
+import com.beykus.beygram.domain.model.ProfileInfo
+import com.beykus.beygram.domain.model.ProfileKind
+import com.beykus.beygram.domain.model.ProfilePresence
 import com.beykus.beygram.domain.repository.TelegramRepository
 import com.beykus.beygram.playback.PlaybackItem
 import com.beykus.beygram.playback.PlaybackState
@@ -18,6 +21,16 @@ internal const val PROFILE_AUDIO_KEY_PREFIX = "profile|"
  */
 internal fun profileAudioPlaybackKey(accountId: String, ownerId: Long, fileId: Int): String =
     "$PROFILE_AUDIO_KEY_PREFIX$accountId|$ownerId|$fileId"
+
+/** ProfileAudio is already empty when TDLib hides it. Never infer tracks from shared-media or the current queue. */
+internal fun authorizedChatProfileMusic(
+    info: ProfileInfo, verifiedChatOrigin: Boolean, protectedContent: Boolean?,
+): List<ProfileAudio> {
+    if (!verifiedChatOrigin || protectedContent != false || info.kind != ProfileKind.Person || info.isBlocked ||
+        info.status == ProfilePresence.Bot || info.status == ProfilePresence.DeletedAccount
+    ) return emptyList()
+    return info.profileAudios.filter { it.fileId > 0 }
+}
 
 internal data class ProfileMusicPlayback(val activeKey: String?, val playing: Boolean)
 

@@ -125,4 +125,7 @@
     <string name="yandex_track_info_empty">Дополнительные сведения отсутствуют.</string>
     <string name="yandex_track_info_error">Не удалось загрузить сведения о треке.</string>
     <string name="yandex_settings_child_mode">Детский режим (фильтр explicit)</string>
+    <string name="yandex_search_all_tracks">Все треки</string>
+    <string name="yandex_search_back_to_overview">Все результаты</string>
+    <string name="yandex_search_tracks_limit">Показана только первая часть результатов. Уточните запрос, чтобы найти больше.</string>
 </resources>
