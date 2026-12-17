@@ -30,7 +30,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.FlagSet
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.beykus.beygram.diagnostics.SoundCloudPlaybackTicket
+import com.beykus.beygram.diagnostics.SoundCloudTraceBuffer.Phase
 import com.beykus.beygram.diagnostics.recordAppEvent
 import com.beykus.beygram.diagnostics.report.EventKind
 import com.beykus.beygram.diagnostics.report.Severity
@@ -1000,10 +1001,13 @@ object PlaybackEngine {
             target.getMediaItemAt(it).mediaId == current.systemMediaId
         } ?: return
         // During BG Mix ExoPlayer holds the placeholder; its metadata is what the notification and the lock screen show.
-        val replacement = if (bgMixActive()) placeholderItem(current) else mediaItemFor(current)
+        val existing = target.getMediaItemAt(index)
+        val replacement = if (bgMixActive()) placeholderItem(current) else mediaItemFor(current).let { updated ->
+            existing.soundCloudTicket?.let { updated.buildUpon().setTag(it).build() } ?: updated
+        }
         // Only the metadata changed. Media3 updates an item with the same address in place, so the playhead is not
         // touched: an explicit seek here would flush the decoder buffers and cause a glitch in a fresh track.
-        val existingUri = target.getMediaItemAt(index).localConfiguration?.uri
+        val existingUri = existing.localConfiguration?.uri
         val sameSource = existingUri == replacement.localConfiguration?.uri
         val position = target.currentPosition
         val wasPlaying = target.isPlaying
@@ -1029,7 +1033,7 @@ object PlaybackEngine {
         ensureCoexistence(context)
         val created = ExoPlayer.Builder(context.applicationContext)
             .setRenderersFactory(BgWaveRenderersFactory(context.applicationContext))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(PlaybackDataSourceFactory(context.applicationContext)))
+            .setMediaSourceFactory(PlaybackMediaSourceFactory(context))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ false
@@ -1070,7 +1074,20 @@ object PlaybackEngine {
                     _state.update { it.copy(intentPlaying = true) }
                     return
                 }
-                if (playbackState == Player.STATE_IDLE) prepare()
+                if (playbackState == Player.STATE_IDLE) {
+                    val selected = _state.value.item
+                    if (playerError != null && selected != null && isSoundCloudTrack(selected.key) &&
+                        currentMediaItem?.mediaId == selected.systemMediaId
+                    ) {
+                        // Start a new signed-link resolution, even if the failed media source survived in the timeline.
+                        val index = currentMediaItemIndex
+                        val positionMs = currentPosition.coerceAtLeast(0)
+                        replaceMediaItem(index, mediaItemFor(selected))
+                        seekTo(index, positionMs)
+                    }
+                    currentMediaItem?.soundCloudTicket?.tap()
+                    prepare()
+                }
                 if (playbackState == Player.STATE_ENDED) {
                     // Секретный файл после конца не повторяется ни кнопкой уведомления, ни мини-плеером.
                     if (_state.value.item?.systemPrivate == true) return
@@ -1326,7 +1343,6 @@ object PlaybackEngine {
     ) {
         if (_state.value.item != null || !track.isAvailable) return
         YandexTrackResolver.ensureConfigured(context)
-        SoundCloudTrackResolver.ensureConfigured(context)
         val source = PlaybackQueueSource(
             accountId = LEGACY_PLAYBACK_ACCOUNT_ID,
             observeFile = { fileId -> MutableStateFlow(MediaFileState(id = fileId)) },
@@ -1423,7 +1439,6 @@ object PlaybackEngine {
         }
         clearHeadsetSpeechPause()
         YandexTrackResolver.ensureConfigured(context)
-        SoundCloudTrackResolver.ensureConfigured(context)
         if (onStarted != null) startedCallback = item.key to onStarted
         val currentState = _state.value
         if (bgMixActive() && currentState.item?.key == item.key) {
@@ -1650,6 +1665,7 @@ object PlaybackEngine {
         val requestedStart = (startPositionMs ?: 0L).coerceAtLeast(0L)
         val defer = shouldDeferGrowingSeek(item.growing, requestedStart)
         val mediaItems = resolvedQueue.map(::mediaItemFor)
+        if (autoPlay) mediaItems[queue.index].soundCloudTicket?.tap()
         target.setMediaItems(mediaItems, queue.index, if (defer) 0L else requestedStart)
         installShuffleOrder(target, resolvedQueue.size, currentIndex = queue.index)
         applyPlayerModes(target, music = true)
@@ -1677,9 +1693,6 @@ object PlaybackEngine {
         // before the state change let a prune read the previous queue and keep or delete the wrong files.
         if (YandexTrackResolver.evictOutside(queue.items.mapTo(HashSet()) { it.key }, includePlayback = true)) {
             appContext?.let { YandexTrackResolver.pruneUnused(it) }
-        }
-        if (SoundCloudTrackResolver.evictOutside(queue.items.mapTo(HashSet()) { it.key }, includePlayback = true)) {
-            appContext?.let { SoundCloudTrackResolver.pruneUnused(it) }
         }
         // A new queue replaces the playback window at once: abandoned fetches must not hold the slots of its rows.
         reprioritizeLazyRows()
@@ -1737,7 +1750,8 @@ object PlaybackEngine {
         val resolved = resolvedItem(item)
         val requestedStart = (startPositionMs ?: 0L).coerceAtLeast(0L)
         val defer = shouldDeferGrowingSeek(resolved.growing, requestedStart)
-        target.setMediaItems(listOf(mediaItemFor(resolved)), 0, if (defer) 0L else requestedStart)
+        val mediaItem = mediaItemFor(resolved).also { it.soundCloudTicket?.tap() }
+        target.setMediaItems(listOf(mediaItem), 0, if (defer) 0L else requestedStart)
         applyPlayerModes(target, music = resolved.isMusic && !resolved.systemPrivate, speech = resolved.kind != MediaKind.Audio)
         applySpeed(target, resolved)
         updateWaveCaptureEligibility(resolved)
@@ -1917,7 +1931,12 @@ object PlaybackEngine {
         val needsSource = item.fileId != null || item.growing != null ||
             LazyTrackRegistry.isLazyKey(item.key) || !item.hasReadyLocalCopy ||
             BgVideoNoteFile.eligible(item)
-        val uri = if (needsSource) PlaybackSources.uri(mediaId) else Uri.fromFile(File(item.path))
+        val soundCloud = isSoundCloudTrack(item.key)
+        val uri = when {
+            soundCloud -> SOUND_CLOUD_STREAM_URI
+            needsSource -> PlaybackSources.uri(mediaId)
+            else -> Uri.fromFile(File(item.path))
+        }
         val mime = item.mimeType.ifBlank {
             when (item.kind) {
                 MediaKind.Audio -> "audio/mpeg"
@@ -1929,7 +1948,10 @@ object PlaybackEngine {
         return MediaItem.Builder()
             .setMediaId(mediaId)
             .setUri(uri)
-            .apply { if (mime.isNotBlank()) setMimeType(mime) }
+            .apply {
+                if (soundCloud) setTag(SoundCloudPlaybackTicket())
+                else if (mime.isNotBlank()) setMimeType(mime)
+            }
             .setMediaMetadata(
                 MediaMetadata.Builder().apply {
                     if (metadata.title.isNotBlank()) setTitle(metadata.title)
@@ -2709,8 +2731,6 @@ object PlaybackEngine {
         haltPlayer()
         YandexTrackResolver.evictOutside(emptySet(), includePlayback = true)
         appContext?.let { YandexTrackResolver.pruneUnused(it) }
-        SoundCloudTrackResolver.evictOutside(emptySet(), includePlayback = true)
-        appContext?.let { SoundCloudTrackResolver.pruneUnused(it) }
     }
 
     /** Any new playback or an explicit stop ends the chance to undo the last close. */
@@ -3047,9 +3067,6 @@ object PlaybackEngine {
                     if (YandexTrackResolver.evictOutside(keep)) {
                         appContext?.let { YandexTrackResolver.pruneUnused(it) }
                     }
-                    if (SoundCloudTrackResolver.evictOutside(keep)) {
-                        appContext?.let { SoundCloudTrackResolver.pruneUnused(it) }
-                    }
                     // The native queue needs its next files at once: keep their fetches ahead of stale ones.
                     reprioritizeLazyRows()
                 }
@@ -3104,6 +3121,7 @@ object PlaybackEngine {
      */
     private fun scheduleBgMixHandover(rejectedKey: String? = null) {
         cancelBgMixHandover()
+        if (_state.value.item?.let { isSoundCloudTrack(it.key) } == true) return
         val context = appContext ?: return
         BgMixSettingsStore.load(context)
         if (!BgMixSettingsStore.enabled.value) {
@@ -4549,7 +4567,10 @@ object PlaybackEngine {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (bgMixActive()) return
             updateAudioSessionId()
-            if (playbackState == Player.STATE_READY) applyPendingStartFraction()
+            if (playbackState == Player.STATE_READY) {
+                exo?.currentMediaItem?.soundCloudTicket?.current?.step(Phase.Ready)
+                applyPendingStartFraction()
+            }
             val endedNow = playbackState == Player.STATE_ENDED
             _state.update {
                 it.copy(
@@ -4611,6 +4632,7 @@ object PlaybackEngine {
                             speed = speed,
                             ended = false,
                             failed = false,
+                            soundCloudFailure = null,
                             started = exo?.isPlaying == true,
                             isBuffering = exo?.playbackState == Player.STATE_BUFFERING,
                             intentPlaying = exo?.playWhenReady ?: it.intentPlaying
@@ -4643,8 +4665,12 @@ object PlaybackEngine {
             clearDeferredSeek()
             val target = exo
             val snapshot = _state.value
+            val cloudFailure = target?.currentMediaItem?.soundCloudTicket?.let { ticket ->
+                ticket.current?.playerFailure(soundCloudPlayerFailure(error.errorCode))
+                soundCloudPlaybackFailure(error)
+            }
             val musicQueue = snapshot.item?.let { it.isMusic && !it.systemPrivate } == true
-            if (musicQueue && target != null) {
+            if (musicQueue && target != null && cloudFailure == null) {
                 val kind = classifyPlaybackError(error)
                 val now = SystemClock.elapsedRealtime()
                 if (kind == PlaybackErrorKind.NetworkWait && networkWaitSince == 0L) networkWaitSince = now
@@ -4664,7 +4690,10 @@ object PlaybackEngine {
             networkWaitJob?.cancel()
             networkWaitSince = 0L
             _state.update {
-                it.copy(playing = false, intentPlaying = false, failed = true, waitingForNetwork = false, isBuffering = false)
+                it.copy(
+                    playing = false, intentPlaying = false, failed = true, waitingForNetwork = false, isBuffering = false,
+                    soundCloudFailure = cloudFailure,
+                )
                     .withTimelineNavigation(exo)
             }
             // Голосовое или кружок, которые не открылись, не должны оставить прерванную музыку навсегда на паузе.
@@ -4866,6 +4895,7 @@ object PlaybackEngine {
                 syncPosition()
                 settleFinishedDownload()
                 val target = exo ?: break
+                if (target.isPlaying) target.currentMediaItem?.soundCloudTicket?.current?.playingAt(target.currentPosition)
                 crossfader.watch(target)
                 measureBeforeTransition(target)
                 skipTrailingSilence(target)
@@ -5218,7 +5248,7 @@ object PlaybackEngine {
         return ExoPlayer.Builder(context)
             // Keep BgWaveHostTap fed solely by the primary player so the overlapping tail never double-pushes at 2x speed.
             .setRenderersFactory(BgWaveRenderersFactory(context, tapEnabled = false))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(PlaybackDataSourceFactory(context)))
+            .setMediaSourceFactory(PlaybackMediaSourceFactory(context))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ false
@@ -5293,9 +5323,6 @@ object PlaybackEngine {
         bgMix?.keysInUse()?.let(keep::addAll)
         if (YandexTrackResolver.evictOutside(keep)) {
             YandexTrackResolver.pruneUnused(context)
-        }
-        if (SoundCloudTrackResolver.evictOutside(keep)) {
-            SoundCloudTrackResolver.pruneUnused(context)
         }
         // Roles are published even when there is nothing to fetch: a stale unfinished fetch then frees its slot.
         LazyTrackRegistry.prioritize(window)

@@ -101,7 +101,16 @@ object ProviderCovers {
      * The address of the same cover at [sizePx] pixels. Covers of the source carry their size as the last path part,
      * such as `…/200x200`; other addresses are returned unchanged.
      */
-    fun sized(url: String, sizePx: Int): String = url.replace(SIZE_SUFFIX, "/${sizePx}x$sizePx")
+    fun sized(url: String, sizePx: Int): String {
+        val host = runCatching { URL(url).host }.getOrNull()
+        if (host == "sndcdn.com" || host?.endsWith(".sndcdn.com") == true) {
+            val size = if (sizePx > 200) "t500x500" else "t200x200"
+            val query = url.substringAfter('?', "")
+            val picture = url.substringBefore('?').replace("-t200x200.", "-$size.")
+            return if (query.isEmpty()) picture else "$picture?$query"
+        }
+        return url.replace(SIZE_SUFFIX, "/${sizePx}x$sizePx")
+    }
 
     /** The cached file of [url], downloading it when needed. Null when it cannot be downloaded. Call it off the main thread. */
     suspend fun file(context: Context, url: String): File? = fileInternal(context, url, productionRuntime)

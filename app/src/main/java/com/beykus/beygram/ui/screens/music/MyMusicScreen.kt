@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -102,7 +101,7 @@ internal fun MyMusicScreen(
     accountId: String,
     telegram: TelegramRepository,
     onBack: () -> Unit,
-    onSearch: (providerFirst: Boolean) -> Unit,
+    onSearch: (MusicHomeSource) -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onProviderSignIn: () -> Unit = {},
     onOpenCollection: ((String) -> Unit)? = null,
@@ -140,21 +139,12 @@ internal fun MyMusicScreen(
     val yandexHost = remember(context) { ProviderMusicHosts.yandex()?.takeIf { it.isAvailable(context) } }
     val soundCloudHost = remember(context) { ProviderMusicHosts.soundcloud()?.takeIf { it.isAvailable(context) } }
     var source by remember(context) { mutableStateOf(MusicHomeSourceStore.read(context)) }
-    val hostFor: (MusicHomeSource) -> ProviderMusicHost? = { selected ->
-        when (selected) {
-            MusicHomeSource.Telegram -> null
-            MusicHomeSource.Provider -> yandexHost
-            MusicHomeSource.SoundCloud -> soundCloudHost
-        }
+    val shownSource = source.whenAvailable(yandexHost != null, soundCloudHost != null)
+    val providerHost = when (shownSource) {
+        MusicHomeSource.Telegram -> null
+        MusicHomeSource.Provider -> yandexHost
+        MusicHomeSource.SoundCloud -> soundCloudHost
     }
-    val shownSource = when {
-        hostFor(source) != null -> source
-        source == MusicHomeSource.Provider && soundCloudHost != null -> MusicHomeSource.SoundCloud
-        yandexHost != null -> MusicHomeSource.Provider
-        soundCloudHost != null -> MusicHomeSource.SoundCloud
-        else -> MusicHomeSource.Telegram
-    }
-    val providerHost = hostFor(shownSource)
     val providerAccount = providerHost?.rememberLibraryAccount()
     val providerTab = shownSource != MusicHomeSource.Telegram && providerHost != null
     val refreshing = providerHost?.isRefreshing() == true
@@ -173,7 +163,7 @@ internal fun MyMusicScreen(
             MusicHomeSourceStore.write(context, next)
         },
         onBack = onBack,
-        onSearch = { onSearch(shownSource != MusicHomeSource.Telegram) },
+        onSearch = { onSearch(shownSource) },
         onSettings = onOpenSettings,
         refreshEnabled = providerTab,
         refreshing = refreshing,
@@ -779,8 +769,7 @@ private fun StorageErrorBanner() {
 }
 
 /**
- * Legacy full-width Telegram / source switch kept for [MusicHomeScreenshotTest] goldens; Music 2.0 hosts
- * [MusicCompactSourcePill] directly inside [MusicFloatingChromeBar].
+ * Full-width fallback for a narrow or large-text toolbar with three sources, also used by screenshot tests.
  */
 @Composable
 internal fun MusicSourceSwitch(
@@ -791,34 +780,47 @@ internal fun MusicSourceSwitch(
     showSoundCloud: Boolean = false,
 ) {
     val palette = beyGramPalette()
-    Row(
-        Modifier.fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .glassCard(LocalDesignSystem.current, palette.surface2, palette.textSecondary, styledShape(14.dp))
-            .padding(4.dp)
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        MusicSourceSegment(
-            label = stringResource(R.string.music_source_telegram),
-            selected = selected == MusicHomeSource.Telegram,
-            onClick = { onSelect(MusicHomeSource.Telegram) }
-        )
-        MusicSourceSegment(
-            label = providerLabel,
-            selected = selected == MusicHomeSource.Provider,
-            onClick = { onSelect(MusicHomeSource.Provider) }
-        )
-        if (showSoundCloud) MusicSourceSegment(
-            label = soundCloudLabel,
-            selected = selected == MusicHomeSource.SoundCloud,
-            onClick = { onSelect(MusicHomeSource.SoundCloud) }
-        )
+    val telegramLabel = stringResource(R.string.music_source_telegram)
+    val options = buildList {
+        add(MusicHomeSource.Telegram to telegramLabel)
+        if (providerLabel.isNotBlank()) add(MusicHomeSource.Provider to providerLabel)
+        if (showSoundCloud) add(MusicHomeSource.SoundCloud to soundCloudLabel)
+    }
+    val group = Modifier.fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 4.dp)
+        .glassCard(LocalDesignSystem.current, palette.surface2, palette.textSecondary, styledShape(14.dp))
+        .padding(4.dp)
+        .selectableGroup()
+    if (LocalDensity.current.fontScale >= 1.5f) {
+        Column(group, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            options.forEach { (source, label) ->
+                MusicSourceSegment(
+                    label, selected == source, { onSelect(source) }, Modifier.fillMaxWidth(),
+                    roomForSoundCloud = true, maxLines = 2,
+                )
+            }
+        }
+    } else {
+        Row(group, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            options.forEach { (source, label) ->
+                MusicSourceSegment(
+                    label, selected == source, { onSelect(source) }, Modifier.weight(1f),
+                    roomForSoundCloud = options.size > 2,
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun RowScope.MusicSourceSegment(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun MusicSourceSegment(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    roomForSoundCloud: Boolean,
+    maxLines: Int = 1,
+) {
     val palette = beyGramPalette()
     val motion = rememberMotionSpec(MotionToken.TabSelect)
     val fill by animateColorAsState(
@@ -827,12 +829,11 @@ private fun RowScope.MusicSourceSegment(label: String, selected: Boolean, onClic
         label = "music-source-fill"
     )
     Box(
-        Modifier.weight(1f)
-            .heightIn(min = 40.dp)
+        modifier.heightIn(min = if (roomForSoundCloud) 48.dp else 40.dp)
             .clip(styledShape(11.dp))
             .background(fill)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = if (roomForSoundCloud) 6.dp else 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -840,7 +841,7 @@ private fun RowScope.MusicSourceSegment(label: String, selected: Boolean, onClic
             color = if (selected) palette.accentInk else palette.textSecondary,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             fontSize = 15.sp,
-            maxLines = 1,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis
         )
     }
