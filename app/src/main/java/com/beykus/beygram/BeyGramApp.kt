@@ -248,6 +248,7 @@ import com.beykus.beygram.ui.screens.profile.PremiumScreen
 import com.beykus.beygram.ui.screens.profile.GroupManagementScreen
 import com.beykus.beygram.ui.screens.profile.LocalAddProfileAudio
 import com.beykus.beygram.ui.screens.profile.ProfileScreen
+import com.beykus.beygram.ui.screens.profile.canOfferProfileSecretChat
 import com.beykus.beygram.ui.screens.profile.addPlaybackItemToProfile
 import com.beykus.beygram.ui.screens.profile.StarsScreen
 import com.beykus.beygram.ui.screens.theme.AppearanceDraftSaver
@@ -2934,6 +2935,20 @@ internal fun BeyGramAppContent(
                     }
                 }
             })
+            fun isActiveChatProfileOwner(): Boolean {
+                val (activeAccount, activeRepository, activeChat) = currentProfileOwner.value
+                return routeName == AppRoute.ChatInfo.name && activeAccount == profileAccount &&
+                    selectedAccountId == profileAccount && activeRepository === mediaRepository &&
+                    activeChat == mediaChatId && selectedChatId == mediaChatId && authState is AuthState.Ready &&
+                    chatInfoChatFlow.value?.id == mediaChatId
+            }
+            val createProfileSecret: (suspend (Long) -> Result<Long>)? =
+                if (repositorySelection !== mediaRepository || authState !is AuthState.Ready) null else ({ userId ->
+                    val fresh = infoFlow.value.info
+                    if (!isActiveChatProfileOwner() || fresh?.id != userId || !canOfferProfileSecretChat(fresh, hasHandler = true)) {
+                        Result.failure(IllegalStateException("Chat profile changed"))
+                    } else mediaRepository.createSecretChat(userId)
+                })
             ProfileScreen(info, false, repository::observeFile, repository::downloadFile, onOpenMessageEntity = openMessageEntity,
                 onBack = { routeName = AppRoute.Chat.name }, onRefresh = { repository.refreshChatInfo(selectedChatId) },
                 profileTransition = chatProfileTarget,
@@ -2990,11 +3005,13 @@ internal fun BeyGramAppContent(
                 onSendGift = { profileId, title -> openGiftShop(profileId, title, AppRoute.ChatInfo) },
                 autoDownloadFile = repository::autoDownloadFile,
                 protectedContent = chatInfoProtection,
-                startSecretChat = repository::createSecretChat,
+                startSecretChat = createProfileSecret,
                 onSecretChatOpened = { chatId ->
-                    selectedChatId = chatId
-                    chatBackRouteName = AppRoute.Chats.name
-                    routeName = AppRoute.Chat.name
+                    if (isActiveChatProfileOwner()) {
+                        selectedChatId = chatId
+                        chatBackRouteName = AppRoute.Chats.name
+                        routeName = AppRoute.Chat.name
+                    }
                 },
                 profileGifts = chatShowcaseGifts.takeIf { chatInfoProtection == false && info.info?.isSelf == false }.orEmpty(),
                 showChatReturnAction = true,

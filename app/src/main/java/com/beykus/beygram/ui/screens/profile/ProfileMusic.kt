@@ -4,9 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -22,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -239,12 +238,11 @@ private fun CompactProfileMusicStrip(
     val style = LocalDesignSystem.current.style
     val dark = LocalBeyGramDarkTheme.current
     val chrome = profileInlineChrome(style, dark)
+    val frosted = usesHorizonFrostedMaterial()
     val shape = styledShape(chrome.railRadius)
-    val noteShape = styledShape(if (style == DesignStyle.Material2) 8.dp else 10.dp)
-    val playShape = styledShape(chrome.actionRadius)
+    val noteShape = RoundedCornerShape(12.dp)
     val listTitle = stringResource(R.string.profile_music_title)
     val listLabel = stringResource(R.string.profile_music_open_list)
-    val largeText = LocalDensity.current.fontScale >= 1.5f
     val railFill = when (style) {
         DesignStyle.Material2 -> palette.surface
         DesignStyle.Material3 -> palette.surface2
@@ -255,9 +253,11 @@ private fun CompactProfileMusicStrip(
     }
     val railRim = if (chrome.glass) lerp(palette.divider, palette.accent, 0.20f) else palette.divider
     val shadow = if (chrome.dayElevation > 0.dp) Modifier.shadow(chrome.dayElevation, shape, clip = false) else Modifier
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 54.dp).then(shadow).clip(shape).background(railFill)
+    val rail = if (frosted) Modifier.horizonFrostedSurface(16.dp)
+        else Modifier.then(shadow).clip(shape).background(railFill)
             .then(if (chrome.divider) Modifier.border(1.dp, railRim, shape) else Modifier)
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 54.dp).then(rail)
             .testTag(ProfileMusicRowTag).padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -281,17 +281,17 @@ private fun CompactProfileMusicStrip(
                 Text(
                     track.trackTitle.ifBlank { listTitle }, color = palette.textPrimary,
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = if (largeText) 3 else 2, overflow = TextOverflow.Ellipsis,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (track.performer.isNotBlank()) Text(
                     track.performer, color = palette.textSecondary, fontSize = 12.sp,
-                    maxLines = if (largeText) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         IconButton(onClick = onPlayPause, modifier = Modifier.size(48.dp).testTag(ProfileMusicPlayTag)) {
             Box(
-                Modifier.size(34.dp).clip(playShape).background(
+                Modifier.size(40.dp).clip(CircleShape).background(
                     lerp(palette.surface, palette.accent, if (playing) 0.22f else 0.13f)
                 ),
                 contentAlignment = Alignment.Center,

@@ -83,6 +83,7 @@ internal fun ProfileAttachmentTabs(
     if (kinds.isEmpty()) return
     val scale = LocalDensity.current.fontScale
     val outlined = horizonStyle && LocalDesignSystem.current.style == DesignStyle.LiquidGlass
+    val frosted = horizonStyle && usesHorizonFrostedMaterial()
     val primary = listOf(SharedMediaKind.Media, SharedMediaKind.Files, SharedMediaKind.Links).filter { it in kinds }
     val secondary = kinds.filterNot { it in primary }
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 0.dp else 7.dp)) {
@@ -102,10 +103,13 @@ internal fun ProfileAttachmentTabs(
                                 else -> Color.Transparent
                             }
                             // Horizon decor only: leave popup, compact selector and non-Glass tiles exactly as before.
-                            val rim = if (outlined) Modifier.border(1.dp, profileGlassRim(palette.divider, palette.accent), shape)
-                                else Modifier
+                            val surface = if (frosted) Modifier.horizonFrostedSurface(14.dp, palette.accent.takeIf { current })
+                                else Modifier.clip(shape).background(fill).then(
+                                    if (outlined) Modifier.border(1.dp, profileGlassRim(palette.divider, palette.accent), shape)
+                                    else Modifier,
+                                )
                             Column(
-                                Modifier.weight(1f).heightIn(min = 60.dp).clip(shape).background(fill).then(rim)
+                                Modifier.weight(1f).heightIn(min = 60.dp).then(surface)
                                     .selectable(current, role = Role.Tab) { onSelect(kind) }
                                     .testTag(attachmentTabTag(kind)).padding(horizontal = 4.dp, vertical = 5.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -117,8 +121,8 @@ internal fun ProfileAttachmentTabs(
                                     fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 counts?.countOf(kind)?.let {
-                                    Text(it.toString(), color = palette.textSecondary, fontSize = 10.sp, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
+                                    Text(it.toString(), color = if (frosted) palette.textPrimary.copy(alpha = 0.65f) else palette.textSecondary,
+                                        fontSize = if (frosted) 13.sp else 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

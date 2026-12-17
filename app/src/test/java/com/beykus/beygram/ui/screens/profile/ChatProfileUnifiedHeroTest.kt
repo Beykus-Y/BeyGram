@@ -4,21 +4,27 @@ import android.app.Application
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.canChangeChatProfileSound
+import com.beykus.beygram.data.presence.LastSeenStyle
 import com.beykus.beygram.domain.UiText
 import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.ProfileInfo
 import com.beykus.beygram.domain.model.ProfileKind
 import com.beykus.beygram.domain.model.ProfilePresence
+import com.beykus.beygram.domain.model.ProfileState
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -59,6 +65,42 @@ class ChatProfileUnifiedHeroTest {
         assertFalse(canChangeChatProfileSound(chat, person.copy(isBlocked = true)))
         assertFalse(canChangeChatProfileSound(chat, person.copy(ownIdentityKnown = false)))
         assertFalse(canChangeChatProfileSound(chat, person.copy(kind = ProfileKind.Bot, status = ProfilePresence.Bot)))
+    }
+
+    @Test
+    fun horizonSecretChatLivesInOverflowAndCancelNeverCreates() {
+        val app = RuntimeEnvironment.getApplication()
+        val peer = mutableStateOf(person)
+        var calls = 0
+        assertTrue(canOfferProfileSecretChat(person, hasHandler = true))
+        assertFalse(canOfferProfileSecretChat(person.copy(isSelf = true), hasHandler = true))
+        assertFalse(canOfferProfileSecretChat(person.copy(status = ProfilePresence.DeletedAccount), hasHandler = true))
+        assertFalse(canOfferProfileSecretChat(person, hasHandler = false))
+        compose.setContent {
+            ProfileScreen(
+                state = ProfileState(peer.value), isOwnProfile = false,
+                observeFile = { MutableStateFlow(MediaFileState(id = it)) }, downloadFile = {},
+                onBack = {}, onRefresh = {}, onEdit = {}, setPhoto = { Result.success(Unit) },
+                lastSeenStyle = LastSeenStyle.Relative, accountId = "fixture",
+                protectedContent = false, chatHorizonEnabled = true, showChatReturnAction = true,
+                startSecretChat = { calls++; Result.failure(IllegalStateException("fixture never creates")) },
+            )
+        }
+        val secretLabel = app.getString(R.string.secret_chat_start_from_profile)
+        val confirmTitle = app.getString(R.string.secret_chat_start_title)
+        val overflow = compose.onNodeWithContentDescription(app.getString(R.string.feature_more_actions))
+        compose.onNodeWithText(secretLabel).assertDoesNotExist()
+        overflow.performClick()
+        compose.onNodeWithText(secretLabel).assertIsDisplayed().assertHasClickAction().performClick()
+        compose.onNodeWithText(confirmTitle).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.common_cancel)).performClick()
+        compose.onNodeWithText(confirmTitle).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, calls)
+            peer.value = person.copy(isSelf = true)
+        }
+        overflow.performClick()
+        compose.onNodeWithText(secretLabel).assertDoesNotExist()
     }
 
     @Test

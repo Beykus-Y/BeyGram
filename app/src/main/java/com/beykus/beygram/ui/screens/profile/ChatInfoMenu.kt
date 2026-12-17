@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Report
 import androidx.compose.material3.*
@@ -13,6 +14,7 @@ import com.beykus.beygram.ui.components.BeyGramPopoverItem
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.beykus.beygram.R
 import com.beykus.beygram.ui.components.beyGramPalette
@@ -30,7 +32,9 @@ internal fun ChatInfoMenu(
     onReportSpam: suspend () -> Result<Unit>,
     onDelete: suspend () -> Result<Unit>,
     onDeleted: () -> Unit,
-    iconTint: Color? = null
+    iconTint: Color? = null,
+    plainSurface: Boolean = false,
+    onStartSecretChat: (() -> Unit)? = null,
 ) {
     val palette = beyGramPalette()
     val resolvedIconTint = iconTint ?: palette.textPrimary
@@ -44,7 +48,13 @@ internal fun ChatInfoMenu(
         IconButton(onClick = { expanded = true }) {
             Icon(Icons.Rounded.MoreVert, stringResource(R.string.feature_more_actions), tint = resolvedIconTint)
         }
-        BeyGramPopover(expanded = expanded, onDismissRequest = { expanded = false }) {
+        BeyGramPopover(expanded = expanded, onDismissRequest = { expanded = false }, glassEligible = !plainSurface) {
+            if (onStartSecretChat != null) BeyGramPopoverItem(
+                text = stringResource(R.string.secret_chat_start_from_profile),
+                modifier = Modifier.testTag("chat_profile_start_secret"),
+                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = palette.textSecondary) },
+                onClick = { expanded = false; onStartSecretChat() },
+            )
             if (canBlock) BeyGramPopoverItem(
                 text = stringResource(if (isBlocked) R.string.feature_unblock_user else R.string.feature_block_user),
                 leadingIcon = { Icon(Icons.Rounded.Block, contentDescription = null, tint = palette.textSecondary) },

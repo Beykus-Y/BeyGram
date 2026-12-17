@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -40,7 +41,6 @@ import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.styledShape
 import com.beykus.beygram.ui.theme.LocalBeyGramDarkTheme
-import com.beykus.beygram.ui.theme.LocalBeyGramTokens
 
 internal data class ChatProfileQuickAction(
     val label: String,
@@ -68,12 +68,11 @@ internal fun ChatProfileQuickActions(
     val palette = beyGramPalette()
     val chrome = profileInlineChrome(style, dark)
     val railShape = styledShape(chrome.railRadius)
-    // The resolved toAmoled() token ramp has true black as its base on every palette and accent.
-    val outlineOnly = profileAmoledGlassControls(style, dark, LocalBeyGramTokens.current.bg)
-    val actionShape = styledShape(if (outlineOnly) 15.dp else chrome.actionRadius)
+    val frosted = usesHorizonFrostedMaterial()
+    val actionShape = styledShape(chrome.actionRadius)
     val rim = profileGlassRim(palette.divider, palette.accent)
     // Regular Glass retains its own shared material; AMOLED controls sit directly on the profile.
-    val group = if (chrome.glass && !outlineOnly) Modifier.clip(railShape)
+    val group = if (chrome.glass && !frosted) Modifier.clip(railShape)
         .background(lerp(palette.surface, palette.surface2, if (dark) 0.32f else 0.50f).copy(alpha = if (dark) 0.94f else 0.90f))
         .border(1.dp, rim, railShape)
         .padding(3.dp) else Modifier
@@ -81,37 +80,37 @@ internal fun ChatProfileQuickActions(
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val width = maxWidth
         val wraps = profileInlineWrap(width, fontScale)
-        val upright = outlineOnly && !wraps
+        val upright = frosted && !wraps
         val button: @Composable (Int, ChatProfileQuickAction, Modifier) -> Unit = { index, action, placement ->
             val primary = index == 0
             val fill = when {
-                outlineOnly || (chrome.glass && !primary) -> Color.Transparent
+                frosted || (chrome.glass && !primary) -> Color.Transparent
                 primary -> lerp(palette.surface2, palette.accent, if (dark) 0.11f else 0.14f)
                 style == DesignStyle.Material3 -> palette.surface2
                 else -> palette.surface
             }
             val shadow = if (chrome.dayElevation > 0.dp)
                 Modifier.shadow(chrome.dayElevation, actionShape, clip = false) else Modifier
-            val border = when {
-                outlineOnly -> Modifier.border(1.dp, rim, actionShape)
-                !chrome.glass && chrome.divider -> Modifier.border(1.dp, palette.divider, actionShape)
-                else -> Modifier
-            }
+            val surface = if (frosted) Modifier.horizonFrostedSurface(15.dp)
+                else Modifier.then(shadow).clip(actionShape).background(fill)
+                    .then(if (!chrome.glass && chrome.divider) Modifier.border(1.dp, palette.divider, actionShape) else Modifier)
             val state = if (action.checked == null) Modifier else Modifier.semantics {
                 toggleableState = ToggleableState(action.checked)
                 action.spokenState?.let { stateDescription = it }
             }
             val target = placement.widthIn(min = 48.dp, max = width).heightIn(min = 48.dp)
-                .then(shadow).clip(actionShape).background(fill).then(border)
+                .then(surface)
                 .testTag(action.tag ?: if (primary) "chat_profile_return" else "chat_profile_quick_$index")
                 .clickable(role = Role.Button, onClickLabel = action.spokenAction, onClick = action.onClick)
                 .then(state).padding(horizontal = 8.dp, vertical = if (upright) 5.dp else 7.dp)
             val art: @Composable () -> Unit = {
                 Icon(action.icon, contentDescription = null, modifier = Modifier.size(18.dp),
-                    tint = if (!outlineOnly || action.checked == false) palette.accentInk else palette.textSecondary)
+                    tint = if (frosted && action.checked == false) palette.accent else palette.accentInk)
                 Text(
-                    action.label, color = palette.textPrimary, fontSize = 14.sp,
-                    fontWeight = if (primary && !outlineOnly) FontWeight.SemiBold else FontWeight.Medium,
+                    action.label, color = palette.textPrimary, fontSize = if (frosted) 13.sp else 14.sp,
+                    fontWeight = if (primary && !frosted) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = if (frosted) 1 else Int.MAX_VALUE,
+                    overflow = if (frosted) TextOverflow.Ellipsis else TextOverflow.Clip,
                 )
             }
             if (upright) Column(
@@ -168,8 +167,5 @@ internal fun profileInlineChrome(style: DesignStyle, dark: Boolean): ProfileInli
 }
 
 internal fun profileInlineWrap(width: Dp, fontScale: Float): Boolean = width < 304.dp || fontScale >= 1.5f
-
-internal fun profileAmoledGlassControls(style: DesignStyle, dark: Boolean, background: Color): Boolean =
-    style == DesignStyle.LiquidGlass && dark && background == Color.Black
 
 internal fun profileGlassRim(divider: Color, accent: Color): Color = lerp(divider, accent, 0.20f)

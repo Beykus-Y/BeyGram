@@ -104,6 +104,7 @@ import com.beykus.beygram.ui.screens.chat.presenceText
 import com.beykus.beygram.ui.screens.chat.rememberPresenceClock
 import com.beykus.beygram.ui.text.resolve
 import com.beykus.beygram.ui.text.userMessage
+import com.beykus.beygram.ui.theme.LocalBeyGramDarkTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -193,9 +194,24 @@ fun ProfileScreen(
     var preparing by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var photoError by rememberSaveable { mutableStateOf<String?>(null) }
-    var secretChatConfirm by rememberSaveable(state.info?.id) { mutableStateOf(false) }
-    var secretChatBusy by remember { mutableStateOf(false) }
-    var secretChatError by rememberSaveable(state.info?.id) { mutableStateOf<String?>(null) }
+    var secretChatConfirm by rememberSaveable(accountId, state.info?.id) { mutableStateOf(false) }
+    var secretChatBusy by remember(accountId, state.info?.id) { mutableStateOf(false) }
+    var secretChatError by rememberSaveable(accountId, state.info?.id) { mutableStateOf<String?>(null) }
+    val secretChatAvailable = canOfferProfileSecretChat(state.info, startSecretChat != null)
+    val currentSecretOwner = rememberUpdatedState(state.info?.id?.takeIf { secretChatAvailable }?.let { accountId to it })
+    val openSecretConfirmation: () -> Unit = {
+        val peerId = state.info?.id
+        if (!secretChatBusy && peerId != null && currentSecretOwner.value == (accountId to peerId)) {
+            secretChatError = null
+            secretChatConfirm = true
+        }
+    }
+    LaunchedEffect(accountId, state.info?.id, secretChatAvailable) {
+        if (!secretChatAvailable) {
+            secretChatConfirm = false
+            secretChatError = null
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
             preparing = true; photoError = null
@@ -432,6 +448,7 @@ fun ProfileScreen(
             }
         }
         val horizonLayout = state.info != null && useChatProfileHorizon(chatHorizonEnabled, protectedContent, isOwnProfile, sceneC)
+        val moveSecretToOverflow = horizonLayout && showChatReturnAction
         val toolbarComposable: @Composable () -> Unit = {
             val toolbarTint = if (sceneC) lerp(palette.textPrimary, Color.White, immersiveMix) else palette.textPrimary
             ProfileToolbar(
@@ -479,7 +496,9 @@ fun ProfileScreen(
                     onReportSpam = onReportSpam,
                     onDelete = onDelete,
                     onDeleted = onDeleted,
-                    iconTint = toolbarTint
+                    iconTint = toolbarTint,
+                    plainSurface = moveSecretToOverflow,
+                    onStartSecretChat = openSecretConfirmation.takeIf { moveSecretToOverflow && secretChatAvailable && !secretChatBusy },
                 )
             }
         }
@@ -870,16 +889,9 @@ fun ProfileScreen(
                             Text(stringResource(R.string.profile_monetization_gifts_send), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    val canStartSecretChat = startSecretChat != null && info.kind == ProfileKind.Person && !info.isSelf &&
-                        SecretChatEligibility.canStart(
-                            userId = info.id,
-                            isSelf = info.isSelf,
-                            isBot = info.kind == ProfileKind.Bot || info.status is ProfilePresence.Bot,
-                            isDeleted = info.status is ProfilePresence.DeletedAccount
-                        )
-                    if (canStartSecretChat) {
+                    if (!moveSecretToOverflow && secretChatAvailable) {
                         TextButton(
-                            onClick = { secretChatError = null; secretChatConfirm = true },
+                            onClick = openSecretConfirmation,
                             enabled = !secretChatBusy
                         ) {
                             Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(18.dp), tint = palette.accent)
@@ -1109,7 +1121,7 @@ fun ProfileScreen(
             }
         }
     }
-    state.info?.takeIf { secretChatConfirm }?.let { info ->
+    state.info?.takeIf { secretChatConfirm && secretChatAvailable }?.let { info ->
         // The error and the progress bar sit under the message, inside the dialog's own scroll area.
         val statusContent: @Composable () -> Unit = {
             secretChatError?.let {
@@ -1126,18 +1138,24 @@ fun ProfileScreen(
             confirmEnabled = !secretChatBusy,
             onConfirm = {
                 val create = startSecretChat ?: return@BeyGramDialog
-                if (secretChatBusy) return@BeyGramDialog
+                val requestedOwner = accountId to info.id
+                if (secretChatBusy || currentSecretOwner.value != requestedOwner) return@BeyGramDialog
                 scope.launch {
+                    if (secretChatBusy || currentSecretOwner.value != requestedOwner) return@launch
                     secretChatBusy = true
                     secretChatError = null
                     try {
                         create(info.id)
                             .onSuccess { chatId ->
-                                secretChatConfirm = false
-                                onSecretChatOpened(chatId)
+                                if (currentSecretOwner.value == requestedOwner) {
+                                    secretChatConfirm = false
+                                    onSecretChatOpened(chatId)
+                                }
                             }
                             .onFailure {
-                                secretChatError = it.userMessage(context, R.string.secret_chat_create_failed)
+                                if (currentSecretOwner.value == requestedOwner) {
+                                    secretChatError = it.userMessage(context, R.string.secret_chat_create_failed)
+                                }
                             }
                     } finally {
                         secretChatBusy = false
@@ -1253,6 +1271,15 @@ private fun profileAboutRow(context: Context, info: ProfileInfo): ProfileDetailR
 internal fun profileIntroRows(context: Context, info: ProfileInfo): List<ProfileDetailRow> =
     listOfNotNull(profileAboutRow(context, info), profilePhoneRow(context, info))
 
+internal fun canOfferProfileSecretChat(info: ProfileInfo?, hasHandler: Boolean): Boolean =
+    hasHandler && info != null && info.kind == ProfileKind.Person && !info.isSelf &&
+        SecretChatEligibility.canStart(
+            userId = info.id,
+            isSelf = info.isSelf,
+            isBot = info.status is ProfilePresence.Bot,
+            isDeleted = info.status is ProfilePresence.DeletedAccount,
+        )
+
 internal fun canOfferProfileHeroGift(info: ProfileInfo, verifiedHero: Boolean): Boolean =
     verifiedHero && info.kind == ProfileKind.Person && info.ownIdentityKnown && !info.isSelf &&
         !info.isBlocked && info.status != ProfilePresence.Bot && info.status != ProfilePresence.DeletedAccount
@@ -1287,19 +1314,36 @@ internal fun ChatProfileHeroActions(
 @Composable
 internal fun ChatProfileIntroDetails(rows: List<ProfileDetailRow>) {
     if (rows.isEmpty()) return
-    Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 468.dp).fillMaxWidth()) {
-            val palette = beyGramPalette()
-            val summaryLines = if (LocalDensity.current.fontScale >= 1.3f) 2 else 3
-            for (row in rows) {
+    val palette = beyGramPalette()
+    val style = LocalDesignSystem.current.style
+    val frosted = usesHorizonFrostedMaterial()
+    val infoShape = styledShape(14.dp)
+    val elevation = profileInlineChrome(style, LocalBeyGramDarkTheme.current).dayElevation
+    val summaryLines = if (LocalDensity.current.fontScale >= 1.3f) 2 else 3
+    val surface = when {
+        frosted -> Modifier.horizonFrostedSurface(16.dp)
+        style == DesignStyle.Material2 -> Modifier
+            .then(if (elevation > 0.dp) Modifier.shadow(elevation, infoShape, clip = false) else Modifier)
+            .clip(infoShape).background(palette.surface)
+        style == DesignStyle.Material3 -> Modifier.clip(infoShape).background(palette.surface2)
+        else -> Modifier
+    }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 468.dp).fillMaxWidth().then(surface)) {
+            for ((index, row) in rows.withIndex()) {
+                if (index > 0) HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = if (frosted) Color.White.copy(alpha = 0.08f) else palette.divider,
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                )
                 var expanded by rememberSaveable(row.label, row.value) { mutableStateOf(false) }
                 var truncated by remember(row.label, row.value, summaryLines) { mutableStateOf(false) }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
                     Text(row.label, color = palette.accentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(2.dp))
                     SelectionContainer {
                         Text(
-                            row.value, color = palette.textPrimary, fontSize = 16.sp, lineHeight = 22.sp,
+                            row.value, color = palette.textPrimary, fontSize = 15.sp, lineHeight = 20.sp,
                             maxLines = if (expanded) Int.MAX_VALUE else summaryLines,
                             overflow = TextOverflow.Ellipsis,
                             onTextLayout = { if (!expanded) truncated = it.hasVisualOverflow },
