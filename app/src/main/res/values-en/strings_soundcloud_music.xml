@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="soundcloud_tab_label">SoundCloud</string>
+    <string name="soundcloud_search_title">SoundCloud</string>
+    <string name="soundcloud_search_empty">Nothing found on SoundCloud.</string>
+    <string name="soundcloud_home_trending">Trending now</string>
+    <string name="soundcloud_home_playlists">Playlists</string>
+    <string name="soundcloud_load_failed">Could not load SoundCloud.</string>
+    <string name="soundcloud_retry">Retry</string>
+    <string name="soundcloud_collection_title">SoundCloud</string>
+    <string name="soundcloud_empty">Nothing here yet.</string>
+    <string name="soundcloud_tracks_one">%1$d track</string>
+    <string name="soundcloud_tracks_few">%1$d tracks</string>
+    <string name="soundcloud_tracks_many">%1$d tracks</string>
+</resources>

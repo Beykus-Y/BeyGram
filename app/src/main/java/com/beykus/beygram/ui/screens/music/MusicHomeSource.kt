@@ -2,10 +2,11 @@ package com.beykus.beygram.ui.screens.music
 
 import android.content.Context
 
-/** The source tab of the music screen. [Provider] exists only in builds with an optional music source. */
+/** The source tab of the music screen. [Provider] is Yandex Music; [SoundCloud] is the public SoundCloud catalog. */
 internal enum class MusicHomeSource(val storageKey: String) {
     Telegram("telegram"),
-    Provider("provider");
+    Provider("provider"),
+    SoundCloud("soundcloud");
 
     companion object {
         fun fromKey(key: String?): MusicHomeSource = entries.firstOrNull { it.storageKey == key } ?: Telegram

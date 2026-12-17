@@ -31,13 +31,14 @@ internal data class LyricsAudioUsePolicy(
 
 /**
  * Local audio analysis and lyric export are independent permissions. In particular, a readable playback path is not
- * evidence that a provider authorizes analysis. Yandex's current public terms do not explicitly confirm that use, so
- * production callers leave [yandexAnalysisConfirmed] false until that evidence exists.
+ * evidence that a provider authorizes analysis. Local speech analysis of Yandex Music tracks is enabled by the
+ * product owner: the downloaded copy is analyzed on the device only and nothing is sent to a server. The
+ * [yandexAnalysisConfirmed] parameter stays as a seam for callers and tests that need the stricter rule.
  */
 internal fun lyricsAudioUsePolicy(
     track: TrackIdentity,
     hasLocalAudio: Boolean,
-    yandexAnalysisConfirmed: Boolean = false,
+    yandexAnalysisConfirmed: Boolean = true,
 ): LyricsAudioUsePolicy {
     val privacyBlock = when {
         track.privacy.systemPrivate -> LyricsAnalysisBlockReason.PrivateMedia

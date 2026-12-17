@@ -1326,6 +1326,7 @@ object PlaybackEngine {
     ) {
         if (_state.value.item != null || !track.isAvailable) return
         YandexTrackResolver.ensureConfigured(context)
+        SoundCloudTrackResolver.ensureConfigured(context)
         val source = PlaybackQueueSource(
             accountId = LEGACY_PLAYBACK_ACCOUNT_ID,
             observeFile = { fileId -> MutableStateFlow(MediaFileState(id = fileId)) },
@@ -1422,6 +1423,7 @@ object PlaybackEngine {
         }
         clearHeadsetSpeechPause()
         YandexTrackResolver.ensureConfigured(context)
+        SoundCloudTrackResolver.ensureConfigured(context)
         if (onStarted != null) startedCallback = item.key to onStarted
         val currentState = _state.value
         if (bgMixActive() && currentState.item?.key == item.key) {
@@ -1675,6 +1677,9 @@ object PlaybackEngine {
         // before the state change let a prune read the previous queue and keep or delete the wrong files.
         if (YandexTrackResolver.evictOutside(queue.items.mapTo(HashSet()) { it.key }, includePlayback = true)) {
             appContext?.let { YandexTrackResolver.pruneUnused(it) }
+        }
+        if (SoundCloudTrackResolver.evictOutside(queue.items.mapTo(HashSet()) { it.key }, includePlayback = true)) {
+            appContext?.let { SoundCloudTrackResolver.pruneUnused(it) }
         }
         // A new queue replaces the playback window at once: abandoned fetches must not hold the slots of its rows.
         reprioritizeLazyRows()
@@ -2704,6 +2709,8 @@ object PlaybackEngine {
         haltPlayer()
         YandexTrackResolver.evictOutside(emptySet(), includePlayback = true)
         appContext?.let { YandexTrackResolver.pruneUnused(it) }
+        SoundCloudTrackResolver.evictOutside(emptySet(), includePlayback = true)
+        appContext?.let { SoundCloudTrackResolver.pruneUnused(it) }
     }
 
     /** Any new playback or an explicit stop ends the chance to undo the last close. */
@@ -3039,6 +3046,9 @@ object PlaybackEngine {
                     keep += driver.keysInUse()
                     if (YandexTrackResolver.evictOutside(keep)) {
                         appContext?.let { YandexTrackResolver.pruneUnused(it) }
+                    }
+                    if (SoundCloudTrackResolver.evictOutside(keep)) {
+                        appContext?.let { SoundCloudTrackResolver.pruneUnused(it) }
                     }
                     // The native queue needs its next files at once: keep their fetches ahead of stale ones.
                     reprioritizeLazyRows()
@@ -4910,7 +4920,7 @@ object PlaybackEngine {
         val generation = queuePageGeneration
         val currentAccount = snapshot.item.accountId
         // Source tracks (such as «Моя волна») belong to no Telegram account, so the account switch check skips them.
-        val providerItem = snapshot.item.key.startsWith(com.beykus.beygram.data.music.provider.YANDEX_TRACK_KEY_PREFIX)
+        val providerItem = com.beykus.beygram.data.music.provider.ProviderTracks.isProviderKey(snapshot.item.key)
         _queuePageLoading.value = true
         queuePageJob = scope.launch {
             try {
@@ -5283,6 +5293,9 @@ object PlaybackEngine {
         bgMix?.keysInUse()?.let(keep::addAll)
         if (YandexTrackResolver.evictOutside(keep)) {
             YandexTrackResolver.pruneUnused(context)
+        }
+        if (SoundCloudTrackResolver.evictOutside(keep)) {
+            SoundCloudTrackResolver.pruneUnused(context)
         }
         // Roles are published even when there is nothing to fetch: a stale unfinished fetch then frees its slot.
         LazyTrackRegistry.prioritize(window)

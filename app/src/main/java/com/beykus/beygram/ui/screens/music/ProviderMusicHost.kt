@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.beykus.beygram.ui.screens.music.soundcloud.SoundCloudMusicHost
 import com.beykus.beygram.ui.screens.music.yandex.YandexMusicHost
 import com.beykus.beygram.data.music.provider.MusicProviderAccount
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
@@ -102,6 +103,22 @@ object ProviderMusicHosts {
             yandexHost = YandexMusicHost()
         }
         return yandexHost
+    }
+
+    @Volatile
+    private var soundCloudHost: ProviderMusicHost? = null
+
+    @Volatile
+    private var soundCloudLoaded = false
+
+    /** SoundCloud host for the music screens. It works anonymously and is always present. */
+    @Synchronized
+    fun soundcloud(): ProviderMusicHost? {
+        if (!soundCloudLoaded) {
+            soundCloudLoaded = true
+            soundCloudHost = SoundCloudMusicHost()
+        }
+        return soundCloudHost
     }
 
 }
