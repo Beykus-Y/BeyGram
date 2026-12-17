@@ -92,13 +92,25 @@ class ProfileMusicBarSemanticsTest {
     }
 
     @Test
-    fun compactSingleTrackKeepsOneRealPlayTargetAndBothMetadataLabels() {
-        showBar(listOf(track), compact = true)
+    fun compactSingleTrackKeepsSeparatePlayAndMetadataTargetsAndNoEagerFileRead() {
+        var fileReads = 0
+        showBar(listOf(track), compact = true, onFileObserved = { fileReads++ })
         compose.onNodeWithTag(ProfileMusicPlayTag).assertHasClickAction().assert(hasContentDescription(label(R.string.profile_music_play)))
         compose.onNodeWithText("Song").assertIsDisplayed()
         compose.onNodeWithText("Artist").assertIsDisplayed()
+        assertEquals(2, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size)
+        compose.onNodeWithTag(ProfileMusicOpenListTag).assertHasClickAction().performClick()
+        compose.onNodeWithText(label(R.string.profile_music_title)).assertIsDisplayed()
+        compose.onNodeWithText("Artist — Song").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, fileReads) }
+    }
+
+    @Test
+    fun compactEmptyAudioDoesNotCreateAMetadataOrPlayerTarget() {
+        showBar(emptyList(), compact = true)
+        compose.onNodeWithTag(ProfileMusicRowTag).assertDoesNotExist()
         compose.onNodeWithTag(ProfileMusicOpenListTag).assertDoesNotExist()
-        assertEquals(1, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size)
+        compose.onNodeWithTag(ProfileMusicPlayTag).assertDoesNotExist()
     }
 
     @Test
@@ -172,14 +184,22 @@ class ProfileMusicBarSemanticsTest {
 
     private fun label(id: Int): String = RuntimeEnvironment.getApplication().getString(id)
 
-    private fun showBar(tracks: List<ProfileAudio>, accountId: String = "profile-focus-test", compact: Boolean = false) {
+    private fun showBar(
+        tracks: List<ProfileAudio>,
+        accountId: String = "profile-focus-test",
+        compact: Boolean = false,
+        onFileObserved: () -> Unit = {},
+    ) {
         compose.setContent {
             CompositionLocalProvider(LocalPlaybackAccountId provides accountId) {
                 ProfileMusicBar(
                     ownerId = 1L,
                     tracks = tracks,
                     own = false,
-                    observeFile = { fileId -> MutableStateFlow(MediaFileState(fileId)) },
+                    observeFile = { fileId ->
+                        onFileObserved()
+                        MutableStateFlow(MediaFileState(fileId))
+                    },
                     downloadFile = {},
                     autoDownloadFile = null,
                     removeTrack = { Result.success(Unit) },

@@ -1,0 +1,124 @@
+package com.beykus.beygram.ui.screens.profile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.beykus.beygram.data.appearance.DesignStyle
+import com.beykus.beygram.ui.components.beyGramPalette
+import com.beykus.beygram.ui.design.LocalDesignSystem
+import com.beykus.beygram.ui.design.styledShape
+import com.beykus.beygram.ui.theme.LocalBeyGramDarkTheme
+
+internal data class ChatProfileQuickAction(
+    val label: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+    val tag: String? = null,
+)
+
+/**
+ * The screen owns eligibility and callbacks. The rail never guesses whether the peer supports a control and
+ * never reserves space for an absent action. Natural widths and wrapping keep all text at large system scales.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ChatProfileQuickActions(
+    actions: List<ChatProfileQuickAction>,
+    modifier: Modifier = Modifier,
+) {
+    if (actions.isEmpty()) return
+    val style = LocalDesignSystem.current.style
+    val dark = LocalBeyGramDarkTheme.current
+    val palette = beyGramPalette()
+    val chrome = profileInlineChrome(style, dark)
+    val railShape = styledShape(chrome.railRadius)
+    val actionShape = styledShape(chrome.actionRadius)
+    // Only the Liquid Glass theme has a shared translucent treatment; text and controls don't get individual rims.
+    val group = if (chrome.glass) Modifier.clip(railShape)
+        .background(lerp(palette.surface, palette.surface2, if (dark) 0.32f else 0.50f).copy(alpha = if (dark) 0.94f else 0.90f))
+        .border(1.dp, lerp(palette.divider, palette.accent, 0.20f), railShape)
+        .padding(3.dp) else Modifier
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val width = maxWidth
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().then(group),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            maxItemsInEachRow = if (profileInlineWrap(width, fontScale)) 2 else Int.MAX_VALUE,
+        ) {
+            actions.forEachIndexed { index, action ->
+                val primary = index == 0
+                val fill = when {
+                    chrome.glass && !primary -> Color.Transparent
+                    primary -> lerp(palette.surface2, palette.accent, if (dark) 0.11f else 0.14f)
+                    style == DesignStyle.Material3 -> palette.surface2
+                    else -> palette.surface
+                }
+                val shadow = if (chrome.dayElevation > 0.dp)
+                    Modifier.shadow(chrome.dayElevation, actionShape, clip = false) else Modifier
+                val border = if (!chrome.glass && chrome.divider)
+                    Modifier.border(1.dp, palette.divider, actionShape) else Modifier
+                Row(
+                    modifier = Modifier.widthIn(min = 48.dp, max = width).heightIn(min = 48.dp)
+                        .then(shadow).clip(actionShape).background(fill).then(border)
+                        .testTag(action.tag ?: if (primary) "chat_profile_return" else "chat_profile_quick_$index")
+                        .clickable(role = Role.Button, onClick = action.onClick)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(action.icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.accentInk)
+                    Text(action.label, color = palette.textPrimary, fontSize = 14.sp,
+                        fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+
+/** Profile-local accents built on the established design style, not an app-wide theme override. */
+internal data class ProfileInlineChrome(
+    val actionRadius: Dp,
+    val railRadius: Dp,
+    val dayElevation: Dp,
+    val divider: Boolean,
+    val glass: Boolean = false,
+)
+
+internal fun profileInlineChrome(style: DesignStyle, dark: Boolean): ProfileInlineChrome = when (style) {
+    DesignStyle.Material2 -> ProfileInlineChrome(8.dp, 10.dp, if (dark) 0.dp else 1.dp, divider = dark)
+    DesignStyle.Material3 -> ProfileInlineChrome(24.dp, 18.dp, 0.dp, divider = false)
+    DesignStyle.LiquidGlass -> ProfileInlineChrome(24.dp, 20.dp, 0.dp, divider = true, glass = true)
+    DesignStyle.Signature -> ProfileInlineChrome(10.dp, 12.dp, 0.dp, divider = true)
+    DesignStyle.Default -> ProfileInlineChrome(12.dp, 14.dp, 0.dp, divider = true)
+}
+
+internal fun profileInlineWrap(width: Dp, fontScale: Float): Boolean = width < 304.dp || fontScale >= 1.5f

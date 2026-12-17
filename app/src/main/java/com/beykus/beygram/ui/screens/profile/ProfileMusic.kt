@@ -22,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -36,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.beykus.beygram.R
+import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.domain.model.AutoDownloadRequest
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.ProfileAudio
@@ -50,7 +53,7 @@ import com.beykus.beygram.ui.components.BeyGramSheet
 import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.glassCard
 import com.beykus.beygram.ui.design.styledShape
-import com.beykus.beygram.ui.screens.playback.TrackArtwork
+import com.beykus.beygram.ui.theme.LocalBeyGramDarkTheme
 import com.beykus.beygram.ui.text.userMessage
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -108,8 +111,8 @@ internal fun ProfileMusicBar(
     val pauseLabel = stringResource(R.string.profile_music_pause)
     val playbackLabel = if (isPlaying) pauseLabel else playLabel
     val subtitle = if (tracks.size > 1) stringResource(R.string.profile_music_track_count, index + 1, tracks.size) else shown.performer
-    // The list also opens for a single track on the own profile, because a track is removed from there.
-    val canOpenList = own || tracks.size > 1
+    // Compact chat metadata opens the same playlist even for one track; legacy keeps its original click layout.
+    val canOpenList = compact || own || tracks.size > 1
 
     fun play(start: Int, pauseRequested: Boolean = false) {
         val queue = tracks.map { track ->
@@ -125,16 +128,12 @@ internal fun ProfileMusicBar(
     }
 
     if (compact) {
-        val state = remember(accountId, ownerId, shown.fileId, observeFile) { observeFile(shown.fileId) }
-        val file by state.collectAsStateWithLifecycle()
         CompactProfileMusicStrip(
             track = shown,
-            trackKey = trackKeys[index],
-            localAudioPath = file.localPath.takeIf { file.id == shown.fileId },
             playing = isPlaying,
             playbackLabel = playbackLabel,
-            listPosition = if (canOpenList) subtitle else null,
-            onOpenList = if (canOpenList) ({ listOpen = true }) else null,
+            listPosition = subtitle.takeIf { tracks.size > 1 }.orEmpty(),
+            onOpenList = { listOpen = true },
             onPlayPause = ::togglePlayback,
             modifier = modifier,
         )
@@ -214,6 +213,7 @@ internal fun ProfileMusicBar(
         own = own,
         accountId = accountId,
         playingKey = playback.activeKey,
+        plain = compact,
         onDismiss = { listOpen = false },
         onPlay = { position ->
             listOpen = false
@@ -228,67 +228,77 @@ internal fun ProfileMusicBar(
 @Composable
 private fun CompactProfileMusicStrip(
     track: ProfileAudio,
-    trackKey: String,
-    localAudioPath: String?,
     playing: Boolean,
     playbackLabel: String,
-    listPosition: String?,
-    onOpenList: (() -> Unit)?,
+    listPosition: String,
+    onOpenList: () -> Unit,
     onPlayPause: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = beyGramPalette()
-    val shape = styledShape(15.dp)
-    val listLabel = stringResource(R.string.profile_music_title)
+    val style = LocalDesignSystem.current.style
+    val dark = LocalBeyGramDarkTheme.current
+    val chrome = profileInlineChrome(style, dark)
+    val shape = styledShape(chrome.railRadius)
+    val noteShape = styledShape(if (style == DesignStyle.Material2) 8.dp else 10.dp)
+    val playShape = styledShape(chrome.actionRadius)
+    val listTitle = stringResource(R.string.profile_music_title)
+    val listLabel = stringResource(R.string.profile_music_open_list)
+    val largeText = LocalDensity.current.fontScale >= 1.5f
+    val railFill = when (style) {
+        DesignStyle.Material2 -> palette.surface
+        DesignStyle.Material3 -> palette.surface2
+        DesignStyle.LiquidGlass -> lerp(palette.surface, palette.surface2, if (dark) 0.32f else 0.50f)
+            .copy(alpha = if (dark) 0.94f else 0.90f)
+        DesignStyle.Signature -> lerp(palette.surface, palette.accent, if (dark) 0.07f else 0.05f)
+        DesignStyle.Default -> palette.surface
+    }
+    val railRim = if (chrome.glass) lerp(palette.divider, palette.accent, 0.20f) else palette.divider
+    val shadow = if (chrome.dayElevation > 0.dp) Modifier.shadow(chrome.dayElevation, shape, clip = false) else Modifier
     Row(
-        modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).background(palette.surface.copy(alpha = 1f))
-            .border(1.dp, palette.divider, shape).testTag(ProfileMusicRowTag)
-            .padding(start = 9.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
+        modifier.fillMaxWidth().heightIn(min = 54.dp).then(shadow).clip(shape).background(railFill)
+            .then(if (chrome.divider) Modifier.border(1.dp, railRim, shape) else Modifier)
+            .testTag(ProfileMusicRowTag).padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TrackArtwork(
-            artworkPath = null, audioPath = localAudioPath, modifier = Modifier.size(40.dp),
-            background = palette.surface2, tint = palette.accentInk,
-            symbolSize = 19.dp, cornerRadius = 9.dp, trackKey = trackKey, visualScope = trackKey,
-        )
-        Spacer(Modifier.width(10.dp))
-        val listControl = if (onOpenList != null) {
-            Modifier.testTag(ProfileMusicOpenListTag).heightIn(min = 48.dp)
-                .clickable(role = Role.Button, onClickLabel = listLabel, onClick = onOpenList)
-                .semantics { listPosition?.let { stateDescription = it } }
-        } else Modifier
         Row(
-            Modifier.weight(1f).then(listControl).padding(end = 4.dp),
+            Modifier.weight(1f).heightIn(min = 48.dp).clip(shape).testTag(ProfileMusicOpenListTag)
+                .clickable(role = Role.Button, onClickLabel = listLabel, onClick = onOpenList)
+                .semantics { if (listPosition.isNotBlank()) stateDescription = listPosition }
+                .padding(start = 5.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // A small local glyph, not a second artwork load or a simulated audio waveform.
+            Box(
+                Modifier.size(30.dp).clip(noteShape)
+                    .background(lerp(palette.surface, palette.accent, if (dark) 0.12f else 0.11f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.MusicNote, null, Modifier.size(16.dp), tint = palette.accentInk)
+            }
             Column(Modifier.weight(1f)) {
                 Text(
-                    track.trackTitle.ifBlank { listLabel }, color = palette.textPrimary,
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    track.trackTitle.ifBlank { listTitle }, color = palette.textPrimary,
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = if (largeText) 3 else 2, overflow = TextOverflow.Ellipsis,
                 )
                 if (track.performer.isNotBlank()) Text(
                     track.performer, color = palette.textSecondary, fontSize = 12.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    maxLines = if (largeText) 2 else 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (onOpenList != null) Icon(
-                Icons.Rounded.ChevronRight, null, tint = palette.textSecondary,
-                modifier = Modifier.padding(start = 3.dp).size(17.dp),
-            )
         }
-        IconButton(
-            onClick = onPlayPause,
-            modifier = Modifier.size(48.dp).testTag(ProfileMusicPlayTag),
-        ) {
+        IconButton(onClick = onPlayPause, modifier = Modifier.size(48.dp).testTag(ProfileMusicPlayTag)) {
             Box(
-                Modifier.size(36.dp).clip(CircleShape)
-                    .background(if (playing) palette.accentSoft else palette.surface2),
+                Modifier.size(34.dp).clip(playShape).background(
+                    lerp(palette.surface, palette.accent, if (playing) 0.22f else 0.13f)
+                ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, playbackLabel,
-                    tint = if (playing) palette.accentInk else palette.textPrimary,
-                    modifier = Modifier.size(23.dp),
+                    Modifier.size(20.dp), tint = palette.accentInk,
                 )
             }
         }
@@ -303,6 +313,7 @@ private fun ProfileMusicSheet(
     own: Boolean,
     accountId: String,
     playingKey: String?,
+    plain: Boolean,
     onDismiss: () -> Unit,
     onPlay: (Int) -> Unit,
     removeTrack: suspend (Int) -> Result<Unit>,
@@ -312,7 +323,7 @@ private fun ProfileMusicSheet(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var failure by remember { mutableStateOf<String?>(null) }
-    BeyGramSheet(onDismissRequest = onDismiss, scrollableContent = false) {
+    BeyGramSheet(onDismissRequest = onDismiss, scrollableContent = false, glassEligible = !plain) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Text(
                 stringResource(R.string.profile_music_title),
