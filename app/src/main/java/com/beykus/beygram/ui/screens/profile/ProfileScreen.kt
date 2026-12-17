@@ -294,7 +294,9 @@ fun ProfileScreen(
         val scrollState = rememberScrollState()
         var identityHeightPx by remember { mutableIntStateOf(0) }
         var detailViewportPx by remember { mutableIntStateOf(0) }
-        val detailViewport = with(LocalDensity.current) { detailViewportPx.takeIf { it > 0 }?.toDp() }
+        var detailWidthPx by remember { mutableIntStateOf(0) }
+        val detailDensity = LocalDensity.current
+        val detailViewport = with(detailDensity) { detailViewportPx.takeIf { it > 0 }?.toDp() }
         val collapseGeometry = remember(state.info?.id) { ProfileCollapseGeometry() }
         val sceneHeights = remember(state.info?.id) { ProfileSceneHeights() }
         val sceneDensity = LocalDensity.current.density
@@ -448,6 +450,9 @@ fun ProfileScreen(
             }
         }
         val horizonLayout = state.info != null && useChatProfileHorizon(chatHorizonEnabled, protectedContent, isOwnProfile, sceneC)
+        val paneWidth = with(detailDensity) { (detailWidthPx.takeIf { it > 0 } ?: sceneWindow.width).toDp() }
+        val persistentName = horizonLayout && showChatReturnAction && state.info?.kind == ProfileKind.Person &&
+            paneWidth < 360.dp && detailDensity.fontScale >= 1.5f
         val moveSecretToOverflow = horizonLayout && showChatReturnAction
         val toolbarComposable: @Composable () -> Unit = {
             val toolbarTint = if (sceneC) lerp(palette.textPrimary, Color.White, immersiveMix) else palette.textPrimary
@@ -486,6 +491,7 @@ fun ProfileScreen(
                 transition = profileTransition,
                 immersiveFraction = if (sceneC) ({ immersiveMix }) else null,
                 horizonTone = if (horizonLayout) chatProfileHeroTone(palette.screen, palette.accent) else null,
+                persistentProfileHeading = persistentName,
             ) {
                 if (!isOwnProfile) ChatInfoMenu(
                     canBlock = state.info?.kind in listOf(ProfileKind.Person, ProfileKind.Bot) && state.info?.isSelf != true,
@@ -504,7 +510,7 @@ fun ProfileScreen(
         }
         Box(
             Modifier.fillMaxSize().glassScreenBackground(design, palette.screen).windowInsetsPadding(chatProfilePaneInsets(horizonLayout))
-                .onSizeChanged { detailViewportPx = it.height }
+                .onSizeChanged { detailViewportPx = it.height; detailWidthPx = it.width }
                 .onGloballyPositioned { sceneHeights.windowTopPx = it.boundsInWindow().top.toInt() }
         ) {
         var toolbarHeightPx by remember { mutableIntStateOf(0) }
@@ -671,7 +677,10 @@ fun ProfileScreen(
                                     profileTransition.reportTitle(visualBounds, transitionFingerprint)
                                 }
                             }
-                            .semantics(mergeDescendants = true) { heading() }
+                            .then(
+                                if (persistentName) Modifier.clearAndSetSemantics {}
+                                else Modifier.semantics(mergeDescendants = true) { heading() },
+                            )
                         ) {
                             Text(
                                 info.profileTitleText(),
@@ -1074,6 +1083,7 @@ fun ProfileScreen(
                     title = info.profileTitleText(),
                     status = compactStatus.orEmpty(),
                     singleTitle = sceneC,
+                    preferCompactOverlayTitle = persistentName,
                     avatar = if (sceneC) null else ({
                         TelegramAvatar(info.initials, palette.accent, 112.dp, info.photo, observeFile, downloadFile,
                             Modifier.clearAndSetSemantics {})
@@ -1494,6 +1504,7 @@ internal fun ProfileCollapsingOverlay(
     title: String,
     status: String,
     singleTitle: Boolean = false,
+    preferCompactOverlayTitle: Boolean = false,
     avatar: (@Composable () -> Unit)?
 ) {
     val palette = beyGramPalette()
@@ -1532,7 +1543,7 @@ internal fun ProfileCollapsingOverlay(
         if (expandedTitle != null && compactTitle != null && title.isNotBlank()) {
             val expandedWidthDp = with(density) { expandedTitle.width.toDp() }
             val compactWidthDp = with(density) { compactTitle.width.toDp() }
-            Text(
+            if (!preferCompactOverlayTitle) Text(
                 text = title,
                 color = palette.textPrimary,
                 fontSize = 26.sp,
@@ -1552,7 +1563,9 @@ internal fun ProfileCollapsingOverlay(
                         transformOrigin = TransformOrigin(0f, 0f)
                     }
             )
-            if (!singleTitle) {
+            if (!singleTitle || preferCompactOverlayTitle) {
+                // In the narrow high-font profile the ellipsizing compact variant is the only
+                // moving name. Using its existing bounds avoids overprinting the expanded variant.
                 Text(
                     text = title,
                     color = palette.textPrimary,
@@ -1564,7 +1577,7 @@ internal fun ProfileCollapsingOverlay(
                         .widthIn(max = compactWidthDp)
                         .graphicsLayer {
                             val c = collapse()
-                            val crossfade = collapsingTextCrossfade(c)
+                            val crossfade = if (preferCompactOverlayTitle) 1f else collapsingTextCrossfade(c)
                             val scale = 26f / 17f + (1f - 26f / 17f) * c
                             val startLeft = expandedTitle.center.x - (compactTitle.width * (26f / 17f)) / 2f
                             translationX = startLeft + (compactTitle.left - startLeft) * c - overlayOrigin.x
@@ -1621,6 +1634,7 @@ internal fun ProfileToolbar(
     immersiveFraction: (() -> Float)? = null,
     /** Same route-local color as the top of the profile cover; never sets window colors. */
     horizonTone: Color? = null,
+    persistentProfileHeading: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val palette = beyGramPalette()
@@ -1671,7 +1685,18 @@ internal fun ProfileToolbar(
                 // One title slot: the static label ("Chat Info") fades out before the collapsing
                 // identity enters, and the compact two-line ChatTopBar-style identity is always
                 // measured in place so bounds are ready from frame 1 without layout jumps.
-                Box(Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                // A fixed semantics owner does not disappear or move focus when the drawn identity
+                // transfers between the expanded header, its overlay and the compact toolbar.
+                val headingSemantics = if (persistentProfileHeading) Modifier.semantics {
+                    heading()
+                    contentDescription = compactTitle
+                } else Modifier
+                val visualTitleSemantics = if (persistentProfileHeading) Modifier.clearAndSetSemantics {}
+                    else Modifier.semantics { heading() }
+                Box(
+                    Modifier.weight(1f).heightIn(min = 48.dp).then(headingSemantics),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
                     if (staticShown) Text(
                         title,
                         color = iconColor,
@@ -1689,7 +1714,7 @@ internal fun ProfileToolbar(
                             alpha = staticToolbarTitleAlpha(c)
                             translationY = -with(density) { 6.dp.toPx() } * windowProgress(c, 0f, 0.30f)
                         }
-                        .semantics { heading() }
+                        .then(visualTitleSemantics)
                 )
                 Row(
                     Modifier
@@ -1731,7 +1756,7 @@ internal fun ProfileToolbar(
                                         transition.reportToolbarTitle(bounds, transitionFingerprint)
                                     }
                                 }
-                                .semantics { heading() }
+                                .then(visualTitleSemantics)
                         )
                         if (!compactStatus.isNullOrBlank()) {
                             Text(

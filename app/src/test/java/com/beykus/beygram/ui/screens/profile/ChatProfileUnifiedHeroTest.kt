@@ -1,21 +1,36 @@
 package com.beykus.beygram.ui.screens.profile
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.beykus.beygram.R
 import com.beykus.beygram.canChangeChatProfileSound
+import com.beykus.beygram.data.appearance.AppearanceConfig
+import com.beykus.beygram.data.appearance.DesignStyle
+import com.beykus.beygram.data.appearance.ThemeMode
 import com.beykus.beygram.data.presence.LastSeenStyle
 import com.beykus.beygram.domain.UiText
 import com.beykus.beygram.domain.model.ChatPreview
@@ -24,6 +39,9 @@ import com.beykus.beygram.domain.model.ProfileInfo
 import com.beykus.beygram.domain.model.ProfileKind
 import com.beykus.beygram.domain.model.ProfilePresence
 import com.beykus.beygram.domain.model.ProfileState
+import com.beykus.beygram.ui.design.rememberDesign
+import com.beykus.beygram.ui.theme.BeyGramTheme
+import com.beykus.beygram.ui.theme.tokensFor
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -101,6 +119,53 @@ class ChatProfileUnifiedHeroTest {
         }
         overflow.performClick()
         compose.onNodeWithText(secretLabel).assertDoesNotExist()
+    }
+
+    @Test
+    fun narrowDoubleTextProfileKeepsOneHeadingOwnerAtEachSettledScrollPosition() {
+        val name = "Lena Volkova"
+        val profile = person.copy(
+            title = name,
+            status = ProfilePresence.Online,
+            bio = "Offline test profile",
+            phone = "+12025550146",
+            address = (1..28).joinToString("\n") { "Profile details row $it" },
+        )
+        val appearance = AppearanceConfig(mode = ThemeMode.Amoled, designStyle = DesignStyle.LiquidGlass)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 2f)) {
+                BeyGramTheme(darkTheme = true, tokens = tokensFor(appearance, systemDark = false), design = rememberDesign(appearance)) {
+                    Box(Modifier.width(320.dp).height(420.dp)) {
+                        ProfileScreen(
+                            state = ProfileState(profile), isOwnProfile = false,
+                            observeFile = { MutableStateFlow(MediaFileState(id = it)) }, downloadFile = {},
+                            onBack = {}, onRefresh = {}, onEdit = {}, setPhoto = { Result.success(Unit) },
+                            lastSeenStyle = LastSeenStyle.Relative, accountId = "fixture",
+                            protectedContent = false, chatHorizonEnabled = true, showChatReturnAction = true,
+                        )
+                    }
+                }
+            }
+        }
+        val nameMatch = hasContentDescription(name) or hasText(name)
+        val heading = compose.onNode(hasContentDescription(name) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val owner = heading.assertIsDisplayed().fetchSemanticsNode().id
+        val scroll = compose.onNode(hasScrollAction())
+        fun offset(): Float = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+        // Real settled profile scroll: expanded, three offsets within the measured
+        // header, then beyond the header at the end of the long profile content.
+        assertEquals(0f, offset(), 0.1f)
+        assertEquals(1, compose.onAllNodes(nameMatch).fetchSemanticsNodes().size)
+        for (dy in listOf(20f, 27f, 31f, 3_000f)) {
+            val previous = offset()
+            scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
+            compose.waitUntil(5_000) { offset() > previous }
+            compose.waitForIdle()
+            assertEquals(1, compose.onAllNodes(nameMatch).fetchSemanticsNodes().size)
+            assertEquals(owner, heading.assertIsDisplayed().fetchSemanticsNode().id)
+        }
+        assertTrue("The final gesture reached the compact title", offset() > 200f)
     }
 
     @Test
