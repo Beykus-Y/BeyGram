@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.session.PlaybackState as PlatformPlaybackState
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -2228,6 +2229,33 @@ object PlaybackEngine {
     fun togglePlayPause() = togglePlayPause(fromForegroundUi = false)
 
     internal fun togglePlayPauseFromUi() = togglePlayPause(fromForegroundUi = true)
+
+    /**
+     * Resolve an explicit screen queue pick against the actual transport, not its last composed snapshot.
+     * On Main, a stale Pause cannot stop a replacement or restart the old item. An explicit Play
+     * is idempotent while its item is loading/playing, and may deliberately start the requested queue.
+     */
+    internal fun controlQueueItemFromUi(
+        context: Context,
+        items: List<PlaybackItem>,
+        index: Int,
+        source: PlaybackQueueSource,
+        pauseRequested: Boolean,
+    ) {
+        if (Looper.myLooper() != Looper.getMainLooper() || activeAccountId != source.accountId) return
+        val requested = items.getOrNull(index)?.takeIf { it.accountId == source.accountId } ?: return
+        val state = _state.value
+        val current = state.item
+        val matches = current != null && current.accountId == requested.accountId && current.key == requested.key
+        val wantsAudio = !state.ended && (state.intentPlaying || state.playing)
+        if (pauseRequested) {
+            if (matches && wantsAudio) togglePlayPause(fromForegroundUi = true)
+        } else if (matches) {
+            if (!wantsAudio) togglePlayPause(fromForegroundUi = true)
+        } else {
+            playQueue(context, items, index, source)
+        }
+    }
 
     private fun togglePlayPause(fromForegroundUi: Boolean) {
         clearHeadsetSpeechPause()

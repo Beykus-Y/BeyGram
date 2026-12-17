@@ -111,14 +111,17 @@ internal fun ProfileMusicBar(
     // The list also opens for a single track on the own profile, because a track is removed from there.
     val canOpenList = own || tracks.size > 1
 
-    fun play(start: Int) {
+    fun play(start: Int, pauseRequested: Boolean = false) {
         val queue = tracks.map { track ->
             track.playbackItem(accountId, ownerId, observeFile(track.fileId).value.localPath.orEmpty())
         }
-        PlaybackEngine.playQueue(context, queue, start, PlaybackQueueSource(accountId, observeFile, downloadFile, autoDownloadFile))
+        val source = PlaybackQueueSource(accountId, observeFile, downloadFile, autoDownloadFile)
+        if (compact) PlaybackEngine.controlQueueItemFromUi(context, queue, start, source, pauseRequested)
+        else PlaybackEngine.playQueue(context, queue, start, source)
     }
     fun togglePlayback() {
-        if (playingIndex >= 0) PlaybackEngine.togglePlayPauseFromUi() else play(index)
+        if (compact) play(index, pauseRequested = isPlaying)
+        else if (playingIndex >= 0) PlaybackEngine.togglePlayPauseFromUi() else play(index)
     }
 
     if (compact) {
@@ -214,7 +217,8 @@ internal fun ProfileMusicBar(
         onDismiss = { listOpen = false },
         onPlay = { position ->
             listOpen = false
-            if (position == playingIndex) PlaybackEngine.togglePlayPauseFromUi() else play(position)
+            if (compact || position != playingIndex) play(position)
+            else PlaybackEngine.togglePlayPauseFromUi()
         },
         removeTrack = removeTrack,
         moveTrackToFront = moveTrackToFront
