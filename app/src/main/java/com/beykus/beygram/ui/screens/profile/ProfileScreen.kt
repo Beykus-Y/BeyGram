@@ -249,6 +249,8 @@ fun ProfileScreen(
         // compact toolbar identity and the title swaps in place of the static screen label (#999).
         val scrollState = rememberScrollState()
         var identityHeightPx by remember { mutableIntStateOf(0) }
+        var detailViewportPx by remember { mutableIntStateOf(0) }
+        val detailViewport = with(LocalDensity.current) { detailViewportPx.takeIf { it > 0 }?.toDp() }
         val collapseGeometry = remember(state.info?.id) { ProfileCollapseGeometry() }
         val sceneHeights = remember(state.info?.id) { ProfileSceneHeights() }
         val sceneDensity = LocalDensity.current.density
@@ -453,12 +455,27 @@ fun ProfileScreen(
         }
         Box(
             Modifier.fillMaxSize().glassScreenBackground(design, palette.screen).windowInsetsPadding(WindowInsets.safeDrawing)
+                .onSizeChanged { detailViewportPx = it.height }
                 .onGloballyPositioned { sceneHeights.windowTopPx = it.boundsInWindow().top.toInt() }
         ) {
         var toolbarHeightPx by remember { mutableIntStateOf(0) }
         val scrollBody: @Composable () -> Unit = {
             state.info?.let { info ->
-                val horizon = useChatProfileHorizon(chatHorizonEnabled, protectedContent, isOwnProfile || info.isSelf, sceneC)
+                val horizon = useChatProfileHorizon(chatHorizonEnabled, protectedContent, isOwnProfile, sceneC)
+                var horizonSection by rememberSaveable(accountId, info.id, protectedContent) {
+                    mutableStateOf<SharedMediaKind?>(null)
+                }
+                val renderAttachments: @Composable (Boolean) -> Unit = { withTabs ->
+                    if (sharedMessages != null) {
+                        SharedMediaSection(
+                            info.id, info.sharedCounts, sharedMessages, observeFile, downloadFile,
+                            confirmExport, messageRights, forwardMessage, chats, onContentOpened, onOpenMessage,
+                            autoDownloadFile = autoDownloadFile, access = attachments, onOpenMessageEntity = onOpenMessageEntity,
+                            loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository,
+                            showAttachmentTabs = withTabs, selectedKind = horizonSection, onSelectKind = if (withTabs) null else ({ kind -> horizonSection = kind }),
+                        )
+                    }
+                }
                 val identityModifier = if (sceneC || horizon) {
                     Modifier.fillMaxWidth()
                 } else Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
@@ -668,7 +685,7 @@ fun ProfileScreen(
                             avatar = avatarSlot, title = titleSlot,
                             status = statusSlot.takeUnless { compactStatus.isNullOrBlank() },
                             badges = badgesSlot.takeIf { info.isVerified || info.isPremium },
-                            primaryAction = actionSlot,
+                            primaryAction = actionSlot, viewportHeight = detailViewport,
                             onIdentityHeightPx = { identityHeightPx = it },
                         )
                     } else {
@@ -687,6 +704,15 @@ fun ProfileScreen(
                         if (info.isVerified || info.isPremium) {
                             badgesSlot()
                         }
+                    }
+                    if (horizon && sharedMessages != null) {
+                        ProfileAttachmentTabs(
+                            kinds = chatSharedKinds, selected = horizonSection, counts = info.sharedCounts,
+                            onSelect = { horizonSection = it }, compact = compactChatProfileAttachments(detailViewport),
+                        )
+                        // The selected section opens just below the strip in the same scroll owner.
+                        // With nothing selected this does not even create the paging host.
+                        if (horizonSection != null) renderAttachments(false)
                     }
                     Column(
                         Modifier.fillMaxWidth().then(
@@ -806,7 +832,7 @@ fun ProfileScreen(
                     onStars = onStars,
                     onGifts = { onGifts(info.id, true, info.title) }
                 )
-                if (profileGifts.isNotEmpty() && info.kind != ProfileKind.Group) {
+                if (profileGifts.isNotEmpty() && info.kind != ProfileKind.Group && (isOwnProfile || !info.isSelf)) {
                     ProvideGiftFileAccess(GiftFileAccess(observeFile, downloadFile)) {
                         ProfileGiftsShowcase(
                             gifts = profileGifts,
@@ -832,7 +858,7 @@ fun ProfileScreen(
                 }
                 if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
                 chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
-                if (sharedMessages != null) SharedMediaSection(info.id, info.sharedCounts, sharedMessages, observeFile, downloadFile, confirmExport, messageRights, forwardMessage, chats, onContentOpened, onOpenMessage, autoDownloadFile = autoDownloadFile, access = attachments, onOpenMessageEntity = onOpenMessageEntity, loadForwardTopics = loadForwardTopics, forwardToTopic = forwardToTopic, recipientRepository = recipientRepository)
+                if (!horizon && sharedMessages != null) renderAttachments(true)
             }
             // Hidden tabs are local navigation, not profile data. Keep their escape hatch available
             // when the profile is still loading or when its network refresh could not fill in info.
@@ -935,7 +961,9 @@ fun ProfileScreen(
                 toolbarComposable()
             }
             state.info?.let { info ->
-                if (profileGifts.isNotEmpty() && info.kind != ProfileKind.Group && info.kind != ProfileKind.Channel) {
+                if (profileGifts.isNotEmpty() && info.kind != ProfileKind.Group && info.kind != ProfileKind.Channel &&
+                    (isOwnProfile || !info.isSelf)
+                ) {
                     ProvideGiftFileAccess(GiftFileAccess(observeFile, downloadFile)) {
                         ProfileHeaderPinnedGifts(
                             gifts = profileGifts,

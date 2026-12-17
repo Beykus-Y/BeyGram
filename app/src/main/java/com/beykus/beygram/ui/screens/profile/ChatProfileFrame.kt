@@ -30,13 +30,17 @@ import com.beykus.beygram.ui.design.styledShape
 /** Measured in the actual detail pane, not the full Android window. Text and actions are never height-clamped. */
 internal data class ChatProfileHorizonGeometry(val avatar: Dp, val artworkHeight: Dp, val sideInset: Dp)
 
-internal fun chatProfileHorizonGeometry(width: Dp, fontScale: Float): ChatProfileHorizonGeometry = when {
+internal fun compactChatProfileAttachments(viewportHeight: Dp?): Boolean =
+    viewportHeight != null && viewportHeight < 480.dp
+
+internal fun chatProfileHorizonGeometry(width: Dp, fontScale: Float, viewportHeight: Dp? = null): ChatProfileHorizonGeometry = when {
+    compactChatProfileAttachments(viewportHeight) -> ChatProfileHorizonGeometry(88.dp, 62.dp, 12.dp)
     width < 360.dp || fontScale >= 1.3f -> ChatProfileHorizonGeometry(88.dp, 73.dp, 12.dp)
     width >= 480.dp -> ChatProfileHorizonGeometry(96.dp, 94.dp, 20.dp)
     else -> ChatProfileHorizonGeometry(92.dp, 84.dp, 16.dp)
 }
 
-/** Unknown is not equivalent to allowed. Own/member profiles and the separate reveal experiment stay unchanged. */
+/** Only a verified chat entry opts in; Settings My Profile, members and the photo experiment stay unchanged. */
 internal fun useChatProfileHorizon(requested: Boolean, protectedContent: Boolean?, own: Boolean, photoScene: Boolean): Boolean =
     requested && protectedContent == false && !own && !photoScene
 
@@ -52,6 +56,7 @@ internal fun ChatProfileFrame(
     badges: (@Composable () -> Unit)?,
     primaryAction: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
+    viewportHeight: Dp? = null,
     onIdentityHeightPx: (Int) -> Unit = {},
 ) {
     val palette = beyGramPalette()
@@ -60,10 +65,11 @@ internal fun ChatProfileFrame(
     val coverShape = styledShape(18.dp)
     val shelfShape = styledShape(16.dp)
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-        val geometry = chatProfileHorizonGeometry(maxWidth, fontScale)
+        val geometry = chatProfileHorizonGeometry(maxWidth, fontScale, viewportHeight)
+        val short = compactChatProfileAttachments(viewportHeight)
         Column(
             Modifier.widthIn(max = 468.dp).fillMaxWidth()
-                .padding(start = geometry.sideInset, end = geometry.sideInset, top = 6.dp, bottom = 10.dp),
+                .padding(start = geometry.sideInset, end = geometry.sideInset, top = if (short) 2.dp else 6.dp, bottom = if (short) 6.dp else 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(

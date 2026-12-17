@@ -2833,7 +2833,8 @@ internal fun BeyGramAppContent(
         val forwardArchivedChats by repository.archivedChats.collectAsStateWithLifecycle()
         val selectedChat by remember(repository, selectedChatId) { repository.observeChat(selectedChatId) }.collectAsStateWithLifecycle()
         // Chat information includes shared media; a protected chat must stay out of screenshots here too.
-        val chatInfoProtection = selectedChat?.let { it.isSecret || it.hasProtectedContent }
+        val verifiedChat = selectedChat?.takeIf { it.id == selectedChatId }
+        val chatInfoProtection = verifiedChat?.let { it.isSecret || it.hasProtectedContent }
         val chatInfoSecure = chatInfoProtection == true
         DisposableEffect(chatInfoSecure) {
             if (chatInfoSecure) changeSecureScreenClaims(1)
@@ -2887,9 +2888,11 @@ internal fun BeyGramAppContent(
         var chatShowcaseGifts by remember(selectedAccountId, selectedChatId) {
             mutableStateOf(emptyList<com.beykus.beygram.domain.model.ReceivedGiftItem>())
         }
-        LaunchedEffect(selectedAccountId, selectedChatId, info.info?.kind) {
+        LaunchedEffect(selectedAccountId, selectedChatId, chatInfoProtection, info.info?.kind, info.info?.isSelf) {
             val targetInfo = info.info
-            if (targetInfo != null && (targetInfo.kind == com.beykus.beygram.domain.model.ProfileKind.Person || targetInfo.kind == com.beykus.beygram.domain.model.ProfileKind.Bot)) {
+            if (chatInfoProtection == false && targetInfo != null && !targetInfo.isSelf &&
+                (targetInfo.kind == com.beykus.beygram.domain.model.ProfileKind.Person || targetInfo.kind == com.beykus.beygram.domain.model.ProfileKind.Bot)
+            ) {
                 chatShowcaseGifts = loadProfileShowcaseGifts(repository, targetInfo.id)
             } else {
                 chatShowcaseGifts = emptyList()
@@ -2903,7 +2906,7 @@ internal fun BeyGramAppContent(
                 accountId = selectedAccountId,
                 onMembers = { if (info.info?.canListMembers == true) routeName = AppRoute.ChatMembers.name },
                 onManage = { routeName = AppRoute.ChatManagement.name },
-                chatLibrary = if (selectedChat == null || chatInfoSecure) null else ChatLibraryLink(selectedAccountId, openChatMusic),
+                chatLibrary = if (chatInfoProtection != false) null else ChatLibraryLink(selectedAccountId, openChatMusic),
                 onStatistics = if (canOpenGroupStatistics(info.info)) {
                     {
                         statisticsReturnRouteName = AppRoute.ChatInfo.name
@@ -2959,9 +2962,9 @@ internal fun BeyGramAppContent(
                     chatBackRouteName = AppRoute.Chats.name
                     routeName = AppRoute.Chat.name
                 },
-                profileGifts = chatShowcaseGifts,
+                profileGifts = chatShowcaseGifts.takeIf { chatInfoProtection == false && info.info?.isSelf == false }.orEmpty(),
                 showChatReturnAction = true,
-                chatHorizonEnabled = true)
+                chatHorizonEnabled = verifiedChat != null)
         }
     }
 

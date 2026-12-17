@@ -24,7 +24,18 @@ class ChatProfileHorizonGeometryTest {
     }
 
     @Test
-    fun coverNeverOverridesUnknownProtectedOwnOrExperimentalPhotoScenes() {
+    fun shortAfterInsetsSelectsCompactAttachmentChromeAndTheShortestCover() {
+        assertTrue(compactChatProfileAttachments(479.dp))
+        assertFalse(compactChatProfileAttachments(480.dp))
+        assertFalse(compactChatProfileAttachments(null))
+        val short = chatProfileHorizonGeometry(600.dp, 1f, 450.dp)
+        val tall = chatProfileHorizonGeometry(600.dp, 1f, 600.dp)
+        assertTrue(short.artworkHeight < tall.artworkHeight)
+        assertEquals(88.dp, short.avatar)
+    }
+
+    @Test
+    fun coverNeverOverridesUnknownProtectedSettingsOwnOrExperimentalPhotoScenes() {
         assertTrue(useChatProfileHorizon(true, false, own = false, photoScene = false))
         assertFalse(useChatProfileHorizon(true, true, own = false, photoScene = false))
         assertFalse(useChatProfileHorizon(true, null, own = false, photoScene = false))

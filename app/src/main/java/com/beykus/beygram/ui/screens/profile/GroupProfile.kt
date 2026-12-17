@@ -105,13 +105,16 @@ internal fun GroupProfileScreen(
     chatHorizonEnabled: Boolean = false,
 ) {
     val palette = beyGramPalette()
-    val horizon = useChatProfileHorizon(chatHorizonEnabled, protectedContent, own = info.isSelf, photoScene = false)
+    // This screen is only reached from a chat or non-self group detail, never Settings My Profile.
+    val horizon = useChatProfileHorizon(chatHorizonEnabled, protectedContent, own = false, photoScene = false)
     val attachments = ProfileAttachmentAccess.fromProtected(protectedContent)
     val design = LocalDesignSystem.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var headerHeightPx by remember { mutableIntStateOf(0) }
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
+    val viewportHeight = with(LocalDensity.current) { viewportHeightPx.takeIf { it > 0 }?.toDp() }
     // Прокрутку читаем только при рисовании: иначе каждый кадр прокрутки перекомпоновывал бы весь экран.
     val collapse = remember { derivedStateOf { collapseFraction(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, headerHeightPx) } }
     val collapseGeometry = remember(info.id) { ProfileCollapseGeometry() }
@@ -140,7 +143,10 @@ internal fun GroupProfileScreen(
     if (window != null) LaunchedEffect(window, nearEnd, window.messages.size, window.hasOlder) {
         if (nearEnd && window.hasOlder) window.loadOlder()
     }
-    Box(Modifier.fillMaxSize().glassScreenBackground(design, palette.screen).windowInsetsPadding(WindowInsets.safeDrawing)) {
+    Box(
+        Modifier.fillMaxSize().glassScreenBackground(design, palette.screen).windowInsetsPadding(WindowInsets.safeDrawing)
+            .onSizeChanged { viewportHeightPx = it.height }
+    ) {
     Column(Modifier.fillMaxSize()) {
         GroupProfileToolbar(title, collapse, info, compactStatus, observeFile, downloadFile, collapseGeometry = collapseGeometry, onBack = onBack, onDelete = onDelete, onDeleted = onDeleted, profileTransition = profileTransition)
         if (state.isLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -254,7 +260,7 @@ internal fun GroupProfileScreen(
                         avatar = avatarSlot, title = titleSlot,
                         status = statusSlot.takeIf { compactStatus.isNotBlank() },
                         badges = badgeSlot.takeIf { info.isVerified || info.isPremium },
-                        primaryAction = actionSlot, modifier = header,
+                        primaryAction = actionSlot, modifier = header, viewportHeight = viewportHeight,
                     )
                 } else {
                     Column(
@@ -281,6 +287,7 @@ internal fun GroupProfileScreen(
                     ProfileAttachmentTabs(
                         kinds = tabs.map { it.kind }, selected = activeTab?.kind, counts = info.sharedCounts,
                         modifier = Modifier.background(palette.screen),
+                        compact = compactChatProfileAttachments(viewportHeight),
                         onSelect = { kind ->
                             val tab = tabs.firstOrNull { it.kind == kind }
                             if (tab != null && activeTab != tab) {
