@@ -1,0 +1,77 @@
+"""Assert real UI bounds, independent targets, and visible profile music states on Android."""
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+path, w, h, cmd, *args = sys.argv[1:]
+width, height = int(w), int(h)
+pkg = "com.beykus.beygram.dev"
+root = ET.parse(path).getroot()
+nodes = [node for node in root.iter("node") if node.get("package")==pkg]
+parents = {child:parent for parent in root.iter() for child in list(parent)}
+
+def labels(n):
+    return tuple(n.get(k,"") for k in ("text","content-desc"))
+
+def bbox(n):
+    b = tuple(map(int,re.findall(r"\d+",n.get("bounds",""))))
+    if len(b)!=4:
+        return None
+    l,t,r,d=b
+    return b if 0<=l<r<=width and 0<=t<d<=height else None
+
+def matching(target, partial=False):
+    for n in nodes:
+        if bbox(n) is None:
+            continue
+        if n.get("resource-id")==target or n.get("resource-id","").endswith(":id/"+target):
+            yield n
+        elif (any(target in v for v in labels(n)) if partial else target in labels(n)):
+            yield n
+
+def boxes(target, partial=False):
+    return {bbox(n) for n in matching(target, partial)}
+
+def single(target, partial=False):
+    found=boxes(target,partial)
+    assert len(found)==1,(target,found)
+    return found.pop()
+
+def center(b):
+    l,t,r,d=b
+    return ((l+r)//2,(t+d)//2)
+
+def action(n):
+    while n is not None and n.get("clickable")!="true":
+        n=parents.get(n)
+    return n if n is not None and bbox(n) and n.get("enabled")=="true" else None
+
+if cmd=="point":
+    print(*center(single(args[0])))
+elif cmd=="contains":
+    assert boxes(args[0],True), args
+elif cmd=="contains-point":
+    rows={bbox(row) for n in matching(args[0],True) if (row:=action(n)) is not None}
+    assert len(rows)==1,(args,rows)
+    print(*center(rows.pop()))
+elif cmd in ("absent","not-contains"):
+    assert not any(boxes(x,cmd=="not-contains") for x in args), args
+elif cmd=="wanted":
+    text,tag=args
+    found=list(matching(tag))
+    assert len(found)==1 and action(found[0]) is not None,(tag,found)
+    assert any(text in labels(n) for n in found[0].iter("node")),(tag,text)
+elif cmd=="geometry":
+    kind,back,*attachments=args
+    back_y=center(single(back))[1]
+    row_box=single("profile_music_play")
+    list_box=single("profile_music_list")
+    play_y=center(row_box)[1]
+    list_y=center(list_box)[1]
+    assert kind=="compact" and back_y<min(play_y,list_y), (back_y,play_y,list_y)
+    assert row_box[0]>=list_box[2], (row_box,list_box)
+    portal_y=[center(single(label))[1] for label in attachments]
+    assert max(play_y,list_y) < min(portal_y), (play_y,list_y,portal_y)
+    print(f"width={width} height={height} return_y={back_y} play_y={play_y} list_y={list_y} attachment_y={portal_y}")
+else:
+    raise SystemExit("unknown assertion")

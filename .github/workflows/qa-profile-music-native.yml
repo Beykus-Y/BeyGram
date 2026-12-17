@@ -1,0 +1,34 @@
+name: Verify the profile music strip on Android
+on:
+  push:
+    branches: ['qa/profile-music-native-proof']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      SDK: '34'
+    steps:
+      - name: Check out the isolated proof workflow
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify the pinned CI debug APK and source tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/qa/profile-music-native/fetch-apk.sh
+      - name: Compare profile placements and use the real local player
+        run: bash .github/qa/profile-music-native/run-native.sh
+      - name: Retain original full frames and native logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: profile-music-native-api-34
+          path: proof/
+          retention-days: 7
+          if-no-files-found: error
