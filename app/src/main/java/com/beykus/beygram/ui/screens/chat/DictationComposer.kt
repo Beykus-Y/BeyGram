@@ -789,12 +789,12 @@ internal fun DictationPrimaryVoiceSend(ui: DictationUiState, blocked: Boolean = 
 
 /** Draw the normal composer send face with a small audio cue; semantics remain “send voice message”. */
 @Composable
-internal fun DictationVoiceSendControlFace(canSend: Boolean) {
+internal fun DictationVoiceSendControlFace(canSend: Boolean, busy: Boolean = false) {
     val design = LocalDesignSystem.current
     val palette = beyGramPalette()
     val indicatorTint = if (design.usesGlassPanels || !design.composerTonal) palette.onAccent else palette.accentInk
     Box(Modifier.size(ComposerButtonSize), contentAlignment = Alignment.Center) {
-        SendControlFace(busy = false, canSend = canSend, editing = false)
+        SendControlFace(busy = busy, canSend = canSend, editing = false)
         Icon(
             Icons.Rounded.GraphicEq,
             contentDescription = null,

@@ -195,8 +195,7 @@ internal fun rememberComposerDictation(
 /** One inline dictation session for the current chat/topic/language; the composer owns the visible controls. */
 internal class ChatDictation(
     val ui: State<DictationUiState>,
-    val start: (() -> Unit)?,
-    /** Opt-in voice-note capture sharing its one PCM source with TinyASR. */
+    /** Voice-note capture sharing its one PCM source with TinyASR; available only when the model is ready. */
     val startVoiceNote: (() -> Unit)?,
     val pause: () -> Unit,
     val resume: () -> Unit,
@@ -206,7 +205,6 @@ internal class ChatDictation(
     val insertPartial: () -> Unit,
     val editText: (String) -> Unit = {},
     val acceptText: () -> Boolean = { false },
-    val entryStatus: Int? = null,
 )
 
 internal class DictationChatBack(
@@ -366,15 +364,10 @@ internal fun rememberChatDictation(
     }
     var permissionPending by remember { mutableStateOf(false) }
     var pendingVoiceNoteStart by remember { mutableStateOf(false) }
-    var entryStatus by remember(session) { mutableStateOf(R.string.bg_speech_model_checking) }
+    var modelReady by remember(session) { mutableStateOf(false) }
     LaunchedEffect(session, enabled) {
         if (enabled) {
-            val check = session.inspectSetup()
-            entryStatus = when {
-                check == null -> R.string.bg_speech_model_ready
-                check.modelAvailable -> R.string.bg_speech_model_needs_download
-                else -> check.failure ?: R.string.bg_speech_model_missing
-            }
+            modelReady = session.inspectSetup() == null
         }
     }
     val permissionRequest = remember { PendingDictationPermissionStart() }
@@ -446,7 +439,7 @@ internal fun rememberChatDictation(
         ) abandonTarget()
     }
     LaunchedEffect(setup?.readyToStart) {
-        if (setup?.readyToStart == true) entryStatus = R.string.bg_speech_model_ready
+        if (setup?.readyToStart == true) modelReady = true
     }
     if (setup != null) {
         DictationSetupDialog(
@@ -460,21 +453,14 @@ internal fun rememberChatDictation(
             },
         )
     }
-    fun requestStart() {
-        if (session.ui.value.isActive || setup != null || !canCapture() || permissionPending) return
-        onStartRequested()
-        session.start(onReady = { requestMicrophone() })
-    }
     fun requestVoiceNote() {
         if (session.ui.value.isActive || setup != null || !canCapture() || permissionPending) return
         onStartRequested()
         requestMicrophone(voiceNote = true)
     }
-    val start: (() -> Unit)? = if (enabled && composerAvailable) ::requestStart else null
-    val startVoiceNote: (() -> Unit)? = if (enabled && composerAvailable) ::requestVoiceNote else null
+    val startVoiceNote: (() -> Unit)? = if (enabled && composerAvailable && modelReady) ::requestVoiceNote else null
     ChatDictation(
         ui = session.ui,
-        start = start,
         startVoiceNote = startVoiceNote,
         pause = session::pause,
         resume = session::resume,
@@ -487,6 +473,5 @@ internal fun rememberChatDictation(
         insertPartial = session::reviewPartial,
         editText = session::editReviewedText,
         acceptText = session::acceptReviewedText,
-        entryStatus = entryStatus,
     )
 }
