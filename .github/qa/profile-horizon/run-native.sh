@@ -120,7 +120,10 @@ PY
 show_logs() { adb logcat -d -s 'BGProfileFixture:I' 'AndroidRuntime:E' '*:S'; }
 assert_crash_free() {
   adb logcat -d -b crash > proof/check-crashes.txt
-  ! grep -Eq 'FATAL EXCEPTION|AndroidRuntime.*Process:' proof/check-crashes.txt
+  if grep -Eq 'FATAL EXCEPTION|AndroidRuntime.*Process:' proof/check-crashes.txt; then
+    echo "Android crashed during the synthetic profile controls" >&2
+    return 1
+  fi
 }
 start() {
   local kind="$1" mode="$2" hero="$3" locale="${4:-ru-RU}"
@@ -159,6 +162,27 @@ install_exact() {
 assert_primary() {
   node 'Медиа' >/dev/null; node 'Файлы' >/dev/null; node 'Ссылки' >/dev/null
 }
+first_viewport_receipt() {
+  local scenario="$1" return_label="$2" action media files links
+  action="$(node "$return_label" | awk '{print $2}')"
+  media="$(node 'Медиа' | awk '{print $2}')"
+  files="$(node 'Файлы' | awk '{print $2}')"
+  links="$(node 'Ссылки' | awk '{print $2}')"
+  if ! (test "$media" -gt "$action" && test "$files" -gt "$action" && test "$links" -gt "$action" &&
+    test "$media" -lt "$height" && test "$files" -lt "$height" && test "$links" -lt "$height"); then
+    echo "Attachment actions are not all in the initial viewport after the return button" >&2
+    return 1
+  fi
+  python3 - "$xml" "$return_label" <<'PY'
+import sys, xml.etree.ElementTree as ET
+xml, label = sys.argv[1:]
+bounds = {n.get('bounds') for n in ET.parse(xml).iter('node')
+          if label in (n.get('text'), n.get('content-desc')) and n.get('bounds')}
+assert len(bounds) == 1, (label, bounds)
+PY
+  printf '%s return_center_y=%s media_y=%s files_y=%s links_y=%s initial_viewport=%s x %s\n' \
+    "$scenario" "$action" "$media" "$files" "$links" "$width" "$height" >> proof/first-viewport.txt
+}
 assert_no_attachment_search() {
   show_logs > "$RUNNER_TEMP/profile-log.txt"
   if grep -F 'attachment kind=' "$RUNNER_TEMP/profile-log.txt"; then
@@ -168,15 +192,13 @@ assert_no_attachment_search() {
 }
 size 720 1560 1.0
 
-if [[ "$SDK" = 34 ]]; then
-  install_exact baseline
-  start group Dark false
-  enter "$group"
-  node 'Перейти в чат' >/dev/null
-  shot group-exact-aggregate-baseline
-  assert_crash_free
-  adb uninstall "$pkg"
-fi
+install_exact baseline
+start group Dark false
+enter "$group"
+node 'Перейти в чат' >/dev/null
+shot group-exact-aggregate-baseline
+assert_crash_free
+adb uninstall "$pkg"
 
 install_exact candidate
 start group Dark true
@@ -188,7 +210,9 @@ shot group-horizon-dark
 tap "$(seek 'Медиа')"
 show_logs > "$RUNNER_TEMP/explicit-media.txt"
 test "$(grep -c 'attachment kind=Media anchor=0 newer=false' "$RUNNER_TEMP/explicit-media.txt")" -eq 1
-! grep -Eq 'attachment kind=(Files|Links)' "$RUNNER_TEMP/explicit-media.txt"
+if grep -Eq 'attachment kind=(Files|Links)' "$RUNNER_TEMP/explicit-media.txt"; then
+  echo "unselected attachment category was queried" >&2; exit 1
+fi
 dump
 shot group-horizon-media
 tap "$(seek 'Файлы')"
@@ -218,16 +242,44 @@ if [[ "$SDK" = 34 ]]; then
     start user Light "$hero"
     enter "$personal"
     node 'Перейти в чат' >/dev/null
+    if [[ "$hero" = true ]]; then
+      assert_primary
+      assert_no_attachment_search
+      first_viewport_receipt generic-dm 'Перейти в чат'
+    fi
     shot "dm-$tag-light"
     start channel Amoled "$hero"
     enter "$channel"
     node 'Перейти в канал' >/dev/null
+    if [[ "$hero" = true ]]; then
+      assert_primary
+      assert_no_attachment_search
+      first_viewport_receipt generic-channel 'Перейти в канал'
+    fi
     shot "channel-$tag-amoled"
   done
   start self Light true
   dump
   check_absent 'Перейти в чат' 'Перейти в канал'
-  shot self-unchanged-control
+  shot self-settings-origin-control
+  start saved Light true
+  enter 'Избранное'
+  node 'Перейти в чат' >/dev/null
+  assert_primary
+  assert_no_attachment_search
+  first_viewport_receipt saved-chat-origin 'Перейти в чат'
+  check_absent 'Секретный чат' 'Отправить подарок' 'Подарить подарок'
+  shot self-chat-origin-horizon
+  # The overflow may offer the ordinary chat delete action, but not foreign-peer actions.
+  if point="$(node 'Ещё' 'Меню')"; then
+    tap "$point"
+    dump
+    check_absent 'Заблокировать' 'Разблокировать' 'Пожаловаться' 'Жалоба'
+    adb shell input keyevent KEYCODE_BACK
+  fi
+  tap "$(seek 'Перейти в чат')"
+  dump
+  node 'Успею до обеда.' >/dev/null
   assert_crash_free
 
   start group Dark true
@@ -257,24 +309,48 @@ PY
   line same_fixture_dm_channel_self_and_screenrecord_pass
 fi
 
-start protected Light true
-enter "$group"
-tap "$(seek 'Медиа')"
-tap "$(seek 'Открыть в чате')"
-dump
-node 'Сообщение 401' >/dev/null
-show_logs > proof/protected-callbacks-only.txt
-grep -F 'canonical chat=201 message=401 topic=51' proof/protected-callbacks-only.txt >/dev/null
-! grep -Eq 'inline content opened|viewer rights|download file=|FATAL EXCEPTION' proof/protected-callbacks-only.txt
-assert_crash_free
-line protected_canonical_only_no_sensitive_capture_pass
-
-start unknown Light true
-enter "$group"
-check_absent 'Медиа' 'Файлы' 'Ссылки' 'Все участники'
-assert_no_attachment_search
-assert_crash_free
-line unknown_no_member_or_attachment_query_no_sensitive_capture_pass
+guard_protected() {
+  local fixture="$1" title="$2" id="$3"
+  start "$fixture" Light true
+  enter "$title"
+  assert_no_attachment_search
+  tap "$(seek 'Медиа')"
+  tap "$(seek 'Открыть в чате')"
+  dump
+  node 'Сообщение 401' >/dev/null
+  show_logs > "$RUNNER_TEMP/protected-$fixture.txt"
+  grep -F "canonical chat=$id message=401 topic=51" "$RUNNER_TEMP/protected-$fixture.txt" \
+    >> proof/protected-callbacks-only.txt
+  if grep -Eq 'inline content opened|viewer rights|download file=|FATAL EXCEPTION' "$RUNNER_TEMP/protected-$fixture.txt"; then
+    echo "Restricted fixture produced an unexpected callback" >&2
+    return 1
+  fi
+  assert_crash_free
+  line "$fixture canonical_only_no_sensitive_capture_pass"
+}
+guard_unknown() {
+  local fixture="$1" title="$2"
+  start "$fixture" Light true
+  enter "$title"
+  local i
+  for i in 1 2 3; do
+    check_absent 'Медиа' 'Файлы' 'Ссылки' 'Вложения' 'Все участники' 'Открыть в чате'
+    adb shell input swipe "$((width / 2))" "$((height * 4 / 5))" "$((width / 2))" "$((height / 3))" 350
+    sleep .8
+    dump
+  done
+  assert_no_attachment_search
+  assert_crash_free
+  line "$fixture no_member_or_attachment_query_no_sensitive_capture_pass"
+}
+guard_protected protected "$group" 201
+guard_unknown unknown "$group"
+if [[ "$SDK" = 34 ]]; then
+  guard_protected protected-user "$personal" 203
+  guard_protected protected-channel "$channel" 202
+  guard_unknown unknown-user "$personal"
+  guard_unknown unknown-channel "$channel"
+fi
 
 start revoked Dark true
 enter "$group"
@@ -285,9 +361,27 @@ check_absent 'Анна Орлова' 'Владелец' 'Администрат�
 show_logs > proof/revoked-callbacks-only.txt
 grep -F 'members authorization revoked' proof/revoked-callbacks-only.txt >/dev/null
 test "$(grep -c 'members offset=0 allowed=true' proof/revoked-callbacks-only.txt)" -eq 1
-! grep -F 'allowed=false' proof/revoked-callbacks-only.txt
+if grep -Fq 'allowed=false' proof/revoked-callbacks-only.txt; then
+  echo "Denied membership unexpectedly started paging" >&2; exit 1
+fi
 assert_crash_free
 line member_permission_revocation_pass
+
+size 1280 720 1.0
+for short in group user; do
+  title="$group"
+  [[ "$short" = group ]] || title="$personal"
+  start "$short" Light true
+  enter "$title"
+  check_absent 'Медиа' 'Файлы' 'Ссылки' 'Другие вложения'
+  tap "$(seek 'Вложения')"
+  dump
+  assert_primary
+  assert_no_attachment_search
+  shot "$short-wide-short-selector"
+  assert_crash_free
+done
+line wide_short_group_and_generic_selector_pass
 
 size 640 1136 1.65
 start group Light true de-DE
@@ -299,4 +393,4 @@ shot group-compact-165-de-selector
 assert_crash_free
 line german_compact_165_selector_pass
 
-printf 'PROFILE_HORIZON_NATIVE_PASS api=%s protocol=1\n' "$SDK" | tee -a proof/scenarios.txt
+printf 'PROFILE_HORIZON_NATIVE_PASS api=%s protocol=2\n' "$SDK" | tee -a proof/scenarios.txt

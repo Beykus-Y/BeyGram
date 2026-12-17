@@ -53,7 +53,7 @@ PY
   jq -c --arg case "$scenario" '. + {case:$case}' <<< "$row" >> proof/source.ndjson
 }
 
-if [[ "$SDK" = "34" ]]; then fetch_one baseline; fi
+fetch_one baseline
 fetch_one candidate
 echo "HORIZON_APK_DIR=$tmp" >> "$GITHUB_ENV"
 echo "fixture=synthetic local profiles and assets only; no Telegram account or guest network" >> proof/source.txt
