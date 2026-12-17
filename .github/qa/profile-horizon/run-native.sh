@@ -388,10 +388,84 @@ line wide_short_group_and_generic_selector_pass
 size 640 1136 1.65
 start group Light true de-DE
 enter "$group"
-tap "$(seek 'Anhänge')"
+show_logs > proof/german-compact-localization.txt
+grep -F 'localized Activity context and theme verified: de-DE' proof/german-compact-localization.txt >/dev/null
+font="$(adb shell settings get system font_scale | tr -d '\r')"
+test "$font" = 1.65
+printf 'api=%s locale=de-DE font_scale=%s requested_screen=%sx%s\n' "$SDK" "$font" "$width" "$height" > proof/german-compact-scenario.txt
 dump
-node 'Medien' >/dev/null; node 'Dateien' >/dev/null; node 'Links' >/dev/null
-shot group-compact-165-de-selector
+shot group-compact-165-de-before
+anchor="$(seek 'Anhänge')"
+tap "$anchor"
+
+# The system's accessibility tree contains the actual popup, not the underlying profile.
+# Check native visible clickable rows (or climb to their clickable, enabled menu item parent).
+german_menu_snapshot() {
+  python3 - "$xml" <<'PY'
+import re, sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+parents = {child: parent for parent in root.iter() for child in list(parent)}
+def box(node):
+    if node is None:
+        return None
+    v = tuple(map(int, re.findall(r'\d+', node.get('bounds', ''))))
+    return v if len(v)==4 and 0<=v[0]<v[2]<=640 and 0<=v[1]<v[3]<=1136 else None
+for label in ('Medien', 'Dateien', 'Links'):
+    for node in root.iter('node'):
+        if (node.get('package') != 'com.beykus.beygram.dev' or label not in
+                (node.get('text',''), node.get('content-desc','')) or box(node) is None):
+            continue
+        row = node
+        while row is not None and row.get('clickable') != 'true':
+            row = parents.get(row)
+        row_box = box(row)
+        if row_box and row.get('enabled') == 'true':
+            l,t,r,b = row_box
+            print(f'visible {label} {(l+r)//2} {(t+b)//2}')
+seen = ('Medien', 'Dateien', 'Links')
+for node in root.iter('node'):
+    bounds = box(node)
+    if node.get('package') == 'com.beykus.beygram.dev' and node.get('scrollable') == 'true' and bounds and any(
+        item.get('text') in seen or item.get('content-desc') in seen for item in node.iter('node')
+    ):
+        l,t,r,b = bounds
+        if b-t >= 112:
+            print(f'scroll {(l+r)//2} {t+(b-t)*3//4} {t+(b-t)//4}')
+            break
+PY
+}
+seen_german=()
+for attempt in 1 2 3 4; do
+  dump
+  shot "group-compact-165-de-popup-$attempt"
+  german_menu_snapshot > "proof/german-compact-menu-$attempt.txt"
+  for label in Medien Dateien Links; do
+    if grep -Fq "visible $label " "proof/german-compact-menu-$attempt.txt"; then
+      case " ${seen_german[*]} " in
+        *" $label "*) ;;
+        *) seen_german+=("$label") ;;
+      esac
+    fi
+  done
+  if [[ "${#seen_german[@]}" == 3 ]]; then
+    printf 'german_visible_labels=%s first_draw=%s\n' "${seen_german[*]}" "$([[ "$attempt" == 1 ]] && echo yes || echo no)" >> proof/german-compact-scenario.txt
+    break
+  fi
+  # Give the first popup one additional accessibility frame before scrolling.
+  if [[ "$attempt" == 2 || "$attempt" == 3 ]]; then
+    if scroll="$(awk '$1=="scroll" { print $2, $3, $4; exit }' "proof/german-compact-menu-$attempt.txt")" && [[ -n "$scroll" ]]; then
+      read -r sx sy ey <<< "$scroll"
+      [[ "$attempt" != 3 ]] || { tmp="$sy"; sy="$ey"; ey="$tmp"; }
+      adb shell input swipe "$sx" "$sy" "$sx" "$ey" 400
+      printf 'popup_scroll_after=%s %s,%s->%s\n' "$attempt" "$sx" "$sy" "$ey" >> proof/german-compact-scenario.txt
+    fi
+  fi
+  sleep .6
+done
+if [[ "${#seen_german[@]}" != 3 ]]; then
+  printf 'German popup missing reachable labels; observed: %s\n' "${seen_german[*]:-none}" >&2
+  exit 1
+fi
 assert_crash_free
 line german_compact_165_selector_pass
 

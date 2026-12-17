@@ -27,6 +27,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: bash .github/qa/profile-horizon/fetch-apks.sh
+      - name: Prepare the pinned host pixel verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/horizon-pixel-venv"
+          proof_python="$RUNNER_TEMP/horizon-pixel-venv/bin/python"
+          "$proof_python" -m pip --disable-pip-version-check install --only-binary=:all: Pillow==11.3.0
+          "$proof_python" -c 'from PIL import Image, ImageChops; import PIL; assert PIL.__version__ == "11.3.0"'
+          printf 'HORIZON_PIXEL_PYTHON=%s\n' "$proof_python" >> "$GITHUB_ENV"
       - name: Capture the Android profile with its network disabled
         shell: bash
         run: bash .github/qa/profile-horizon/run-native.sh

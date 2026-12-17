@@ -1,12 +1,8 @@
 # Sourced once after exact APK installation, inside its own fail-closed shell.
 # Keep untouched full frames; Python compares actual app pixels, not a simulated shader.
 size 720 1560 1.0
-py=python3
-if ! "$py" -c 'from PIL import Image, ImageChops' 2>/dev/null; then
-  "$py" -m venv "$RUNNER_TEMP/horizon-pixel-venv"
-  py="$RUNNER_TEMP/horizon-pixel-venv/bin/python"
-  "$py" -m pip --disable-pip-version-check --only-binary=:all: install Pillow==11.3.0
-fi
+py="${HORIZON_PIXEL_PYTHON:?host pixel verifier was not prepared}"
+test -x "$py"
 "$py" -c 'from PIL import Image, ImageChops'
 cover_button='Тест: пауза / продолжить'
 cover_logs() { adb logcat -d -s 'BGProfileCoverFixture:I' 'BGProfileFixture:I' 'AndroidRuntime:E' '*:S'; }
