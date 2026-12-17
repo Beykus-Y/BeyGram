@@ -1,0 +1,59 @@
+package com.beykus.beygram.ui.screens.profile
+
+import android.app.Application
+import com.beykus.beygram.canChangeChatProfileSound
+import com.beykus.beygram.domain.UiText
+import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.ProfileInfo
+import com.beykus.beygram.domain.model.ProfileKind
+import com.beykus.beygram.domain.model.ProfilePresence
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class ChatProfileUnifiedHeroTest {
+    private val person = ProfileInfo(id = 7L, title = "Profile", kind = ProfileKind.Person, ownIdentityKnown = true)
+    private val chat = ChatPreview(7L, "Profile", "P", UiText.Raw(""), "", 0, 0L)
+
+    @Test
+    fun verifiedOrdinaryPeerGetsOnlyTheActionsItsChatAndProfileCanSupport() {
+        assertTrue(canOfferProfileHeroGift(person, verifiedHero = true))
+        assertFalse(canOfferProfileHeroGift(person, verifiedHero = false))
+        assertFalse(canOfferProfileHeroGift(person.copy(isBlocked = true), verifiedHero = true))
+        assertFalse(canOfferProfileHeroGift(person.copy(isSelf = true), verifiedHero = true))
+        assertFalse(canOfferProfileHeroGift(person.copy(ownIdentityKnown = false), verifiedHero = true))
+        assertFalse(canOfferProfileHeroGift(person.copy(kind = ProfileKind.Channel), verifiedHero = true))
+
+        assertTrue(canChangeChatProfileSound(chat, person))
+        assertTrue(canChangeChatProfileSound(chat.copy(isGroup = true), person.copy(kind = ProfileKind.Group)))
+        assertTrue(canChangeChatProfileSound(chat.copy(isChannel = true), person.copy(kind = ProfileKind.Channel)))
+        assertFalse(canChangeChatProfileSound(chat, null))
+        assertFalse(canChangeChatProfileSound(chat, person.copy(kind = ProfileKind.Channel)))
+        assertFalse(canChangeChatProfileSound(chat.copy(isSecret = true), person))
+        assertFalse(canChangeChatProfileSound(chat.copy(hasProtectedContent = true), person))
+        assertFalse(canChangeChatProfileSound(chat.copy(isSavedMessages = true), person))
+        assertFalse(canChangeChatProfileSound(chat, person.copy(isBlocked = true)))
+        assertFalse(canChangeChatProfileSound(chat, person.copy(ownIdentityKnown = false)))
+        assertFalse(canChangeChatProfileSound(chat, person.copy(kind = ProfileKind.Bot, status = ProfilePresence.Bot)))
+    }
+
+    @Test
+    fun introMovesOnlyTheAlreadyVisibleRowsWithoutDuplicates() {
+        val context = RuntimeEnvironment.getApplication()
+        val profile = person.copy(bio = "Short introduction", phone = "12025550146", username = "person_sample")
+        val intro = profileIntroRows(context, profile)
+        assertEquals(listOf("Short introduction", "+12025550146"), intro.map { it.value })
+        val legacy = profileRows(context, profile, withSharedCounts = false)
+        val remaining = profileRows(context, profile, withSharedCounts = false, includeIntro = false)
+        assertEquals(legacy.toSet(), (intro + remaining).toSet())
+        assertEquals(legacy.size, (intro + remaining).size)
+        assertTrue(profileIntroRows(context, person).isEmpty())
+    }
+}

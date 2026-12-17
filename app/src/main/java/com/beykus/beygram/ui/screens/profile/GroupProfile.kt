@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -106,6 +107,8 @@ internal fun GroupProfileScreen(
     chatHorizonEnabled: Boolean = false,
     profileAudioPlayback: Flow<Boolean>? = null,
     parentCoverBlocked: Boolean = false,
+    chatMuted: Boolean? = null,
+    onToggleChatMute: (() -> Unit)? = null,
 ) {
     val palette = beyGramPalette()
     // This screen is only reached from a chat or non-self group detail, never Settings My Profile.
@@ -137,7 +140,8 @@ internal fun GroupProfileScreen(
     val window = activeTab?.kind?.let { windows.getValue(it) }
     val title = info.title.ifBlank { stringResource(R.string.user_name_unknown) }
     val compactStatus = info.profileSubtitleLine(lastSeenStyle)
-    val details = profileRows(context, info, withSharedCounts = sharedMessages == null)
+    val intro = if (horizon) profileIntroRows(context, info) else emptyList()
+    val details = profileRows(context, info, withSharedCounts = sharedMessages == null, includeIntro = !horizon)
     val hasDetails = details.isNotEmpty() || chatLibrary != null
     val canManage = onManage != null && info.groupAdmin?.canManageAnything == true
     val tabsIndex = 1 // The identity is the only lazy item before the sticky attachment strip.
@@ -147,11 +151,13 @@ internal fun GroupProfileScreen(
         if (nearEnd && window.hasOlder) window.loadOlder()
     }
     Box(
-        Modifier.fillMaxSize().glassScreenBackground(design, palette.screen).windowInsetsPadding(WindowInsets.safeDrawing)
+        Modifier.fillMaxSize().glassScreenBackground(design, palette.screen).windowInsetsPadding(chatProfilePaneInsets(horizon))
             .onSizeChanged { viewportHeightPx = it.height }
     ) {
     Column(Modifier.fillMaxSize()) {
-        GroupProfileToolbar(title, collapse, info, compactStatus, observeFile, downloadFile, collapseGeometry = collapseGeometry, onBack = onBack, onDelete = onDelete, onDeleted = onDeleted, profileTransition = profileTransition)
+        GroupProfileToolbar(title, collapse, info, compactStatus, observeFile, downloadFile, collapseGeometry = collapseGeometry,
+            onBack = onBack, onDelete = onDelete, onDeleted = onDeleted, profileTransition = profileTransition,
+            horizonTone = if (horizon) chatProfileHeroTone(palette.screen, palette.accent) else null)
         if (state.isLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
         // Ошибку показываем над списком: в конце длинной вкладки она оказалась бы за сотнями строк.
         state.error?.let { error ->
@@ -255,22 +261,28 @@ internal fun GroupProfileScreen(
                         ProfileBadges(info)
                     }
                 }
-                val actionSlot: (@Composable () -> Unit)? =
-                    if (showChatReturnAction) ({ ChatProfileReturnAction(info.kind, onClick = onBack) }) else null
+                val actionSlot: (@Composable () -> Unit)? = if (!showChatReturnAction) null
+                    else if (horizon) ({ ChatProfileHeroActions(info.kind, onBack, chatMuted, onToggleChatMute) })
+                    else ({ ChatProfileReturnAction(info.kind, onClick = onBack) })
                 val header = Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height }
                 if (horizon) {
-                    ChatProfileFrame(
-                        avatar = avatarSlot, title = titleSlot,
-                        status = statusSlot.takeIf { compactStatus.isNotBlank() },
-                        badges = badgeSlot.takeIf { info.isVerified || info.isPremium },
-                        primaryAction = actionSlot, modifier = header, viewportHeight = viewportHeight,
-                        profileAudioPlayback = profileAudioPlayback,
-                        coverMotionPermitted = {
-                            !parentCoverBlocked && !state.isLoading && state.error == null && activeTab == null &&
-                                viewing == null && collapse.value <= 0f &&
-                                profileTransition?.flightActive() != true && (profileTransition?.headerVisibility() ?: 1f) >= 1f
-                        },
-                    )
+                    Column(header) {
+                        ChatProfileFrame(
+                            avatar = avatarSlot, title = titleSlot,
+                            status = statusSlot.takeIf { compactStatus.isNotBlank() },
+                            badges = badgeSlot.takeIf { info.isVerified || info.isPremium },
+                            primaryAction = actionSlot, viewportHeight = viewportHeight,
+                            profileAudioPlayback = profileAudioPlayback,
+                            coverMotionPermitted = {
+                                !parentCoverBlocked && !state.isLoading && state.error == null && activeTab == null &&
+                                    viewing == null && collapse.value <= 0f &&
+                                    profileTransition?.flightActive() != true && (profileTransition?.headerVisibility() ?: 1f) >= 1f
+                            },
+                        )
+                        ChatProfileIntroDetails(intro)
+                        if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
+                        else if (!state.isLoading) ProfileMembersHidden()
+                    }
                 } else {
                     Column(
                         header.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
@@ -308,12 +320,19 @@ internal fun GroupProfileScreen(
                     )
                 }
             }
-            if (info.canListMembers || !state.isLoading || (hasDetails && tabs.isNotEmpty()) ||
+            if (horizon && activeTab != null && window != null) {
+                sharedItems(activeTab.kind, info.id, window, observeFile, downloadFile, confirmExport, onContentOpened,
+                    onOpenMedia = { viewing = it }, onOpenMessage = openMessage, onRetry = { scope.launch { window.loadOlder() } },
+                    access = attachments, autoDownloadFile = autoDownloadFile, onOpenMessageEntity = onOpenMessageEntity)
+            }
+            if ((!horizon && (info.canListMembers || !state.isLoading)) || (hasDetails && tabs.isNotEmpty()) ||
                 onStatistics != null || canManage
             ) item(key = "group_shortcuts") {
                 Column {
-                    if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
-                    else if (!state.isLoading) ProfileMembersHidden()
+                    if (!horizon) {
+                        if (info.canListMembers) ProfileMembersLink(info.memberCount, onMembers)
+                        else if (!state.isLoading) ProfileMembersHidden()
+                    }
                     if (hasDetails && tabs.isNotEmpty()) {
                         ProfileDetailsLink(detailsExpanded) { detailsExpanded = !detailsExpanded }
                     }
@@ -327,7 +346,7 @@ internal fun GroupProfileScreen(
                     chatLibrary?.let { link -> ChatLibraryMusicRow(info.id, link.accountId) { link.onOpen(info.id) } }
                 }
             }
-            if (activeTab != null && window != null) {
+            if (!horizon && activeTab != null && window != null) {
                 sharedItems(activeTab.kind, info.id, window, observeFile, downloadFile, confirmExport, onContentOpened, onOpenMedia = { viewing = it }, onOpenMessage = openMessage, onRetry = { scope.launch { window.loadOlder() } }, access = attachments, autoDownloadFile = autoDownloadFile, onOpenMessageEntity = onOpenMessageEntity)
             }
         }
@@ -381,7 +400,8 @@ private fun GroupProfileToolbar(
     collapseGeometry: ProfileCollapseGeometry,
     onBack: () -> Unit,
     onDelete: suspend () -> Result<Unit>, onDeleted: () -> Unit,
-    profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null
+    profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null,
+    horizonTone: Color? = null,
 ) {
     val palette = beyGramPalette()
     ProfileToolbar(
@@ -395,7 +415,8 @@ private fun GroupProfileToolbar(
                 Modifier.clearAndSetSemantics {})
         },
         collapseGeometry = collapseGeometry,
-        transition = profileTransition
+        transition = profileTransition,
+        horizonTone = horizonTone,
     ) {
         ChatInfoMenu(
             canBlock = false, canReport = false, isBlocked = false, canDelete = true,

@@ -12,9 +12,12 @@ import android.os.Build
 import android.os.PowerManager
 import androidx.annotation.RequiresApi
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,8 +36,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -61,7 +64,6 @@ import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
 import com.beykus.beygram.ui.components.LocalBeyGramModalHost
 import com.beykus.beygram.ui.components.LocalSameWindowPopoverHost
 import com.beykus.beygram.ui.components.beyGramPalette
-import com.beykus.beygram.ui.design.styledShape
 import com.beykus.beygram.ui.motion.AutoplayVisibility
 import com.beykus.beygram.ui.motion.LocalMotionSettings
 import com.beykus.beygram.ui.motion.MotionCategory
@@ -87,6 +89,14 @@ internal fun chatProfileHorizonGeometry(width: Dp, fontScale: Float, viewportHei
     else -> ChatProfileHorizonGeometry(92.dp, 84.dp, 16.dp)
 }
 
+/** Keep cutouts and the navigation bar. The toolbar itself owns/consumes the top system inset. */
+@Composable
+internal fun chatProfilePaneInsets(horizon: Boolean): WindowInsets =
+    if (horizon) WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+    else WindowInsets.safeDrawing
+
+internal fun chatProfileHeroTone(screen: Color, accent: Color): Color = lerp(screen, accent, 0.13f)
+
 /** Only a verified chat entry opts in; Settings My Profile, members and the photo experiment stay unchanged. */
 internal fun useChatProfileHorizon(requested: Boolean, protectedContent: Boolean?, own: Boolean, photoScene: Boolean): Boolean =
     requested && protectedContent == false && !own && !photoScene
@@ -111,33 +121,31 @@ internal fun ChatProfileFrame(
 ) {
     val palette = beyGramPalette()
     val fontScale = LocalDensity.current.fontScale
-    val matte = palette.surface.copy(alpha = 1f)
-    val coverShape = styledShape(18.dp)
-    val shelfShape = styledShape(16.dp)
+    val matte = palette.screen
+    val top = chatProfileHeroTone(matte, palette.accent)
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         val geometry = chatProfileHorizonGeometry(maxWidth, fontScale, viewportHeight)
         val short = compactChatProfileAttachments(viewportHeight)
         Column(
-            Modifier.widthIn(max = 468.dp).fillMaxWidth()
-                .padding(start = geometry.sideInset, end = geometry.sideInset, top = if (short) 2.dp else 6.dp, bottom = if (short) 6.dp else 10.dp),
+            Modifier.fillMaxWidth().padding(bottom = if (short) 6.dp else 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
                 Modifier.fillMaxWidth().onSizeChanged { onIdentityHeightPx(it.height) },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.fillMaxWidth().height(geometry.avatar + 8.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(geometry.artworkHeight + geometry.avatar / 2),
+                    contentAlignment = Alignment.BottomCenter) {
                     ChatProfileHorizonCover(
-                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(geometry.artworkHeight).clip(coverShape),
-                        matte = matte, accent = palette.accent, coverMotionPermitted = coverMotionPermitted,
+                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(geometry.artworkHeight),
+                        matte = matte, top = top, accent = palette.accent, coverMotionPermitted = coverMotionPermitted,
                         profileAudioPlayback = profileAudioPlayback,
                     )
                     avatar(geometry.avatar)
                 }
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(6.dp))
                 Column(
-                    Modifier.widthIn(max = 384.dp).fillMaxWidth().background(matte, shelfShape)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    Modifier.widthIn(max = 468.dp).fillMaxWidth().padding(horizontal = geometry.sideInset),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     title()
@@ -149,8 +157,10 @@ internal fun ChatProfileFrame(
                 }
             }
             if (primaryAction != null) {
-                Spacer(Modifier.height(5.dp))
-                primaryAction()
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.widthIn(max = 468.dp).fillMaxWidth().padding(horizontal = geometry.sideInset)) {
+                    primaryAction()
+                }
             }
         }
     }
@@ -160,6 +170,7 @@ internal fun ChatProfileFrame(
 private fun ChatProfileHorizonCover(
     modifier: Modifier,
     matte: Color,
+    top: Color,
     accent: Color,
     coverMotionPermitted: (() -> Boolean)?,
     profileAudioPlayback: Flow<Boolean>?,
@@ -238,17 +249,24 @@ private fun ChatProfileHorizonCover(
             cubicTo(0.52f * w, 0.91f * h, 0.70f * w, 0.56f * h, 0.80f * w, 0.28f * h)
             cubicTo(0.87f * w, 0.08f * h, 0.95f * w, 0.04f * h, 1.09f * w, 0.11f * h)
         }
-        val wash = Brush.verticalGradient(listOf(lerp(matte, accent, 0.15f), matte.copy(alpha = 0f)))
-        val ribbon = Brush.horizontalGradient(listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.08f)))
-        val edge = Brush.horizontalGradient(listOf(accent.copy(alpha = 0f), accent.copy(alpha = 0.41f)))
-        val band = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
-        val line = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+        val wash = Brush.verticalGradient(0f to top, 0.68f to lerp(matte, accent, 0.22f), 1f to matte)
+        val atmosphere = Brush.radialGradient(
+            0f to accent.copy(alpha = 0.27f), 0.46f to accent.copy(alpha = 0.09f), 1f to Color.Transparent,
+            center = Offset(0.23f * w, 0.58f * h), radius = maxOf(1f, 0.57f * w),
+        )
+        val ribbon = Brush.horizontalGradient(0f to Color.Transparent, 0.23f to accent.copy(alpha = 0.26f),
+            0.60f to accent.copy(alpha = 0.10f), 1f to Color.Transparent)
+        val edge = Brush.horizontalGradient(0f to Color.Transparent, 0.72f to Color.Transparent,
+            1f to accent.copy(alpha = 0.37f))
+        val band = Stroke(width = 13.dp.toPx(), cap = StrokeCap.Round)
+        val line = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
         // Android paths are the very same painted arcs as the static fallback, not another layout.
         val upperStroke = if (animatedRenderer != null) upper.asAndroidPath() else null
         val lowerStroke = if (animatedRenderer != null) lower.asAndroidPath() else null
         var drawFailedThisCache = false
         onDrawBehind {
             drawRect(wash)
+            drawRect(atmosphere)
             drawPath(upper, ribbon, style = band)
             drawPath(lower, edge, style = line)
             if (animatedRenderer != null && !drawFailedThisCache && upperStroke != null && lowerStroke != null &&

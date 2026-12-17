@@ -116,6 +116,9 @@ import com.beykus.beygram.navigation.MainTab
 import com.beykus.beygram.navigation.MainTabPreferences
 import com.beykus.beygram.navigation.TabVisibility
 import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.ProfileInfo
+import com.beykus.beygram.domain.model.ProfileKind
+import com.beykus.beygram.domain.model.ProfilePresence
 import com.beykus.beygram.domain.model.hasConfirmedForumTopics
 import com.beykus.beygram.ui.screens.chat.isCurrentForumRequest
 import com.beykus.beygram.ui.screens.chat.forumTopicsResultAtRequestStart
@@ -2829,9 +2832,11 @@ internal fun BeyGramAppContent(
     val chatInfoRoute: @Composable () -> Unit = {
         val mediaChatId = selectedChatId
         val mediaRepository = repository
+        val profileAccount = selectedAccountId
         val chats by repository.chats.collectAsStateWithLifecycle()
         val forwardArchivedChats by repository.archivedChats.collectAsStateWithLifecycle()
-        val selectedChat by remember(repository, selectedChatId) { repository.observeChat(selectedChatId) }.collectAsStateWithLifecycle()
+        val chatInfoChatFlow = remember(repository, mediaChatId) { repository.observeChat(mediaChatId) }
+        val selectedChat by chatInfoChatFlow.collectAsStateWithLifecycle()
         // Chat information includes shared media; a protected chat must stay out of screenshots here too.
         val verifiedChat = selectedChat?.takeIf { it.id == selectedChatId }
         val chatInfoProtection = verifiedChat?.let { it.isSecret || it.hasProtectedContent }
@@ -2899,7 +2904,36 @@ internal fun BeyGramAppContent(
             }
         }
         // The layout slot can host another peer in two-pane mode; its collapse and media state must not follow it.
-        key(selectedAccountId, repository, selectedChatId) {
+        val currentProfileOwner = rememberUpdatedState(Triple(selectedAccountId, repositorySelection, selectedChatId))
+        key(profileAccount, mediaRepository, mediaChatId) {
+            val profileActionScope = rememberCoroutineScope()
+            var soundRequestRunning by remember { mutableStateOf(false) }
+            val chatSound = verifiedChat?.takeIf {
+                authState is AuthState.Ready && repositorySelection === mediaRepository &&
+                    canChangeChatProfileSound(it, info.info)
+            }
+            val changeChatSound: (() -> Unit)? = if (chatSound == null) null else ({
+                if (!soundRequestRunning) profileActionScope.launch {
+                    // The button displays a TDLib snapshot, not an optimistic toggle. Revalidate exact ownership and
+                    // the latest settings/role now; a stale duplicate press must not undo the first request.
+                    val (activeAccount, activeRepository, activeChat) = currentProfileOwner.value
+                    val fresh = chatInfoChatFlow.value
+                    if (routeName != AppRoute.ChatInfo.name || activeAccount != profileAccount ||
+                        activeRepository !== mediaRepository || selectedAccountId != profileAccount ||
+                        activeChat != mediaChatId || selectedChatId != mediaChatId || authState !is AuthState.Ready ||
+                        fresh == null || fresh.id != mediaChatId || fresh.isMuted != chatSound.isMuted ||
+                        !canChangeChatProfileSound(fresh, infoFlow.value.info)
+                    ) return@launch
+                    soundRequestRunning = true
+                    try {
+                        mediaRepository.setChatMuted(mediaChatId, !fresh.isMuted).onFailure {
+                            noticeError = (it as? UserMessageException)?.text ?: UiText.Res(R.string.feature_action_failed)
+                        }
+                    } finally {
+                        soundRequestRunning = false
+                    }
+                }
+            })
             ProfileScreen(info, false, repository::observeFile, repository::downloadFile, onOpenMessageEntity = openMessageEntity,
                 onBack = { routeName = AppRoute.Chat.name }, onRefresh = { repository.refreshChatInfo(selectedChatId) },
                 profileTransition = chatProfileTarget,
@@ -2964,7 +2998,9 @@ internal fun BeyGramAppContent(
                 },
                 profileGifts = chatShowcaseGifts.takeIf { chatInfoProtection == false && info.info?.isSelf == false }.orEmpty(),
                 showChatReturnAction = true,
-                chatHorizonEnabled = verifiedChat != null)
+                chatHorizonEnabled = verifiedChat != null,
+                chatMuted = chatSound?.isMuted,
+                onToggleChatMute = changeChatSound)
         }
     }
 
@@ -4365,6 +4401,20 @@ internal fun usesSharedPhoneTabs(frame: RouteTransitionFrame): Boolean =
     !frame.twoPane && isTabRoot(frame.route, frame.musicTabVisible)
 
 /** Auth routes where the main tab host must never remain mounted. */
+/** Only a verified ordinary chat may change its own notification settings from its profile. */
+internal fun canChangeChatProfileSound(chat: ChatPreview, info: ProfileInfo?): Boolean {
+    if (chat.isSecret || chat.hasProtectedContent || chat.isSavedMessages ||
+        info == null || info.isSelf || info.isBlocked || info.status == ProfilePresence.Bot ||
+        info.status == ProfilePresence.DeletedAccount
+    ) return false
+    return when (info.kind) {
+        ProfileKind.Person -> info.ownIdentityKnown && !chat.isGroup && !chat.isChannel
+        ProfileKind.Group -> chat.isGroup && !chat.isChannel
+        ProfileKind.Channel -> chat.isChannel
+        else -> false
+    }
+}
+
 private val phoneAuthRoutes = setOf(
     AppRoute.Start,
     AppRoute.LoginPhone,
