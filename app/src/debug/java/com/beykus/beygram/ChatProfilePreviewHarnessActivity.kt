@@ -50,6 +50,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import com.beykus.beygram.data.appearance.AppearanceConfig
+import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.ThemeMode
 import com.beykus.beygram.data.presence.LastSeenStyle
 import com.beykus.beygram.domain.UiText
@@ -117,6 +118,8 @@ import kotlin.math.sin
 /** Debug-only, offline sample routes using the real headers, transition controller and profile/member screens. */
 class ChatProfilePreviewHarnessActivity : ComponentActivity() {
     private var musicFixtureAccount: String? = null
+    private var musicFixtureOwnerId: Long? = null
+    private var musicFixtureMarker: String? = null
 
     override fun attachBaseContext(newBase: Context) {
         // This Activity verifies the product's Russian strings without changing device/user settings.
@@ -144,12 +147,24 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         val musicMode = intent.getStringExtra("musicProof")
         if (musicMode != null) {
             require(coverProof == null && musicMode in musicProofModes && fixture in musicFixtureKinds)
-            check(PlaybackEngine.currentAccountId == null && PlaybackEngine.state.value.item == null) {
-                "Start the offline music fixture in a fresh process"
-            }
             val syntheticAccount = if (musicMode == "foreign-account") MUSIC_FOREIGN_ACCOUNT else MUSIC_ACCOUNT
+            val owner = if (musicMode == "no-track" || musicMode == "foreign-account") null else when (fixture) {
+                "user" -> 203L
+                "saved", "self" -> 204L
+                else -> null
+            }
+            val marker = "$syntheticAccount|$musicMode|$fixture"
+            val current = PlaybackEngine.currentAccountId
+            val item = PlaybackEngine.state.value.item
+            val fresh = current == null && item == null
+            val restored = current == syntheticAccount && savedInstanceState?.getString(MUSIC_SAVED_OWNER) == marker &&
+                (item == null || ownsFixtureItem(item, owner))
+            check(fresh || restored) { "Start the offline music fixture in a fresh process" }
             musicFixtureAccount = syntheticAccount
-            PlaybackEngine.setActiveAccount(syntheticAccount)
+            musicFixtureOwnerId = owner
+            musicFixtureMarker = marker
+            if (fresh) PlaybackEngine.setActiveAccount(syntheticAccount)
+            Log.i("BGProfileMusicFixture", "session=${if (restored) "restored" else "fresh"} mode=$musicMode fixture=$fixture")
         }
         val own = fixture == "self" // Settings -> own profile, with no chat to return to.
         val saved = fixture == "saved" // ChatInfo -> self peer, not the Settings route.
@@ -169,8 +184,14 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                 canUseFiles = kind == ProfileKind.Person && isProtected == false && it != "foreign-account",
             )
         }
+        val actionProof = intent.getBooleanExtra("actionsProof", false)
+        val requestedStyle = intent.getStringExtra("style")
+        require(!actionProof || music != null) { "Profile style proof uses only local offline fixtures" }
+        require(requestedStyle == null || actionProof)
+        val style = requestedStyle?.let { name -> DesignStyle.entries.single { it.name == name } } ?: DesignStyle.Default
         val localeTag = intent.getStringExtra("locale")?.takeIf { it in demoLocales } ?: "ru-RU"
-        val appearance = AppearanceConfig(mode = mode)
+        val appearance = AppearanceConfig(mode = mode, designStyle = style)
+        if (actionProof) Log.i("BGProfileActionFixture", "style=${style.name} brightness=${mode.name}")
         val bar = if (mode == ThemeMode.Light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
             else SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
@@ -200,15 +221,22 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                 LocalHorizonMusicLegacyComparison provides (music?.mode == "legacy"),
             ) {
                 if (music != null) ObserveMusicEngine(music.mode, reduced)
+                val design = rememberDesign(appearance)
+                if (actionProof) {
+                    val fontScale = LocalDensity.current.fontScale
+                    LaunchedEffect(design.style, mode, fontScale) {
+                        Log.i("BGProfileActionFixture", "resolved=${design.style.name} brightness=${mode.name} fontScale=$fontScale")
+                    }
+                }
                 BeyGramTheme(
                     darkTheme = mode != ThemeMode.Light,
                     tokens = resolveTokens(appearance, systemDark = false),
-                    design = rememberDesign(appearance),
+                    design = design,
                 ) {
                     Surface(Modifier.fillMaxSize()) {
                         if (coverProof == null) {
                             Demo(kind, canList, withAttachments, own, saved, newHero, isProtected,
-                                revokeInMembers = fixture == "revoked", music = music)
+                                revokeInMembers = fixture == "revoked", music = music, actionProof = actionProof)
                         } else {
                             CoverPlaybackDemo(coverProof)
                         }
@@ -222,7 +250,7 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
     @Composable
     private fun Demo(
         kind: ProfileKind, initialCanList: Boolean, withAttachments: Boolean, own: Boolean, saved: Boolean, newHero: Boolean,
-        isProtected: Boolean?, revokeInMembers: Boolean, music: MusicProof?,
+        isProtected: Boolean?, revokeInMembers: Boolean, music: MusicProof?, actionProof: Boolean,
     ) {
         var canList by rememberSaveable(kind, initialCanList) { mutableStateOf(initialCanList) }
         val counts = if (withAttachments && isProtected != null) SharedCounts(1, 1, 1, 0, 0) else null
@@ -249,6 +277,8 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         }
         var route by rememberSaveable(peer.id) { mutableStateOf(if (own) "profile" else "chat") }
         var returnedMessageId by rememberSaveable(peer.id) { mutableStateOf(0L) }
+        val authorizeMute = actionProof && !own && !saved && isProtected == false
+        var liveChatMuted by rememberSaveable(peer.id) { mutableStateOf(false) }
         LaunchedEffect(route) {
             if (revokeInMembers && route == "members" && canList) {
                 delay(5000)
@@ -308,7 +338,13 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                     // Supply (but never execute) the foreign-peer callbacks for the self-at-chat negative control.
                     onSetBlocked = { error("Offline fixture never blocks a user") },
                     onReportSpam = { error("Offline fixture never reports a user") },
-                    onSendGift = { _, _ -> error("Offline fixture never sends a gift") },
+                    onSendGift = { profileId, _ ->
+                        if (!actionProof || own || saved || isProtected != false || kind != ProfileKind.Person) {
+                            error("Offline fixture rejected the gift route")
+                        }
+                        check(profileId == peer.id)
+                        Log.i("BGProfileActionFixture", "gift chooser route peer=$profileId; no send or transaction")
+                    },
                     startSecretChat = { error("Offline fixture never starts a secret chat") },
                     sharedMessages = if (withAttachments) { kind, anchor, newer ->
                         check(isProtected != null) { "Unknown capability attempted a shared message request" }
@@ -333,6 +369,11 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
                     },
                     profileTransition = target.takeUnless { own }, showChatReturnAction = !own,
                     protectedContent = isProtected, chatHorizonEnabled = newHero,
+                    chatMuted = liveChatMuted.takeIf { authorizeMute },
+                    onToggleChatMute = if (authorizeMute) ({
+                        liveChatMuted = !liveChatMuted
+                        Log.i("BGProfileActionFixture", "mute route peer=${peer.id} muted=$liveChatMuted")
+                    }) else null,
                 )
                 "members" -> ChatMembersScreen(
                     loadPage = { offset, _ ->
@@ -453,12 +494,29 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
             // Observe production playback only: the real player is started solely by the fixture user's tap.
             PlaybackEngine.state.map { current ->
                 val item = current.item
-                check(item == null || item.accountId == MUSIC_ACCOUNT && item.key.startsWith("profile|$MUSIC_ACCOUNT|") &&
-                    item.fileId?.let(musicFileIds::contains) == true) { "Unexpected playback owner in the isolated fixture" }
+                check(item == null || ownsFixtureItem(item, musicFixtureOwnerId)) {
+                    "Unexpected playback owner in the isolated fixture"
+                }
                 "file=${item?.fileId ?: 0} playing=${current.playing} started=${current.started} " +
                     "progressed=${current.positionMs >= 240L} queue=${current.queue.mapNotNull { it.fileId }} failed=${current.failed}"
             }.distinctUntilChanged().collect { report -> Log.i("BGProfileMusicFixture", report) }
         }
+    }
+
+    private fun ownsFixtureItem(item: PlaybackItem, ownerId: Long?): Boolean {
+        val fileId = item.fileId ?: return false
+        return ownerId != null && item.accountId == MUSIC_ACCOUNT && fileId in musicFileIds &&
+            item.key == profileAudioPlaybackKey(MUSIC_ACCOUNT, ownerId, fileId)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (ownsFixturePlaybackLifecycle()) {
+            val item = PlaybackEngine.state.value.item
+            if (item == null || ownsFixtureItem(item, musicFixtureOwnerId)) {
+                outState.putString(MUSIC_SAVED_OWNER, musicFixtureMarker)
+            }
+        }
+        super.onSaveInstanceState(outState)
     }
 
     private fun ownsFixturePlaybackLifecycle(): Boolean =
@@ -484,9 +542,7 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
 
     override fun onDestroy() {
         val item = if (ownsFixturePlaybackLifecycle()) PlaybackEngine.state.value.item else null
-        if (item != null && item.accountId == MUSIC_ACCOUNT && item.key.startsWith("profile|$MUSIC_ACCOUNT|") &&
-            item.fileId?.let(musicFileIds::contains) == true
-        ) {
+        if (!isChangingConfigurations && item != null && ownsFixtureItem(item, musicFixtureOwnerId)) {
             PlaybackEngine.stop()
         }
         super.onDestroy()
@@ -513,7 +569,10 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
     private fun writeFixtureTone(file: File, frequency: Double) {
         val sampleRate = 16_000
         val frames = sampleRate * MUSIC_SECONDS
-        val buf = ByteBuffer.allocate(44 + frames * 2).order(ByteOrder.LITTLE_ENDIAN)
+        val bytes = 44 + frames * 2
+        // A recreation must never truncate the exact private sample the real player is still reading.
+        if (file.isFile && file.length() == bytes.toLong()) return
+        val buf = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN)
         fun tag(s: String) { buf.put(s.toByteArray(Charsets.US_ASCII)) }
         tag("RIFF"); buf.putInt(36 + frames * 2); tag("WAVE"); tag("fmt "); buf.putInt(16)
         buf.putShort(1.toShort()); buf.putShort(1.toShort()); buf.putInt(sampleRate); buf.putInt(sampleRate * 2)
@@ -594,6 +653,7 @@ class ChatProfilePreviewHarnessActivity : ComponentActivity() {
         const val MUSIC_ACCOUNT = "offline-profile-music"
         const val MUSIC_FOREIGN_ACCOUNT = "offline-profile-music-other"
         const val MUSIC_SECONDS = 32
+        const val MUSIC_SAVED_OWNER = "offline-music-fixture.saved-owner"
         val musicFileIds = setOf(701, 702)
         val musicProofModes = setOf("compact", "legacy", "no-track", "foreign-account")
         val musicFixtureKinds = setOf("user", "saved", "self", "group", "channel", "protected-user", "unknown-user")
