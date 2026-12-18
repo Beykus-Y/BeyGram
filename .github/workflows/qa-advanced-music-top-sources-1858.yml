@@ -10,12 +10,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
-      HEAD: '36af245198846e67d888b4c36ea068c71d7d29f1'
-      BASE: '3752a785a78cba88f795ac11df6f3c6b47aef874'
-      SYNTHETIC: 'a20f7359b71e762d742bb93671988136b43dfea6'
-      CI_RUN: '50193113572'
-      DEBUG_ID: '17182091162'
-      DEBUG_DIGEST: 'sha256:266da88a68233ce8ae48b418883a3ce9758adc7e5c3ad570161817e041cb54c8'
+      HEAD: '8ffbe015e93fea8dd3f7aea99608b5f8a2b10ae3'
+      BASE: '37c06f5d043e19f3d9750c1f32b76f4f24b7abca'
+      SYNTHETIC: 'f6266b6fb5b267e3d387ccd0bb4e56e402e1d8f0'
+      CI_RUN: '50197684996'
+      DEBUG_ID: '17184402599'
+      DEBUG_DIGEST: 'sha256:5d24139bc87641ca74c548194f538cad0258935735b5f6b45717d137000bc596'
     steps:
       - name: Fetch and verify exact ordinary CI APK
         env:
@@ -227,25 +227,26 @@ jobs:
           validate narrow-cloud narrow 640 cloud
           validate narrow-cloud absent 640 yandex
           y="$(python3 "$RUNNER_TEMP/music_rects.py" proof/narrow-cloud.xml center-y 640 cloud)"
+          # Total travel is wider than one physical rail stroke at 200%; first visit the
+          # measured middle tab, then continue toward the leading tab with a second stroke.
+          adb shell input swipe 175 "$y" 428 "$y" 550
+          sleep 1
+          stable_tap_narrow narrow-yandex-target yandex
+          capture narrow-yandex 640 1136
+          validate narrow-yandex narrow 640 yandex
           adb shell input swipe 175 "$y" 428 "$y" 550
           sleep 1
           stable_tap_narrow narrow-telegram-target telegram
           capture narrow-telegram 640 1136
           validate narrow-telegram narrow 640 telegram
           validate narrow-telegram absent 640 yandex
-          # Bring the middle provider fully into the viewport, without tapping a clipped hint.
-          adb shell input swipe 378 "$y" 218 "$y" 700
-          sleep 1
-          stable_tap_narrow narrow-yandex-target yandex
-          capture narrow-yandex 640 1136
-          validate narrow-yandex narrow 640 yandex
           adb logcat -d -s AndroidRuntime:E '*:S' > proof/android-runtime.txt
           ! grep -q "FATAL EXCEPTION" proof/android-runtime.txt
       - name: Keep original full PNGs and UI hierarchies
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: advanced-music-top-row-36af2451-viewport
+          name: advanced-music-top-row-8ffbe015-viewport
           path: proof/
           retention-days: 7
           if-no-files-found: error
