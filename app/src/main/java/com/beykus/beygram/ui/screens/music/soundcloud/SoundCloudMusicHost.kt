@@ -108,6 +108,10 @@ class SoundCloudMusicHost : ProviderMusicHost {
     private var homeTracks by mutableStateOf(SoundCloudShelf<ProviderTrack>())
     private var homePlaylists by mutableStateOf(SoundCloudShelf<ProviderPlaylist>())
 
+    /** Existing in-memory public shelf only. Reading it never starts, retries or subscribes to a network load. */
+    internal fun cachedDiscoveriesFor(provider: SoundCloudMusicProvider?): List<ProviderTrack> =
+        if (provider != null && homeProvider === provider) homeTracks.data.orEmpty() else emptyList()
+
     private var searchJob: Job? = null
     private var searchText by mutableStateOf("")
     private var searchTracks by mutableStateOf<List<ProviderTrack>?>(null)
