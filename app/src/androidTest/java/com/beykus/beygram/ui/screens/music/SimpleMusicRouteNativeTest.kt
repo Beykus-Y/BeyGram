@@ -302,6 +302,7 @@ class SimpleMusicRouteNativeTest {
             val shot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
             try {
                 if (!requireLocalCoverPixels || warmCoverPixels(shot) >= 48) {
+                    if (file == "simple-m2-light") assertNoHardArtEdge(shot)
                     File(ctx.cacheDir, "$file.png").outputStream().use { out ->
                         Assert.assertTrue(shot.compress(Bitmap.CompressFormat.PNG, 100, out))
                     }
@@ -310,6 +311,22 @@ class SimpleMusicRouteNativeTest {
             } finally { shot.recycle() }
         }
         error("The decoded local cover did not reach actual screen pixels")
+    }
+
+    private fun assertNoHardArtEdge(bitmap: Bitmap) {
+        val x = (bitmap.width * .44).toInt()
+        var hardEdges = 0
+        for (y in (bitmap.height * .145).toInt() until (bitmap.height * .271).toInt() step 5) {
+            val left = bitmap.getPixel(x - 2, y)
+            val right = bitmap.getPixel(x + 2, y)
+            val maxDelta = maxOf(
+                kotlin.math.abs(Color.red(left) - Color.red(right)),
+                kotlin.math.abs(Color.green(left) - Color.green(right)),
+                kotlin.math.abs(Color.blue(left) - Color.blue(right)),
+            )
+            if (maxDelta > 4) hardEdges++
+        }
+        Assert.assertEquals("Art should blend into the paper light theme with no vertical seam", 0, hardEdges)
     }
 
     private fun warmCoverPixels(bitmap: Bitmap): Int {

@@ -28,11 +28,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -253,32 +256,36 @@ private fun ListeningStage(
 /** Real cover or engraving touches the trailing edge: no separate picture frame inside a feature card. */
 @Composable
 private fun BoxScope.ListeningArtworkField(seed: Int, cover: SimpleLocalCover?, base: Color, gleam: Color) {
-    val palette = beyGramPalette()
     val bitmap = rememberListeningArtwork(cover)
-    val tone = palette.screen
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val innerFade = remember(isRtl, base) {
-        if (isRtl) Brush.horizontalGradient(
-            0f to Color.Transparent, .33f to base.copy(alpha = .10f),
-            .77f to base.copy(alpha = .78f), 1f to base.copy(alpha = .99f),
-        ) else Brush.horizontalGradient(
-            0f to base.copy(alpha = .99f), .23f to base.copy(alpha = .78f),
-            .67f to base.copy(alpha = .10f), 1f to Color.Transparent,
-        )
-    }
-    Box(Modifier.matchParentSize().wrapContentWidth(Alignment.End).fillMaxWidth(.56f).fillMaxHeight().clipToBounds()) {
+    Box(
+        Modifier.matchParentSize().wrapContentWidth(Alignment.End).fillMaxWidth(.56f).fillMaxHeight()
+            .clipToBounds()
+            // Isolate masking to the sleeve. A colored scrim made the boundary visible on light themes.
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithCache {
+                val faint = Color.Black.copy(alpha = .21f)
+                val strong = Color.Black.copy(alpha = .90f)
+                val horizontal = if (isRtl) Brush.horizontalGradient(
+                    0f to Color.Black, .33f to strong, .77f to faint, 1f to Color.Transparent,
+                ) else Brush.horizontalGradient(
+                    0f to Color.Transparent, .23f to faint, .67f to strong, 1f to Color.Black,
+                )
+                val vertical = Brush.verticalGradient(
+                    0f to Color.Transparent, .25f to Color.Black, .68f to Color.Black, 1f to Color.Transparent,
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(horizontal, blendMode = BlendMode.DstIn)
+                    drawRect(vertical, blendMode = BlendMode.DstIn)
+                }
+            },
+    ) {
         if (bitmap == null) {
             ArtworkEngraving(seed, gleam, base, prominent = true, modifier = Modifier.matchParentSize())
         } else {
             Image(bitmap, null, Modifier.matchParentSize().testTag("simple-cached-cover"), contentScale = ContentScale.Crop)
         }
-        Box(Modifier.matchParentSize().background(innerFade))
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-            0f to tone,
-            .25f to Color.Transparent,
-            .68f to Color.Transparent,
-            1f to tone,
-        )))
     }
 }
 
