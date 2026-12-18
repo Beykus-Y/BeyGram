@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -43,6 +45,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
@@ -90,7 +93,7 @@ internal fun SimpleMusicHome(
         // The entire scroll viewport starts below the measured pinned header, even with a mini-player.
         // A changing-height first lazy item let its anchor slip underneath the floating chrome when the dock appeared.
         LazyColumn(
-            Modifier.fillMaxSize().padding(top = insets.top),
+            Modifier.fillMaxSize().padding(top = insets.top).testTag("simple-home-tracks"),
             contentPadding = PaddingValues(bottom = insets.bottom + 24.dp),
         ) {
             if (storageError) item("simple-error") { MusicRetryRow(stringResource(R.string.music_storage_error), onRetry) }
@@ -196,7 +199,7 @@ private fun ListeningStage(
     val headingText = stringResource(if (action == SimpleTrackAction.Playing) R.string.simple_home_now else R.string.simple_home_feature)
     val unknownArtist = stringResource(R.string.simple_home_artist_hint)
     BoxWithConstraints(
-        Modifier.fillMaxWidth().background(
+        Modifier.fillMaxWidth().clipToBounds().background(
             Brush.verticalGradient(listOf(palette.screen, deep, palette.screen))
         ).testTag("simple-feature"),
     ) {
@@ -207,7 +210,7 @@ private fun ListeningStage(
         Column(Modifier.fillMaxWidth().padding(start = 19.dp, end = 16.dp, top = 17.dp, bottom = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(5.dp).background(palette.accent, CircleShape))
-                Text(headingText, color = palette.accent, fontSize = 11.sp, lineHeight = 14.sp,
+                Text(headingText, color = palette.textSecondary, fontSize = 11.sp, lineHeight = 14.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = .65.sp,
                     modifier = Modifier.padding(end = if (expandedText) 0.dp else maxWidth * .30f).semantics { heading() })
             }
@@ -252,18 +255,23 @@ private fun BoxScope.ListeningArtworkField(seed: Int, cover: SimpleLocalCover?, 
     val palette = beyGramPalette()
     val bitmap = rememberListeningArtwork(cover)
     val tone = palette.screen
-    Box(Modifier.matchParentSize().wrapContentWidth(Alignment.End).fillMaxWidth(.56f).fillMaxHeight()) {
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val innerFade = remember(isRtl, base) {
+        if (isRtl) Brush.horizontalGradient(
+            0f to Color.Transparent, .33f to base.copy(alpha = .10f),
+            .77f to base.copy(alpha = .78f), 1f to base.copy(alpha = .99f),
+        ) else Brush.horizontalGradient(
+            0f to base.copy(alpha = .99f), .23f to base.copy(alpha = .78f),
+            .67f to base.copy(alpha = .10f), 1f to Color.Transparent,
+        )
+    }
+    Box(Modifier.matchParentSize().wrapContentWidth(Alignment.End).fillMaxWidth(.56f).fillMaxHeight().clipToBounds()) {
         if (bitmap == null) {
             ArtworkEngraving(seed, gleam, base, prominent = true, modifier = Modifier.matchParentSize())
         } else {
             Image(bitmap, null, Modifier.matchParentSize().testTag("simple-cached-cover"), contentScale = ContentScale.Crop)
         }
-        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-            0.00f to base.copy(alpha = .99f),
-            .23f to base.copy(alpha = .78f),
-            .67f to base.copy(alpha = .10f),
-            1f to Color.Transparent,
-        )))
+        Box(Modifier.matchParentSize().background(innerFade))
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
             0f to tone,
             .25f to Color.Transparent,

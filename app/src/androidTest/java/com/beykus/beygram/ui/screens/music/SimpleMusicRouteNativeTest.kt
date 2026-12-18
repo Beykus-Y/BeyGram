@@ -146,6 +146,12 @@ class SimpleMusicRouteNativeTest {
         compose.onNodeWithTag("simple-cached-cover", useUnmergedTree = true).assertIsDisplayed()
         assertPinnedLayout()
         saveFrame("simple-glass-local-cover", requireLocalCoverPixels = true)
+        val finalTitle = tracks.last().first
+        compose.onNodeWithTag("simple-home-tracks").performScrollToIndex(tracks.size + 1)
+        compose.onNodeWithText(finalTitle).assertIsDisplayed().assertHasClickAction()
+        val finalRow = compose.onNodeWithText(finalTitle).fetchSemanticsNode().boundsInRoot
+        val dock = compose.onNodeWithTag(MusicPlayerLocalInsetTag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        Assert.assertTrue("The last track can scroll above the dock", finalRow.bottom <= dock.top + 1f)
     }
 
     @Test fun advancedYandexReference() {
