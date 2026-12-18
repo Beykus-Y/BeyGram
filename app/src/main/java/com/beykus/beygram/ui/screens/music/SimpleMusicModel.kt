@@ -2,6 +2,8 @@ package com.beykus.beygram.ui.screens.music
 
 import com.beykus.beygram.data.music.PlaylistTrack
 import com.beykus.beygram.data.music.provider.ProviderSource
+import com.beykus.beygram.data.music.provider.MusicProviderState
+import com.beykus.beygram.data.yandex.YandexAccountIdentity
 import com.beykus.beygram.data.music.provider.ProviderTrack
 
 internal enum class MusicHomeMode(val key: String) {
@@ -58,3 +60,33 @@ internal fun SimpleRecording.Catalog.sessionMatches(currentYandexUid: String?, s
         ProviderSource.Yandex -> !ownerUid.isNullOrBlank() && ownerUid == currentYandexUid && ownerGeneration != null && ownerGeneration == currentGeneration
         ProviderSource.SoundCloud -> ownerUid == null && soundCloudAvailable
     }
+
+internal const val SIMPLE_DISCOVERY_LEAD_TRACKS = 3
+
+/** Local exact-credit matches only. No recommendation endpoint or claim about genre similarity. */
+internal fun simpleKnownArtistPicks(
+    offered: List<SimpleRecording>,
+    familiarTracks: List<PlaylistTrack>,
+    heardKeys: Set<String>,
+    alreadyVisible: List<SimpleRecording>,
+): List<SimpleRecording> {
+    fun word(value: String) = value.trim().lowercase(java.util.Locale.ROOT)
+    fun songKey(recording: SimpleRecording) = word(recording.title) to word(recording.artist)
+    val familiar = familiarTracks.filter { it.performer.isNotBlank() && it.title.isNotBlank() }
+        .groupBy { word(it.performer) }
+    if (familiar.isEmpty()) return emptyList()
+    val excluded = heardKeys + alreadyVisible.map { it.id }
+    val usedSongs = alreadyVisible.map(::songKey).toMutableSet()
+    return offered.asSequence().filter {
+        val (title, artist) = songKey(it)
+        it.id !in excluded && title.isNotBlank() &&
+            familiar[artist]?.any { anchor -> anchor.trackKey != it.id && word(anchor.title) != title } == true &&
+            usedSongs.add(title to artist)
+    }.take(2).toList()
+}
+
+/** The public discovery UI never interprets a cached title as permission to start Yandex Wave. */
+internal fun simpleWaveAccess(identity: YandexAccountIdentity?, state: MusicProviderState): YandexAccountIdentity? =
+    identity?.takeIf { login -> (state as? MusicProviderState.SignedIn)?.account?.let {
+        it.uid == login.uid && it.hasSubscription
+    } == true }

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -67,6 +68,7 @@ internal fun SimpleMusicHome(
     recordings: List<SimpleRecording>, featured: SimpleRecording?, loading: Boolean, storageError: Boolean,
     stateFor: (SimpleRecording) -> SimpleTrackAction,
     localCoverFor: (SimpleRecording) -> SimpleLocalCover?,
+    recommendations: List<SimpleRecording>, waveStarting: Boolean, waveFailed: Boolean, onWave: (() -> Unit)?,
     onRetry: () -> Unit, onBack: () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit,
     onFavorites: () -> Unit, onPlay: (SimpleRecording, SimpleTrackAction) -> Unit, bottomBar: @Composable () -> Unit,
 ) {
@@ -76,6 +78,9 @@ internal fun SimpleMusicHome(
             .eachCount().filterValues { it > 1 }.keys
     }
     val others = remember(recordings, featured) { recordings.filterNot { it.id == featured?.id } }
+    val placed = remember(recommendations) { recommendations.map { it.id }.toSet() }
+    val rest = remember(others, placed) { others.drop(SIMPLE_DISCOVERY_LEAD_TRACKS).filterNot { it.id in placed } }
+    val hasDiscovery = onWave != null || recommendations.isNotEmpty()
     MusicGlassScaffold(
         modifier = Modifier.fillMaxSize().background(palette.screen),
         topBar = { onGlass ->
@@ -102,6 +107,9 @@ internal fun SimpleMusicHome(
             if (storageError) item("simple-error") { MusicRetryRow(stringResource(R.string.music_storage_error), onRetry) }
             if (featured == null) {
                 item("simple-shortcuts") { ListeningShortcuts(onSearch, onFavorites) }
+                if (onWave != null) item("simple-discovery") {
+                    SimpleListeningDiscovery(onWave, waveStarting, waveFailed, emptyList(), stateFor, localCoverFor, repeatedLabels, onPlay)
+                }
                 item("simple-empty") {
                     if (loading && !storageError) MusicLoadingSkeleton() else {
                         val shape = styledShape(22.dp)
@@ -132,12 +140,81 @@ internal fun SimpleMusicHome(
                             letterSpacing = (-.40).sp,
                         )
                     }
-                    itemsIndexed(others, key = { _, recording -> recording.id }, contentType = { _, _ -> "simple-track" }) { index, recording ->
+                    itemsIndexed(others.take(SIMPLE_DISCOVERY_LEAD_TRACKS), key = { _, it -> it.id }, contentType = { _, _ -> "simple-track" }) { index, recording ->
                         val action = stateFor(recording)
-                        ListeningTrackRow(recording, action, repeatedLabels, localCoverFor(recording), index < others.lastIndex) {
+                        ListeningTrackRow(recording, action, repeatedLabels, localCoverFor(recording), index < others.lastIndex && (!hasDiscovery || index < SIMPLE_DISCOVERY_LEAD_TRACKS - 1)) {
                             onPlay(recording, action)
                         }
                     }
+                }
+                if (hasDiscovery) item("simple-discovery") {
+                    SimpleListeningDiscovery(onWave, waveStarting, waveFailed, recommendations, stateFor, localCoverFor, repeatedLabels, onPlay)
+                }
+                itemsIndexed(rest, key = { _, it -> it.id }, contentType = { _, _ -> "simple-track" }) { index, recording ->
+                    val action = stateFor(recording)
+                    ListeningTrackRow(recording, action, repeatedLabels, localCoverFor(recording), index < rest.lastIndex) {
+                        onPlay(recording, action)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimpleListeningDiscovery(
+    onWave: (() -> Unit)?, waveStarting: Boolean, waveFailed: Boolean,
+    recommendations: List<SimpleRecording>, stateFor: (SimpleRecording) -> SimpleTrackAction,
+    localCoverFor: (SimpleRecording) -> SimpleLocalCover?, repeated: Set<Pair<String, String>>,
+    onPlay: (SimpleRecording, SimpleTrackAction) -> Unit,
+) {
+    val palette = beyGramPalette()
+    val shape = styledShape(18.dp)
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+            .clip(shape).background(palette.surface2).testTag("simple-discovery"),
+    ) {
+        if (onWave != null) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                    .clickable(enabled = !waveStarting, role = Role.Button, onClick = onWave)
+                    .testTag("simple-personal-wave")
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (waveStarting) {
+                    CircularProgressIndicator(Modifier.size(24.dp), color = palette.accent, strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Rounded.Waves, null, tint = palette.accent, modifier = Modifier.size(24.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.yandex_wave_title), color = palette.textPrimary,
+                        fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(when {
+                        waveStarting -> R.string.yandex_wave_starting
+                        waveFailed -> R.string.yandex_wave_failed
+                        else -> R.string.simple_home_wave_source
+                    }), color = palette.textSecondary, fontSize = 13.sp)
+                }
+                if (!waveStarting) {
+                    Icon(Icons.Rounded.PlayArrow, null, tint = palette.accent, modifier = Modifier.size(22.dp))
+                }
+            }
+        }
+        if (recommendations.isNotEmpty()) {
+            if (onWave != null) Box(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(.5.dp).background(palette.divider),
+            )
+            Text(
+                stringResource(R.string.simple_home_known_artists), color = palette.textPrimary,
+                fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 3.dp).semantics { heading() },
+            )
+            recommendations.forEachIndexed { index, recording ->
+                val action = stateFor(recording)
+                ListeningTrackRow(recording, action, repeated, localCoverFor(recording), index < recommendations.lastIndex) {
+                    onPlay(recording, action)
                 }
             }
         }

@@ -13,6 +13,9 @@ import com.beykus.beygram.data.music.*
 import com.beykus.beygram.data.music.provider.*
 import com.beykus.beygram.data.yandex.YandexMusicProvider
 import com.beykus.beygram.data.yandex.YandexAccountIdentity
+import com.beykus.beygram.data.yandex.YandexWave
+import com.beykus.beygram.data.yandex.YandexWaveLauncher
+import com.beykus.beygram.data.yandex.YandexWaveSettingsStore
 import com.beykus.beygram.data.soundcloud.SoundCloudMusicProvider
 import com.beykus.beygram.domain.repository.TelegramRepository
 import com.beykus.beygram.ui.design.LocalDesignSystem
@@ -28,6 +31,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val noLogin = MutableStateFlow<YandexAccountIdentity?>(null)
+private val noYandexState = MutableStateFlow<MusicProviderState>(MusicProviderState.SignedOut)
 
 /** Entered instead of Advanced, before any tab's refresh effect or secondary TDLib download scan. */
 @Composable
@@ -41,6 +45,7 @@ internal fun SimpleMusicDestination(
     val storageError by repo.storageError.collectAsStateWithLifecycle()
     val yandex = remember(context) { MusicProviders.yandex(context) as? YandexMusicProvider }
     val login by (yandex?.accountIdentityState ?: noLogin).collectAsStateWithLifecycle()
+    val yandexState by (yandex?.state ?: noYandexState).collectAsStateWithLifecycle()
     val uid = login?.uid
     val liked = key(login) {
         produceState(emptyList<ProviderTrack>(), uid) {
@@ -52,8 +57,8 @@ internal fun SimpleMusicDestination(
     val soundCloud = remember(context) { MusicProviders.soundCloud(context) as? SoundCloudMusicProvider }
     val scHost = remember { ProviderMusicHosts.soundcloud() as? SoundCloudMusicHost }
     val discoveries = scHost?.cachedDiscoveriesFor(soundCloud).orEmpty()
-    val recordings = remember(accountId, library, login, liked, discoveries) {
-        val recent = library?.let(::recentTracks).orEmpty()
+    val recent = remember(library) { library?.let(::recentTracks).orEmpty() }
+    val recordings = remember(accountId, library, login, liked, discoveries, recent) {
         val local = recent.asSequence() + library?.favorites?.tracks.orEmpty().asSequence() +
             library?.playlists.orEmpty().asSequence().filterNot { it.isFavorites }.flatMap { it.tracks.asSequence() }
         simpleRecordings(accountId, local.take(256), uid, liked, discoveries, login?.generation)
@@ -68,6 +73,53 @@ internal fun SimpleMusicDestination(
     val playback by playbackFlow.collectAsStateWithLifecycle(PlaybackEngine.state.value.simpleMusicPlayback())
     var resolving by remember { mutableStateOf<String?>(null) }
     var unavailable by remember(login, soundCloud) { mutableStateOf<String?>(null) }
+    val waveOwner = simpleWaveAccess(login, yandexState).takeIf { library?.accountId == accountId }
+    var waveStarting by remember(waveOwner) { mutableStateOf(false) }
+    var waveFailed by remember(waveOwner) { mutableStateOf(false) }
+    val startWave: () -> Unit = start@{
+        val provider = yandex ?: return@start
+        val owner = waveOwner ?: return@start
+        fun authorized(): Boolean =
+            PlaybackEngine.activeAccount() == accountId && repo.library.value.accountId == accountId &&
+                simpleWaveAccess(provider.accountIdentity(), provider.state.value) == owner
+        if (!authorized() || waveStarting) return@start
+
+        val intent = selection.begin()
+        val queueGeneration = PlaybackEngine.queueGeneration
+        val initialTransport = PlaybackEngine.state.value.let { it.item?.key to it.intentPlaying }
+        fun isCurrent(): Boolean = selection.isCurrent(intent) && authorized() &&
+            PlaybackEngine.queueGeneration == queueGeneration &&
+            PlaybackEngine.state.value.let { (it.item?.key to it.intentPlaying) == initialTransport }
+
+        resolving = null
+        unavailable = null
+        waveStarting = true
+        waveFailed = false
+        selection.pending = scope.launch {
+            val seeds = withContext(Dispatchers.IO) {
+                YandexWaveSettingsStore.load(context, owner.uid).seeds(YandexWave.MY_WAVE_SEED)
+            }
+            ensureActive()
+            if (!isCurrent()) {
+                if (selection.isCurrent(intent)) waveStarting = false
+                return@launch
+            }
+            YandexWaveLauncher.start(
+                context = context,
+                provider = provider,
+                seeds = seeds,
+                subtitle = context.getString(R.string.yandex_wave_source_personal),
+                startTrack = null,
+                isCurrent = ::isCurrent,
+                onDone = { failure ->
+                    if (selection.isCurrent(intent)) {
+                        waveStarting = false
+                        waveFailed = failure != null && isCurrent()
+                    }
+                },
+            )
+        }
+    }
     val startPlayback: (SimpleRecording, SimpleTrackAction) -> Unit = start@{ recording, shown ->
         // Check the live owner before accepting any action: an expired search result cannot cancel someone's
         // still-valid pending selection. With Main ownership there is no suspension between check and acceptance.
@@ -85,6 +137,8 @@ internal fun SimpleMusicDestination(
             ?: return@start
         resolving = null
         unavailable = null
+        waveStarting = false
+        waveFailed = false
         if (accepted.control == SimpleTransportControl.Toggle) {
             PlaybackEngine.togglePlayPauseFromUi()
             return@start
@@ -141,9 +195,17 @@ internal fun SimpleMusicDestination(
         }
     } else {
         val featured = recordings.firstOrNull(playback::matches) ?: recordings.firstOrNull()
+        val recommendations = remember(recordings, featured, recent, library) {
+            val anchors = recent + library?.favorites?.tracks.orEmpty()
+            val above = listOfNotNull(featured) + recordings.asSequence().filterNot { it.id == featured?.id }
+                .take(SIMPLE_DISCOVERY_LEAD_TRACKS).toList()
+            simpleKnownArtistPicks(recordings, anchors, recent.map { it.trackKey }.toSet(), above)
+        }
         SimpleMusicHome(recordings, featured, loading = library == null, storageError = storageError,
             stateFor = actionFor,
             localCoverFor = playback::cover,
+            recommendations = recommendations, waveStarting = waveStarting, waveFailed = waveFailed,
+            onWave = startWave.takeIf { waveOwner != null },
             onRetry = { scope.launch { repo.retryReadIfCurrent(accountId) } },
             onBack = onBack, onSearch = { searching = true }, onSettings = onSettings,
             onFavorites = { onOpenPlaylist(MUSIC_FAVORITES_PLAYLIST_ID) },
