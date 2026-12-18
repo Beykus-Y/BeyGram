@@ -21,9 +21,10 @@ class SimpleMusicDiscoveryTest {
         val duplicateSuggestion = recording(5, "Half awake", "Mira Vale")
         val unknown = recording(6, "Other track", "Mira Vale Remix")
         val another = recording(7, "New Morning", "Mira Vale")
-        val overLimit = recording(8, "Third Match", "Mira Vale")
-        val offered = listOf(existing, duplicate, heard, suggestion, duplicateSuggestion, unknown, another, overLimit)
-        assertEquals(listOf(suggestion, another),
+        val second = recording(8, "Second Match", "Mira Vale")
+        val overLimit = recording(9, "Third Match", "Mira Vale")
+        val offered = listOf(existing, duplicate, heard, suggestion, duplicateSuggestion, unknown, another, second, overLimit)
+        assertEquals(listOf(another, second),
             simpleKnownArtistPicks(offered, listOf(existing.track), setOf(heard.id), listOf(existing)))
     }
 

@@ -62,6 +62,15 @@ class YandexMusicProviderAccountTest {
             return likedHandler(token)
         }
 
+        val waveStartCalls = CopyOnWriteArrayList<Pair<String, List<String>>>()
+        @Volatile var beforeWaveStartReturns: (() -> Unit)? = null
+
+        override fun waveStart(token: String, seeds: List<String>, queue: List<String>, includeWaveModel: Boolean): ProviderResult<YandexWaveBatch> {
+            waveStartCalls += token to seeds
+            beforeWaveStartReturns?.invoke()
+            return ProviderResult.Success(YandexWaveBatch("offline", "batch", emptyList(), unknownSession = false, terminated = false))
+        }
+
         override fun waveNext(token: String, sessionId: String, queue: List<String>): ProviderResult<YandexWaveBatch> {
             waveTokens.add(token)
             return ProviderResult.Failure(MusicProviderFailure.Unknown)
@@ -298,6 +307,50 @@ class YandexMusicProviderAccountTest {
         assertNull(f.storage.session)
         assertEquals(MusicProviderState.SignedOut, f.provider.state.value)
         assertEquals(newCode, f.provider.pendingSignIn()?.code)
+    }
+
+    @Test
+    fun firstWaveCannotBorrowReplacementLoginAfterSeedsWerePrepared() = runBlocking {
+        val f = Fixture()
+        f.signIn("tokA", refresh = null)
+        val old = requireNotNull(f.provider.accountGeneration())
+        val pinned = requireNotNull(bindYandexWaveStartGeneration(f.provider.accountGeneration(), old))
+        val oldSeeds = listOf("private-fixture-A")
+        val prepared = YandexWaveLauncher.openSession(f.provider, pinned, oldSeeds, emptyList())
+
+        // Replace the sign-in after the caller bound its seeds but before the first provider dispatch.
+        f.provider.signOut()
+        f.signIn("tokB", refresh = null)
+        assertNull(bindYandexWaveStartGeneration(f.provider.accountGeneration(), old))
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), prepared.first())
+        assertTrue(f.api.waveStartCalls.isEmpty())
+
+        val current = requireNotNull(f.provider.accountGeneration())
+        assertEquals(current, bindYandexWaveStartGeneration(current, expected = null))
+        assertTrue(YandexWaveLauncher.openSession(f.provider, current, listOf("fixture-B"), emptyList()).first()
+            is ProviderResult.Success)
+        assertEquals(listOf("tokB" to listOf("fixture-B")), f.api.waveStartCalls.toList())
+    }
+
+    @Test
+    fun staleFirstWaveSuccessCannotPublishAfterReplacementLogin() = runBlocking {
+        val f = Fixture()
+        f.signIn("tokA", refresh = null)
+        val old = requireNotNull(f.provider.accountGeneration())
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        f.api.beforeWaveStartReturns = { entered.countDown(); await(release) }
+        val session = YandexWaveLauncher.openSession(f.provider, old, listOf("fixture-A"), emptyList())
+        val first = async(Dispatchers.Default) { session.first() }
+        try {
+            await(entered)
+            f.provider.signOut()
+            f.signIn("tokB", refresh = null)
+        } finally {
+            release.countDown()
+        }
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), first.await())
+        assertEquals(listOf("tokA" to listOf("fixture-A")), f.api.waveStartCalls.toList())
     }
 
     @Test

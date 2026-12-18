@@ -77,9 +77,10 @@ internal fun simpleKnownArtistPicks(
     if (familiar.isEmpty()) return emptyList()
     val excluded = heardKeys + alreadyVisible.map { it.id }
     val usedSongs = alreadyVisible.map(::songKey).toMutableSet()
+    val duplicateSongs = offered.groupingBy(::songKey).eachCount().filterValues { it > 1 }.keys
     return offered.asSequence().filter {
         val (title, artist) = songKey(it)
-        it.id !in excluded && title.isNotBlank() &&
+        it.id !in excluded && title.isNotBlank() && (title to artist) !in duplicateSongs &&
             familiar[artist]?.any { anchor -> anchor.trackKey != it.id && word(anchor.title) != title } == true &&
             usedSongs.add(title to artist)
     }.take(2).toList()

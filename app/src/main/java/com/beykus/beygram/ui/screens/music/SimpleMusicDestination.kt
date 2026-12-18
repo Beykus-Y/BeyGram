@@ -111,6 +111,7 @@ internal fun SimpleMusicDestination(
                 subtitle = context.getString(R.string.yandex_wave_source_personal),
                 startTrack = null,
                 isCurrent = ::isCurrent,
+                expectedGeneration = owner.generation,
                 onDone = { failure ->
                     if (selection.isCurrent(intent)) {
                         waveStarting = false
