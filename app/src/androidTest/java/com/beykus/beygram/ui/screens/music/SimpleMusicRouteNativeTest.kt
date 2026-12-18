@@ -54,7 +54,7 @@ class SimpleMusicRouteNativeTest {
     @get:Rule val testName = org.junit.rules.TestName()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val ctx get() = instrumentation.targetContext
-    private val account = "offline-simple-route-fixture"
+    private val account get() = "offline-listening-stage-" + testName.methodName
     private lateinit var previous: MusicHomeMode
     private var initialized = false
     private val settings = AtomicInteger()
@@ -144,7 +144,8 @@ class SimpleMusicRouteNativeTest {
             compose.onAllNodesWithTag("simple-cached-cover", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("simple-cached-cover", useUnmergedTree = true).assertIsDisplayed()
-        saveFrame("simple-glass-local-cover")
+        assertPinnedLayout()
+        saveFrame("simple-glass-local-cover", requireLocalCoverPixels = true)
     }
 
     @Test fun advancedYandexReference() {
@@ -227,6 +228,7 @@ class SimpleMusicRouteNativeTest {
     private fun verify(style: DesignStyle, theme: ThemeMode, file: String, scale: Float = 1f) {
         render(style, theme, scale)
         compose.onNodeWithTag("simple-feature").assertIsDisplayed()
+        assertPinnedLayout()
         compose.onNodeWithTag("simple-feature-action").assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithText(tracks.first().first, useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("Late Night Radio", useUnmergedTree = true).assertIsDisplayed()
@@ -276,13 +278,42 @@ class SimpleMusicRouteNativeTest {
         }
     }
 
-    private fun saveFrame(file: String) {
+    private fun assertPinnedLayout() {
+        val chrome = compose.onNodeWithTag("simple-home-top", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val stage = compose.onNodeWithTag("simple-feature", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val search = compose.onNodeWithTag("simple-home-find", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        Assert.assertTrue("The front of the stage must not sit behind the toolbar", stage.top + 1f >= chrome.bottom)
+        Assert.assertTrue("Search is below the feature and never behind the toolbar", search.top + 1f >= stage.bottom)
+        compose.onNodeWithContentDescription(ctx.getString(R.string.music_search_action)).assertDoesNotExist()
+    }
+
+    private fun saveFrame(file: String, requireLocalCoverPixels: Boolean = false) {
         compose.waitForIdle()
-        val shot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
-        try {
-            File(ctx.cacheDir, "$file.png").outputStream().use { out ->
-                Assert.assertTrue(shot.compress(Bitmap.CompressFormat.PNG, 100, out))
+        // The real glass backdrop records a hardware layer. Give that layer a frame to show the decoded art,
+        // and independently check the final pixels instead of equating a Compose node with a rendered image.
+        repeat(if (requireLocalCoverPixels) 16 else 1) {
+            Thread.sleep(180)
+            val shot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                if (!requireLocalCoverPixels || warmCoverPixels(shot) >= 48) {
+                    File(ctx.cacheDir, "$file.png").outputStream().use { out ->
+                        Assert.assertTrue(shot.compress(Bitmap.CompressFormat.PNG, 100, out))
+                    }
+                    return
+                }
+            } finally { shot.recycle() }
+        }
+        error("The decoded local cover did not reach actual screen pixels")
+    }
+
+    private fun warmCoverPixels(bitmap: Bitmap): Int {
+        var count = 0
+        for (y in (bitmap.height * .18).toInt() until (bitmap.height * .27).toInt() step 5) {
+            for (x in (bitmap.width * .79).toInt() until (bitmap.width * .96).toInt() step 5) {
+                val p = bitmap.getPixel(x, y)
+                if (Color.red(p) - Color.green(p) >= 18 && Color.red(p) - Color.blue(p) >= 30) count++
             }
-        } finally { shot.recycle() }
+        }
+        return count
     }
 }

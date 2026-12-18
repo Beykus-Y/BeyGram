@@ -1,12 +1,12 @@
 package com.beykus.beygram.ui.screens.music
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -16,13 +16,16 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -30,6 +33,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -44,9 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.beykus.beygram.R
 import com.beykus.beygram.data.music.provider.ProviderSource
 import com.beykus.beygram.ui.components.beyGramPalette
-import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.styledShape
-import com.beykus.beygram.ui.design.usesGlassPanels
 import com.beykus.beygram.ui.screens.playback.loadTrackArtwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -68,48 +70,67 @@ internal fun SimpleMusicHome(
             .eachCount().filterValues { it > 1 }.keys
     }
     val others = remember(recordings, featured) { recordings.filterNot { it.id == featured?.id } }
-    MyMusicShell(
-        showSourceSwitch = false, selectedSource = MusicHomeSource.Telegram,
-        providerLabel = "", onSelectSource = {}, onBack = onBack, onSearch = onSearch,
-        onSettings = onSettings, bottomBar = bottomBar,
-    ) { insets, _ ->
-        item("simple-top") { Spacer(Modifier.height(insets.top + 6.dp)) }
-        item("simple-shortcuts") { ListeningShortcuts(onSearch, onFavorites) }
-        if (storageError) item("simple-error") { MusicRetryRow(stringResource(R.string.music_storage_error), onRetry) }
-        if (featured == null) {
-            item("simple-empty") {
-                if (loading && !storageError) MusicLoadingSkeleton() else {
-                    val shape = styledShape(22.dp)
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
-                            .clip(shape).background(palette.surface).testTag("simple-empty").padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SignalArtwork(0, null, Modifier.fillMaxWidth().height(64.dp), prominent = true)
-                        Text(stringResource(R.string.simple_home_empty), color = palette.textPrimary,
-                            fontSize = 25.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold)
-                        Text(stringResource(R.string.simple_home_empty_hint), color = palette.textSecondary, fontSize = 15.sp)
+    MusicGlassScaffold(
+        modifier = Modifier.fillMaxSize().background(palette.screen),
+        topBar = { onGlass ->
+            Box(Modifier.fillMaxWidth().testTag("simple-home-top")) {
+                MusicSubscreenFloatingBar(
+                    title = stringResource(R.string.music_library_title),
+                    scrolledFraction = 0f, alwaysShowTitle = true,
+                    onBack = onBack, onGlass = onGlass,
+                ) {
+                    IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.Settings, stringResource(R.string.music_settings_title), tint = palette.textPrimary)
                     }
                 }
             }
-        } else {
-            item("simple-feature:" + featured.id, contentType = "simple-feature") {
-                val action = stateFor(featured)
-                ListeningStage(featured, repeatedLabels, action, localCoverFor(featured)) { onPlay(featured, action) }
-            }
-            if (others.isNotEmpty()) {
-                item("simple-heading") {
-                    Text(
-                        stringResource(R.string.simple_home_more),
-                        Modifier.padding(start = 16.dp, top = 20.dp, end = 16.dp, bottom = 5.dp).semantics { heading() },
-                        color = palette.textPrimary, fontSize = 21.sp, lineHeight = 24.sp, fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-.40).sp,
-                    )
+        },
+        bottomBar = bottomBar,
+    ) { insets ->
+        // The entire scroll viewport starts below the measured pinned header, even with a mini-player.
+        // A changing-height first lazy item let its anchor slip underneath the floating chrome when the dock appeared.
+        LazyColumn(
+            Modifier.fillMaxSize().padding(top = insets.top),
+            contentPadding = PaddingValues(bottom = insets.bottom + 24.dp),
+        ) {
+            if (storageError) item("simple-error") { MusicRetryRow(stringResource(R.string.music_storage_error), onRetry) }
+            if (featured == null) {
+                item("simple-shortcuts") { ListeningShortcuts(onSearch, onFavorites) }
+                item("simple-empty") {
+                    if (loading && !storageError) MusicLoadingSkeleton() else {
+                        val shape = styledShape(22.dp)
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                                .clip(shape).background(palette.surface).testTag("simple-empty").padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SignalArtwork(0, null, Modifier.fillMaxWidth().height(64.dp), prominent = true)
+                            Text(stringResource(R.string.simple_home_empty), color = palette.textPrimary,
+                                fontSize = 25.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.simple_home_empty_hint), color = palette.textSecondary, fontSize = 15.sp)
+                        }
+                    }
                 }
-                itemsIndexed(others, key = { _, recording -> recording.id }, contentType = { _, _ -> "simple-track" }) { index, recording ->
-                    val action = stateFor(recording)
-                    ListeningTrackRow(recording, action, repeatedLabels, localCoverFor(recording), index < others.lastIndex) {
-                        onPlay(recording, action)
+            } else {
+                item("simple-feature:" + featured.id, contentType = "simple-feature") {
+                    val action = stateFor(featured)
+                    ListeningStage(featured, repeatedLabels, action, localCoverFor(featured)) { onPlay(featured, action) }
+                }
+                item("simple-shortcuts") { ListeningShortcuts(onSearch, onFavorites) }
+                if (others.isNotEmpty()) {
+                    item("simple-heading") {
+                        Text(
+                            stringResource(R.string.simple_home_more),
+                            Modifier.padding(start = 19.dp, top = 14.dp, end = 19.dp, bottom = 5.dp).semantics { heading() },
+                            color = palette.textPrimary, fontSize = 21.sp, lineHeight = 24.sp, fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-.40).sp,
+                        )
+                    }
+                    itemsIndexed(others, key = { _, recording -> recording.id }, contentType = { _, _ -> "simple-track" }) { index, recording ->
+                        val action = stateFor(recording)
+                        ListeningTrackRow(recording, action, repeatedLabels, localCoverFor(recording), index < others.lastIndex) {
+                            onPlay(recording, action)
+                        }
                     }
                 }
             }
@@ -120,20 +141,18 @@ internal fun SimpleMusicHome(
 @Composable
 private fun ListeningShortcuts(onSearch: () -> Unit, onFavorites: () -> Unit) {
     val palette = beyGramPalette()
-    val shape = styledShape(16.dp)
-    val glass = LocalDesignSystem.current.usesGlassPanels
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-        val stack = maxWidth < 300.dp && LocalDensity.current.fontScale >= 1.4f || LocalDensity.current.fontScale >= 1.7f
+    val shape = styledShape(14.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        val scale = LocalDensity.current.fontScale
+        val stack = (maxWidth < 300.dp && scale >= 1.4f) || scale >= 1.7f
         val search: @Composable (Modifier) -> Unit = { modifier ->
             Row(
                 modifier.heightIn(min = 48.dp).clip(shape).background(palette.surface2)
-                    .then(if (glass) Modifier.border(1.dp, palette.textPrimary.copy(alpha = .085f), shape) else Modifier)
                     .clickable(role = Role.Button, onClick = onSearch).testTag("simple-home-find")
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Search, null, tint = palette.accent, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Search, null, tint = palette.accent, modifier = Modifier.size(18.dp))
                 Text(stringResource(R.string.simple_home_find), color = palette.textPrimary, fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold)
             }
@@ -142,11 +161,10 @@ private fun ListeningShortcuts(onSearch: () -> Unit, onFavorites: () -> Unit) {
             Row(
                 modifier.heightIn(min = 48.dp).clip(shape)
                     .clickable(role = Role.Button, onClick = onFavorites).testTag("simple-home-favorites")
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.FavoriteBorder, null, tint = palette.accent, modifier = Modifier.size(19.dp))
+                Icon(Icons.Rounded.FavoriteBorder, null, tint = palette.accent, modifier = Modifier.size(18.dp))
                 Text(stringResource(R.string.music_favorites_title), color = palette.textPrimary, fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold)
             }
@@ -155,8 +173,7 @@ private fun ListeningShortcuts(onSearch: () -> Unit, onFavorites: () -> Unit) {
             search(Modifier.fillMaxWidth())
             favorites(Modifier.fillMaxWidth())
         } else Row(
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             search(Modifier.weight(1f))
             favorites(Modifier)
@@ -173,65 +190,86 @@ private fun ListeningStage(
     onTap: () -> Unit,
 ) {
     val palette = beyGramPalette()
-    val shape = styledShape(23.dp)
-    val glass = LocalDesignSystem.current.usesGlassPanels
-    val deep = lerp(Color(0xFF08091B), palette.accent, .13f)
-    val tint = lerp(Color(0xFFCABFFF), palette.accent, .30f)
-    val parchment = Color(0xFFFAF8FF)
-    val dim = Color(0xFFDBD4E9)
+    val light = palette.screen.luminance() > .5f
+    val deep = lerp(palette.screen, palette.accent, if (light) .11f else .17f)
+    val gleam = lerp(palette.accent, if (light) Color(0xFFCF70AA) else Color(0xFF71ACC8), .29f)
     val headingText = stringResource(if (action == SimpleTrackAction.Playing) R.string.simple_home_now else R.string.simple_home_feature)
     val unknownArtist = stringResource(R.string.simple_home_artist_hint)
     BoxWithConstraints(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(shape)
-            .background(Brush.linearGradient(listOf(deep, Color(0xFF0A0B1A))))
-            .border(.75.dp, Brush.verticalGradient(listOf(tint.copy(alpha = if (glass) .54f else .32f),
-                tint.copy(alpha = .12f))), shape)
-            .testTag("simple-feature"),
+        Modifier.fillMaxWidth().background(
+            Brush.verticalGradient(listOf(palette.screen, deep, palette.screen))
+        ).testTag("simple-feature"),
     ) {
         val expandedText = LocalDensity.current.fontScale >= 1.45f || maxWidth < 296.dp
         if (!expandedText) {
-            SignalArtwork(recording.id.hashCode(), cover, Modifier.align(Alignment.TopEnd)
-                .padding(end = 11.dp, top = 13.dp).size(127.dp, 134.dp),
-                prominent = true)
+            ListeningArtworkField(recording.id.hashCode(), cover, deep, gleam)
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 19.dp, end = 16.dp, top = 17.dp, bottom = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(5.dp).background(Color(0xFFE1D7FF), CircleShape))
-                Text(headingText, color = tint, fontSize = 11.sp, lineHeight = 14.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = .9.sp, modifier = Modifier.semantics { heading() })
+                Box(Modifier.size(5.dp).background(palette.accent, CircleShape))
+                Text(headingText, color = palette.accent, fontSize = 11.sp, lineHeight = 14.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = .65.sp,
+                    modifier = Modifier.padding(end = if (expandedText) 0.dp else maxWidth * .30f).semantics { heading() })
             }
-            Spacer(Modifier.height(9.dp))
-            val titleGap = if (expandedText) 0.dp else 119.dp
+            Spacer(Modifier.height(8.dp))
+            val titleGap = if (expandedText) 0.dp else maxWidth * .405f
             Text(
                 recording.title, Modifier.padding(end = titleGap),
-                color = parchment, fontSize = 26.sp, lineHeight = 28.sp,
-                fontWeight = FontWeight.ExtraBold, letterSpacing = (-.65).sp,
+                color = palette.textPrimary, fontSize = 31.sp, lineHeight = 32.sp,
+                fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.0).sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(4.dp))
             Column(Modifier.padding(end = titleGap)) {
-                Byline(recording, repeated, dim, missingArtist = unknownArtist)
+                Byline(recording, repeated, palette.textSecondary, missingArtist = unknownArtist)
             }
             Spacer(Modifier.height(12.dp))
             val buttonText = stringResource(action.labelResource)
             val actionLabel = stringResource(R.string.simple_home_named_action, buttonText, recording.title)
+            val interactive = action != SimpleTrackAction.Loading && action != SimpleTrackAction.InPlayer
             Row(
                 Modifier.heightIn(min = 48.dp).clip(CircleShape)
-                    .background(if (action == SimpleTrackAction.Loading || action == SimpleTrackAction.InPlayer) Color(0xFF433857) else Color(0xFFE1D7FF))
-                    .clickable(enabled = action != SimpleTrackAction.Loading && action != SimpleTrackAction.InPlayer, role = Role.Button,
-                        onClickLabel = actionLabel, onClick = onTap)
+                    .background(if (interactive) palette.accent else palette.surface2)
+                    .clickable(enabled = interactive, role = Role.Button, onClickLabel = actionLabel, onClick = onTap)
                     .testTag("simple-feature-action").padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                val ink = if (action == SimpleTrackAction.Loading || action == SimpleTrackAction.InPlayer) parchment else Color(0xFF211637)
-                TrackActionIcon(action, ink, 19.dp)
-                Text(buttonText, color = ink, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 19.sp)
+                TrackActionIcon(action, if (interactive) palette.onAccent else palette.textPrimary, 19.dp)
+                Text(buttonText, color = if (interactive) palette.onAccent else palette.textPrimary,
+                    fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 19.sp)
             }
             if (action == SimpleTrackAction.Retry) Text(
-                stringResource(R.string.simple_home_play_failed),
-                color = Color(0xFFFFC1CF), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
+                stringResource(R.string.simple_home_play_failed), color = palette.danger,
+                fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
             )
         }
+    }
+}
+
+/** Real cover or engraving touches the trailing edge: no separate picture frame inside a feature card. */
+@Composable
+private fun BoxScope.ListeningArtworkField(seed: Int, cover: SimpleLocalCover?, base: Color, gleam: Color) {
+    val palette = beyGramPalette()
+    val bitmap = rememberListeningArtwork(cover)
+    val tone = palette.screen
+    Box(Modifier.matchParentSize().wrapContentWidth(Alignment.End).fillMaxWidth(.56f).fillMaxHeight()) {
+        if (bitmap == null) {
+            ArtworkEngraving(seed, gleam, base, prominent = true, modifier = Modifier.matchParentSize())
+        } else {
+            Image(bitmap, null, Modifier.matchParentSize().testTag("simple-cached-cover"), contentScale = ContentScale.Crop)
+        }
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+            0.00f to base.copy(alpha = .99f),
+            .23f to base.copy(alpha = .78f),
+            .67f to base.copy(alpha = .10f),
+            1f to Color.Transparent,
+        )))
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            0f to tone,
+            .25f to Color.Transparent,
+            .68f to Color.Transparent,
+            1f to tone,
+        )))
     }
 }
 
@@ -310,65 +348,100 @@ internal fun Byline(
         maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
-/** Static editorial line art, not album metadata. Verified existing local covers are never replaced with other tracks' covers. */
+/** Already-loaded local album art only; all decoding is bounded and off the UI thread. */
 @Composable
-private fun SignalArtwork(seed: Int, cover: SimpleLocalCover?, modifier: Modifier, prominent: Boolean) {
-    val accent = beyGramPalette().accent
-    val mode = Math.floorMod(seed, 3)
-    val glow = lerp(accent, when (mode) {
-        0 -> Color(0xFFFF8DBE)
-        1 -> Color(0xFF88F2E0)
-        else -> Color(0xFFABA7FF)
-    }, .66f)
-    val bright = lerp(glow, Color.White, .42f)
-    val dark = lerp(Color(0xFF151629), glow, .16f)
-    val shape = styledShape(if (prominent) 14.dp else 8.dp)
+private fun rememberListeningArtwork(cover: SimpleLocalCover?): androidx.compose.ui.graphics.ImageBitmap? {
     val bitmap: Bitmap? = if (cover == null) null else key(cover) {
         produceState<Bitmap?>(null, cover) {
             value = withContext(Dispatchers.IO) { loadTrackArtwork(cover.path, cover.audio) }
         }.value
     }
-    Box(modifier.clip(shape).background(dark).border(.75.dp, glow.copy(alpha = .36f), shape)) {
-        if (bitmap != null) {
-            Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize().testTag("simple-cached-cover"), contentScale = ContentScale.Crop)
-        } else Canvas(Modifier.fillMaxSize().testTag("simple-signal-art")) {
-            val w = size.width
-            val h = size.height
-            val focus = Offset(.80f * w, .29f * h)
-            drawRect(Brush.radialGradient(listOf(glow.copy(alpha = .65f), dark, Color(0xFF111328)),
-                center = focus, radius = w * 1.02f))
+    return remember(bitmap) { bitmap?.asImageBitmap() }
+}
+
+@Composable
+private fun SignalArtwork(seed: Int, cover: SimpleLocalCover?, modifier: Modifier, prominent: Boolean) {
+    val palette = beyGramPalette()
+    val mode = Math.floorMod(seed, 3)
+    val glow = lerp(palette.accent, when (mode) {
+        0 -> Color(0xFFFF8DBE)
+        1 -> Color(0xFF88F2E0)
+        else -> Color(0xFFABA7FF)
+    }, .66f)
+    val dark = lerp(Color(0xFF151629), glow, .16f)
+    val shape = styledShape(if (prominent) 14.dp else 8.dp)
+    val artwork = rememberListeningArtwork(cover)
+    Box(modifier.clip(shape).background(dark).border(.65.dp, glow.copy(alpha = .31f), shape)) {
+        if (artwork != null) {
+            Image(artwork, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        } else ArtworkEngraving(seed, glow, dark, prominent, Modifier.matchParentSize())
+    }
+}
+
+/** Static and deterministic. Paths live in the draw cache, not rebuilt while tracks scroll past. */
+@Composable
+private fun ArtworkEngraving(seed: Int, glow: Color, canvas: Color, prominent: Boolean, modifier: Modifier) {
+    val pale = lerp(glow, Color.White, .46f)
+    val phase = Math.floorMod(seed, 59) * .108
+    val flavour = Math.floorMod(seed, 13)
+    val motif = if (prominent) 0 else Math.floorMod(seed, 3)
+    Box(modifier.testTag("simple-signal-art").drawWithCache {
+        val w = size.width
+        val h = size.height
+        val field = Brush.radialGradient(listOf(glow.copy(alpha = .76f), canvas, canvas.copy(alpha = .40f)),
+            center = Offset(w * .77f, h * .41f), radius = (w.coerceAtLeast(h) * .81f).coerceAtLeast(1f))
+        val strands = if (prominent) 25 else 7
+        val waves = if (motif != 0) emptyList() else List(strands) { i ->
+            val t = i.toFloat() / (strands - 1)
+            val path = Path()
+            repeat(44) { j ->
+                val x = j / 43f
+                val rising = (x - .35f) * if (flavour % 2 == 0) .24f else -.17f
+                val wave = sin(x * (5.3 + flavour * .18) + t * 1.25 + phase).toFloat()
+                val overtone = sin(x * (13.5 + flavour * .17) - t * 2.2 + phase).toFloat()
+                val y = .35f + .41f * t + rising + wave * (.095f + .075f * x) + overtone * .043f
+                if (j == 0) path.moveTo(x * w, y * h) else path.lineTo(x * w, y * h)
+            }
+            path to lerp(glow, pale, t).copy(alpha = .42f + t * .46f)
+        }
+        val thin = Stroke((if (prominent) 1.0.dp else .64.dp).toPx())
+        onDrawBehind {
+            drawRect(field)
+            when (motif) {
+                1 -> {
+                    val focus = Offset(w * (.27f + flavour * .017f), h * .66f)
+                    repeat(7) { i ->
+                        drawCircle(lerp(glow, pale, i / 6f).copy(alpha = .64f),
+                            radius = w * (.12f + i * .092f), center = focus, style = thin)
+                    }
+                    drawCircle(pale, radius = 1.4.dp.toPx(), center = focus)
+                }
+                2 -> {
+                    repeat(8) { i ->
+                        val step = h * (.14f + i * .115f)
+                        drawLine(lerp(glow, pale, i / 7f).copy(alpha = .72f),
+                            Offset(w * .05f, step), Offset(w * .94f, step - h * .39f),
+                            strokeWidth = if (i == 4) 1.5.dp.toPx() else .64.dp.toPx())
+                    }
+                    drawCircle(pale.copy(alpha = .74f), radius = w * .17f,
+                        center = Offset(w * .68f, h * .54f), style = thin)
+                }
+                else -> waves.forEach { (path, ink) -> drawPath(path, ink, style = thin) }
+            }
             if (prominent) {
-                val gridInk = bright.copy(alpha = .12f)
+                val gridInk = pale.copy(alpha = .11f)
                 repeat(7) { i ->
                     val x = w * (.12f + i * .125f)
-                    drawLine(gridInk, Offset(x, h * .08f), Offset(x, h * .93f), .45.dp.toPx())
+                    drawLine(gridInk, Offset(x, h * .04f), Offset(x, h * .87f), .45.dp.toPx())
                 }
-                repeat(5) { i ->
-                    val y = h * (.15f + i * .173f)
-                    drawLine(gridInk, Offset(w * .08f, y), Offset(w * .94f, y), .45.dp.toPx())
+                repeat(6) { i ->
+                    val y = h * (.10f + i * .14f)
+                    drawLine(gridInk, Offset(w * .06f, y), Offset(w, y), .45.dp.toPx())
                 }
-            }
-            val strands = if (prominent) 17 else 7
-            repeat(strands) { i ->
-                val t = i.toFloat() / (strands - 1)
-                val path = Path()
-                repeat(35) { j ->
-                    val x = j / 34f
-                    val wave = sin((x * (4.2 + mode * .42) + t * 1.7 + .25) * Math.PI).toFloat()
-                    val y = .37f + .38f * t - .27f * x + wave * (x * .08f + .055f)
-                    if (j == 0) path.moveTo(x * w, y * h) else path.lineTo(x * w, y * h)
-                }
-                drawPath(path, lerp(glow, bright, t).copy(alpha = .33f + t * .57f),
-                    style = Stroke(width = (if (prominent) .85.dp else .60.dp).toPx()))
-            }
-            if (prominent) {
-                val tip = Offset(w * .78f, h * .73f)
-                drawCircle(bright.copy(alpha = .22f), radius = w * .12f, center = tip, style = Stroke(.75.dp.toPx()))
-                drawCircle(bright.copy(alpha = .82f), radius = 2.2.dp.toPx(), center = tip)
-                val y = h * .84f
-                drawLine(bright.copy(alpha = .62f), Offset(w * .112f, y), Offset(w * .29f, y), .75.dp.toPx())
-                drawLine(bright.copy(alpha = .35f), Offset(w * .112f, y + 3.dp.toPx()), Offset(w * .21f, y + 3.dp.toPx()), .65.dp.toPx())
+                val p = Offset(w * .78f, h * .63f)
+                drawCircle(pale.copy(alpha = .46f), radius = w * .115f, center = p, style = Stroke(.70.dp.toPx()))
+                drawCircle(pale.copy(alpha = .86f), radius = 2.dp.toPx(), center = p)
             }
         }
-    }
+    })
 }
