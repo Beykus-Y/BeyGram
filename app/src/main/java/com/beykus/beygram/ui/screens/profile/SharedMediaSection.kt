@@ -8,12 +8,8 @@ import com.beykus.beygram.ui.motion.rememberMotionSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.ui.graphics.graphicsLayer
-import com.beykus.beygram.ui.motion.scrollToPageRespectingMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -25,8 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import com.beykus.beygram.ui.components.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,6 +100,8 @@ import com.beykus.beygram.ui.screens.chat.formatSearchDate
 import com.beykus.beygram.ui.screens.chat.openExternalMedia
 import com.beykus.beygram.ui.screens.chat.safeMessageUrl
 import com.beykus.beygram.ui.text.userMessage
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -126,8 +123,8 @@ private val PAGER_MIN_HEIGHT = 360.dp
 internal val chatSharedKinds: List<SharedMediaKind> = SharedMediaKind.entries
 
 /**
- * Вкладки «Медиа», «Файлы», «Ссылки» и «Голосовые» под разделами профиля чата. Каждая листается свайпом и грузит страницы по мере прокрутки.
- * Состояние держится в разделе, а не на странице, поэтому загруженное не теряется при свайпе.
+ * Profile attachment pages share one retained set of windows. Hosts may place the section's
+ * controls before other profile details and keep the result surface at the original position.
  */
 @Composable
 internal fun SharedMediaSection(
@@ -137,57 +134,82 @@ internal fun SharedMediaSection(
     onContentOpened: (Long) -> Unit, onOpenMessage: (messageId: Long, forumTopicId: Long) -> Unit,
     /** Repository-backed automatic download for the shared-media viewer. */
     autoDownloadFile: ((AutoDownloadRequest) -> Unit)? = null,
-    protectedContent: Boolean = false,
+    protectedContent: Boolean? = null,
+    access: ProfileAttachmentAccess = ProfileAttachmentAccess.fromProtected(protectedContent),
     /** Opens a Yandex Music link natively; null keeps the link in the browser. */
     onOpenMessageEntity: ((MessageEntityLink) -> Unit)? = null,
     loadForwardTopics: (suspend (Long) -> Result<List<ForumTopic>?>)? = null,
     forwardToTopic: (suspend (Long, Long, Long) -> Result<Unit>)? = null,
-    recipientRepository: TelegramRepository? = null
+    recipientRepository: TelegramRepository? = null,
+    showAttachmentTabs: Boolean = true,
+    selectedKind: SharedMediaKind? = null,
+    onSelectKind: ((SharedMediaKind) -> Unit)? = null,
+    compactAttachmentTabs: Boolean = false,
 ) {
+    val mediaAccess = if (protectedContent == true) ProfileAttachmentAccess.Protected else access
     val palette = beyGramPalette()
-    val scope = rememberCoroutineScope()
-    val tabs = rememberSharedMediaWindows(chatId, load)
+    val accountId = LocalPlaybackAccountId.current
+    val tabs = key(chatId, accountId, mediaAccess) { rememberSharedMediaWindows(chatId, load) }
+    // Retry/paging jobs are retired with the old window; a saved callback cannot act on a newly authorized window.
+    val scope = key(tabs) { rememberCoroutineScope() }
+    val currentTabs by rememberUpdatedState(tabs)
+    val currentAccess by rememberUpdatedState(mediaAccess)
+    var localKind by rememberSaveable(accountId, chatId) { mutableStateOf<SharedMediaKind?>(null) }
+    // A non-null callback chooses the external owner, even when its selection explicitly is null.
+    val activeKind = if (onSelectKind != null) selectedKind else localKind
     // Удаления и новые сообщения приходят из репозитория событиями, без опроса: открытые вкладки обновляются по ним.
     val deletedFlow = remember(chatId, recipientRepository) {
         recipientRepository?.observeDeletedMessages(chatId) ?: MutableStateFlow(emptySet<Long>())
     }
     val deletedIds by deletedFlow.collectAsStateWithLifecycle()
-    LaunchedEffect(deletedIds) { tabs.values.forEach { it.removeDeleted(deletedIds) } }
+    LaunchedEffect(tabs, deletedIds) { tabs.values.forEach { it.removeDeleted(deletedIds) } }
     val historyFlow = remember(chatId, recipientRepository) {
         recipientRepository?.observeChatHistory(chatId) ?: MutableStateFlow(ChatHistory())
     }
     val history by historyFlow.collectAsStateWithLifecycle()
     val latestMessageId = history.messages.maxOfOrNull { it.id } ?: 0L
-    LaunchedEffect(latestMessageId) { if (latestMessageId != 0L) tabs.values.forEach { it.refreshNewer() } }
+    LaunchedEffect(tabs, latestMessageId) {
+        if (mediaAccess.allowsInline && latestMessageId != 0L) tabs.values.forEach { it.refreshNewer() }
+    }
     val openMessage: (Long) -> Unit = { id -> onOpenMessage(id, tabs.topicOf(id)) }
-    val pagerState = rememberPagerState { chatSharedKinds.size }
-    // Прокрутка каждой вкладки хранится в разделе: пейджер убирает далёкие страницы из композиции и терял бы позицию.
+    // Do not compose any page before an explicit selection. Each tab retains its own scroll state.
     val scroll = rememberSharedMediaScrollStates(chatId)
     val pagerHeight = (LocalConfiguration.current.screenHeightDp * PAGER_SCREEN_FRACTION).dp.coerceAtLeast(PAGER_MIN_HEIGHT)
-    var viewing by remember(chatId) { mutableStateOf<Long?>(null) }
-    fun loadMore(kind: SharedMediaKind) {
-        scope.launch { tabs.getValue(kind).loadOlder() }
+    var viewing by remember(accountId, chatId, mediaAccess) { mutableStateOf<Long?>(null) }
+    fun loadMore(kind: SharedMediaKind, window: SharedMediaWindow) {
+        if (currentAccess != ProfileAttachmentAccess.Unknown && currentTabs[kind] === window) {
+            scope.launch {
+                if (currentAccess != ProfileAttachmentAccess.Unknown && currentTabs[kind] === window) window.loadOlder()
+            }
+        }
     }
 
-    Text(stringResource(R.string.profile_shared_header), color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp))
-    val tabMotion = rememberMotionInstant(MotionToken.TabSelect)
-    SharedMediaTabBar(
-        titles = chatSharedKinds.map { stringResource(it.titleRes()) },
-        counts = chatSharedKinds.map { counts?.countOf(it)?.toString() },
-        selected = pagerState.currentPage,
-        onSelect = { index -> scope.launch { pagerState.scrollToPageRespectingMotion(index, motionInstant = tabMotion) } }
-    )
-    Spacer(Modifier.height(12.dp))
-    HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth().height(pagerHeight)) { page ->
-        val kind = chatSharedKinds[page]
-        SharedMediaPageContent(kind, chatId, tabs.getValue(kind), onMore = { loadMore(kind) }, observeFile = observeFile, downloadFile = downloadFile,
-            confirmExport = confirmExport, onContentOpened = onContentOpened,
-            onOpenMedia = { messageId -> viewing = messageId }, onOpenMessage = openMessage, autoDownloadFile = autoDownloadFile,
-            protectedContent = protectedContent, onOpenMessageEntity = onOpenMessageEntity, scroll = scroll)
+    if (showAttachmentTabs) {
+        if (!compactAttachmentTabs) {
+            Text(stringResource(R.string.profile_shared_header), color = palette.textSecondary, fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp))
+        }
+        ProfileAttachmentTabs(chatSharedKinds, activeKind, counts, onSelect = { kind ->
+            if (onSelectKind != null) onSelectKind(kind) else localKind = kind
+        }, compact = compactAttachmentTabs)
+    }
+    if (activeKind != null) {
+        if (mediaAccess == ProfileAttachmentAccess.Unknown) {
+            Text(stringResource(R.string.profile_sections_open_in_chat), color = palette.textSecondary, fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp))
+        } else {
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(pagerHeight)) {
+                val activeWindow = tabs.getValue(activeKind)
+                SharedMediaPageContent(activeKind, chatId, activeWindow, onMore = { loadMore(activeKind, activeWindow) },
+                    observeFile = observeFile, downloadFile = downloadFile, confirmExport = confirmExport, onContentOpened = onContentOpened,
+                    onOpenMedia = { messageId -> viewing = messageId }, onOpenMessage = openMessage, autoDownloadFile = autoDownloadFile,
+                    access = mediaAccess, onOpenMessageEntity = onOpenMessageEntity, scroll = scroll)
+            }
+        }
     }
 
-    SharedMediaViewer(media = tabs.getValue(SharedMediaKind.Media), viewing = viewing, onViewing = { viewing = it },
+    SharedMediaViewer(media = tabs.getValue(SharedMediaKind.Media), viewing = viewing, onViewing = { viewing = it }, access = mediaAccess,
         chatId = chatId,
         observeFile = observeFile, downloadFile = downloadFile, onOpenMessage = openMessage,
         confirmExport = confirmExport, messageRights = messageRights, forwardMessage = forwardMessage, chats = chats,
@@ -212,7 +234,13 @@ internal fun rememberSharedMediaWindows(
     return remember(chatId, accountId) {
         SharedMediaKind.entries.associateWith { kind ->
             SharedMediaWindow(
-                load = { from, newer -> scopedLoad.value(kind, from, newer) },
+                load = { from, newer ->
+                    currentCoroutineContext().ensureActive()
+                    val result = scopedLoad.value(kind, from, newer)
+                    // Some repository adapters return a Result even as the owning profile is disposed.
+                    currentCoroutineContext().ensureActive()
+                    result
+                },
                 failure = { error -> error.userMessage(context, R.string.profile_shared_load_failed) }
             )
         }
@@ -232,8 +260,14 @@ internal fun SharedMediaViewer(
     autoDownloadFile: ((AutoDownloadRequest) -> Unit)? = null,
     loadForwardTopics: (suspend (Long) -> Result<List<ForumTopic>?>)? = null,
     forwardToTopic: (suspend (Long, Long, Long) -> Result<Unit>)? = null,
-    recipientRepository: TelegramRepository? = null
+    recipientRepository: TelegramRepository? = null,
+    access: ProfileAttachmentAccess = ProfileAttachmentAccess.Unknown,
 ) {
+    val currentAccess by rememberUpdatedState(access)
+    if (!access.allowsInline) {
+        LaunchedEffect(viewing) { if (viewing != null) onViewing(null) }
+        return
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val currentRights by rememberUpdatedState(messageRights)
@@ -243,25 +277,32 @@ internal fun SharedMediaViewer(
     var forwardError by remember(media) { mutableStateOf<String?>(null) }
     val selected = viewing
     val pages = media.messages.mapNotNull { message ->
-        message.media?.takeUnless { it.isSecret }?.let { MediaViewerItem(message.id, it, chatId = chatId.takeIf { id -> id > 0L }) }
+        message.media?.takeIf { access.allowsInlineMessage(message) }
+            ?.let { MediaViewerItem(message.id, it, chatId = chatId.takeIf { id -> id > 0L }) }
     }
     // Права на сообщение нужны кнопкам просмотрщика: сохранение и пересылка показываются, только если Telegram их разрешает.
-    LaunchedEffect(selected) {
-        viewerRights = if (selected == null) null else currentRights(selected)?.let { MessageRights(selected, it) }
+    val selectionEligible = selected != null && pages.any { it.messageId == selected }
+    LaunchedEffect(selected, selectionEligible) {
+        viewerRights = if (selected == null || !selectionEligible) null
+            else currentRights(selected)?.takeIf { currentAccess.allowsInline }?.let { MessageRights(selected, it) }
     }
     val viewedRights = selected?.let { MediaViewerPolicy.rightsFor(it, viewerRights) }
-    if (selected != null && pages.any { it.messageId == selected }) MediaViewer(
+    if (selected != null && selectionEligible) MediaViewer(
         pages = pages, selectedId = selected,
         onSelect = { id ->
             onViewing(id)
-            scope.launch { media.loadNear(id) { it.media?.isSecret == false } }
+            scope.launch { if (currentAccess.allowsInline) media.loadNear(id) { currentAccess.allowsInlineMessage(it) } }
         },
-        observeFile = observeFile, downloadFile = downloadFile, autoDownloadFile = autoDownloadFile, onViewed = onContentOpened, onClose = { onViewing(null) },
+        observeFile = observeFile,
+        downloadFile = { id -> if (currentAccess.allowsInline) downloadFile(id) },
+        autoDownloadFile = autoDownloadFile?.let { download -> { request -> if (currentAccess.allowsInline) download(request) } },
+        onViewed = { id -> if (currentAccess.allowsInline) onContentOpened(id) }, onClose = { onViewing(null) },
         // Сохранение заново проверяет право на сообщение перед каждым действием, как строки списка.
-        canExport = viewedRights?.canSave == true, confirmExport = confirmExport,
+        canExport = viewedRights?.canSave == true,
+        confirmExport = { id -> currentAccess.allowsInline && confirmExport(id) && currentAccess.allowsInline },
         actions = if (viewedRights?.canForward == true) MediaViewerActions(
             canForward = true, canEdit = false, canDelete = false,
-            onForward = { forwardId = selected; onViewing(null) }, onEdit = {}, onDelete = {}
+            onForward = { if (currentAccess.allowsInline) { forwardId = selected; onViewing(null) } }, onEdit = {}, onDelete = {}
         ) else null,
         onShowInChat = { messageId -> onViewing(null); onOpenMessage(messageId) }
     )
@@ -270,7 +311,7 @@ internal fun SharedMediaViewer(
         ForwardChatDialog(
             chats, forwardBusy, forwardError, observeFile, downloadFile, allowComment = false,
             previewText = stringResource(R.string.share_forward_message_count, 1),
-            previewMedia = media.messages.firstOrNull { it.id == id && !it.isViewOnce }?.media,
+            previewMedia = media.messages.firstOrNull { it.id == id && currentAccess.allowsInlineMessage(it) }?.media,
             retryBlocked = retryBlocked,
             loadTopics = loadForwardTopics.takeIf { forwardToTopic != null },
             recipientRepository = recipientRepository,
@@ -280,8 +321,14 @@ internal fun SharedMediaViewer(
                 var lastError: String? = null
                 try {
                     targets.forEach { target ->
-                        val result = if (target.topicId == 0L) forwardMessage(id, target.chatId)
-                            else forwardToTopic?.invoke(id, target.chatId, target.topicId) ?: Result.failure(IllegalStateException())
+                        val eligible = currentAccess.allowsInline &&
+                            media.messages.any { it.id == id && currentAccess.allowsInlineMessage(it) } &&
+                            currentRights(id)?.canForward == true && currentAccess.allowsInline
+                        val result = when {
+                            !eligible -> Result.failure(IllegalStateException(context.getString(R.string.chat_forward_failed)))
+                            target.topicId == 0L -> forwardMessage(id, target.chatId)
+                            else -> forwardToTopic?.invoke(id, target.chatId, target.topicId) ?: Result.failure(IllegalStateException())
+                        }
                         result.onFailure {
                             failed += target
                             if (com.beykus.beygram.share.isShareOutcomeUnknown(it)) retryBlocked = true
@@ -294,28 +341,6 @@ internal fun SharedMediaViewer(
                 failed
             },
             onClose = { forwardId = null; forwardError = null })
-    }
-}
-
-@Composable
-private fun SharedMediaTabBar(titles: List<String>, counts: List<String?>, selected: Int, onSelect: (Int) -> Unit) {
-    val palette = beyGramPalette()
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        titles.forEachIndexed { index, title ->
-            val isSelected = index == selected
-            val ink = if (isSelected) palette.accentInk else palette.textSecondary
-            Column(
-                Modifier.widthIn(min = 84.dp).height(52.dp).clip(styledShape(16.dp))
-                    .background(if (isSelected) palette.accentSoft else palette.surface2)
-                    .selectable(selected = isSelected, role = Role.Tab) { onSelect(index) }.padding(horizontal = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(title, color = if (isSelected) palette.accentInk else palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                counts[index]?.let { Text(it, color = ink, fontSize = 12.sp, maxLines = 1) }
-            }
-        }
     }
 }
 
@@ -337,16 +362,18 @@ private fun SharedMediaPageContent(
     observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit, confirmExport: suspend (Long) -> Boolean,
     onContentOpened: (Long) -> Unit, onOpenMedia: (Long) -> Unit, onOpenMessage: (Long) -> Unit,
     autoDownloadFile: ((AutoDownloadRequest) -> Unit)? = null,
-    protectedContent: Boolean = false,
+    access: ProfileAttachmentAccess,
     onOpenMessageEntity: ((MessageEntityLink) -> Unit)? = null,
     scroll: SharedMediaScrollStates
 ) {
-    // Первую страницу грузим, как только вкладку показали; неудачную попытку повторяем при следующем показе.
-    LaunchedEffect(kind) { if (!tab.loaded) onMore() }
+    // The effect owns initial loading (not the general paging scope) and follows the exact access window.
+    // Switching permission or the source chat retires this load even if the category has not changed.
+    LaunchedEffect(kind, tab) { if (!tab.loaded) tab.loadOlder() }
     when {
         tab.messages.isEmpty() -> SharedMediaStatus(kind, tab, onRetry = onMore)
-        kind == SharedMediaKind.Media -> SharedMediaGrid(tab, onMore, observeFile, downloadFile, onOpenMedia, onOpenMessage, scroll.grid)
-        else -> SharedMediaList(kind, chatId, tab, onMore, observeFile, downloadFile, confirmExport, onContentOpened, onOpenMessage, autoDownloadFile, protectedContent, onOpenMessageEntity,
+        kind == SharedMediaKind.Media && access.allowsInline ->
+            SharedMediaGrid(tab, onMore, observeFile, downloadFile, onOpenMedia, onOpenMessage, scroll.grid)
+        else -> SharedMediaList(kind, chatId, tab, onMore, observeFile, downloadFile, confirmExport, onContentOpened, onOpenMessage, autoDownloadFile, !access.allowsInline, onOpenMessageEntity,
             scroll.lists.getValue(kind))
     }
 }
@@ -403,7 +430,9 @@ private fun SharedMediaGrid(
         val to = (last + PREFETCH_NEIGHBOURS).coerceAtMost(reversed.lastIndex)
         for (index in from..to) {
             if (index in first..last) continue
-            val media = reversed.getOrNull(index)?.media ?: continue
+            val message = reversed.getOrNull(index) ?: continue
+            if (!ProfileAttachmentAccess.Ordinary.allowsInlineMessage(message)) continue
+            val media = message.media ?: continue
             if (!shouldLoadSharedPreview(media, revealed = !media.hasSpoiler)) continue
             val thumbId = media.thumbnailFileId ?: media.fileId
             autoDownload(
@@ -419,8 +448,10 @@ private fun SharedMediaGrid(
         contentPadding = PaddingValues(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         items(tab.messages.asReversed(), key = { it.id }) { message ->
-            message.media?.let { media ->
-                SharedMediaCell(media, observeFile, downloadFile, onClick = { if (media.isSecret) onOpenMessage(message.id) else onOpenMedia(message.id) })
+            if (!ProfileAttachmentAccess.Ordinary.allowsInlineMessage(message)) {
+                ProfileRestrictedAttachmentRow(message.id, onOpenMessage)
+            } else message.media?.let { media ->
+                SharedMediaCell(media, observeFile, downloadFile, onClick = { onOpenMedia(message.id) })
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) { SharedMediaFooter(tab, onRetry = onMore) }
@@ -444,7 +475,9 @@ private fun SharedMediaList(
     }
     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(vertical = 4.dp)) {
         items(shown, key = { it.id }) { message ->
-            if (kind == SharedMediaKind.Music) {
+            if (protectedContent) {
+                ProfileRestrictedAttachmentRow(message.id, onOpenMessage)
+            } else if (kind == SharedMediaKind.Music) {
                 message.media?.let { SharedMusicRow(chatId, shown, message, it, observeFile, downloadFile, onOpenMessage, autoDownloadFile,
                     protectedContent = protectedContent,
                     loadOlderMusic = {
@@ -467,8 +500,12 @@ internal fun SharedMediaRowItem(
     downloadFile: (Int) -> Unit, confirmExport: suspend (Long) -> Boolean, onContentOpened: (Long) -> Unit,
     onOpenMessage: (Long) -> Unit,
     onOpenMessageEntity: ((MessageEntityLink) -> Unit)? = null,
-    protectedContent: Boolean = false
+    protectedContent: Boolean = true
 ) {
+    if (protectedContent || message.isViewOnce || message.media?.let { it.isSecret || it.isSecretChat } == true) {
+        ProfileRestrictedAttachmentRow(message.id, onOpenMessage)
+        return
+    }
     val you = stringResource(R.string.search_you)
     val meta = listOf(if (message.isOutgoing) you else message.senderName, formatSearchDate(message.dateSeconds)).filter { it.isNotBlank() }.joinToString(" · ")
     when (kind) {
@@ -554,8 +591,12 @@ internal fun SharedMusicRow(
     observeFile: (Int) -> StateFlow<MediaFileState>, downloadFile: (Int) -> Unit, onOpenMessage: (Long) -> Unit,
     autoDownloadFile: ((AutoDownloadRequest) -> Unit)? = null,
     loadOlderMusic: (suspend () -> List<ChatMessage>)? = null,
-    protectedContent: Boolean = false
+    protectedContent: Boolean = true
 ) {
+    if (protectedContent || !ProfileAttachmentAccess.Ordinary.allowsInlineMessage(message)) {
+        ProfileRestrictedAttachmentRow(message.id, onOpenMessage)
+        return
+    }
     val context = LocalContext.current
     val accountId = LocalPlaybackAccountId.current
     val palette = beyGramPalette()
@@ -818,13 +859,6 @@ internal fun sharedLinkUnderSpoiler(message: ChatMessage): Boolean {
     return entities.any { it.kind == TextStyleKind.Spoiler && it.offset < link.offset + link.length && link.offset < it.offset + it.length }
 }
 
-private fun SharedMediaKind.titleRes(): Int = when (this) {
-    SharedMediaKind.Media -> R.string.profile_shared_media
-    SharedMediaKind.Files -> R.string.profile_shared_files
-    SharedMediaKind.Links -> R.string.profile_shared_links
-    SharedMediaKind.Voice -> R.string.profile_shared_voice
-    SharedMediaKind.Music -> R.string.profile_shared_music
-}
 
 private fun SharedMediaKind.emptyRes(): Int = when (this) {
     SharedMediaKind.Media -> R.string.profile_shared_empty_media

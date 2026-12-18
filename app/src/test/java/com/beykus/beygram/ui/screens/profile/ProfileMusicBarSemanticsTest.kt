@@ -8,6 +8,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -90,6 +92,37 @@ class ProfileMusicBarSemanticsTest {
     }
 
     @Test
+    fun compactSingleTrackKeepsSeparatePlayAndMetadataTargetsAndNoEagerFileRead() {
+        var fileReads = 0
+        showBar(listOf(track), compact = true, onFileObserved = { fileReads++ })
+        compose.onNodeWithTag(ProfileMusicPlayTag).assertHasClickAction().assert(hasContentDescription(label(R.string.profile_music_play)))
+        compose.onNodeWithText("Song").assertIsDisplayed()
+        compose.onNodeWithText("Artist").assertIsDisplayed()
+        assertEquals(2, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size)
+        compose.onNodeWithTag(ProfileMusicOpenListTag).assertHasClickAction().performClick()
+        compose.onNodeWithText(label(R.string.profile_music_title)).assertIsDisplayed()
+        compose.onNodeWithText("Artist — Song").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, fileReads) }
+    }
+
+    @Test
+    fun compactEmptyAudioDoesNotCreateAMetadataOrPlayerTarget() {
+        showBar(emptyList(), compact = true)
+        compose.onNodeWithTag(ProfileMusicRowTag).assertDoesNotExist()
+        compose.onNodeWithTag(ProfileMusicOpenListTag).assertDoesNotExist()
+        compose.onNodeWithTag(ProfileMusicPlayTag).assertDoesNotExist()
+    }
+
+    @Test
+    fun compactMultiTrackListIsSeparateFromPlayAndUsesTheExistingSheet() {
+        showBar(listOf(track, track.copy(fileId = 8, title = "Second song")), compact = true)
+        compose.onNodeWithTag(ProfileMusicPlayTag).assertHasClickAction()
+        compose.onNodeWithTag(ProfileMusicOpenListTag).assertHasClickAction().performClick()
+        compose.onNodeWithText(label(R.string.profile_music_title)).assertIsDisplayed()
+        compose.onNodeWithText("Artist — Second song").assertIsDisplayed()
+    }
+
+    @Test
     fun playFromProfileExplainsTemporaryFocusLossUntilTheRegisteredGain() {
         val app = RuntimeEnvironment.getApplication()
         val audio = shadowOf(app.getSystemService(AudioManager::class.java))
@@ -151,18 +184,27 @@ class ProfileMusicBarSemanticsTest {
 
     private fun label(id: Int): String = RuntimeEnvironment.getApplication().getString(id)
 
-    private fun showBar(tracks: List<ProfileAudio>, accountId: String = "profile-focus-test") {
+    private fun showBar(
+        tracks: List<ProfileAudio>,
+        accountId: String = "profile-focus-test",
+        compact: Boolean = false,
+        onFileObserved: () -> Unit = {},
+    ) {
         compose.setContent {
             CompositionLocalProvider(LocalPlaybackAccountId provides accountId) {
                 ProfileMusicBar(
                     ownerId = 1L,
                     tracks = tracks,
                     own = false,
-                    observeFile = { fileId -> MutableStateFlow(MediaFileState(fileId)) },
+                    observeFile = { fileId ->
+                        onFileObserved()
+                        MutableStateFlow(MediaFileState(fileId))
+                    },
                     downloadFile = {},
                     autoDownloadFile = null,
                     removeTrack = { Result.success(Unit) },
-                    moveTrackToFront = { Result.success(Unit) }
+                    moveTrackToFront = { Result.success(Unit) },
+                    compact = compact,
                 )
             }
         }

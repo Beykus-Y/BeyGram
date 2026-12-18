@@ -82,6 +82,21 @@ class MusicSettingsSyncTest {
     }
 
     @Test
+    fun musicHomeChoiceUsesTheExistingHeaderWithoutHidingOtherSettings() {
+        val previous = MusicHomeModeStore.read(context)
+        try {
+            MusicHomeModeStore.write(context, MusicHomeMode.Advanced)
+            compose.setContent {
+                BeyGramTheme { MusicSettingsScreen(onBack = {}, onOpenEqualizer = {}) }
+            }
+            compose.onNodeWithText(context.getString(R.string.simple_home_advanced)).performClick()
+            compose.onNodeWithText(context.getString(R.string.simple_home_simple)).assertIsDisplayed()
+            assertEquals(MusicHomeMode.Simple, MusicHomeModeStore.read(context))
+            compose.onNodeWithText(context.getString(R.string.music_settings_card_storage_title)).assertIsDisplayed()
+        } finally { MusicHomeModeStore.write(context, previous) }
+    }
+
+    @Test
     fun playbackAndAppearanceChangesSyncWithSharedStores() {
         compose.setContent {
             BeyGramTheme(darkTheme = true, design = designFor(DesignStyle.Default, GlassQuality.Balanced)) {

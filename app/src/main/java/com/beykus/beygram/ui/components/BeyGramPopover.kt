@@ -208,6 +208,7 @@ fun BeyGramPopover(
     alignEnd: Boolean = true,
     offset: DpOffset = DpOffset.Zero,
     sameWindowAnchorBounds: IntRect? = null,
+    glassEligible: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     if (com.beykus.beygram.LocalMainTabsCovered.current) {
@@ -218,7 +219,7 @@ fun BeyGramPopover(
     visibleState.targetState = expanded
     val sameWindowHost = LocalSameWindowPopoverHost.current
     val design = LocalDesignSystem.current
-    val useSameWindow = sameWindowHost != null && sameWindowAnchorBounds != null &&
+    val useSameWindow = glassEligible && sameWindowHost != null && sameWindowAnchorBounds != null &&
         design.usesGlassPanels && LocalGlassBackdrop.current != null
     // Keep the popup while its exit animation runs, and leave composition once the exit has finished.
     if (!visibleState.currentState && !visibleState.targetState) {
@@ -233,7 +234,7 @@ fun BeyGramPopover(
     val palette = beyGramPalette()
     val density = LocalDensity.current
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
-    val fill = groupSurfaceColor()
+    val fill = if (!glassEligible && design.usesGlassPanels) palette.surface2.copy(alpha = 1f) else groupSurfaceColor()
     val shape = styledShape(PopoverRadius)
     val enterSpec = rememberMotionSpec(MotionToken.SheetEnter)
     val exitSpec = rememberMotionSpec(MotionToken.SheetExit)
@@ -294,7 +295,7 @@ fun BeyGramPopover(
                     .widthIn(min = PopoverMinWidth, max = PopoverMaxWidth)
                     .heightIn(max = maxHeight)
                     .then(
-                        if (design.usesGlassPanels) Modifier.glassCard(design, palette.surface2, palette.textSecondary, shape)
+                        if (glassEligible && design.usesGlassPanels) Modifier.glassCard(design, palette.surface2, palette.textSecondary, shape)
                         else Modifier.shadow(4.dp, shape).clip(shape).background(fill)
                     )
                     .verticalScroll(rememberScrollState())

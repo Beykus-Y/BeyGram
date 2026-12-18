@@ -192,6 +192,7 @@
     <string name="camera_exposure_reset">Belichtung zurücksetzen</string>
     <string name="camera_number">Kamera %1$d</string>
     <string name="camera_preview_timeout">Kameravorschau nicht verfügbar</string>
+    <string name="camera_preview_preparing">Kameravorschau wird vorbereitet…</string>
     <string name="camera_preview_retry">Kamera erneut starten</string>
     <string name="camera_ultra_hdr_group">Kamera</string>
     <string name="camera_ultra_hdr_title">Ultra-HDR-Fotos</string>

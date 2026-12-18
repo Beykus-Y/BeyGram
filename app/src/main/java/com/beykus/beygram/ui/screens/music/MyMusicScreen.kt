@@ -117,6 +117,13 @@ internal fun MyMusicScreen(
     miniPlayerBottomInset: Boolean = true,
     previewProviderHosts: AdvancedMusicPreviewHosts? = null,
 ) {
+    if (MusicHomeModeStore.observe() == MusicHomeMode.Simple) {
+        androidx.compose.runtime.key(accountId) {
+            SimpleMusicDestination(accountId, telegram, onBack,
+                onOpenSettings, miniPlayerBottomInset)
+        }
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val design = LocalDesignSystem.current

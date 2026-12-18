@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.profile
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -10,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -54,7 +56,9 @@ internal fun ChatProfileReturnAction(kind: ProfileKind, enabled: Boolean = true,
 internal fun ProfileMembersLink(memberCount: Int?, onClick: () -> Unit) {
     val label = if (memberCount != null) stringResource(R.string.profile_members_all, memberCount)
         else stringResource(R.string.profile_members_all_unknown)
-    ProfileShortcut(label, "chat_profile_all_members", onClick) {
+    ProfileShortcut(label, "chat_profile_all_members", onClick, leading = {
+        Icon(Icons.Rounded.Groups, null, Modifier.size(19.dp), tint = beyGramPalette().accent)
+    }) {
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(22.dp))
     }
 }
@@ -78,13 +82,21 @@ internal fun ProfileDetailsLink(expanded: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ProfileShortcut(label: String, tag: String, onClick: () -> Unit, indicator: @Composable () -> Unit) {
+private fun ProfileShortcut(
+    label: String,
+    tag: String,
+    onClick: () -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+    indicator: @Composable () -> Unit,
+) {
     TextButton(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().profileCardSurface().heightIn(min = 48.dp).testTag(tag),
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f).padding(end = 8.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            leading?.invoke()
+            Text(label, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             indicator()
         }
     }

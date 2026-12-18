@@ -125,4 +125,7 @@
     <string name="yandex_track_info_empty">Keine weiteren Details verfügbar.</string>
     <string name="yandex_track_info_error">Titeldetails konnten nicht geladen werden.</string>
     <string name="yandex_settings_child_mode">Kindermodus (Explicit-Filter)</string>
+    <string name="yandex_search_all_tracks">Alle Titel</string>
+    <string name="yandex_search_back_to_overview">Alle Ergebnisse</string>
+    <string name="yandex_search_tracks_limit">Es werden nur die ersten Ergebnisse angezeigt. Verfeinere deine Suche.</string>
 </resources>
