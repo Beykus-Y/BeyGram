@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       recipient:
-        description: 'Public age X25519 recipient (age1...). Never paste a private key.'
+        description: 'Public post-quantum age recipient (age1pq1...). Never paste a private key.'
         required: true
         type: string
 
@@ -22,8 +22,7 @@ jobs:
       - name: Install encryption tool
         shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends age
+          GOBIN="$RUNNER_TEMP/age-bin" go install filippo.io/age/cmd/age@v1.4.0
 
       - name: Encrypt recovery bundle in memory
         shell: bash
@@ -56,8 +55,8 @@ jobs:
           if missing:
               raise SystemExit('Missing required repository secrets: ' + ', '.join(missing))
           recipient = os.environ.get('RECOVERY_RECIPIENT', '').strip()
-          if not re.fullmatch(r'age1[023456789acdefghjklmnpqrstuvwxyz]{58}', recipient):
-              raise SystemExit('Expected a standard age X25519 public recipient (age1...).')
+          if not re.fullmatch(r'age1pq1[023456789acdefghjklmnpqrstuvwxyz]{1000,3000}', recipient):
+              raise SystemExit('Expected a post-quantum age public recipient (age1pq1...).')
           try:
               keystore = base64.b64decode(''.join(values[names[0]].split()), validate=True)
           except (ValueError, TypeError):
@@ -71,7 +70,7 @@ jobs:
           output = Path(os.environ['RUNNER_TEMP']) / 'beygram-signing-backup.zip.age'
           try:
               subprocess.run(
-                  ['age', '-r', recipient, '-o', str(output)],
+                  [str(Path(os.environ['RUNNER_TEMP']) / 'age-bin' / 'age'), '-r', recipient, '-o', str(output)],
                   input=bundle.getvalue(), check=True,
                   env={'PATH': os.environ['PATH']},
               )
