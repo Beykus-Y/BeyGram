@@ -97,7 +97,8 @@ internal fun AdvancedMusicSourcePill(
         // Keep the finite measured extent in the effect key: a narrower viewport can clip the
         // selected tail even while both sizes have a scrollable rail.
         val scrollExtent = scroll.maxValue.takeIf { scrollable && it in 1 until Int.MAX_VALUE }
-        val viewportPx = with(density) { maxWidth.roundToPx() }
+        val viewportWidth = maxWidth
+        val viewportPx = with(density) { viewportWidth.roundToPx() }
         val gapPx = with(density) { gap.roundToPx() }
         Row(
             Modifier.testTag("advanced_music_sources").selectableGroup()
@@ -108,7 +109,7 @@ internal fun AdvancedMusicSourcePill(
             var startPx = 0
             options.forEachIndexed { index, (source, label) ->
                 val naturalCellWidth = cellWidths[index]
-                val width = if (scrollable) naturalCellWidth.coerceAtMost(maxOf(48.dp, maxWidth))
+                val width = if (scrollable) naturalCellWidth.coerceAtMost(maxOf(48.dp, viewportWidth))
                     else naturalCellWidth + extra
                 val endPx = startPx + with(density) { width.roundToPx() }
                 val viewport = if (scrollable) AdvancedMusicTabViewport(scroll, startPx, endPx, viewportPx) else null
