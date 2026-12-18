@@ -82,6 +82,8 @@ internal class SpeechPlayback(
             .setHandleAudioBecomingNoisy(true)
             .build()
         player = target
+        // The user can scroll a released circle back into view before explicitly resuming it.
+        surface?.second?.let(target::setVideoTextureView)
         target.volume = lastGain ?: (AudioCoexistenceSettings.state.value.speechPercent / 100f)
         target.setPlaybackSpeed(speed)
         target.addListener(listenerFor(target))
@@ -228,18 +230,27 @@ internal class SpeechPlayback(
     }
 
     fun attach(key: String, owner: Any, view: TextureView) {
-        if (state.value.item?.key != key || surface?.second === view) return
-        val target = player ?: return
-        surface?.second?.let(target::clearVideoTextureView)
+        val item = session?.item?.takeIf { it.key == key && it.kind == MediaKind.VideoNote } ?: return
+        val previous = surface?.second
+        if (previous === view && surface?.first === owner) return
+        val target = player
+        if (previous !== view && previous != null) target?.clearVideoTextureView(previous)
+        // Keep only the current owner's view. If the renderer is idle-released, open() will bind it on resume.
         surface = owner to view
-        target.setVideoTextureView(view)
+        if (previous !== view) target?.setVideoTextureView(view)
+        if (!item.systemPrivate) {
+            idleRelease?.cancel()
+            idleRelease = null
+        }
     }
 
     fun detach(owner: Any) {
         val attached = surface ?: return
         if (attached.first !== owner) return
-        player?.clearVideoTextureView(attached.second)
+        val target = player
+        target?.clearVideoTextureView(attached.second)
         surface = null
+        if (target?.playWhenReady == false) scheduleIdleRelease()
     }
 
     fun stop(releasePolicy: Boolean = true) {
@@ -259,23 +270,24 @@ internal class SpeechPlayback(
         if (releasePolicy) onActivityChanged(null)
     }
 
-    /**
-     * Голосовое на паузе держит ExoPlayer и тикер. Через [IDLE_RELEASE_MS] после паузы плеер освобождается,
-     * позиция остаётся в состоянии, а toggle() создаёт плеер заново.
-     */
+    /** Keep a paused circle's frame while its row owns the surface. Otherwise retain just its resumable session. */
     private fun scheduleIdleRelease() {
-        // Видео-кружок держит свой TextureView: при освобождении surface потерялся бы, поэтому плеер остаётся.
-        if (state.value.item?.kind == MediaKind.VideoNote) return
+        val target = player ?: return
+        val videoNote = session?.item?.takeIf { it.kind == MediaKind.VideoNote }
+        if (videoNote != null && (videoNote.systemPrivate || surface != null || current.value.waitingForFocus)) return
         idleRelease?.cancel()
         idleRelease = scope.launch {
             delay(IDLE_RELEASE_MS)
-            val target = player ?: return@launch
-            if (target.playWhenReady) return@launch
+            if (player !== target || target.playWhenReady) return@launch
+            if (videoNote != null) {
+                if (surface != null || current.value.waitingForFocus) return@launch
+                // Preserve a seek that arrived during the idle window, including a not-yet-loaded position.
+                publish(target)
+                current.value = current.value.copy(isBuffering = false)
+            }
             ticker?.cancel()
             ticker = null
             player = null
-            surface?.second?.let(target::clearVideoTextureView)
-            surface = null
             pendingSeek = null
             target.release()
             idleRelease = null

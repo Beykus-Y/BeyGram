@@ -2,6 +2,7 @@ package com.beykus.beygram.playback
 
 import android.app.Application
 import android.net.Uri
+import android.view.TextureView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -16,6 +17,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -110,14 +112,96 @@ class SpeechIdleReleaseTest {
         }
     }
 
+    @Test
+    fun onlyAHiddenPausedVideoNoteReleasesAndResumesWithTheNewVisibleSurface() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val (item, media) = localClockFixture(MediaKind.VideoNote)
+        val activity = mutableListOf<PlaybackItem?>()
+        val playback = SpeechPlayback(this, canPlay = { true }, onActivityChanged = { activity += it })
+        val originalView = TextureView(context)
+        val owner = Any()
+        try {
+            playback.start(context, item, media, PositionMs, 1.5f, null, preview = false) {}
+            val target = checkNotNull(playback.renderer())
+            val ticker = checkNotNull(playback.ticker())
+            playback.attach(item.key, owner, originalView)
+            assertNotNull(originalView.surfaceTextureListener)
+            playback.pause()
+            playback.detach(Any()) // A stale row cannot relinquish the current view.
+            advanceTimeBy(60_001)
+            assertSame(target, playback.renderer())
+            assertTrue(ticker.isActive)
+
+            playback.detach(owner)
+            assertNull(originalView.surfaceTextureListener)
+            advanceTimeBy(59_999)
+            runCurrent()
+            assertSame(target, playback.renderer())
+            val beforeRelease = activity.size
+            advanceTimeBy(1)
+            runCurrent()
+            assertNull(playback.renderer())
+            assertNull(playback.ticker())
+            assertTrue(ticker.isCancelled)
+            assertEquals(beforeRelease, activity.size)
+            assertEquals(item.key, playback.state.value.item?.key)
+            assertEquals(PositionMs, playback.state.value.positionMs)
+
+            // Merely returning to the row does not start a player. Its view is bound on explicit Play.
+            val replacement = TextureView(context)
+            playback.attach(item.key, Any(), replacement)
+            assertNull(replacement.surfaceTextureListener)
+            assertNull(playback.renderer())
+            assertTrue(playback.toggle(item.key))
+            val resumed = checkNotNull(playback.renderer())
+            assertNotSame(target, resumed)
+            assertTrue(resumed.playWhenReady)
+            assertNotNull(replacement.surfaceTextureListener)
+            assertEquals(PositionMs, playback.state.value.positionMs)
+            assertEquals(1.5f, resumed.playbackParameters.speed, 0f)
+        } finally {
+            playback.stop()
+        }
+    }
+
+    @Test
+    fun reattachingAPausedVideoNoteCancelsEvictionAndHiddenPlaybackIsNotPaused() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val (item, media) = localClockFixture(MediaKind.VideoNote)
+        val playback = SpeechPlayback(this, canPlay = { true }, onActivityChanged = {})
+        try {
+            playback.start(context, item, media, PositionMs, 1f, null, preview = false) {}
+            val target = checkNotNull(playback.renderer())
+            playback.pause()
+            advanceTimeBy(30_000)
+
+            val owner = Any()
+            playback.attach(item.key, owner, TextureView(context))
+            advanceTimeBy(30_001)
+            assertSame(target, playback.renderer())
+
+            assertTrue(playback.toggle(item.key))
+            playback.detach(owner)
+            advanceTimeBy(60_001)
+            assertSame(target, playback.renderer())
+            assertTrue(target.playWhenReady)
+            assertTrue(checkNotNull(playback.ticker()).isActive)
+        } finally {
+            playback.stop()
+        }
+    }
+
     // Test only, on a fresh instance rather than writing global PlaybackEngine state.
     private fun SpeechPlayback.renderer(): ExoPlayer? = field("player") as? ExoPlayer
     private fun SpeechPlayback.ticker(): Job? = field("ticker") as? Job
     private fun SpeechPlayback.field(name: String): Any? =
         SpeechPlayback::class.java.getDeclaredField(name).apply { isAccessible = true }.get(this)
 
-    private fun localVoice(): Pair<PlaybackItem, MediaItem> {
-        val file = folder.newFile("synthetic-voice.wav")
+    private fun localVoice(): Pair<PlaybackItem, MediaItem> = localClockFixture(MediaKind.Voice)
+
+    // Synthetic PCM drives the real player clock. Video-note tests exercise surface ownership, not video decoding.
+    private fun localClockFixture(kind: MediaKind): Pair<PlaybackItem, MediaItem> {
+        val file = folder.newFile("synthetic-speech.wav")
         val pcmBytes = 16_000 * 8
         val wav = ByteBuffer.allocate(44 + pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
         wav.put("RIFF".toByteArray()).putInt(36 + pcmBytes).put("WAVE".toByteArray())
@@ -125,7 +209,7 @@ class SpeechIdleReleaseTest {
         wav.putInt(8_000).putInt(16_000).putShort(2).putShort(16)
         wav.put("data".toByteArray()).putInt(pcmBytes)
         file.writeBytes(wav.array())
-        val item = PlaybackItem("idle-fixture", MediaKind.Voice, file.absolutePath, "", 8, mimeType = "audio/wav")
+        val item = PlaybackItem("idle-fixture", kind, file.absolutePath, "", 8, mimeType = "audio/wav")
         return item to MediaItem.fromUri(Uri.fromFile(File(item.path)))
     }
 
