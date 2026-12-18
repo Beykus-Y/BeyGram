@@ -1,12 +1,22 @@
 <resources>
     <string name="simple_home_empty">Was hören wir?</string>
     <string name="simple_home_empty_hint">Hier erscheinen zuletzt gehörte und gespeicherte Titel sowie bereits geöffnete Musikauswahlen. Beginne mit der Suche.</string>
-    <string name="simple_home_feature">Zum Einstieg</string>
     <string name="simple_home_play">Abspielen</string>
-    <string name="simple_home_more">Mehr zum Hören</string>
     <string name="simple_home_search_external">Auf %1$s suchen</string>
     <string name="simple_home_search_partial">Einige Kataloge sind nicht verfügbar. Gefundene Titel lassen sich weiterhin abspielen.</string>
     <string name="simple_home_search_empty">Noch keine Treffer.</string>
     <string name="simple_home_simple">Startseite: Einfach</string>
     <string name="simple_home_advanced">Startseite: Erweitert</string>
+    <string name="simple_home_feature">MUSIK STARTEN</string>
+    <string name="simple_home_now">Wird abgespielt</string>
+    <string name="simple_home_find">Titel finden</string>
+    <string name="simple_home_play_track">Diesen Titel spielen</string>
+    <string name="simple_home_resume">Titel fortsetzen</string>
+    <string name="simple_home_pause">Titel pausieren</string>
+    <string name="simple_home_loading_track">Titel wird geladen…</string>
+    <string name="simple_home_retry_track">Erneut versuchen</string>
+    <string name="simple_home_play_failed">Dieser Titel konnte nicht abgespielt werden</string>
+    <string name="simple_home_artist_hint">Unbekannter Künstler</string>
+    <string name="simple_home_named_action">%1$s: %2$s</string>
+    <string name="simple_home_more">Mehr Musik</string>
 </resources>

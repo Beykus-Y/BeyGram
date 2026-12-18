@@ -20,8 +20,12 @@ import com.beykus.beygram.ui.design.usesGlassPanels
 import com.beykus.beygram.ui.screens.music.soundcloud.SoundCloudMusicHost
 import com.beykus.beygram.ui.screens.music.yandex.YandexLibrarySnapshots
 import com.beykus.beygram.ui.screens.playback.NowPlayingBar
+import com.beykus.beygram.playback.PlaybackEngine
+import com.beykus.beygram.playback.PlaybackQueueSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val noLogin = MutableStateFlow<YandexAccountIdentity?>(null)
 
@@ -29,7 +33,7 @@ private val noLogin = MutableStateFlow<YandexAccountIdentity?>(null)
 @Composable
 internal fun SimpleMusicDestination(
     accountId: String, telegram: TelegramRepository, onBack: () -> Unit,
-    onSettings: () -> Unit, bottomInset: Boolean,
+    onSettings: () -> Unit, onOpenPlaylist: (String) -> Unit, bottomInset: Boolean,
 ) {
     val context = LocalContext.current
     val repo = remember(context) { MusicLibraries.get(context) }
@@ -60,31 +64,58 @@ internal fun SimpleMusicDestination(
     val design = LocalDesignSystem.current
     var searching by remember { mutableStateOf(false) }
     BackHandler(enabled = searching) { searching = false }
-    val startPlayback: (SimpleRecording) -> Unit = { recording ->
-            val intent = selection.begin()
-            when (recording) {
-                is SimpleRecording.Telegram -> if (recording.track.origin?.accountId == accountId &&
-                    repo.library.value.accountId == accountId) {
-                    // Resolve just the selected recording. A stale message cannot fall through to a different song.
-                    selection.pending = scope.launch {
+    val playbackFlow = remember { PlaybackEngine.state.map { it.simpleMusicPlayback() }.distinctUntilChanged() }
+    val playback by playbackFlow.collectAsStateWithLifecycle(PlaybackEngine.state.value.simpleMusicPlayback())
+    var resolving by remember { mutableStateOf<String?>(null) }
+    var unavailable by remember(login, soundCloud) { mutableStateOf<String?>(null) }
+    val startPlayback: (SimpleRecording) -> Unit = start@{ recording ->
+        val freshPlayback = PlaybackEngine.state.value.simpleMusicPlayback()
+        if (freshPlayback.matches(recording)) {
+            when (freshPlayback.action) {
+                SimpleTrackAction.Playing, SimpleTrackAction.Continue -> {
+                    PlaybackEngine.togglePlayPauseFromUi()
+                    return@start
+                }
+                SimpleTrackAction.Loading -> return@start
+                else -> Unit
+            }
+        }
+        val intent = selection.begin()
+        resolving = null
+        unavailable = null
+        when (recording) {
+            is SimpleRecording.Telegram -> if (recording.track.origin?.accountId == accountId &&
+                repo.library.value.accountId == accountId) {
+                resolving = recording.id
+                // Resolve just the selected recording. A stale message cannot fall through to a different song.
+                selection.pending = scope.launch {
+                    try {
                         val item = resolvePlaylistTracks(telegram, accountId, listOf(recording.track)).singleOrNull()
                         ensureActive()
                         if (!selection.isCurrent(intent) || repo.library.value.accountId != accountId) return@launch
-                        if (item == null) context.showMusicToast(context.getString(R.string.music_play_none))
-                        else com.beykus.beygram.playback.PlaybackEngine.playQueue(
-                            context, listOf(item), 0, com.beykus.beygram.playback.PlaybackQueueSource(
+                        if (item == null) {
+                            unavailable = recording.id
+                            context.showMusicToast(context.getString(R.string.music_play_none))
+                        } else PlaybackEngine.playQueue(
+                            context, listOf(item), 0, PlaybackQueueSource(
                                 accountId, telegram::observeFile, telegram::downloadFile, telegram::autoDownloadFile
                             )
                         )
+                    } finally {
+                        if (selection.isCurrent(intent)) resolving = null
                     }
                 }
-                is SimpleRecording.Catalog -> {
-                    val current = yandex?.accountIdentity()
-                    if (recording.sessionMatches(current?.uid, soundCloud != null, current?.generation)) {
-                        ProviderArtwork.playTracks(context, listOf(recording.track), 0)
-                    } else context.showMusicToast(context.getString(R.string.music_play_none))
+            }
+            is SimpleRecording.Catalog -> {
+                val current = yandex?.accountIdentity()
+                if (recording.sessionMatches(current?.uid, soundCloud != null, current?.generation)) {
+                    ProviderArtwork.playTracks(context, listOf(recording.track), 0)
+                } else {
+                    unavailable = recording.id
+                    context.showMusicToast(context.getString(R.string.music_play_none))
                 }
             }
+        }
     }
     val player: @Composable () -> Unit = {
             Column {
@@ -101,9 +132,20 @@ internal fun SimpleMusicDestination(
                 onPlay = startPlayback, bottomBar = player)
         }
     } else {
-        SimpleMusicHome(recordings, loading = library == null, storageError = storageError,
+        val featured = recordings.firstOrNull(playback::matches) ?: recordings.firstOrNull()
+        SimpleMusicHome(recordings, featured, loading = library == null, storageError = storageError,
+            stateFor = { recording ->
+                when {
+                    resolving == recording.id -> SimpleTrackAction.Loading
+                    unavailable == recording.id -> SimpleTrackAction.Retry
+                    playback.matches(recording) -> playback.action
+                    else -> SimpleTrackAction.Play
+                }
+            },
+            localCoverFor = playback::cover,
             onRetry = { scope.launch { repo.retryReadIfCurrent(accountId) } },
             onBack = onBack, onSearch = { searching = true }, onSettings = onSettings,
+            onFavorites = { onOpenPlaylist(MUSIC_FAVORITES_PLAYLIST_ID) },
             onPlay = startPlayback, bottomBar = player)
     }
 }
