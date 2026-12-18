@@ -16,15 +16,18 @@ internal sealed interface SimpleRecording {
     val id: String
     val title: String
     val artist: String
+    val duration: Int
     data class Telegram(val track: PlaylistTrack) : SimpleRecording {
         override val id = track.trackKey
         override val title = track.title
         override val artist = track.performer
+        override val duration = track.durationSeconds
     }
     data class Catalog(val track: ProviderTrack, val ownerUid: String?, val ownerGeneration: Long? = null) : SimpleRecording {
         override val id = track.key
         override val title = track.title
         override val artist = track.performer
+        override val duration = (track.durationMs / 1000).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
     }
 }
 

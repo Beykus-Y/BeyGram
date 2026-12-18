@@ -129,7 +129,8 @@ internal class SimpleSearchSession(
 @Composable
 internal fun SimpleMusicSearchRoute(
     recordings: List<SimpleRecording>, login: YandexAccountIdentity?, yandex: YandexMusicProvider?, soundCloud: MusicProvider?,
-    onClose: () -> Unit, onPlay: (SimpleRecording) -> Unit, bottomBar: @Composable () -> Unit,
+    onClose: () -> Unit, stateFor: (SimpleRecording) -> SimpleTrackAction,
+    onPlay: (SimpleRecording, SimpleTrackAction) -> Unit, bottomBar: @Composable () -> Unit,
 ) {
     val session = remember { SimpleSearchSession(simpleMusicBudget) }
     DisposableEffect(session) { onDispose { session.close() } }
@@ -175,10 +176,20 @@ internal fun SimpleMusicSearchRoute(
                 }
             }
             items(results, key = { it.id }) { row ->
-                Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { onPlay(row) }
-                    .heightIn(min = 58.dp).padding(horizontal = 4.dp, vertical = 8.dp)) {
+                val action = stateFor(row)
+                val label = stringResource(R.string.simple_home_named_action, stringResource(action.labelResource), row.title)
+                Column(Modifier.fillMaxWidth().clickable(
+                    enabled = action != SimpleTrackAction.InPlayer && action != SimpleTrackAction.Loading,
+                    role = Role.Button, onClickLabel = label, onClick = { onPlay(row, action) },
+                ).heightIn(min = 58.dp).padding(horizontal = 4.dp, vertical = 8.dp)) {
                     Text(row.title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     Byline(row, repeated)
+                    val status = when (action) {
+                        SimpleTrackAction.InPlayer, SimpleTrackAction.Loading -> action.labelResource
+                        SimpleTrackAction.Retry -> R.string.simple_home_play_failed
+                        else -> null
+                    }
+                    if (status != null) Text(stringResource(status), color = palette.textSecondary, fontSize = 13.sp)
                 }
             }
         }
