@@ -79,6 +79,11 @@ class MusicLibraryRepository(
         mutex.withLock { switchLocked(accountId) }
     }
 
+    /** A UI retry can recover a failed read, but must never re-select an account the user has left. */
+    suspend fun retryReadIfCurrent(accountId: String) = mutex.withLock {
+        if (_storageError.value && _library.value.accountId == accountId) switchLocked(accountId)
+    }
+
     private suspend fun switchLocked(accountId: String) {
         // A library that still owes its clear is not kept, even if it is the one shown: the owed clear runs first.
         if (_library.value.accountId == accountId && writable && !owesClear(accountId)) return

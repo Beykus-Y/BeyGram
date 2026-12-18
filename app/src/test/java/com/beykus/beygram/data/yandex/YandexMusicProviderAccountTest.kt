@@ -32,7 +32,15 @@ class YandexMusicProviderAccountTest {
         override fun deviceId(): String = "device"
     }
 
-    private class FakeApi : YandexApi(YandexHttp()) {
+    private class SearchWire : YandexHttp() {
+        val tokens = CopyOnWriteArrayList<String>()
+        override fun get(url: String, token: String?, paced: Boolean): YandexResponse {
+            tokens += requireNotNull(token)
+            return YandexResponse(200, """{"result":{"tracks":{"results":[]}}}""", null)
+        }
+    }
+
+    private class FakeApi(http: YandexHttp = YandexHttp()) : YandexApi(http) {
         val likedTokens = CopyOnWriteArrayList<String>()
         val lyricsTokens = CopyOnWriteArrayList<String>()
         val waveTokens = CopyOnWriteArrayList<String>()
@@ -93,9 +101,8 @@ class YandexMusicProviderAccountTest {
         }
     }
 
-    private class Fixture {
+    private class Fixture(val api: FakeApi = FakeApi()) {
         val storage = FakeStorage()
-        val api = FakeApi()
         val auth = FakeAuth()
         @Volatile var signedOutCalls = 0
         val provider = YandexMusicProvider(
@@ -381,6 +388,24 @@ class YandexMusicProviderAccountTest {
 
         assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), olderResult)
         assertEquals(newer.value, f.provider.pendingSignIn()?.code)
+    }
+
+    @Test
+    fun simpleSearchBoundBeforeCredentialCaptureDoesNotSendDifferentOrReauthenticatedQuery() = runBlocking {
+        val wire = SearchWire()
+        val f = Fixture(FakeApi(wire))
+        f.signIn("tokA", refresh = null)
+        val first = requireNotNull(f.provider.accountIdentity())
+        f.provider.signOut()
+        f.signIn("tokA", refresh = null)
+        val sameUid = requireNotNull(f.provider.accountIdentity())
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), f.provider.searchForLogin(first,"old query",12))
+        f.provider.signOut()
+        f.signIn("tokB", refresh = null)
+        assertEquals(ProviderResult.Failure(MusicProviderFailure.NotSignedIn), f.provider.searchForLogin(sameUid,"private query",12))
+        assertTrue(wire.tokens.isEmpty())
+        f.provider.searchForLogin(requireNotNull(f.provider.accountIdentity()),"current query",12)
+        assertEquals(listOf("tokB"), wire.tokens.toList())
     }
 
     @Test

@@ -1,0 +1,12 @@
+<resources>
+    <string name="simple_home_empty">¿Qué escuchamos?</string>
+    <string name="simple_home_empty_hint">Aquí aparecerán tus canciones recientes y guardadas, junto con selecciones ya abiertas. Busca una canción para empezar.</string>
+    <string name="simple_home_feature">Para empezar</string>
+    <string name="simple_home_play">Reproducir</string>
+    <string name="simple_home_more">Más para escuchar</string>
+    <string name="simple_home_search_external">Buscar en %1$s</string>
+    <string name="simple_home_search_partial">Algunos catálogos no están disponibles. Puedes reproducir los resultados que ves.</string>
+    <string name="simple_home_search_empty">Todavía no hay resultados.</string>
+    <string name="simple_home_simple">Inicio: simple</string>
+    <string name="simple_home_advanced">Inicio: avanzado</string>
+</resources>
