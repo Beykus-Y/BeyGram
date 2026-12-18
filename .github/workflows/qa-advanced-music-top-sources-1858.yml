@@ -10,12 +10,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
-      HEAD: 'b7853e1ccd72287f8d25c0e35f02593dfe1d3657'
-      BASE: 'c82ddda99bec42e05a6d114a2217062fb8c08e5f'
-      SYNTHETIC: 'a1a13c12e7c13d8a2586fa6f20ec1940711d25bb'
-      CI_RUN: '50172074902'
-      DEBUG_ID: '17173096029'
-      DEBUG_DIGEST: 'sha256:1ce90c43a370f17f06c9f834e8d25822b6c24b6c92e9a97aabcf5f9bc4f48fcd'
+      HEAD: '36af245198846e67d888b4c36ea068c71d7d29f1'
+      BASE: '3752a785a78cba88f795ac11df6f3c6b47aef874'
+      SYNTHETIC: 'a20f7359b71e762d742bb93671988136b43dfea6'
+      CI_RUN: '50193113572'
+      DEBUG_ID: '17182091162'
+      DEBUG_DIGEST: 'sha256:266da88a68233ce8ae48b418883a3ce9758adc7e5c3ad570161817e041cb54c8'
     steps:
       - name: Fetch and verify exact ordinary CI APK
         env:
@@ -143,13 +143,21 @@ jobs:
                       outer = parents.get(outer)
               return None
           nodes = {k:node(k) for k in labels}
-          if state in ("tap", "center-y"):
+          if state == "absent":
+              assert nodes[wanted] is None, (wanted, nodes)
+              print(json.dumps(dict(state=state, provider=wanted, nodes=nodes),ensure_ascii=False))
+              sys.exit(0)
+          if state in ("tap", "center-y", "tap-plan"):
               n = nodes[wanted]
               assert n is not None, (wanted, nodes)
-              if state == "tap": assert n["clickable"], (wanted, n)
+              if state in ("tap", "tap-plan"): assert n["clickable"], (wanted, n)
               x1,y1,x2,y2 = n["rect"]
               assert x2-x1 >= 96 and y2-y1 >= 96, n
               if state == "center-y": print((y1+y2)//2)
+              elif state == "tap-plan":
+                  assert nodes["back"] and nodes["search"], nodes
+                  assert x1 >= nodes["back"]["rect"][2] and x2 <= nodes["search"]["rect"][0], (wanted, nodes)
+                  print(json.dumps(n, ensure_ascii=False, sort_keys=True))
               else: print((x1+x2)//2, (y1+y2)//2)
           else:
               assert nodes["back"] and nodes["search"], nodes
@@ -186,8 +194,20 @@ jobs:
             local xy x y
             xy="$(python3 "$RUNNER_TEMP/music_rects.py" "proof/$1.xml" tap "$2" "$3")"
             read -r x y <<< "$xy"
+            printf '%s %s %s %s\n' "$1" "$3" "$x" "$y" | tee -a proof/taps.txt
             adb shell input tap "$x" "$y"
             sleep 2
+          }
+          stable_tap_narrow() {
+            local name="$1" provider="$2" a b
+            capture "$name-before-a" 640 1136
+            sleep 0.7
+            capture "$name-before-b" 640 1136
+            a="$(python3 "$RUNNER_TEMP/music_rects.py" "proof/$name-before-a.xml" tap-plan 640 "$provider")"
+            b="$(python3 "$RUNNER_TEMP/music_rects.py" "proof/$name-before-b.xml" tap-plan 640 "$provider")"
+            [[ "$a" == "$b" ]]
+            printf '%s %s\n' "$provider" "$b" | tee -a proof/stable-targets.txt
+            tap "$name-before-b" 640 "$provider"
           }
           adb shell settings put system font_scale 1.0
           start Telegram
@@ -205,20 +225,27 @@ jobs:
           start SoundCloud
           capture narrow-cloud 640 1136
           validate narrow-cloud narrow 640 cloud
+          validate narrow-cloud absent 640 yandex
           y="$(python3 "$RUNNER_TEMP/music_rects.py" proof/narrow-cloud.xml center-y 640 cloud)"
-          adb shell input swipe 175 "$y" 438 "$y" 550
+          adb shell input swipe 175 "$y" 428 "$y" 550
           sleep 1
-          capture narrow-left 640 1136
-          tap narrow-left 640 telegram
+          stable_tap_narrow narrow-telegram-target telegram
           capture narrow-telegram 640 1136
           validate narrow-telegram narrow 640 telegram
+          validate narrow-telegram absent 640 yandex
+          # Bring the middle provider fully into the viewport, without tapping a clipped hint.
+          adb shell input swipe 378 "$y" 218 "$y" 700
+          sleep 1
+          stable_tap_narrow narrow-yandex-target yandex
+          capture narrow-yandex 640 1136
+          validate narrow-yandex narrow 640 yandex
           adb logcat -d -s AndroidRuntime:E '*:S' > proof/android-runtime.txt
           ! grep -q "FATAL EXCEPTION" proof/android-runtime.txt
       - name: Keep original full PNGs and UI hierarchies
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: advanced-music-top-row-b7853e1c-native-parents
+          name: advanced-music-top-row-36af2451-viewport
           path: proof/
           retention-days: 7
           if-no-files-found: error
