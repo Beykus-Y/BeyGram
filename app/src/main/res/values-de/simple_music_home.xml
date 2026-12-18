@@ -20,4 +20,6 @@
     <string name="simple_home_named_action">%1$s: %2$s</string>
     <string name="simple_home_more">Mehr Musik</string>
     <string name="simple_home_in_player">Im Player</string>
+    <string name="simple_home_known_artists">Mehr von diesen Künstlern</string>
+    <string name="simple_home_wave_source">Yandex Music</string>
 </resources>

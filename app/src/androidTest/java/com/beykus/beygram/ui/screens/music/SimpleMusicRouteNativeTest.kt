@@ -32,6 +32,7 @@ import com.beykus.beygram.ui.screens.music.yandex.YandexWaveHeroStage
 import com.beykus.beygram.ui.screens.music.yandex.yandexLibraryContentItems
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.nio.ByteBuffer
@@ -69,7 +70,7 @@ class SimpleMusicRouteNativeTest {
         "Night Swim" to "Dawn Society",
         "Silver Air" to "Hana Bloom",
         "Blue Hour" to "June Echo",
-        "Half Awake" to "Minor Atlas",
+        "Half Awake" to (if (testName.methodName.startsWith("knownArtist")) "Mira Vale" else "Minor Atlas"),
     )
 
     @Before fun seedFixture() {
@@ -111,6 +112,49 @@ class SimpleMusicRouteNativeTest {
         Assert.assertEquals(source, MusicHomeSourceStore.read(ctx))
     }
 
+
+    @Test fun knownArtistDiscovery() = verifyKnownArtistDiscovery(1f, "simple-known-artists")
+    @Test fun knownArtistDiscoveryLargeText() = verifyKnownArtistDiscovery(2f, "simple-known-artists-scale2")
+
+    private fun verifyKnownArtistDiscovery(scale: Float, file: String) {
+        render(DesignStyle.LiquidGlass, ThemeMode.Amoled, scale, canResolve = true)
+        compose.onNodeWithTag("simple-personal-wave", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("simple-home-tracks").performScrollToNode(hasTestTag("simple-discovery"))
+        compose.onNodeWithText(ctx.getString(R.string.simple_home_known_artists)).assertIsDisplayed()
+        val eighth = compose.onNodeWithText("Half Awake").assertIsDisplayed().assertHasClickAction()
+        compose.onAllNodesWithText("Half Awake").assertCountEquals(1)
+        saveFrame(file)
+        eighth.performClick()
+        compose.waitUntil(7_500) { lookedUp.isNotEmpty() }
+        Assert.assertEquals(setOf(-2033L), lookedUp.toSet())
+        Assert.assertNull(PlaybackEngine.state.value.item)
+    }
+
+    @Test fun waveActionWithNoTracksIsExplicitAndSingleWhileStarting() {
+        val clicks = AtomicInteger()
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                val design = remember { designFor(DesignStyle.LiquidGlass, GlassQuality.Balanced, NavigationPlacement.Pinned) }
+                BeyGramTheme(darkTheme = true, tokens = tokensFor(ThemePreset.Warm, ThemeMode.Amoled, false), design = design) {
+                    var starting by remember { mutableStateOf(false) }
+                    SimpleMusicHome(
+                        recordings = emptyList(), featured = null, loading = false, storageError = false,
+                        stateFor = { SimpleTrackAction.Play }, localCoverFor = { null }, recommendations = emptyList(),
+                        waveStarting = starting, waveFailed = false, onWave = { clicks.incrementAndGet(); starting = true },
+                        onRetry = {}, onBack = {}, onSearch = {}, onSettings = {}, onFavorites = {}, onPlay = { _, _ -> },
+                        bottomBar = {},
+                    )
+                }
+            }
+        }
+        val wave = compose.onNodeWithTag("simple-personal-wave")
+            .assertIsDisplayed().assertIsEnabled().assertHeightIsAtLeast(48.dp)
+        Assert.assertEquals(0, clicks.get())
+        saveFrame("simple-wave-control-scale2")
+        wave.performClick().assertIsNotEnabled()
+        Assert.assertEquals(1, clicks.get())
+    }
 
     @Test fun exactPlayAndUnavailableFeedback() {
         render(DesignStyle.LiquidGlass, ThemeMode.Amoled, 1f, canResolve = true)
