@@ -10,10 +10,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -125,6 +129,42 @@ class AdvancedMusicTopSourcesTest {
         assertTrue(narrower.maxValue() > extentBefore)
         assertEquals(narrower.maxValue(), narrower.value(), 1f)
         assertEquals(widthBefore, cloud.assertIsSelected().assertIsDisplayed().fetchSemanticsNode().boundsInRoot.width, 1f)
+    }
+
+    @Test
+    fun partiallyClippedNeighborCannotClaimOrInvokeAnActionUntilRevealed() {
+        selected.value = MusicHomeSource.SoundCloud
+        show(320, 2f)
+        val rail = compose.onNodeWithTag("advanced_music_sources")
+        val yandex = hasTestTag("advanced_music_source_provider") and hasClickAction()
+        compose.onAllNodes(yandex).assertCountEquals(0)
+        source(MusicHomeSource.SoundCloud).assertIsDisplayed().assertIsSelected()
+
+        fun revealYandex() {
+            // Bring the middle tab into the measured viewport, not just one visible glyph.
+            repeat(40) {
+                if (compose.onAllNodes(yandex).fetchSemanticsNodes().isNotEmpty()) return
+                rail.performSemanticsAction(SemanticsActions.ScrollBy) { it(-4f, 0f) }
+            }
+            error("Yandex never became completely visible")
+        }
+        revealYandex()
+        val node = compose.onNode(yandex).assertHasClickAction().assertIsDisplayed()
+        val tabBounds = node.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+        val railBounds = rail.fetchSemanticsNode().boundsInRoot
+        assertTrue(tabBounds.left >= railBounds.left && tabBounds.right <= railBounds.right)
+        val staleClick = requireNotNull(node.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+
+        rail.performSemanticsAction(SemanticsActions.ScrollBy) { it(500f, 0f) }
+        compose.onAllNodes(yandex).assertCountEquals(0)
+        compose.runOnIdle {
+            staleClick()
+            assertEquals(MusicHomeSource.SoundCloud, selected.value)
+        }
+
+        revealYandex()
+        compose.onNode(yandex).performClick().assertIsSelected()
+        assertEquals(MusicHomeSource.Provider, selected.value)
     }
 
     @Test
