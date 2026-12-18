@@ -11,7 +11,8 @@ internal class SimplePlayIntent {
     fun isCurrent(value: Long) = generation == value
 
     /** [fresh] is null unless the live transport still belongs to the exact recording. */
-    fun accept(shown: SimpleTrackAction, fresh: SimpleTrackAction?): AcceptedSimpleControl? {
+    fun accept(shown: SimpleTrackAction, fresh: SimpleTrackAction?, liveOwner: Boolean = true): AcceptedSimpleControl? {
+        if (!liveOwner) return null
         val control = when (shown) {
             SimpleTrackAction.Playing -> if (fresh == SimpleTrackAction.Playing) SimpleTransportControl.Toggle else return null
             SimpleTrackAction.Continue -> if (fresh == SimpleTrackAction.Continue) SimpleTransportControl.Toggle else return null

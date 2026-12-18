@@ -32,6 +32,16 @@ class SimpleMusicPresentationTest {
         }
     }
 
+    @Test fun expiredOwnerCannotCancelAnotherRecordingsPendingResolve() {
+        val tap = SimplePlayIntent()
+        val good = requireNotNull(tap.accept(SimpleTrackAction.Play, null))
+        val resolveForGood = Job()
+        tap.pending = resolveForGood
+        assertNull(tap.accept(SimpleTrackAction.Play, null, liveOwner = false))
+        assertTrue(tap.isCurrent(good.generation))
+        assertTrue(resolveForGood.isActive)
+    }
+
     @Test fun explicitPlayOfCurrentLoadingOrPlayingTrackIsIdempotent() {
         val tap = SimplePlayIntent()
         assertNull(tap.accept(SimpleTrackAction.Play, SimpleTrackAction.Playing))

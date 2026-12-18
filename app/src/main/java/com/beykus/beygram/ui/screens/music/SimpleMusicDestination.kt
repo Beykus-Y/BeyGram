@@ -69,11 +69,19 @@ internal fun SimpleMusicDestination(
     var resolving by remember { mutableStateOf<String?>(null) }
     var unavailable by remember(login, soundCloud) { mutableStateOf<String?>(null) }
     val startPlayback: (SimpleRecording, SimpleTrackAction) -> Unit = start@{ recording, shown ->
-        if (repo.library.value.accountId != accountId) return@start
+        // Check the live owner before accepting any action: an expired search result cannot cancel someone's
+        // still-valid pending selection. With Main ownership there is no suspension between check and acceptance.
+        val currentLogin = yandex?.accountIdentity()
+        val liveOwner = when (recording) {
+            is SimpleRecording.Telegram -> recording.track.origin?.accountId == accountId &&
+                repo.library.value.accountId == accountId
+            is SimpleRecording.Catalog -> recording.sessionMatches(currentLogin?.uid,
+                soundCloud?.state?.value is MusicProviderState.SignedIn, currentLogin?.generation)
+        }
         val freshPlayback = PlaybackEngine.state.value.simpleMusicPlayback()
         if (freshPlayback.sameCatalogKeyInPlayer(recording) && freshPlayback.action != SimpleTrackAction.Retry &&
             freshPlayback.action != SimpleTrackAction.Play) return@start
-        val accepted = selection.accept(shown, freshPlayback.action.takeIf { freshPlayback.matches(recording) })
+        val accepted = selection.accept(shown, freshPlayback.action.takeIf { freshPlayback.matches(recording) }, liveOwner)
             ?: return@start
         resolving = null
         unavailable = null
@@ -83,8 +91,7 @@ internal fun SimpleMusicDestination(
         }
         val intent = accepted.generation
         when (recording) {
-            is SimpleRecording.Telegram -> if (recording.track.origin?.accountId == accountId &&
-                repo.library.value.accountId == accountId) {
+            is SimpleRecording.Telegram -> {
                 resolving = recording.id
                 // Resolve just the selected recording. A stale message cannot fall through to a different song.
                 selection.pending = scope.launch {
@@ -105,15 +112,7 @@ internal fun SimpleMusicDestination(
                     }
                 }
             }
-            is SimpleRecording.Catalog -> {
-                val current = yandex?.accountIdentity()
-                if (recording.sessionMatches(current?.uid, soundCloud != null, current?.generation)) {
-                    ProviderArtwork.playTracks(context, listOf(recording.track), 0)
-                } else {
-                    unavailable = recording.id
-                    context.showMusicToast(context.getString(R.string.music_play_none))
-                }
-            }
+            is SimpleRecording.Catalog -> ProviderArtwork.playTracks(context, listOf(recording.track), 0)
         }
     }
     val player: @Composable () -> Unit = {
@@ -125,24 +124,25 @@ internal fun SimpleMusicDestination(
                 }
             }
     }
+    val actionFor: (SimpleRecording) -> SimpleTrackAction = { recording ->
+        when {
+            playback.sameCatalogKeyInPlayer(recording) && playback.action == SimpleTrackAction.Retry -> SimpleTrackAction.Retry
+            playback.sameCatalogKeyInPlayer(recording) && playback.action != SimpleTrackAction.Play -> SimpleTrackAction.InPlayer
+            resolving == recording.id -> SimpleTrackAction.Loading
+            unavailable == recording.id -> SimpleTrackAction.Retry
+            playback.matches(recording) -> playback.action
+            else -> SimpleTrackAction.Play
+        }
+    }
     if (searching) {
         key(login, soundCloud) {
             SimpleMusicSearchRoute(recordings, login, yandex, soundCloud, onClose = { searching = false },
-                onPlay = { startPlayback(it, SimpleTrackAction.Play) }, bottomBar = player)
+                stateFor = actionFor, onPlay = startPlayback, bottomBar = player)
         }
     } else {
         val featured = recordings.firstOrNull(playback::matches) ?: recordings.firstOrNull()
         SimpleMusicHome(recordings, featured, loading = library == null, storageError = storageError,
-            stateFor = { recording ->
-                when {
-                    playback.sameCatalogKeyInPlayer(recording) && playback.action == SimpleTrackAction.Retry -> SimpleTrackAction.Retry
-                    playback.sameCatalogKeyInPlayer(recording) && playback.action != SimpleTrackAction.Play -> SimpleTrackAction.InPlayer
-                    resolving == recording.id -> SimpleTrackAction.Loading
-                    unavailable == recording.id -> SimpleTrackAction.Retry
-                    playback.matches(recording) -> playback.action
-                    else -> SimpleTrackAction.Play
-                }
-            },
+            stateFor = actionFor,
             localCoverFor = playback::cover,
             onRetry = { scope.launch { repo.retryReadIfCurrent(accountId) } },
             onBack = onBack, onSearch = { searching = true }, onSettings = onSettings,

@@ -235,7 +235,7 @@ private fun ListeningStage(
     }
 }
 
-private val SimpleTrackAction.labelResource: Int
+internal val SimpleTrackAction.labelResource: Int
     get() = when (this) {
         SimpleTrackAction.Play -> R.string.simple_home_play_track
         SimpleTrackAction.Continue -> R.string.simple_home_resume
