@@ -68,21 +68,20 @@ internal fun SimpleMusicDestination(
     val playback by playbackFlow.collectAsStateWithLifecycle(PlaybackEngine.state.value.simpleMusicPlayback())
     var resolving by remember { mutableStateOf<String?>(null) }
     var unavailable by remember(login, soundCloud) { mutableStateOf<String?>(null) }
-    val startPlayback: (SimpleRecording) -> Unit = start@{ recording ->
+    val startPlayback: (SimpleRecording, SimpleTrackAction) -> Unit = start@{ recording, shown ->
+        if (repo.library.value.accountId != accountId) return@start
         val freshPlayback = PlaybackEngine.state.value.simpleMusicPlayback()
-        if (freshPlayback.matches(recording)) {
-            when (freshPlayback.action) {
-                SimpleTrackAction.Playing, SimpleTrackAction.Continue -> {
-                    PlaybackEngine.togglePlayPauseFromUi()
-                    return@start
-                }
-                SimpleTrackAction.Loading -> return@start
-                else -> Unit
-            }
-        }
-        val intent = selection.begin()
+        if (freshPlayback.sameCatalogKeyInPlayer(recording) && freshPlayback.action != SimpleTrackAction.Retry &&
+            freshPlayback.action != SimpleTrackAction.Play) return@start
+        val accepted = selection.accept(shown, freshPlayback.action.takeIf { freshPlayback.matches(recording) })
+            ?: return@start
         resolving = null
         unavailable = null
+        if (accepted.control == SimpleTransportControl.Toggle) {
+            PlaybackEngine.togglePlayPauseFromUi()
+            return@start
+        }
+        val intent = accepted.generation
         when (recording) {
             is SimpleRecording.Telegram -> if (recording.track.origin?.accountId == accountId &&
                 repo.library.value.accountId == accountId) {
@@ -129,13 +128,15 @@ internal fun SimpleMusicDestination(
     if (searching) {
         key(login, soundCloud) {
             SimpleMusicSearchRoute(recordings, login, yandex, soundCloud, onClose = { searching = false },
-                onPlay = startPlayback, bottomBar = player)
+                onPlay = { startPlayback(it, SimpleTrackAction.Play) }, bottomBar = player)
         }
     } else {
         val featured = recordings.firstOrNull(playback::matches) ?: recordings.firstOrNull()
         SimpleMusicHome(recordings, featured, loading = library == null, storageError = storageError,
             stateFor = { recording ->
                 when {
+                    playback.sameCatalogKeyInPlayer(recording) && playback.action == SimpleTrackAction.Retry -> SimpleTrackAction.Retry
+                    playback.sameCatalogKeyInPlayer(recording) && playback.action != SimpleTrackAction.Play -> SimpleTrackAction.InPlayer
                     resolving == recording.id -> SimpleTrackAction.Loading
                     unavailable == recording.id -> SimpleTrackAction.Retry
                     playback.matches(recording) -> playback.action

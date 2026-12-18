@@ -18,6 +18,10 @@ internal data class SimpleMusicPlayback(
         return playing.origin == origin && playing.accountId == origin.accountId && playing.isMusic && !playing.systemPrivate
     }
 
+    /** Refuse a duplicate provider start, but do not claim login or offer a Pause control from this key. */
+    fun sameCatalogKeyInPlayer(recording: SimpleRecording): Boolean =
+        recording is SimpleRecording.Catalog && item?.let { it.isMusic && !it.systemPrivate && it.key == recording.track.key } == true
+
     fun cover(recording: SimpleRecording): SimpleLocalCover? = when (recording) {
         is SimpleRecording.Telegram -> item?.takeIf { matches(recording) }?.let {
             val art = it.artworkPath?.takeIf(String::isNotBlank)

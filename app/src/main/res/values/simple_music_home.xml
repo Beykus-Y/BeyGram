@@ -19,4 +19,5 @@
     <string name="simple_home_artist_hint">Исполнитель не указан</string>
     <string name="simple_home_named_action">%1$s: %2$s</string>
     <string name="simple_home_more">Дальше послушать</string>
+    <string name="simple_home_in_player">Уже в плеере</string>
 </resources>

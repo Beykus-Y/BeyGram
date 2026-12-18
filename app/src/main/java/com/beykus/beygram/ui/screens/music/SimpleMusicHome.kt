@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -51,7 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.sin
 
-internal enum class SimpleTrackAction { Play, Continue, Playing, Loading, Retry }
+internal enum class SimpleTrackAction { Play, Continue, Playing, Loading, Retry, InPlayer }
 
 @Composable
 internal fun SimpleMusicHome(
@@ -59,7 +60,7 @@ internal fun SimpleMusicHome(
     stateFor: (SimpleRecording) -> SimpleTrackAction,
     localCoverFor: (SimpleRecording) -> SimpleLocalCover?,
     onRetry: () -> Unit, onBack: () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit,
-    onFavorites: () -> Unit, onPlay: (SimpleRecording) -> Unit, bottomBar: @Composable () -> Unit,
+    onFavorites: () -> Unit, onPlay: (SimpleRecording, SimpleTrackAction) -> Unit, bottomBar: @Composable () -> Unit,
 ) {
     val palette = beyGramPalette()
     val repeatedLabels = remember(recordings) {
@@ -93,7 +94,8 @@ internal fun SimpleMusicHome(
             }
         } else {
             item("simple-feature:" + featured.id, contentType = "simple-feature") {
-                ListeningStage(featured, repeatedLabels, stateFor(featured), localCoverFor(featured)) { onPlay(featured) }
+                val action = stateFor(featured)
+                ListeningStage(featured, repeatedLabels, action, localCoverFor(featured)) { onPlay(featured, action) }
             }
             if (others.isNotEmpty()) {
                 item("simple-heading") {
@@ -105,8 +107,9 @@ internal fun SimpleMusicHome(
                     )
                 }
                 itemsIndexed(others, key = { _, recording -> recording.id }, contentType = { _, _ -> "simple-track" }) { index, recording ->
-                    ListeningTrackRow(recording, stateFor(recording), repeatedLabels, localCoverFor(recording), index < others.lastIndex) {
-                        onPlay(recording)
+                    val action = stateFor(recording)
+                    ListeningTrackRow(recording, action, repeatedLabels, localCoverFor(recording), index < others.lastIndex) {
+                        onPlay(recording, action)
                     }
                 }
             }
@@ -214,13 +217,13 @@ private fun ListeningStage(
             val actionLabel = stringResource(R.string.simple_home_named_action, buttonText, recording.title)
             Row(
                 Modifier.heightIn(min = 48.dp).clip(CircleShape)
-                    .background(if (action == SimpleTrackAction.Loading) Color(0xFF433857) else Color(0xFFE1D7FF))
-                    .clickable(enabled = action != SimpleTrackAction.Loading, role = Role.Button,
+                    .background(if (action == SimpleTrackAction.Loading || action == SimpleTrackAction.InPlayer) Color(0xFF433857) else Color(0xFFE1D7FF))
+                    .clickable(enabled = action != SimpleTrackAction.Loading && action != SimpleTrackAction.InPlayer, role = Role.Button,
                         onClickLabel = actionLabel, onClick = onTap)
                     .testTag("simple-feature-action").padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                val ink = if (action == SimpleTrackAction.Loading) parchment else Color(0xFF211637)
+                val ink = if (action == SimpleTrackAction.Loading || action == SimpleTrackAction.InPlayer) parchment else Color(0xFF211637)
                 TrackActionIcon(action, ink, 19.dp)
                 Text(buttonText, color = ink, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 19.sp)
             }
@@ -239,6 +242,7 @@ private val SimpleTrackAction.labelResource: Int
         SimpleTrackAction.Playing -> R.string.simple_home_pause
         SimpleTrackAction.Loading -> R.string.simple_home_loading_track
         SimpleTrackAction.Retry -> R.string.simple_home_retry_track
+        SimpleTrackAction.InPlayer -> R.string.simple_home_in_player
     }
 
 @Composable
@@ -249,6 +253,7 @@ private fun TrackActionIcon(action: SimpleTrackAction, tint: Color, size: androi
         Icon(when (action) {
             SimpleTrackAction.Playing -> Icons.Rounded.Pause
             SimpleTrackAction.Retry -> Icons.Rounded.Replay
+            SimpleTrackAction.InPlayer -> Icons.Rounded.Headphones
             else -> Icons.Rounded.PlayArrow
         }, contentDescription = null, modifier = Modifier.size(size), tint = tint)
     }
@@ -265,7 +270,7 @@ private fun ListeningTrackRow(
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 55.dp).clip(styledShape(10.dp))
-                .clickable(enabled = action != SimpleTrackAction.Loading, role = Role.Button,
+                .clickable(enabled = action != SimpleTrackAction.Loading && action != SimpleTrackAction.InPlayer, role = Role.Button,
                     onClickLabel = actionLabel, onClick = onPlay).padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
         ) {

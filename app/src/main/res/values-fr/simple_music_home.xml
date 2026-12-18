@@ -19,4 +19,5 @@
     <string name="simple_home_artist_hint">Artiste inconnu</string>
     <string name="simple_home_named_action">%1$s : %2$s</string>
     <string name="simple_home_more">À écouter ensuite</string>
+    <string name="simple_home_in_player">Dans le lecteur</string>
 </resources>
