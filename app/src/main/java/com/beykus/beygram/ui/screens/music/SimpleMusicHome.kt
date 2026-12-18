@@ -203,7 +203,8 @@ private fun ListeningStage(
             Brush.verticalGradient(listOf(palette.screen, deep, palette.screen))
         ).testTag("simple-feature"),
     ) {
-        val expandedText = LocalDensity.current.fontScale >= 1.45f || maxWidth < 296.dp
+        val stageWidth = maxWidth
+        val expandedText = LocalDensity.current.fontScale >= 1.45f || stageWidth < 296.dp
         if (!expandedText) {
             ListeningArtworkField(recording.id.hashCode(), cover, deep, gleam)
         }
@@ -212,10 +213,10 @@ private fun ListeningStage(
                 Box(Modifier.size(5.dp).background(palette.accent, CircleShape))
                 Text(headingText, color = palette.textSecondary, fontSize = 11.sp, lineHeight = 14.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = .65.sp,
-                    modifier = Modifier.padding(end = if (expandedText) 0.dp else maxWidth * .30f).semantics { heading() })
+                    modifier = Modifier.padding(end = if (expandedText) 0.dp else stageWidth * .30f).semantics { heading() })
             }
             Spacer(Modifier.height(8.dp))
-            val titleGap = if (expandedText) 0.dp else maxWidth * .405f
+            val titleGap = if (expandedText) 0.dp else stageWidth * .405f
             Text(
                 recording.title, Modifier.padding(end = titleGap),
                 color = palette.textPrimary, fontSize = 31.sp, lineHeight = 32.sp,
