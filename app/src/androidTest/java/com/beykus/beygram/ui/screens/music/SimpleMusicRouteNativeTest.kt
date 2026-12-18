@@ -27,6 +27,7 @@ import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.data.music.provider.*
+import com.beykus.beygram.data.unavailable.UnavailableTelegramRepository
 import com.beykus.beygram.ui.screens.music.yandex.YandexWaveHeroStage
 import com.beykus.beygram.ui.screens.music.yandex.yandexLibraryContentItems
 import androidx.compose.foundation.lazy.LazyListScope
@@ -90,7 +91,7 @@ class SimpleMusicRouteNativeTest {
 
     @After fun restore() {
         if (initialized) {
-            instrumentation.runOnMainSync { PlaybackEngine.close() }
+            instrumentation.runOnMainSync { PlaybackEngine.clear() }
             MusicHomeModeStore.write(ctx, previous)
         }
     }
@@ -248,7 +249,7 @@ class SimpleMusicRouteNativeTest {
         // Any unintended TDLib lookup during entry fails immediately. One test simulates an unavailable message.
         val fake = Proxy.newProxyInstance(TelegramRepository::class.java.classLoader,
             arrayOf(TelegramRepository::class.java)) { self, method, args ->
-            when (method.name) {
+            when (method.name.substringBefore('-')) {
                 "hashCode" -> System.identityHashCode(self)
                 "equals" -> self === args?.firstOrNull()
                 "toString" -> "OfflineTelegramFixture"
@@ -265,7 +266,8 @@ class SimpleMusicRouteNativeTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
                 val design = remember(style) { designFor(style, GlassQuality.Balanced, NavigationPlacement.Pinned) }
                 BeyGramTheme(darkTheme = theme.isDark(false), tokens = tokensFor(ThemePreset.Warm, theme, false), design = design) {
-                    MyMusicScreen(if (preview == null) account else "offline-advanced-reference", fake, onBack = {},
+                    val repository = remember(preview, fake) { if (preview == null) fake else UnavailableTelegramRepository() }
+                    MyMusicScreen(if (preview == null) account else "offline-advanced-reference", repository, onBack = {},
                         onSearch = { error("Simple must not launch the Advanced source picker") },
                         onOpenPlaylist = { favorites += it }, onOpenSettings = { settings.incrementAndGet() },
                         previewProviderHosts = preview)
