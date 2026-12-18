@@ -1,0 +1,96 @@
+name: Recover Android signing backup
+on:
+  workflow_dispatch:
+    inputs:
+      recipient:
+        description: 'Public age X25519 recipient (age1...). Never paste a private key.'
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  recover:
+    if: >-
+      github.repository_id == '1422114994' &&
+      github.actor_id == '183270603' &&
+      github.triggering_actor == 'Beykus-Y' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install encryption tool
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age
+
+      - name: Encrypt recovery bundle in memory
+        shell: bash
+        env:
+          RECOVERY_RECIPIENT: ${{ inputs.recipient }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import base64
+          import io
+          import json
+          import os
+          import re
+          import subprocess
+          import zipfile
+          from pathlib import Path
+
+          names = (
+              'ANDROID_KEYSTORE_BASE64',
+              'ANDROID_KEYSTORE_PASSWORD',
+              'ANDROID_KEY_ALIAS',
+              'ANDROID_KEY_PASSWORD',
+          )
+          values = {name: os.environ.pop(name, '') for name in names}
+          missing = [name for name, value in values.items() if not value]
+          if missing:
+              raise SystemExit('Missing required repository secrets: ' + ', '.join(missing))
+          recipient = os.environ.get('RECOVERY_RECIPIENT', '').strip()
+          if not re.fullmatch(r'age1[023456789acdefghjklmnpqrstuvwxyz]{58}', recipient):
+              raise SystemExit('Expected a standard age X25519 public recipient (age1...).')
+          try:
+              keystore = base64.b64decode(''.join(values[names[0]].split()), validate=True)
+          except (ValueError, TypeError):
+              raise SystemExit('Keystore is not valid Base64.') from None
+          if not keystore:
+              raise SystemExit('Decoded keystore is empty.')
+          bundle = io.BytesIO()
+          with zipfile.ZipFile(bundle, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+              archive.writestr('release.jks', keystore)
+              archive.writestr('android-signing-secrets.json', json.dumps(values, indent=2))
+          output = Path(os.environ['RUNNER_TEMP']) / 'beygram-signing-backup.zip.age'
+          try:
+              subprocess.run(
+                  ['age', '-r', recipient, '-o', str(output)],
+                  input=bundle.getvalue(), check=True,
+                  env={'PATH': os.environ['PATH']},
+              )
+          except (OSError, subprocess.CalledProcessError):
+              output.unlink(missing_ok=True)
+              raise SystemExit('Encryption failed; no artifact will be uploaded.') from None
+          print('Encrypted backup created.')
+          PY
+
+      - name: Upload encrypted backup only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: beygram-signing-recovery
+          path: ${{ runner.temp }}/beygram-signing-backup.zip.age
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Remove encrypted output from runner
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/beygram-signing-backup.zip.age"
