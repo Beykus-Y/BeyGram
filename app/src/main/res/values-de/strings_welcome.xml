@@ -1,0 +1,22 @@
+<resources>
+    <string name="wallpaper_preset_first_light">Morgenrot</string>
+    <string name="wallpaper_preset_silk_tide">Seide</string>
+    <string name="welcome_intro">Melde dich mit deinem Telegram-Konto an.</string>
+    <string name="welcome_news">Neu in BeyGram</string>
+    <string name="welcome_teaser">Zwei neue Chat-Hintergründe</string>
+    <string name="welcome_first_story">Morgengipfel im hellen Modus, Dämmerung im dunklen. Die Landschaft folgt dem Design der App.</string>
+    <string name="welcome_second_story">Feine Linien auf einem sanften Farbverlauf. Passe die Musterstärke an oder blende das Muster aus.</string>
+    <string name="welcome_try">Ausprobieren</string>
+    <string name="welcome_other">Weiter</string>
+    <string name="welcome_sample_a">Zum Sonnenaufgang?</string>
+    <string name="welcome_sample_b">Bin schon oben!</string>
+    <string name="welcome_silk_a">Das Meer ist heute ruhig</string>
+    <string name="welcome_silk_b">Perfekt für einen Spaziergang</string>
+    <string name="welcome_again">Von vorn</string>
+    <string name="wallpaper_preset_polar_lights">Polarlicht · live</string>
+    <string name="wallpaper_preset_lagoon">Lagune · live</string>
+    <string name="wallpaper_preset_prism">Prisma · live</string>
+    <string name="wallpaper_preset_deep_field">Tiefenfeld · live</string>
+    <string name="wallpaper_live_hint">Öffne die Vollbildvorschau, um die Bewegung zu sehen. Bei aktivem Energiesparmodus oder deaktivierten Animationen bleibt der Hintergrund still.</string>
+    <string name="wallpaper_still_hint">Hier bleibt der Hintergrund still. Die Animation benötigt Android 13 oder höher.</string>
+</resources>

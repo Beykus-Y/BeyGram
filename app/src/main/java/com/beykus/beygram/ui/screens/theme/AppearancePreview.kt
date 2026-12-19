@@ -252,7 +252,7 @@ private fun AppearancePreviewBody(
                 else -> Modifier.fillMaxWidth().weight(1f)
             }
             Box(messagesModifier) {
-                ChatWallpaperLayer(config.wallpaper, modifier = Modifier.matchParentSize())
+                ChatWallpaperLayer(config.wallpaper, modifier = Modifier.matchParentSize(), animate = !compact)
                 if (compact) {
                     Column(
                         Modifier.fillMaxWidth().padding(horizontal = metrics.sideInset, vertical = 11.dp),

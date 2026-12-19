@@ -10,6 +10,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
@@ -24,6 +27,7 @@ import com.beykus.beygram.data.tdlib.TdLibReadiness
 import com.beykus.beygram.data.tdlib.TdLibRuntimeStatus
 import com.beykus.beygram.data.unavailable.UnavailableTelegramRepository
 import com.beykus.beygram.data.vpn.VpnBackend
+import com.beykus.beygram.domain.UiText
 import com.beykus.beygram.domain.model.AuthState
 import com.beykus.beygram.domain.repository.TelegramRepository
 import com.beykus.beygram.notifications.NotificationRuntime
@@ -88,9 +92,43 @@ class AccountSwitcherRoutesUiTest {
         compose.onNodeWithText(sheetTitle).assertDoesNotExist()
     }
 
-    private fun showApp() {
+    @Test
+    fun primarySessionWaitPreservesTheRouteButConfirmedLossReturnsToSignIn() {
+        val auth = MutableStateFlow<AuthState>(AuthState.Ready)
+        showApp(
+            primaryAuth = auth,
+            readiness = TdLibReadiness(true, TdLibRuntimeStatus.Available, TdLibRuntimeStatus.Available),
+        )
+
+        val privacy = app.getString(R.string.settings_page_privacy)
+        compose.onNodeWithText(app.getString(R.string.settings_title)).performTouchInput { click() }
+        compose.onNodeWithText(privacy).assertExists()
+        compose.runOnIdle { auth.value = AuthState.Loading }
+        compose.onNodeWithText(privacy).assertDoesNotExist()
+        val failure = "Synthetic TDLib startup failure"
+        compose.runOnIdle { auth.value = AuthState.Error(UiText.Raw(failure)) }
+        compose.onNodeWithText(failure).assertExists()
+        compose.runOnIdle { auth.value = AuthState.Ready }
+        compose.onNodeWithText(privacy).assertExists()
+
+        compose.runOnIdle { auth.value = AuthState.WaitingForPhone }
+        compose.onNodeWithText(privacy).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.auth_phone_title)).assertIsDisplayed()
+        pressBack()
+        compose.onNodeWithTag("start-login").assertExists()
+        compose.onNodeWithTag("start-proxy").performScrollTo().performClick()
+        compose.onNodeWithText(app.getString(R.string.proxy_list_title)).assertIsDisplayed()
+        pressBack()
+        compose.onNodeWithTag("start-login").performScrollTo().performClick()
+        compose.onNodeWithText(app.getString(R.string.auth_phone_title)).assertIsDisplayed()
+    }
+
+    private fun showApp(
+        primaryAuth: MutableStateFlow<AuthState> = MutableStateFlow(AuthState.Ready),
+        readiness: TdLibReadiness? = null,
+    ) {
         val repository = object : TelegramRepository by UnavailableTelegramRepository() {
-            override val authState = MutableStateFlow<AuthState>(AuthState.Ready)
+            override val authState = primaryAuth
         }
         val unavailable = TdLibRuntimeStatus.Missing("Synthetic test session")
         val vpn = VpnBackend.getInstance(
@@ -104,7 +142,7 @@ class AccountSwitcherRoutesUiTest {
             BeyGramTheme {
                 BeyGramAppContent(
                     legacyRepository = repository,
-                    tdLibReadiness = TdLibReadiness(false, unavailable, unavailable),
+                    tdLibReadiness = readiness ?: TdLibReadiness(false, unavailable, unavailable),
                     appearance = AppearanceConfig(),
                     onAppearanceChange = {},
                     notificationRuntime = notificationRuntime,

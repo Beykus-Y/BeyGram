@@ -1,6 +1,9 @@
 package com.beykus.beygram.ui.screens.profile
 
 import com.beykus.beygram.domain.model.ProfileAudio
+import com.beykus.beygram.domain.model.ProfileInfo
+import com.beykus.beygram.domain.model.ProfileKind
+import com.beykus.beygram.domain.model.ProfilePresence
 import com.beykus.beygram.playback.PlaybackState
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -66,6 +69,23 @@ class ProfileMusicTest {
             ),
             profileMusicPlaybackView(updates, setOf(first.key, second.key)).toList(),
         )
+    }
+
+    @Test
+    fun onlyAResolvedUnblockedOrdinaryChatCanShowItsAlreadyLoadedProfileMusic() {
+        val audio = track(title = "Visible track")
+        val chat = ProfileInfo(9L, "Peer", kind = ProfileKind.Person, profileAudios = listOf(audio, audio.copy(fileId = 0)))
+        assertEquals(listOf(audio), authorizedChatProfileMusic(chat, true, false))
+        assertEquals(listOf(audio), authorizedChatProfileMusic(chat.copy(isSelf = true), true, false))
+        assertEquals(emptyList<ProfileAudio>(), authorizedChatProfileMusic(chat, false, false))
+        assertEquals(emptyList<ProfileAudio>(), authorizedChatProfileMusic(chat, true, null))
+        assertEquals(emptyList<ProfileAudio>(), authorizedChatProfileMusic(chat, true, true))
+        assertEquals(emptyList<ProfileAudio>(), authorizedChatProfileMusic(chat.copy(isBlocked = true), true, false))
+        assertEquals(emptyList<ProfileAudio>(), authorizedChatProfileMusic(chat.copy(profileAudios = emptyList()), true, false))
+        assertEquals(emptyList<ProfileAudio>(), authorizedChatProfileMusic(chat.copy(status = ProfilePresence.DeletedAccount), true, false))
+        listOf(ProfileKind.Secret, ProfileKind.Bot, ProfileKind.Group, ProfileKind.Channel).forEach { kind ->
+            assertEquals(emptyList<ProfileAudio>(), authorizedChatProfileMusic(chat.copy(kind = kind), true, false))
+        }
     }
 
     @Test

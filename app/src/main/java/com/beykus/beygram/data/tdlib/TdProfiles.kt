@@ -62,7 +62,6 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
     private val superFull = mutableMapOf<Long, TdApi.SupergroupFullInfo>()
     private val onlineCounts = mutableMapOf<Long, Int>()
     private val sharedCounts = mutableMapOf<Long, SharedCounts>()
-    private val chatAdmins = mutableMapOf<Long, List<ProfileAdmin>>()
     private val chatMemberPreview = mutableMapOf<Long, List<ProfileMember>>()
     private val typingBy = mutableMapOf<Long, MutableMap<String, Typist>>()
     private val typingFlows = ConcurrentHashMap<Long, MutableStateFlow<List<String>>>()
@@ -305,27 +304,10 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
                 synchronized(lock) { sharedCounts[chatId] = counts; publish() }
             }
             scope.launch {
-                val admins = runCatching { withTimeout(25_000) { loadAdministrators(chatId) } }.getOrNull() ?: return@launch
-                synchronized(lock) { chatAdmins[chatId] = admins; publish() }
-            }
-            scope.launch {
                 if (synchronized(lock) { chatProfile(chatId)?.canListMembers } != true) return@launch
                 val page = runCatching { withTimeout(25_000) { loadMembers(chatId, 0, PREVIEW_MEMBERS) } }.getOrNull() ?: return@launch
                 synchronized(lock) { chatMemberPreview[chatId] = page.members; publish() }
             }
-        }
-    }
-    /** Владелец и администраторы групп и каналов. Личным чатам TDLib их не отдаёт, поэтому запрос не отправляем. */
-    private suspend fun loadAdministrators(chatId: Long): List<ProfileAdmin> {
-        val type = synchronized(lock) { chats[chatId]?.type }
-        if (type == null || type is TdApi.ChatTypePrivate || type is TdApi.ChatTypeSecret) return emptyList()
-        val admins = request(TdApi.GetChatAdministrators(chatId)).administrators.take(MAX_ADMINS)
-        return admins.mapNotNull { admin ->
-            val user = synchronized(lock) { users[admin.userId] } ?: fetchUser(admin.userId) ?: return@mapNotNull null
-            ProfileAdmin(
-                userId = admin.userId, name = listOf(user.firstName, user.lastName).filter { it.isNotBlank() }.joinToString(" "),
-                isOwner = admin.isOwner, customTitle = admin.customTitle.orEmpty()
-            )
         }
     }
     /** Страница участников для экрана списка; у обычной группы TDLib отдаёт список целиком, поэтому страница режется локально. */
@@ -659,7 +641,7 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
         )
     }
     private fun chatInfo(id: Long): ProfileInfo? = chatProfile(id)?.copy(
-        sharedCounts = sharedCounts[id], administrators = chatAdmins[id].orEmpty(), memberPreview = chatMemberPreview[id].orEmpty()
+        sharedCounts = sharedCounts[id], memberPreview = chatMemberPreview[id].orEmpty()
     )
     private fun chatProfile(id: Long): ProfileInfo? {
         val chat = chats[id] ?: return null
@@ -683,7 +665,6 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
             is TdApi.ChatTypeBasicGroup -> {
                 val full = groupFull[type.basicGroupId]
                 base.copy(kind = ProfileKind.Group, bio = full?.description.orEmpty(), memberCount = groups[type.basicGroupId]?.memberCount, canListMembers = true,
-                    administratorCount = full?.members?.count { it.status is TdApi.ChatMemberStatusCreator || it.status is TdApi.ChatMemberStatusAdministrator }?.takeIf { it > 0 },
                     inviteLink = full?.inviteLink?.inviteLink.orEmpty(),
                     groupAdmin = groups[type.basicGroupId]?.status?.toGroupAdminRights(ManagedChatKind.BasicGroup))
             }
@@ -693,7 +674,7 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
                 val kind = if (type.isChannel) ManagedChatKind.Channel else ManagedChatKind.Supergroup
                 base.copy(kind = if (type.isChannel) ProfileKind.Channel else ProfileKind.Group,
                     bio = full?.description.orEmpty(), memberCount = full?.memberCount?.takeIf { it > 0 } ?: group?.memberCount,
-                    administratorCount = full?.administratorCount?.takeIf { it > 0 }, inviteLink = full?.inviteLink?.inviteLink.orEmpty(),
+                    inviteLink = full?.inviteLink?.inviteLink.orEmpty(),
                     canListMembers = full?.canGetMembers == true, canViewStatistics = full?.canGetStatistics == true,
                     usernames = group?.usernames?.activeUsernames.orEmpty().toList(),
                     collectibleUsernames = group?.usernames?.collectibleUsernames.orEmpty().toList(), isVerified = group?.verificationStatus?.isVerified == true,
@@ -740,7 +721,6 @@ internal class TdProfiles(private val client: () -> Client, private val files: M
 }
 
 private const val TYPING_TIMEOUT_MS = 6_000L
-private const val MAX_ADMINS = 20
 private const val PREVIEW_MEMBERS = 10
 
 private class Typist(val sender: TdApi.MessageSender) {

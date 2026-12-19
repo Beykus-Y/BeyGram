@@ -33,11 +33,18 @@ class LyricsAudioUsePolicyTest {
     )
 
     @Test
-    fun playbackAndReadablePathDoNotAuthorizeYandexAnalysis() {
+    fun localYandexAnalysisIsEnabledByDefaultAndExportStaysIndependent() {
         val policy = lyricsAudioUsePolicy(track(), hasLocalAudio = true)
 
-        assertEquals(LyricsAnalysisBlockReason.ProviderPolicyUnconfirmed, policy.analysisBlock)
+        assertTrue("local recognition is enabled for Yandex Music", policy.canAnalyzeLocally)
         assertTrue("analysis and export are independent", policy.canExportDisplayedLyrics)
+    }
+
+    @Test
+    fun unconfirmedYandexPolicyStillBlocksAnalysis() {
+        val policy = lyricsAudioUsePolicy(track(), hasLocalAudio = true, yandexAnalysisConfirmed = false)
+
+        assertEquals(LyricsAnalysisBlockReason.ProviderPolicyUnconfirmed, policy.analysisBlock)
         assertFalse(policy.canAnalyzeLocally)
     }
 

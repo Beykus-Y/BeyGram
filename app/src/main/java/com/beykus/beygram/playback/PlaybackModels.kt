@@ -2,6 +2,7 @@ package com.beykus.beygram.playback
 
 import androidx.compose.runtime.compositionLocalOf
 import androidx.media3.common.Player
+import com.beykus.beygram.data.music.provider.MusicProviderFailure
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageMedia
 import java.io.File
@@ -114,13 +115,13 @@ data class PlaybackItem(
     val hasReadyLocalCopy: Boolean get() = localCopyReady(path)
 
     /** A lazy provider row is always resolved by its provider, whatever path it still carries. */
-    val hasLiveSource: Boolean get() = growing != null || hasReadyLocalCopy || LazyTrackRegistry.isLazyKey(key)
+    val hasLiveSource: Boolean get() = growing != null || hasReadyLocalCopy || isSoundCloudTrack(key) || LazyTrackRegistry.isLazyKey(key)
 
     /** Neither secret attachments, secret-chat media nor view-once content may reach queues or system metadata. */
     val systemPrivate: Boolean get() = secret || isSecretChat || viewOnce
 
     /** External catalog files are never forwarded, exported or put on a profile; only a track link is shared. */
-    val isRestrictedCatalog: Boolean get() = LazyTrackRegistry.sourceFor(key)?.restricted == true
+    val isRestrictedCatalog: Boolean get() = isSoundCloudTrack(key) || LazyTrackRegistry.sourceFor(key)?.restricted == true
 
     /** System-visible id for private content must not expose the Telegram file id or message origin. */
     val systemMediaId: String
@@ -176,7 +177,9 @@ data class PlaybackState(
     val voiceSpeed: Float = 1f,
     /** Actual Media3 timeline availability; null falls back to the pure original-order policy. */
     val timelineHasNext: Boolean? = null,
-    val timelineHasPrevious: Boolean? = null
+    val timelineHasPrevious: Boolean? = null,
+    /** SoundCloud's safe failure class, only shown for the failed current track. */
+    val soundCloudFailure: MusicProviderFailure? = null,
 ) {
     /** Доля проигранного от 0 до 1. Пока длина неизвестна, берём длину из сообщения, если она есть. */
     val fraction: Float

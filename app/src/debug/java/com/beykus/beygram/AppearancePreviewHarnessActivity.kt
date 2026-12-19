@@ -1,6 +1,20 @@
 package com.beykus.beygram
 
 import android.graphics.Color
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.beykus.beygram.data.music.provider.MusicProviderAccount
+import com.beykus.beygram.data.music.provider.ProviderPlaylist
+import com.beykus.beygram.data.music.provider.ProviderTrack
+import com.beykus.beygram.ui.screens.music.AdvancedMusicPreviewHosts
+import com.beykus.beygram.ui.screens.music.MusicHomeSource
+import com.beykus.beygram.ui.screens.music.ProviderMusicHost
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -21,6 +35,11 @@ import com.beykus.beygram.data.appearance.AppearanceSettingsStore
 import kotlinx.coroutines.launch
 import com.beykus.beygram.data.appearance.AppearanceConfig
 import com.beykus.beygram.data.appearance.ChatWallpaper
+import com.beykus.beygram.data.appearance.wallpaperPreset
+import com.beykus.beygram.data.unavailable.UnavailableTelegramRepository
+import com.beykus.beygram.ui.screens.music.MyMusicScreen
+import com.beykus.beygram.ui.accessibility.LocalSystemReducedMotion
+import com.beykus.beygram.ui.accessibility.rememberSystemReducedMotion
 import com.beykus.beygram.data.appearance.DesignStyle
 import com.beykus.beygram.data.appearance.GlassQuality
 import com.beykus.beygram.data.appearance.MessageAnimationConfig
@@ -73,12 +92,14 @@ class AppearancePreviewHarnessActivity : ComponentActivity() {
             )
             lifecycleScope.launch { AppearanceSettingsStore(applicationContext).save(persisted) }
         }
+        // Scope visual QA input to this synthetic draft; never save intent-supplied wallpaper IDs.
+        val previewId = intent.getStringExtra("wallpaper")?.let(::wallpaperPreset)?.id ?: "lavender-flow"
         setContent {
             val initial = remember {
                 AppearanceConfig(
                     preset = preset,
                     mode = mode,
-                    wallpaper = ChatWallpaper.Preset("lavender-flow", ChatWallpaper.DEFAULT_PATTERN_INTENSITY),
+                    wallpaper = ChatWallpaper.Preset(previewId, ChatWallpaper.DEFAULT_PATTERN_INTENSITY),
                     messageAnimations = MessageAnimationConfig(
                         linkedDirections = true,
                         shared = MessageAnimationDirection(MessageAnimationPreset.Flow)
@@ -93,8 +114,8 @@ class AppearancePreviewHarnessActivity : ComponentActivity() {
             var saved by remember { mutableStateOf(appearanceConfig) }
             var draft by remember { mutableStateOf(appearanceConfig) }
             val systemDark = isSystemInDarkTheme()
-            val chrome = remember { intent.getStringExtra("screen") == "chrome" }
-            if (chrome) {
+            val screen = remember { intent.getStringExtra("screen") }
+            if (screen == "chrome") {
                 DesignChromePreview(saved, systemDark)
                 return@setContent
             }
@@ -107,25 +128,93 @@ class AppearancePreviewHarnessActivity : ComponentActivity() {
                 messageLineSpacing = saved.messageLineSpacing
             ) {
                 CompositionLocalProvider(
+                    LocalSystemReducedMotion provides rememberSystemReducedMotion(),
                     LocalBubbleMetrics provides bubbleMetricsFor(
                         saved.bubbleStyle, saved.density, saved.bubbleCornerRadiusDp, design.bubbles
                     )
                 ) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        ThemeSettingsScreen(
-                            saved = saved,
-                            draft = draft,
-                            onDraftChange = { draft = it },
-                            onSave = { saved = it; draft = it },
-                            onBack = { finish() },
-                            initialPageName = initialPage.name,
-                            // The harness shares the debug app's filesDir. Never let its synthetic preview delete
-                            // a wallpaper imported by the real Dev build.
-                            manageWallpaperFiles = false
-                        )
+                        if (screen == "music-advanced") {
+                            // Exercise the actual Advanced entry without provider factories, accounts or transport.
+                            val offlineHosts = remember {
+                                AdvancedMusicPreviewHosts(
+                                    yandex = OfflineMusicLayoutHost(R.string.yandex_tab_label),
+                                    soundCloud = OfflineMusicLayoutHost(R.string.soundcloud_tab_label),
+                                    initialSource = MusicHomeSource.entries.firstOrNull { it.name == intent.getStringExtra("musicSource") }
+                                        ?: MusicHomeSource.Telegram,
+                                )
+                            }
+                            MyMusicScreen(
+                                accountId = "advanced-music-layout-fixture",
+                                telegram = remember { UnavailableTelegramRepository() },
+                                onBack = { finish() },
+                                onSearch = { android.util.Log.i("BeyGramMusicProof", "search-source=${it.storageKey}") },
+                                onOpenPlaylist = {},
+                                previewProviderHosts = offlineHosts,
+                            )
+                        } else {
+                            ThemeSettingsScreen(
+                                saved = saved,
+                                draft = draft,
+                                onDraftChange = { draft = it },
+                                onSave = { saved = it; draft = it },
+                                onBack = { finish() },
+                                initialPageName = initialPage.name,
+                                // The harness shares the debug app's filesDir. Never let its synthetic preview delete
+                                // a wallpaper imported by the real Dev build.
+                                manageWallpaperFiles = false
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/** Exact localized labels; no provider state, content, account, playback, OAuth or network. */
+private class OfflineMusicLayoutHost(@StringRes private val label: Int) : ProviderMusicHost {
+    @Composable
+    override fun tabLabel(): String = stringResource(label)
+
+    @Composable
+    override fun rememberLibraryAccount(): MusicProviderAccount? = null
+
+    @Composable
+    override fun isRefreshing(): Boolean = false
+
+    override fun refresh() = Unit
+
+    @Composable
+    override fun SearchResults(
+        query: String,
+        onPlay: ((List<ProviderTrack>, Int) -> Unit)?,
+        limit: Int?,
+        onMore: (() -> Unit)?,
+    ) = Unit
+
+    override fun LazyListScope.libraryItems(
+        account: MusicProviderAccount?,
+        columns: Int,
+        onPlay: ((List<ProviderTrack>, Int) -> Unit)?,
+        onSignIn: () -> Unit,
+        onOpenCollection: ((String) -> Unit)?,
+        topInset: Dp,
+    ) {
+        item(key = "advanced-source-offline-$label") {
+            Text(
+                text = "${stringResource(label)} · Offline layout fixture",
+                modifier = Modifier.padding(start = 16.dp, top = topInset + 24.dp, end = 16.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+
+    @Composable
+    override fun CollectionScreen(ref: String, onBack: () -> Unit, onOpenCollection: (String) -> Unit) = Unit
+
+    override fun albumRef(albumId: String): String = error("No albums in this fixture")
+    override fun artistRef(artistId: String): String = error("No artists in this fixture")
+    override fun playlistRef(playlist: ProviderPlaylist): String = error("No playlists in this fixture")
 }

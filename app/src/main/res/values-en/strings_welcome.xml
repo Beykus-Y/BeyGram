@@ -1,0 +1,22 @@
+<resources>
+    <string name="wallpaper_preset_first_light">First light</string>
+    <string name="wallpaper_preset_silk_tide">Silk</string>
+    <string name="welcome_intro">Sign in with your Telegram account to pick up where you left off.</string>
+    <string name="welcome_news">What’s new in BeyGram</string>
+    <string name="welcome_teaser">Two new chat backgrounds</string>
+    <string name="welcome_first_story">Sunrise peaks in light mode, twilight in dark mode. The landscape follows your app theme.</string>
+    <string name="welcome_second_story">Fine lines over a soft gradient. Adjust the pattern intensity or turn it down to leave just the color.</string>
+    <string name="welcome_try">Try background</string>
+    <string name="welcome_other">Next</string>
+    <string name="welcome_sample_a">Catch the sunrise?</string>
+    <string name="welcome_sample_b">Already at the top!</string>
+    <string name="welcome_silk_a">The sea is calm today</string>
+    <string name="welcome_silk_b">Perfect for a walk</string>
+    <string name="welcome_again">Start over</string>
+    <string name="wallpaper_preset_polar_lights">Aurora · live</string>
+    <string name="wallpaper_preset_lagoon">Lagoon · live</string>
+    <string name="wallpaper_preset_prism">Prism · live</string>
+    <string name="wallpaper_preset_deep_field">Deep Field · live</string>
+    <string name="wallpaper_live_hint">Open the full preview to see motion. Battery Saver or disabled animations keep the wallpaper still.</string>
+    <string name="wallpaper_still_hint">This device shows a still wallpaper. Motion requires Android 13 or later.</string>
+</resources>

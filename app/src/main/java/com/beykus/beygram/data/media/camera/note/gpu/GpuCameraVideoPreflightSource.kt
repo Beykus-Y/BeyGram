@@ -41,7 +41,7 @@ internal class GpuCameraVideoPreflightSource(
 
     override fun hasUsableFrame(deadlineElapsedRealtimeMs: Long): Boolean {
         checkBeforeDeadline(deadlineElapsedRealtimeMs)
-        preview?.failure?.get()?.let { throw it }
+        preview?.observedProducerLoss()?.let { throw it }
         val geometry = preview?.geometry?.get() ?: return false
         val timestampNs = input?.nextTimestamp() ?: return false
         val nowNs = SystemClock.elapsedRealtimeNanos()
@@ -50,7 +50,7 @@ internal class GpuCameraVideoPreflightSource(
         }
         checkBeforeDeadline(deadlineElapsedRealtimeMs)
         checkNotNull(maskedSurface).drawCamera(checkNotNull(input), geometry, timestampNs)
-        preview?.failure?.get()?.let { throw it }
+        preview?.observedProducerLoss()?.let { throw it }
         return true
     }
 

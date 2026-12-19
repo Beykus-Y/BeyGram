@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -673,7 +674,7 @@ internal fun MusicGlassScaffold(
 /**
  * Unified Music 2.0 floating top chrome:
  * - Left: Back orb
- * - Center: Compact Telegram / Yandex segmented capsule (or editorial title on Stable)
+ * - Center: Compact source picker, or a title with the picker below it when three labels need more room
  * - Right: Unified Search & Settings orbs (eliminating duplicate search bars)
  *
  * Transitions smoothly from transparent over the full-bleed hero ([scrolledFraction] = 0) to a frosted glass or
@@ -691,6 +692,8 @@ internal fun MusicFloatingChromeBar(
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     onGlass: Boolean,
+    soundCloudLabel: String = "",
+    showSoundCloud: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -734,55 +737,68 @@ internal fun MusicFloatingChromeBar(
             }
         }
 
-        Row(
+        Column(
             Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
         ) {
-            MusicChromeOrbButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = stringResource(R.string.common_back),
-                onClick = onBack,
-            )
-
-            Box(
+            Row(
                 Modifier
-                    .weight(1f)
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("advanced_music_top_bar"),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (showSourceSwitch) {
-                    MusicCompactSourcePill(
-                        selected = selectedSource,
-                        providerLabel = providerLabel,
-                        onSelect = onSelectSource,
-                    )
-                } else {
-                    Text(
-                        text = title,
-                        color = palette.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.2).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+                MusicChromeOrbButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.common_back),
+                    onClick = onBack,
+                )
 
-            MusicChromeOrbButton(
-                icon = Icons.Rounded.Search,
-                contentDescription = stringResource(R.string.music_search_action),
-                onClick = onSearch,
-            )
-            MusicChromeOrbButton(
-                icon = Icons.Rounded.Settings,
-                contentDescription = stringResource(R.string.music_settings_title),
-                onClick = onSettings,
-            )
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .padding(horizontal = if (showSourceSwitch && showSoundCloud) 3.dp else 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (showSourceSwitch && showSoundCloud) {
+                        AdvancedMusicSourcePill(
+                            selected = selectedSource,
+                            yandexLabel = providerLabel,
+                            soundCloudLabel = soundCloudLabel,
+                            onSelect = onSelectSource,
+                        )
+                    } else if (showSourceSwitch) {
+                        MusicCompactSourcePill(
+                            selected = selectedSource,
+                            providerLabel = providerLabel,
+                            onSelect = onSelectSource,
+                        )
+                    } else {
+                        Text(
+                            text = title,
+                            color = palette.textPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.2).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                MusicChromeOrbButton(
+                    icon = Icons.Rounded.Search,
+                    contentDescription = stringResource(R.string.music_search_action),
+                    onClick = onSearch,
+                )
+                MusicChromeOrbButton(
+                    icon = Icons.Rounded.Settings,
+                    contentDescription = stringResource(R.string.music_settings_title),
+                    onClick = onSettings,
+                )
+            }
         }
     }
 }
@@ -820,6 +836,8 @@ internal fun MusicCompactSourcePill(
     selected: MusicHomeSource,
     providerLabel: String,
     onSelect: (MusicHomeSource) -> Unit,
+    soundCloudLabel: String = "",
+    showSoundCloud: Boolean = false,
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -846,6 +864,11 @@ internal fun MusicCompactSourcePill(
             label = providerLabel,
             selected = selected == MusicHomeSource.Provider,
             onClick = { onSelect(MusicHomeSource.Provider) },
+        )
+        if (showSoundCloud) MusicCompactSourceSegment(
+            label = soundCloudLabel,
+            selected = selected == MusicHomeSource.SoundCloud,
+            onClick = { onSelect(MusicHomeSource.SoundCloud) },
         )
     }
 }
