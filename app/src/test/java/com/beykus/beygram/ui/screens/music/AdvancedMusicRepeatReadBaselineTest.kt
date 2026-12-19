@@ -57,7 +57,7 @@ class AdvancedMusicRepeatReadBaselineTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun providerColdAndWarmEntriesRunHiddenTelegramScan() {
+    fun onlyTelegramSourceChecksDownloadedTracks() {
         val app = ApplicationProvider.getApplicationContext<BeyGramApplication>()
         val library = MusicLibraries.get(app)
         val oldMode = MusicHomeModeStore.read(app)
@@ -69,6 +69,10 @@ class AdvancedMusicRepeatReadBaselineTest {
             )
         }
         val visible = mutableStateOf(false)
+        val detail = mutableStateOf<String?>(null)
+        val files = (101..104).associateWith { id ->
+            MutableStateFlow(MediaFileState(id, localPath = if (id == 104) null else app.cacheDir.resolve("offline-$id.mp3").path))
+        }
         val lookups = ConcurrentLinkedQueue<Long>()
         val routes = ConcurrentLinkedQueue<String>()
         val chat = ChatPreview(
@@ -88,9 +92,7 @@ class AdvancedMusicRepeatReadBaselineTest {
                 ))
             }
 
-            override fun observeFile(fileId: Int) = MutableStateFlow(
-                MediaFileState(fileId, localPath = if (fileId == 104) null else app.cacheDir.resolve("offline-$fileId.mp3").path)
-            )
+            override fun observeFile(fileId: Int) = files[fileId] ?: MutableStateFlow(MediaFileState(fileId))
         }
 
         try {
@@ -104,37 +106,57 @@ class AdvancedMusicRepeatReadBaselineTest {
             compose.setContent {
                 BeyGramTheme(darkTheme = false, tokens = resolveTokens(appearance, systemDark = false),
                     design = rememberDesign(appearance)) {
-                    if (visible.value) MyMusicScreen(
-                        accountId = ACCOUNT, telegram = repo, onBack = {}, onSearch = {},
-                        onOpenPlaylist = { routes.add(it) }, previewProviderHosts = preview,
-                    ) else Text("Music outside viewport")
+                    val playlistId = detail.value
+                    when {
+                        !visible.value -> Text("Music outside viewport")
+                        playlistId != null -> MusicPlaylistScreen(
+                            accountId = ACCOUNT, telegram = repo, playlistId = playlistId,
+                            onBack = { detail.value = null }, onSearch = {},
+                        )
+                        else -> MyMusicScreen(
+                            accountId = ACCOUNT, telegram = repo, onBack = {}, onSearch = {},
+                            onOpenPlaylist = { routes.add(it); detail.value = it }, previewProviderHosts = preview,
+                        )
+                    }
                 }
             }
 
-            fun providerEntry(expected: Int) {
+            fun providerEntry() {
                 compose.runOnIdle { visible.value = true }
                 compose.onNodeWithText("Offline Yandex shelf").assertIsDisplayed()
-                compose.waitUntil(10_000) { lookups.size >= expected }
-                compose.runOnIdle { assertEquals(expected, lookups.size) }
+                compose.runOnIdle { assertTrue("A provider screen must not read Telegram messages", lookups.isEmpty()) }
             }
 
             assertTrue(lookups.isEmpty())
-            providerEntry(4)
-            assertEquals(listOf(101L, 102L, 103L, 104L), lookups.toList().sorted())
+            providerEntry()
             compose.runOnIdle { visible.value = false }
             compose.onNodeWithText("Music outside viewport").assertIsDisplayed()
-            providerEntry(8)
-            assertEquals(listOf(101L, 102L, 103L, 104L), lookups.toList().drop(4).sorted())
+            providerEntry()
 
-            // Exercise the real Advanced source switch; the Downloaded tile is not part of either provider shelf.
+            // Exercise the real Advanced source switch; no stale downloaded count is reused from a previous source.
             compose.onNodeWithText(app.getString(R.string.music_source_telegram)).performClick()
-            compose.onNode(hasText(app.getString(R.string.music_section_downloaded)) and hasText("3")).performClick()
+            compose.waitUntil(10_000) { lookups.size >= 4 }
+            compose.runOnIdle { assertEquals(listOf(101L, 102L, 103L, 104L), lookups.toList().sorted()) }
+            val downloaded = app.getString(R.string.music_section_downloaded)
+            compose.onNode(hasText(downloaded) and hasText("3")).assertIsDisplayed()
+
+            // The currently shown Telegram count still tracks live file eviction and download completion.
             compose.runOnIdle {
-                assertEquals(8, lookups.size) // The Telegram switch consumes the scan already spent on the provider.
-                assertEquals(listOf(MusicCollectionKind.Downloaded.id), routes.toList())
+                files.getValue(103).value = MediaFileState(103)
             }
-            println("MUSIC_REPEAT_BASELINE real_advanced_screen provider_cold=4 provider_warm=4 " +
-                "telegram_transition=0 downloaded_count=3 downloaded_route=ok")
+            compose.onNode(hasText(downloaded) and hasText("2")).assertIsDisplayed()
+            compose.runOnIdle {
+                files.getValue(103).value = MediaFileState(103, localPath = app.cacheDir.resolve("offline-103.mp3").path)
+            }
+            compose.onNode(hasText(downloaded) and hasText("3")).assertIsDisplayed()
+            compose.runOnIdle { assertEquals("File-state updates do not need another message lookup", 4, lookups.size) }
+
+            compose.onNode(hasText(downloaded) and hasText("3")).performClick()
+            compose.onNodeWithText("Offline track 103").assertIsDisplayed()
+            compose.onNodeWithText("Offline track 104").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(listOf(MusicCollectionKind.Downloaded.id), routes.toList()) }
+            println("MUSIC_REPEAT_PROOF real_advanced_screen provider_cold=0 provider_warm=0 " +
+                "telegram_transition=4 downloaded_count=3/2/3 downloaded_route_and_filter=ok")
         } finally {
             visible.value = false
             MusicHomeModeStore.write(app, oldMode)

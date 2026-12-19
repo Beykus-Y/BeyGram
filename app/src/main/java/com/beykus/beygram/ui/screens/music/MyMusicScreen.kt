@@ -139,10 +139,6 @@ internal fun MyMusicScreen(
             visibleSmartCollections(lib, nowMs).map { kind -> kind to kind.baseTracks(lib, nowMs).size }
         }.orEmpty()
     }
-    val downloadCandidates = remember(library, nowMs) {
-        library?.let { MusicCollectionKind.Downloaded.baseTracks(it, nowMs) }.orEmpty()
-    }
-    val downloaded = rememberDownloadedTracks(telegram, accountId, downloadCandidates)
     var creating by remember { mutableStateOf(false) }
 
     fun playSection(collectionId: String, tracks: List<PlaylistTrack>, index: Int, shuffle: Boolean? = null) {
@@ -168,6 +164,13 @@ internal fun MyMusicScreen(
     }
     val providerAccount = providerHost?.rememberLibraryAccount()
     val providerTab = shownSource != MusicHomeSource.Telegram && providerHost != null
+    // Only the Telegram shelf displays this count. Don't resolve its messages while another source is open.
+    val downloaded = if (!providerTab) {
+        val candidates = remember(library, nowMs) {
+            library?.let { MusicCollectionKind.Downloaded.baseTracks(it, nowMs) }.orEmpty()
+        }
+        rememberDownloadedTracks(telegram, accountId, candidates)
+    } else null
     val refreshing = providerHost?.isRefreshing() == true
     val allTelegramTracks = remember(favorites, recent) {
         (favorites + recent).distinctBy { it.trackKey }
