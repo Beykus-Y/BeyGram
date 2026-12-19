@@ -36,7 +36,7 @@ class RuntimePerformanceBaselineTest {
             Triple("warm_one_1", 1, 1),
         )
         val allocated = allocationReader()
-        repeat(64) { sample ->
+        repeat(128) { sample ->
             // Rotate cases to avoid giving the same case the coldest runtime every round.
             for (shift in cases.indices) {
                 val (name, chats, size) = cases[(sample + shift) % cases.size]
@@ -58,7 +58,7 @@ class RuntimePerformanceBaselineTest {
                 assertEquals(if (warm) emptySet<Long>() else origins.map { it.chatId }.toSet(), repository.chatCalls.toSet())
                 assertEquals(0, repository.chatInFlight)
                 assertTrue(repository.peakChatInFlight in (if (warm) 0..0 else 1..6))
-                if (sample >= 16) println("BG_PERF,resolver,$name,${sample - 16},$elapsed,$bytes,$virtualMs,${repository.chatCalls.size},${repository.peakChatInFlight},${repository.messageCalls.size}")
+                if (sample >= 64) println("BG_PERF,resolver,$name,${sample - 64},$elapsed,$bytes,$virtualMs,${repository.chatCalls.size},${repository.peakChatInFlight},${repository.messageCalls.size}")
             }
         }
     }
@@ -96,7 +96,7 @@ class RuntimePerformanceBaselineTest {
         }
         val allocated = allocationReader()
 
-        repeat(160) { sample ->
+        repeat(896) { sample ->
             for (shift in cases.indices) {
                 val case = cases[(sample + shift) % cases.size]
                 val allocBefore = allocated()
@@ -106,7 +106,7 @@ class RuntimePerformanceBaselineTest {
                 val allocAfter = allocated()
                 assertEquals(case.expected, result)
                 val bytes = allocationDelta(allocBefore, allocAfter)
-                if (sample >= 96) println("BG_PERF,window,${case.name},${sample - 96},$elapsed,$bytes,${case.indexedReads}")
+                if (sample >= 768) println("BG_PERF,window,${case.name},${sample - 768},$elapsed,$bytes,${case.indexedReads}")
             }
         }
     }

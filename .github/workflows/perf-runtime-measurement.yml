@@ -1,4 +1,4 @@
-name: Runtime paired before-after (QA only)
+name: Runtime isolated paired before-after (QA only)
 on:
   pull_request:
     branches: [DEV]
@@ -10,13 +10,20 @@ jobs:
   runtime-paired:
     if: github.head_ref == 'qa/perf-runtime-0090-paired' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
+    name: paired-${{ matrix.area }}
+    strategy:
+      fail-fast: false
+      matrix:
+        area: [window, resolver]
+    env:
+      PERF_AREA: ${{ matrix.area }}
     timeout-minutes: 40
     steps:
       - name: Check out unchanged production tree plus measurement harness
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 3
+          fetch-depth: 5
           persist-credentials: false
           submodules: false
 
@@ -60,20 +67,20 @@ jobs:
           java -version >> runtime-perf-evidence/provenance.txt 2>&1
           grep '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties >> runtime-perf-evidence/provenance.txt
 
-      - name: Measure ABBA against exact heads in one isolated runner
+      - name: Measure BAAB for one exact product head in one isolated runner
         env:
           BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
         shell: bash
         run: |
           set -euo pipefail
           baseline=55bcee2f01cbe519788f098f899926702f46cd15
-          window=77c4dc4210345bd89e9f910b45aec4e9e6770452
-          resolver=c36aa7c3e52c7138535b5e65db5a7ef74990bb3c
+          window=c44bad3da0333c1576495409267b215b03a7dbd9
+          resolver=e29d5f18499714b5ec7aa8e8f21dc6a38e7f2a79
           store=app/src/main/java/com/beykus/beygram/playback/MusicSessionStore.kt
           store_test=app/src/test/java/com/beykus/beygram/playback/MusicSessionPolicyTest.kt
           resolve=app/src/main/java/com/beykus/beygram/playback/MusicSessionRestorer.kt
           resolve_test=app/src/test/java/com/beykus/beygram/data/music/PlaylistOriginResolutionTest.kt
-          git fetch --no-tags --depth=3 origin "$window" "$resolver"
+          git fetch --no-tags --depth=5 origin "$window" "$resolver"
           for commit in "$window" "$resolver"; do
             git merge-base --is-ancestor "$baseline" "$commit"
           done
@@ -81,18 +88,23 @@ jobs:
           test "$(git diff --name-only "$baseline" "$resolver")" = "$(printf '%s\n%s' "$resolve" "$resolve_test")"
           {
             printf 'window_product_head=%s\nresolver_product_head=%s\n' "$window" "$resolver"
-            printf 'order=A0,B0,B1,A1\n'
+            printf 'area=%s order=B0,A0,A1,B1\n' "$PERF_AREA"
           } >> runtime-perf-evidence/provenance.txt
           result=app/build/test-results/testDevDebugUnitTest
           fixture=com.beykus.beygram.playback.RuntimePerformanceBaselineTest
-          for pass in A0 B0 B1 A1; do
-            if [[ "$pass" == A* ]]; then
-              git restore --source="$baseline" --worktree -- "$store" "$store_test" "$resolve" "$resolve_test"
-              expected=""
-            else
-              git restore --source="$window" --worktree -- "$store" "$store_test"
-              git restore --source="$resolver" --worktree -- "$resolve" "$resolve_test"
-              expected=$(printf '%s\n' "$store" "$store_test" "$resolve" "$resolve_test" | sort)
+          for pass in B0 A0 A1 B1; do
+            git restore --source="$baseline" --worktree -- "$store" "$store_test" "$resolve" "$resolve_test"
+            expected=""
+            if [[ "$pass" == B* ]]; then
+              if [[ "$PERF_AREA" == window ]]; then
+                git restore --source="$window" --worktree -- "$store" "$store_test"
+                expected=$(printf '%s\n' "$store" "$store_test")
+              elif [[ "$PERF_AREA" == resolver ]]; then
+                git restore --source="$resolver" --worktree -- "$resolve" "$resolve_test"
+                expected=$(printf '%s\n' "$resolve" "$resolve_test")
+              else
+                exit 2
+              fi
             fi
             test "$(git diff --name-only HEAD)" = "$expected"
             mkdir "runtime-perf-evidence/$pass"
@@ -111,8 +123,9 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
-          import collections, json, math, pathlib, xml.etree.ElementTree as ET
+          import collections, json, math, os, pathlib, xml.etree.ElementTree as ET
           evidence = pathlib.Path("runtime-perf-evidence")
+          area = os.environ["PERF_AREA"]
           fields = {
               "resolver": ("jvm_ns", "allocation_bytes", "virtual_ms", "loadChat", "peakLoadChat", "singleMessage"),
               "window": ("jvm_ns", "allocation_bytes", "indexed_queue_reads"),
@@ -123,9 +136,10 @@ jobs:
               "com.beykus.beygram.data.music.PlaylistOriginResolutionTest",
           )
           data = {}
-          for label in ("A0", "B0", "B1", "A1"):
+          for label in ("B0", "A0", "A1", "B1"):
               folder = evidence / label
-              expected_tests = (3, 4, 2) if label.startswith("A") else (3, 6, 6)
+              changed = label.startswith("B")
+              expected_tests = (3, 6 if changed and area == "window" else 4, 6 if changed and area == "resolver" else 2)
               for cls, count in zip(classes, expected_tests, strict=True):
                   xml = ET.parse(folder / f"TEST-{cls}.xml").getroot()
                   assert xml.attrib["tests"] == str(count) and all(xml.attrib[k] == "0" for k in ("skipped", "errors", "failures")), (label, cls, xml.attrib)
@@ -140,7 +154,7 @@ jobs:
               assert sum(kind == "window" for kind, _ in groups) == 9
               summary = {}
               for (kind, scenario), samples in sorted(groups.items()):
-                  assert sorted(i for i, _ in samples) == list(range(48 if kind == "resolver" else 64)), (label, kind, scenario)
+                  assert sorted(i for i, _ in samples) == list(range(64 if kind == "resolver" else 128)), (label, kind, scenario)
                   resolved = {}
                   for field, column in zip(fields[kind], zip(*(v for _, v in samples)), strict=True):
                       xs = sorted(column)
@@ -152,26 +166,27 @@ jobs:
                       }
                   if kind == "resolver":
                       expected = ({"cold_four_80": 6, "cold_same_80": 6, "warm_same_80": 0}
-                                  if label.startswith("A") else {"cold_four_80": 4, "cold_same_80": 1, "warm_same_80": 0})
+                                  if not changed or area != "resolver" else {"cold_four_80": 4, "cold_same_80": 1, "warm_same_80": 0})
                       expected.update({"warm_four_80": 0, "warm_one_1": 0})
                       assert resolved["loadChat"]["min"] == resolved["loadChat"]["max"] == expected[scenario], (label, scenario, resolved)
                       assert resolved["singleMessage"]["min"] == resolved["singleMessage"]["max"] == (1 if scenario == "warm_one_1" else 80), (label, scenario, resolved)
-                  if kind == "window" and label.startswith("B"):
+                  if kind == "window" and changed and area == "window":
                       size, index = map(int, scenario.split("_"))
                       assert resolved["indexed_queue_reads"]["max"] <= index + 1 + min(size, 80), (label, scenario, resolved)
                   summary[f"{kind}/{scenario}"] = {"samples": len(samples), **resolved}
               (folder / "samples.csv").write_text("\n".join(rows) + "\n")
               (folder / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
               data[label] = summary
-          assert data["B0"]["window/5000_0"]["indexed_queue_reads"]["max"] < data["A0"]["window/5000_0"]["indexed_queue_reads"]["min"]
-          print("ABBA_JSON " + json.dumps(data))
+          if area == "window":
+              assert data["B0"]["window/5000_0"]["indexed_queue_reads"]["max"] < data["A0"]["window/5000_0"]["indexed_queue_reads"]["min"]
+          print("BAAB_JSON " + json.dumps(data))
           PY
 
       - name: Upload raw paired measurements
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: isolated-runtime-abba
+          name: isolated-runtime-${{ matrix.area }}-baab
           path: |
             runtime-perf-evidence/
             app/build/test-results/testDevDebugUnitTest/TEST-*.xml
