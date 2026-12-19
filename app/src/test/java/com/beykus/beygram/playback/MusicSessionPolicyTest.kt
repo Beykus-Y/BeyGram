@@ -69,4 +69,33 @@ class MusicSessionPolicyTest {
         assertEquals(80, snapshot.origins.size)
         assertEquals(chosen.origin, snapshot.origins[snapshot.currentIndex])
     }
+
+    @Test fun persistenceReadsOnlyTheBoundedWindowAfterLocatingTheSelectedTrack() {
+        val tracks = (1L..5_000L).map(::song)
+        for (index in listOf(0, 2_500, 4_999)) {
+            var reads = 0
+            val queue = object : AbstractList<PlaybackItem>(), java.util.RandomAccess {
+                override val size: Int get() = tracks.size
+                override fun get(index: Int): PlaybackItem = tracks[index].also { reads++ }
+            }
+            val from = (index - 40).coerceIn(0, tracks.size - 80)
+            val state = PlaybackState(item = tracks[index], queue = queue, queueIndex = index, positionMs = 12_345)
+            val saved = saveableMusicSession(state, "a")!!
+            assertEquals(tracks.subList(from, from + 80).map { it.origin }, saved.origins)
+            assertEquals(index - from, saved.currentIndex)
+            assertEquals(12_345L, saved.positionMs)
+            assertTrue("Unexpected queue reads: $reads at index $index", reads <= index + 1 + 80)
+        }
+    }
+
+    @Test fun onlySelectedWindowIsValidatedAndTheSavedOriginsOwnTheirSnapshot() {
+        val tracks = (1L..120L).map(::song).toMutableList()
+        // The last 40 are outside the first selected window, as before.
+        tracks[80] = song(81L, account = "other")
+        val state = PlaybackState(item = tracks[0], queue = tracks)
+        val saved = saveableMusicSession(state, "a")!!
+        tracks[79] = song(80L, secret = true)
+        assertNull(saveableMusicSession(state, "a"))
+        assertEquals(PlaybackOrigin(3L, 80L, "a"), saved.origins.last())
+    }
 }
