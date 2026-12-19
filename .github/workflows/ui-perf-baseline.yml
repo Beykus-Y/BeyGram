@@ -1,0 +1,66 @@
+name: Synthetic UI performance baseline (QA only)
+
+on:
+  pull_request:
+    branches: [DEV]
+    paths:
+      - '.github/workflows/ui-perf-baseline.yml'
+      - 'scripts/run-synthetic-ui-baseline.sh'
+      - 'scripts/summarize-synthetic-ui-baseline.py'
+      - 'macrobenchmark/src/main/java/com/beykus/beygram/macrobenchmark/SyntheticUiBaselineBenchmark.kt'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-ui-perf-baseline-${ github.event.pull_request.number }
+  cancel-in-progress: true
+
+jobs:
+  synthetic-ui-aa:
+    if: github.head_ref == 'qa/ui-perf-baseline-0090' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the exact PR merge tree
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Reuse public Gradle caches without writing to shared cache
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+          gradle-home-cache-excludes: caches/build-cache-1
+
+      - name: Install Android and Rust dependencies
+        run: |
+          set -euo pipefail
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+          ndk=$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          test -n "$ndk"
+          "$sdkmanager" --install 'platforms;android-36.1' "ndk;$ndk" 'cmake;4.1.2'
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup target add --toolchain 1.95.0 aarch64-linux-android
+
+      - name: Run two identical measured blocks on one fresh offline AVD
+        run: bash scripts/run-synthetic-ui-baseline.sh
+
+      - name: Save synthetic A/A data and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-ui-aa-baseline-${ github.sha }
+          path: macrobenchmark/build/ui-perf-baseline/
+          retention-days: 14
+          if-no-files-found: warn
