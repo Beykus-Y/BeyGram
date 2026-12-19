@@ -207,6 +207,7 @@ import com.beykus.beygram.ui.screens.chats.MarkReadRequest
 import com.beykus.beygram.ui.screens.stories.StoryPublisherScreen
 import com.beykus.beygram.ui.screens.stories.StoryViewerScreen
 import com.beykus.beygram.ui.screens.contacts.ContactsScreen
+import com.beykus.beygram.ui.screens.contacts.ContactsScreenState
 import com.beykus.beygram.ui.screens.diagnostics.ConnectionDiagnosticsScreen
 import com.beykus.beygram.ui.screens.diagnostics.DiagnosticsScreen
 import com.beykus.beygram.ui.screens.diagnostics.ResourcesScreen
@@ -2119,29 +2120,39 @@ internal fun BeyGramAppContent(
     val callsTabContent: @Composable () -> Unit = {
         CallsScreen(loadCalls = repository::loadCallHistory, observeFile = repository::observeFile, downloadFile = repository::downloadFile, accountId = selectedAccountId)
     }
+    // Keep only the selected account's snapshot above the animated tab. A replaced repository, loss of
+    // authorization or a different Telegram identity (including reuse of the legacy slot) starts empty.
+    val contactsAuthorized = repositorySelection != null && authState == AuthState.Ready
+    val contactsOwnerUserId = myProfile.info?.id
+    val contactsScreenState = remember(selectedAccountId, repositorySelection, contactsAuthorized, contactsOwnerUserId) {
+        ContactsScreenState()
+    }
     val contactsTabContent: @Composable () -> Unit = {
         val contactChats by repository.chats.collectAsStateWithLifecycle()
         val contactArchivedChats by repository.archivedChats.collectAsStateWithLifecycle()
-        ContactsScreen(
-            accountId = selectedAccountId,
-            loadContacts = repository::loadContacts,
-            addContact = repository::addContact,
-            updateContact = repository::updateContact,
-            deleteContact = repository::deleteContact,
-            sendContact = repository::sendContact,
-            recipientRepository = repository,
-            loadShareTopics = { repository.forumTopics(it) },
-            sendContactToTopic = { chatId, userId, topicId -> repository.sendContactCard(chatId, userId, forumTopicId = topicId) },
-            chats = contactChats + contactArchivedChats,
-            openPrivateChat = repository::openPrivateChat,
-            observeFile = repository::observeFile,
-            downloadFile = repository::downloadFile,
-            onChatOpened = { chatId ->
-                selectedChatId = chatId
-                chatBackRouteName = AppRoute.Contacts.name
-                routeName = AppRoute.Chat.name
-            }
-        )
+        key(contactsAuthorized, contactsOwnerUserId) {
+            ContactsScreen(
+                accountId = selectedAccountId,
+                state = contactsScreenState,
+                loadContacts = repository::loadContacts,
+                addContact = repository::addContact,
+                updateContact = repository::updateContact,
+                deleteContact = repository::deleteContact,
+                sendContact = repository::sendContact,
+                recipientRepository = repository,
+                loadShareTopics = { repository.forumTopics(it) },
+                sendContactToTopic = { chatId, userId, topicId -> repository.sendContactCard(chatId, userId, forumTopicId = topicId) },
+                chats = contactChats + contactArchivedChats,
+                openPrivateChat = repository::openPrivateChat,
+                observeFile = repository::observeFile,
+                downloadFile = repository::downloadFile,
+                onChatOpened = { chatId ->
+                    selectedChatId = chatId
+                    chatBackRouteName = AppRoute.Contacts.name
+                    routeName = AppRoute.Chat.name
+                }
+            )
+        }
     }
     val settingsTabContent: @Composable () -> Unit = {
         SettingsScreen(

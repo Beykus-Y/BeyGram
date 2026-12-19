@@ -8,6 +8,7 @@ import com.beykus.beygram.ui.design.glassScreenBackground
 import com.beykus.beygram.ui.design.groupCardShape
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +66,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.beykus.beygram.R
 import com.beykus.beygram.domain.model.ChatPreview
 import com.beykus.beygram.domain.model.ContactPreview
@@ -91,6 +91,11 @@ import com.beykus.beygram.ui.components.LocalNavigationDock
 import com.beykus.beygram.ui.components.scrollClearance
 import com.beykus.beygram.ui.components.mainTabInsets
 import com.beykus.beygram.ui.text.userMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -100,7 +105,7 @@ internal fun canUseContactResult(requestAccountId: String, activeAccountId: Stri
 
 /** Контакты из адресной книги Telegram: список, поиск, добавление, изменение, удаление и отправка. */
 @Composable
-fun ContactsScreen(
+internal fun ContactsScreen(
     loadContacts: suspend () -> Result<List<ContactPreview>>,
     addContact: suspend (firstName: String, lastName: String, phone: String) -> Result<Unit>,
     updateContact: suspend (userId: Long, firstName: String, lastName: String, phone: String) -> Result<Unit>,
@@ -114,24 +119,26 @@ fun ContactsScreen(
     accountId: String = "legacy",
     loadShareTopics: (suspend (Long) -> Result<List<ForumTopic>?>)? = null,
     sendContactToTopic: (suspend (Long, Long, Long) -> Result<Unit>)? = null,
-    recipientRepository: TelegramRepository? = null
+    recipientRepository: TelegramRepository? = null,
+    state: ContactsScreenState = remember(accountId) { ContactsScreenState() },
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
     val dockInset = LocalNavigationDock.current.scrollClearance
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val state: ContactsScreenState = viewModel(key = "contacts:$accountId")
+    val activeState by rememberUpdatedState(state)
     val contacts = state.contacts
+    var reloadJob by remember(state) { mutableStateOf<Job?>(null) }
     // The composable can stay mounted while the selected Telegram account changes.
     // Never carry searches, dialogs or pending controls into the next account.
-    var loading by remember(accountId) { mutableStateOf(true) }
-    var loadError by remember(accountId) { mutableStateOf<String?>(null) }
-    var openError by remember(accountId) { mutableStateOf<String?>(null) }
-    var openingUserId by remember(accountId) { mutableStateOf<Long?>(null) }
-    var editingContact by remember(accountId) { mutableStateOf<ContactPreview?>(null) }
-    var deletingContact by remember(accountId) { mutableStateOf<ContactPreview?>(null) }
-    var sharingContact by remember(accountId) { mutableStateOf<ContactPreview?>(null) }
+    var loading by remember(state) { mutableStateOf(!state.hasSnapshot) }
+    var loadError by remember(state) { mutableStateOf<String?>(null) }
+    var openError by remember(state) { mutableStateOf<String?>(null) }
+    var openingUserId by remember(state) { mutableStateOf<Long?>(null) }
+    var editingContact by remember(state) { mutableStateOf<ContactPreview?>(null) }
+    var deletingContact by remember(state) { mutableStateOf<ContactPreview?>(null) }
+    var sharingContact by remember(state) { mutableStateOf<ContactPreview?>(null) }
     var query by rememberSaveable(accountId) { mutableStateOf("") }
     var showAddDialog by rememberSaveable(accountId) { mutableStateOf(false) }
     val coveredByOverlay = com.beykus.beygram.LocalMainTabsCovered.current
@@ -158,14 +165,27 @@ fun ContactsScreen(
         chats
     }
 
-    fun reload() {
-        scope.launch {
-            loading = true
-            loadError = null
-            loadContacts()
-                .onSuccess { state.contacts = it }
-                .onFailure { loadError = it.userMessage(context, R.string.contacts_load_failed) }
-            loading = false
+    fun reload(force: Boolean) {
+        val request = state.beginRefresh(SystemClock.elapsedRealtime(), force) ?: return
+        if (force) reloadJob?.cancel()
+        // Enter the finally block even if this screen leaves composition before the first suspension.
+        reloadJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                currentCoroutineContext().ensureActive()
+                // A stale successful snapshot (including an empty address book) stays visible during revalidation.
+                loading = force || !state.hasSnapshot
+                loadError = null
+                val result = loadContacts()
+                currentCoroutineContext().ensureActive()
+                result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                if (activeState !== state || !state.isCurrent(request)) return@launch
+                result.onSuccess { state.accept(request, it, SystemClock.elapsedRealtime()) }
+                    .onFailure {
+                        if (force || !state.hasSnapshot) loadError = it.userMessage(context, R.string.contacts_load_failed)
+                    }
+            } finally {
+                if (state.finishRefresh(request) && activeState === state) loading = false
+            }
         }
     }
     fun openChat(contact: ContactPreview) {
@@ -177,10 +197,10 @@ fun ContactsScreen(
             openPrivateChat(contact.userId)
                 .onSuccess { chatId ->
                     // An old account's async result must not navigate inside the new account.
-                    if (canUseContactResult(requestAccountId, activeAccountId)) onChatOpened(chatId)
+                    if (activeState === state && canUseContactResult(requestAccountId, activeAccountId)) onChatOpened(chatId)
                 }
                 .onFailure {
-                    if (canUseContactResult(requestAccountId, activeAccountId)) {
+                    if (activeState === state && canUseContactResult(requestAccountId, activeAccountId)) {
                         openError = it.userMessage(context, R.string.contacts_open_chat_failed)
                     }
                 }
@@ -201,7 +221,9 @@ fun ContactsScreen(
         clipboard?.setPrimaryClip(ClipData.newPlainText(contact.title, contact.subtitle))
         Toast.makeText(context, R.string.contacts_username_copied, Toast.LENGTH_SHORT).show()
     }
-    LaunchedEffect(accountId) { reload() }
+    LaunchedEffect(state, coveredByOverlay) {
+        if (!coveredByOverlay) reload(force = false)
+    }
 
     // The same screen surface as Settings: the glass style draws its glow, the others the plain screen colour.
     MainTabLayout(
@@ -233,7 +255,7 @@ fun ContactsScreen(
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(loadError.orEmpty(), color = palette.danger, textAlign = TextAlign.Center)
-                TextButton(onClick = { reload() }) { Text(stringResource(R.string.common_retry)) }
+                TextButton(onClick = { reload(force = true) }) { Text(stringResource(R.string.common_retry)) }
             }
             contacts.isEmpty() -> EmptyState(stringResource(R.string.contacts_empty_none), Modifier.weight(1f).padding(top = topInset))
             visible.isEmpty() -> EmptyState(stringResource(R.string.contacts_empty_no_results), Modifier.weight(1f).padding(top = topInset))
@@ -285,14 +307,14 @@ fun ContactsScreen(
     if (showAddDialog) AddContactDialog(
         onDismiss = { showAddDialog = false },
         onSubmit = addContact,
-        onAdded = { reload() }
+        onAdded = { reload(force = true) }
     )
     editingContact?.let { contact ->
         EditContactDialog(
             contact = contact,
             onSubmit = updateContact,
             onDismiss = { editingContact = null },
-            onSaved = { reload() }
+            onSaved = { reload(force = true) }
         )
     }
     deletingContact?.let { contact ->
@@ -301,8 +323,8 @@ fun ContactsScreen(
             onDelete = deleteContact,
             onDismiss = { deletingContact = null },
             onDeleted = {
-                state.contacts = state.contacts.filterNot { it.userId == contact.userId }
-                reload()
+                state.removeCached(contact.userId)
+                reload(force = true)
             }
         )
     }
