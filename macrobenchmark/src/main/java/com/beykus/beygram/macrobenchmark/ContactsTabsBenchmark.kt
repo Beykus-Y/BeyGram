@@ -2,6 +2,7 @@ package com.beykus.beygram.macrobenchmark
 
 import android.os.SystemClock
 import android.util.Log
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.MacrobenchmarkScope
@@ -191,18 +192,33 @@ class ContactsTabsBenchmark {
     @Test
     fun sameSlotReauthRejectsLateMutationRefresh() {
         val ui = launchFunctionalFixture("ownerMutation")
-        ui.selectTab("Contacts")
-        ui.waitForSettledContacts()
-        checkNotNull(ui.findObject(By.desc("Add contact"))).click()
-        ui.requireVisible(By.text("New contact"))
-        val fields = ui.findObjects(By.clazz("android.widget.EditText")).sortedBy { it.visibleBounds.top }
-        check(fields.size == 3) { "Expected first name, last name and phone in contact editor" }
-        fields.first().setText("Local fixture name")
-        fields.last().setText("15550000123")
-        ui.pressBack() // Hide IME; the dialog remains active.
-        ui.requireVisible(By.text("New contact"))
-        checkNotNull(ui.findObject(By.text("Add"))).click()
-        ui.assertReplacementContacts("ownerMutation")
+        try {
+            ui.selectTab("Contacts")
+            ui.waitForSettledContacts()
+            checkNotNull(ui.findObject(By.desc("Add contact"))).click()
+            val title = By.text("New contact")
+            ui.requireVisible(title)
+            val fields = ui.findObjects(By.clazz("android.widget.EditText")).sortedBy { it.visibleBounds.top }
+            check(fields.size == 3) { "Expected first name, last name and phone in contact editor" }
+            fields.first().setText("Local fixture name")
+            fields.last().setText("15550000123")
+            val confirm = By.text("Add")
+            // UiObject2.setText uses an accessibility action, which can fill fields without opening
+            // the keyboard. In that case Back closes the contact dialog instead of hiding the IME.
+            val imeVisible = InstrumentationRegistry.getInstrumentation().uiAutomation.windows
+                .any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            if (imeVisible && !ui.hasObject(confirm)) ui.pressBack()
+            ui.requireVisible(title)
+            ui.requireVisible(confirm)
+            ui.captureRoute("ownerMutation-before-submit")
+            val add = checkNotNull(ui.findObject(confirm))
+            check(add.isEnabled) { "The real Add button is not enabled after filling fixture data" }
+            add.click()
+            ui.assertReplacementContacts("ownerMutation")
+        } catch (failure: Throwable) {
+            ui.captureRoute("ownerMutation-failure")
+            throw failure
+        }
     }
 
     private fun UiDevice.assertReplacementContacts(case: String) {

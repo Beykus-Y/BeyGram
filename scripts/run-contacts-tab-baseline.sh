@@ -58,29 +58,39 @@ diff -u <(printf '%s\n' "${product[@]}" | LC_ALL=C sort) \
   <(git diff --name-only "$expected" "$candidate" | LC_ALL=C sort)
 git diff --binary "$expected" "$candidate" > "$proof/exact-candidate.diff"
 
+scope=${CONTACTS_QA_SCOPE:-pair}
+[[ "$scope" == pair || "$scope" == owner-mutation ]]
 pinned=$(mktemp -d "$RUNNER_TEMP/contacts-pinned-apks.XXXXXXXX")
 app_apk=app/build/outputs/apk/dev/benchmark/app-dev-benchmark.apk
 test_apk=macrobenchmark/build/outputs/apk/dev/benchmark/macrobenchmark-dev-benchmark.apk
 git diff --exit-code "$expected" -- "${product[@]}"
-"${gradle[@]}" :app:assembleDevBenchmark :macrobenchmark:assembleDevBenchmark | tee "$proof/assemble-A-and-tests.txt"
-install -m 0444 "$app_apk" "$pinned/A.apk"
-install -m 0444 "$test_apk" "$pinned/test.apk"
+variants=(B test)
+build_candidate=(:app:assembleDevBenchmark)
+if [[ "$scope" == pair ]]; then
+  "${gradle[@]}" :app:assembleDevBenchmark :macrobenchmark:assembleDevBenchmark | tee "$proof/assemble-A-and-tests.txt"
+  install -m 0444 "$app_apk" "$pinned/A.apk"
+  install -m 0444 "$test_apk" "$pinned/test.apk"
+  variants=(A B test)
+else
+  build_candidate+=(:macrobenchmark:assembleDevBenchmark)
+fi
 git restore --source="$candidate" --staged --worktree -- "${product[@]}"
 git diff --exit-code "$candidate" -- "${product[@]}"
 git diff --exit-code HEAD -- .github scripts macrobenchmark app/src/devBenchmark
-"${gradle[@]}" :app:assembleDevBenchmark | tee "$proof/assemble-B.txt"
+"${gradle[@]}" "${build_candidate[@]}" | tee "$proof/assemble-B.txt"
 install -m 0444 "$app_apk" "$pinned/B.apk"
+if [[ "$scope" == owner-mutation ]]; then install -m 0444 "$test_apk" "$pinned/test.apk"; fi
 git restore --source="$expected" --staged --worktree -- "${product[@]}"
 git diff --exit-code HEAD
-(cd "$pinned"; sha256sum A.apk B.apk test.apk) | tee "$proof/apk-sha256.txt"
-[[ $(cut -d' ' -f1 "$proof/apk-sha256.txt" | sort -u | wc -l) == 3 ]]
+(cd "$pinned"; sha256sum "${variants[@]/%/.apk}") | tee "$proof/apk-sha256.txt"
+[[ $(cut -d' ' -f1 "$proof/apk-sha256.txt" | sort -u | wc -l) == "${#variants[@]}" ]]
 
 target=com.beykus.beygram.dev.benchmark
 test_package=com.beykus.beygram.macrobenchmark
 apkanalyzer="${sdkmanager%/sdkmanager}/apkanalyzer"
 signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
 test -x "$apkanalyzer" && test -x "$signer"
-for variant in A B test; do
+for variant in "${variants[@]}"; do
   "$apkanalyzer" manifest application-id "$pinned/$variant.apk" | tee "$proof/$variant-apk-id.txt"
   if [[ "$variant" != test ]]; then
     "$apkanalyzer" manifest version-code "$pinned/$variant.apk" | tee "$proof/$variant-apk-version.txt"
@@ -89,12 +99,14 @@ for variant in A B test; do
   "$signer" verify --print-certs "$pinned/$variant.apk" > "$proof/$variant-apk-signature.txt"
   printf '%s signer: ' "$variant"; grep 'certificate SHA-256 digest:' "$proof/$variant-apk-signature.txt"
 done
-test "$(cat "$proof/A-apk-id.txt")" = "$target"
 test "$(cat "$proof/B-apk-id.txt")" = "$target"
 test "$(cat "$proof/test-apk-id.txt")" = "$test_package"
-cmp "$proof/A-apk-version.txt" "$proof/B-apk-version.txt"
-diff -u <(grep 'certificate SHA-256 digest:' "$proof/A-apk-signature.txt") \
-        <(grep 'certificate SHA-256 digest:' "$proof/B-apk-signature.txt")
+if [[ "$scope" == pair ]]; then
+  test "$(cat "$proof/A-apk-id.txt")" = "$target"
+  cmp "$proof/A-apk-version.txt" "$proof/B-apk-version.txt"
+  diff -u <(grep 'certificate SHA-256 digest:' "$proof/A-apk-signature.txt") \
+          <(grep 'certificate SHA-256 digest:' "$proof/B-apk-signature.txt")
+fi
 
 avd=beygram_contacts_baseline
 timeout 45 "$avdmanager" create avd --name "$avd" --package "$image" --device pixel_2 \
@@ -130,7 +142,8 @@ adb shell settings put global transition_animation_scale 1.0
 adb shell settings put global animator_duration_scale 1.0
 {
   printf 'kind=synthetic-hosted-emulator-no-real-account\nsource_parent=%s\ntested_sha=%s\n' "$expected" "$(git rev-parse HEAD)"
-  printf 'candidate_sha=%s\ncomparison_order=A1,B1,B2,A2\n' "$candidate"
+  printf 'candidate_sha=%s\nqa_scope=%s\n' "$candidate" "$scope"
+  if [[ "$scope" == pair ]]; then printf 'comparison_order=A1,B1,B2,A2\n'; fi
   printf 'runner_image=%s version=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
   printf 'sdk_image=%s emulator_gpu=swiftshader_indirect cores=2 memory_mib=2048\n' "$image"
   java -version
@@ -202,6 +215,21 @@ run_block() {
     find "$block/test-output" -type f -name '*benchmarkData.json' | grep -q .
   fi
 }
+
+if [[ "$scope" == owner-mutation ]]; then
+  run_block candidate-regressions B "$instrument#sameSlotReauthRejectsLateMutationRefresh" 1 no
+  regressions="$proof/candidate-regressions/tabs-logcat.txt"
+  grep -E 'candidate=|ownerOperation=|case=ownerMutation' "$regressions"
+  [[ $(grep -c 'candidate=ownerMutation outcome=pass' "$regressions") == 1 ]]
+  [[ $(grep -Ec 'case=ownerMutation request=[0-9]+ event=start' "$regressions") == 2 ]]
+  [[ $(grep -Ec 'case=ownerMutation request=[0-9]+ event=ready' "$regressions") == 2 ]]
+  for event in signedOut reusedLegacy deliveredLate; do
+    [[ $(grep -c "ownerOperation=add state=$event" "$regressions") == 1 ]]
+  done
+  find "$proof/candidate-regressions/test-output" -type f -name 'contacts-route-ownerMutation-before-submit.xml' | grep -q .
+  find "$proof/candidate-regressions/test-output" -type f -name 'contacts-route-ownerMutation.png' | grep -q .
+  exit 0
+fi
 
 tests=(
   "$instrument#firstContacts"

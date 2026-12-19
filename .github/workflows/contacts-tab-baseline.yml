@@ -1,4 +1,4 @@
-name: Contacts tab paired A/B (QA only)
+name: Contacts mutation after session replacement (QA only)
 
 on:
   pull_request:
@@ -68,16 +68,17 @@ jobs:
           path: ${{ runner.temp }}/beygram-openssl
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
-      - name: Run exact DEV and Contacts candidate in ABBA order on one offline AVD
+      - name: Retest only late Contacts mutation on the exact candidate
         env:
           BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
+          CONTACTS_QA_SCOPE: owner-mutation
         run: bash scripts/run-contacts-tab-baseline.sh
 
       - name: Save compact proof, raw samples and provenance
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: contacts-tab-ab-summary-${{ github.sha }}
+          name: contacts-owner-mutation-summary-${{ github.sha }}
           path: |
             macrobenchmark/build/contacts-tab-baseline/*.txt
             macrobenchmark/build/contacts-tab-baseline/summary.json
@@ -92,7 +93,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: contacts-tab-ab-traces-${{ github.sha }}
+          name: contacts-owner-mutation-diagnostics-${{ github.sha }}
           path: |
             macrobenchmark/build/contacts-tab-baseline/*/test-output/
             macrobenchmark/build/contacts-tab-baseline/*/connected.txt
