@@ -46,6 +46,8 @@ import com.beykus.beygram.domain.model.AutoDownloadRequest
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.data.yandex.WAVE_LAUNCH
+import com.beykus.beygram.data.music.provider.ProviderSource
+import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.media.bgmix.BgMixAudible
 import com.beykus.beygram.media.bgmix.BgMixNative
@@ -4147,6 +4149,30 @@ object PlaybackEngine {
         }
         prefetchNext()
         requestSilenceMeasurement()
+    }
+
+    /** Only modify an existing, stable public-provider Media3 queue; never start or rebuild one from this menu. */
+    @OptIn(UnstableApi::class)
+    internal fun canQueueSoundCloudNextFromUi(key: String, expectedOwner: String): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper() || activeAccountId != expectedOwner || !isSoundCloudTrack(key)) return false
+        val state = _state.value
+        val current = state.item ?: return false
+        val target = exo ?: return false
+        return current.isMusic && !current.systemPrivate && current.key != key &&
+            current.accountId == LEGACY_PLAYBACK_ACCOUNT_ID && ProviderTracks.isProviderKey(current.key) &&
+            state.queue.getOrNull(state.queueIndex)?.key == current.key &&
+            target.currentMediaItemIndex == state.queueIndex && target.currentMediaItem?.mediaId == current.systemMediaId &&
+            !bgMixHandoverFading && !crossfader.isOverlapping() && canEditInPlace(target, state.queue.size)
+    }
+
+    internal fun queueSoundCloudNextFromUi(track: ProviderTrack, expectedOwner: String, expectedGeneration: Long): Boolean {
+        if (track.source != ProviderSource.SoundCloud || !track.isAvailable || expectedGeneration != queueGeneration ||
+            !canQueueSoundCloudNextFromUi(track.key, expectedOwner)
+        ) return false
+        // Unlike enqueue(), playNext() cannot start a new queue. The in-place guard also rules out its rebuild path.
+        ProviderTracks.remember(listOf(track))
+        playNext(ProviderTracks.playbackItem(track))
+        return true
     }
 
     /** Inserts [item] after the current item and keeps the current position. */
