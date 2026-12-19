@@ -2122,9 +2122,10 @@ internal fun BeyGramAppContent(
     }
     // Keep only the selected account's snapshot above the animated tab. A replaced repository, loss of
     // authorization or a different Telegram identity (including reuse of the legacy slot) starts empty.
+    val contactsOwnerSlot = selectedAccountId
     val contactsAuthorized = repositorySelection != null && authState == AuthState.Ready
     val contactsOwnerUserId = myProfile.info?.id
-    val contactsScreenState = remember(selectedAccountId, repositorySelection, contactsAuthorized, contactsOwnerUserId) {
+    val contactsScreenState = remember(contactsOwnerSlot, repositorySelection, contactsAuthorized, contactsOwnerUserId) {
         ContactsScreenState()
     }
     val contactsTabContent: @Composable () -> Unit = {
@@ -2132,8 +2133,13 @@ internal fun BeyGramAppContent(
         val contactArchivedChats by repository.archivedChats.collectAsStateWithLifecycle()
         key(contactsAuthorized, contactsOwnerUserId) {
             ContactsScreen(
-                accountId = selectedAccountId,
+                accountId = contactsOwnerSlot,
                 state = contactsScreenState,
+                isStillOwner = {
+                    selectedAccountId == contactsOwnerSlot &&
+                        repository.authState.value == AuthState.Ready &&
+                        repository.myProfile.value.info?.id == contactsOwnerUserId
+                },
                 loadContacts = repository::loadContacts,
                 addContact = repository::addContact,
                 updateContact = repository::updateContact,

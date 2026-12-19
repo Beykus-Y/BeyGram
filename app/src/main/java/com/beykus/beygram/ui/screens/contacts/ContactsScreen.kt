@@ -103,6 +103,13 @@ import kotlinx.coroutines.launch
 internal fun canUseContactResult(requestAccountId: String, activeAccountId: String): Boolean =
     requestAccountId == activeAccountId
 
+/** A repository implementation may return successfully even after its caller was disposed. */
+private suspend fun <T> Result<T>.whileContactScopeActive(): Result<T> {
+    currentCoroutineContext().ensureActive()
+    exceptionOrNull()?.let { if (it is CancellationException) throw it }
+    return this
+}
+
 /** Контакты из адресной книги Telegram: список, поиск, добавление, изменение, удаление и отправка. */
 @Composable
 internal fun ContactsScreen(
@@ -121,6 +128,7 @@ internal fun ContactsScreen(
     sendContactToTopic: (suspend (Long, Long, Long) -> Result<Unit>)? = null,
     recipientRepository: TelegramRepository? = null,
     state: ContactsScreenState = remember(accountId) { ContactsScreenState() },
+    isStillOwner: () -> Boolean = { true },
 ) {
     val palette = beyGramPalette()
     val design = LocalDesignSystem.current
@@ -166,6 +174,7 @@ internal fun ContactsScreen(
     }
 
     fun reload(force: Boolean) {
+        if (activeState !== state || !isStillOwner()) return
         val request = state.beginRefresh(SystemClock.elapsedRealtime(), force) ?: return
         if (force) reloadJob?.cancel()
         // Enter the finally block even if this screen leaves composition before the first suspension.
@@ -175,10 +184,8 @@ internal fun ContactsScreen(
                 // A stale successful snapshot (including an empty address book) stays visible during revalidation.
                 loading = force || !state.hasSnapshot
                 loadError = null
-                val result = loadContacts()
-                currentCoroutineContext().ensureActive()
-                result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-                if (activeState !== state || !state.isCurrent(request)) return@launch
+                val result = loadContacts().whileContactScopeActive()
+                if (activeState !== state || !isStillOwner() || !state.isCurrent(request)) return@launch
                 result.onSuccess { state.accept(request, it, SystemClock.elapsedRealtime()) }
                     .onFailure {
                         if (force || !state.hasSnapshot) loadError = it.userMessage(context, R.string.contacts_load_failed)
@@ -189,22 +196,22 @@ internal fun ContactsScreen(
         }
     }
     fun openChat(contact: ContactPreview) {
-        if (openingUserId != null) return
+        if (openingUserId != null || !isStillOwner()) return
         val requestAccountId = accountId
         scope.launch {
             openingUserId = contact.userId
             openError = null
-            openPrivateChat(contact.userId)
-                .onSuccess { chatId ->
-                    // An old account's async result must not navigate inside the new account.
-                    if (activeState === state && canUseContactResult(requestAccountId, activeAccountId)) onChatOpened(chatId)
+            try {
+                val result = openPrivateChat(contact.userId).whileContactScopeActive()
+                // Check the live owner as well as Compose's state: auth can change just before recomposition.
+                if (activeState !== state || !isStillOwner() || !canUseContactResult(requestAccountId, activeAccountId)) {
+                    return@launch
                 }
-                .onFailure {
-                    if (activeState === state && canUseContactResult(requestAccountId, activeAccountId)) {
-                        openError = it.userMessage(context, R.string.contacts_open_chat_failed)
-                    }
-                }
-            openingUserId = null
+                result.onSuccess(onChatOpened)
+                    .onFailure { openError = it.userMessage(context, R.string.contacts_open_chat_failed) }
+            } finally {
+                if (activeState === state) openingUserId = null
+            }
         }
     }
     fun copyNumber(contact: ContactPreview) {
@@ -323,8 +330,10 @@ internal fun ContactsScreen(
             onDelete = deleteContact,
             onDismiss = { deletingContact = null },
             onDeleted = {
-                state.removeCached(contact.userId)
-                reload(force = true)
+                if (activeState === state && isStillOwner()) {
+                    state.removeCached(contact.userId)
+                    reload(force = true)
+                }
             }
         )
     }
@@ -493,6 +502,7 @@ private fun AddContactDialog(
                 saving = true
                 error = null
                 onSubmit(firstName.trim(), lastName.trim(), phone.filter { it.isDigit() || it == '+' })
+                    .whileContactScopeActive()
                     .onSuccess { onAdded(); onDismiss() }
                     .onFailure { error = it.userMessage(context, R.string.contacts_add_failed) }
                 saving = false
@@ -543,6 +553,7 @@ private fun EditContactDialog(
                 saving = true
                 error = null
                 onSubmit(contact.userId, firstName.trim(), lastName.trim(), phone.filter { it.isDigit() || it == '+' })
+                    .whileContactScopeActive()
                     .onSuccess { onSaved(); onDismiss() }
                     .onFailure { error = it.userMessage(context, R.string.contacts_edit_failed) }
                 saving = false
@@ -584,6 +595,7 @@ private fun DeleteContactDialog(
                 deleting = true
                 error = null
                 onDelete(contact.userId)
+                    .whileContactScopeActive()
                     .onSuccess { onDeleted(); onDismiss() }
                     .onFailure { error = it.userMessage(context, R.string.contacts_delete_failed) }
                 deleting = false
