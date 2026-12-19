@@ -123,14 +123,85 @@ def read_block(root, expect_baseline_reloads=False):
     return data
 
 
+COLD_PROBE_ITERATIONS = 12
+
+
+def read_cold_probe(path):
+    intervals, events, pending = [], [], None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        row = fields(line.split(": ", 1)[-1])
+        if "BeyGramTabUi" in line and row.get("cold") == "tap":
+            check(pending is None and int(row["visit"]) == len(intervals), "Unexpected cold visit order")
+            pending = int(row["atMs"])
+        elif "BeyGramTabUi" in line and row.get("cold") == "end":
+            check(pending is not None and int(row["visit"]) == len(intervals), "Unexpected cold visit end")
+            intervals.append((pending, int(row["atMs"])))
+            pending = None
+        elif "BeyGramTabRepo" in line and (row.get("case") == "coldPredraw" or row.get("preDraw") == "firstContact"):
+            events.append(row)
+    check(pending is None and len(intervals) == COLD_PROBE_ITERATIONS, "Incomplete cold visits")
+    check(len(events) == COLD_PROBE_ITERATIONS * 3, "Expected exactly one start, result and row per visit")
+    out = []
+    for visit, (tap, end) in enumerate(intervals):
+        clock = [event for event in events if tap <= int(event["atMs"]) <= end]
+        check(len(clock) == 3, f"Visit {visit} lost or duplicated a repository or pre-draw event")
+        start, ready, predraw = clock
+        check(start.get("event") == "start" and ready.get("event") == "ready" and
+              start["request"] == ready["request"] == "1" and predraw.get("preDraw") == "firstContact" and
+              predraw["readyAtMs"] == ready["atMs"], f"Visit {visit} markers are not from the same real load")
+        loaded_at, ready_at, drawn_at = (int(event["atMs"]) for event in clock)
+        check(tap <= loaded_at <= ready_at <= drawn_at <= end, "Non-monotonic cold markers")
+        out.append({
+            "visit": visit, "tapAtMs": tap, "startAtMs": loaded_at, "readyAtMs": ready_at, "preDrawAtMs": drawn_at,
+            "tapToStartMs": loaded_at - tap,
+            "repoMs": ready_at - loaded_at,
+            "readyToPreDrawMs": drawn_at - ready_at,
+            "tapToPreDrawMs": drawn_at - tap,
+        })
+    return {**{metric: summary([row[metric] for row in out]) for metric in
+               ("tapToStartMs", "repoMs", "readyToPreDrawMs", "tapToPreDrawMs")},
+            "observations": out}
+
+
+def cold_comparison(root):
+    order = ("A1", "B1", "B2", "A2")
+    blocks = {block: read_cold_probe(root / block / "tabs-logcat.txt") for block in order}
+    gates = {}
+    floors = {"tapToPreDrawMs": {"p50": 30, "p95": 60}, "readyToPreDrawMs": {"p50": 17, "p95": 40}}
+    for metric, thresholds in floors.items():
+        gates[metric] = {}
+        for quantile, floor in thresholds.items():
+            a = [blocks[name][metric][quantile] for name in ("A1", "A2")]
+            b = [blocks[name][metric][quantile] for name in ("B1", "B2")]
+            gate = max(floor, 2 * abs(a[0] - a[1]))
+            delta = statistics.mean(b) - statistics.mean(a)
+            gates[metric][quantile] = {
+                "baselineBlockSpreadMs": abs(a[0] - a[1]), "thresholdMs": gate,
+                "candidateMeanDeltaMs": delta, "bothCandidateBlocksSlower": min(b) > max(a),
+                "repeatableSlowdownAboveGate": min(b) > max(a) and delta > gate,
+            }
+    return {
+        "scope": "Production Contacts route, synthetic offline API34, in-process Compose pre-draw of first laid-out row.",
+        "notPhysicalGpuOrPixels": True,
+        "previousAccessibilityAAMs": {"p50": [956, 931], "p95": [1144, 1022]},
+        "order": order,
+        "decisionGates": gates,
+        **blocks,
+    }
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("proof", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--expect-baseline-reloads", action="store_true")
     mode.add_argument("--paired", action="store_true")
+    mode.add_argument("--cold-predraw", action="store_true")
     args = parser.parse_args()
     base = args.proof
+    if args.cold_predraw:
+        print(json.dumps(cold_comparison(base), indent=2))
+        raise SystemExit(0)
     order = ("A1", "B1", "B2", "A2") if args.paired else ("A1", "A2")
     blocks = {block: read_block(base / block, (args.paired or args.expect_baseline_reloads) and block.startswith("A"))
               for block in order}

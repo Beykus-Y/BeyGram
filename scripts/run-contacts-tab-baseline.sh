@@ -59,14 +59,14 @@ diff -u <(printf '%s\n' "${product[@]}" | LC_ALL=C sort) \
 git diff --binary "$expected" "$candidate" > "$proof/exact-candidate.diff"
 
 scope=${CONTACTS_QA_SCOPE:-pair}
-[[ "$scope" == pair || "$scope" == owner-mutation ]]
+[[ "$scope" == pair || "$scope" == owner-mutation || "$scope" == cold-predraw ]]
 pinned=$(mktemp -d "$RUNNER_TEMP/contacts-pinned-apks.XXXXXXXX")
 app_apk=app/build/outputs/apk/dev/benchmark/app-dev-benchmark.apk
 test_apk=macrobenchmark/build/outputs/apk/dev/benchmark/macrobenchmark-dev-benchmark.apk
 git diff --exit-code "$expected" -- "${product[@]}"
 variants=(B test)
 build_candidate=(:app:assembleDevBenchmark)
-if [[ "$scope" == pair ]]; then
+if [[ "$scope" != owner-mutation ]]; then
   "${gradle[@]}" :app:assembleDevBenchmark :macrobenchmark:assembleDevBenchmark | tee "$proof/assemble-A-and-tests.txt"
   install -m 0444 "$app_apk" "$pinned/A.apk"
   install -m 0444 "$test_apk" "$pinned/test.apk"
@@ -101,7 +101,7 @@ for variant in "${variants[@]}"; do
 done
 test "$(cat "$proof/B-apk-id.txt")" = "$target"
 test "$(cat "$proof/test-apk-id.txt")" = "$test_package"
-if [[ "$scope" == pair ]]; then
+if [[ "$scope" != owner-mutation ]]; then
   test "$(cat "$proof/A-apk-id.txt")" = "$target"
   cmp "$proof/A-apk-version.txt" "$proof/B-apk-version.txt"
   diff -u <(grep 'certificate SHA-256 digest:' "$proof/A-apk-signature.txt") \
@@ -143,7 +143,7 @@ adb shell settings put global animator_duration_scale 1.0
 {
   printf 'kind=synthetic-hosted-emulator-no-real-account\nsource_parent=%s\ntested_sha=%s\n' "$expected" "$(git rev-parse HEAD)"
   printf 'candidate_sha=%s\nqa_scope=%s\n' "$candidate" "$scope"
-  if [[ "$scope" == pair ]]; then printf 'comparison_order=A1,B1,B2,A2\n'; fi
+  if [[ "$scope" != owner-mutation ]]; then printf 'comparison_order=A1,B1,B2,A2\n'; fi
   printf 'runner_image=%s version=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
   printf 'sdk_image=%s emulator_gpu=swiftshader_indirect cores=2 memory_mib=2048\n' "$image"
   java -version
@@ -228,6 +228,16 @@ if [[ "$scope" == owner-mutation ]]; then
   done
   find "$proof/candidate-regressions/test-output" -type f -name 'contacts-route-ownerMutation-before-submit.xml' | grep -q .
   find "$proof/candidate-regressions/test-output" -type f -name 'contacts-route-ownerMutation.png' | grep -q .
+  exit 0
+fi
+
+if [[ "$scope" == cold-predraw ]]; then
+  for block in A1 B1 B2 A2; do
+    run_block "$block" "${block:0:1}" "$instrument#coldContactsPreDraw" 1 no
+  done
+  cmp "$proof/A1/installed-apks.txt" "$proof/A2/installed-apks.txt"
+  cmp "$proof/B1/installed-apks.txt" "$proof/B2/installed-apks.txt"
+  python3 scripts/summarize-contacts-tab-baseline.py "$proof" --cold-predraw | tee "$proof/summary.json"
   exit 0
 fi
 

@@ -94,6 +94,21 @@ class ContactsTabsBenchmark {
     }
 
     @Test
+    fun coldContactsPreDraw() {
+        repeat(COLD_PROBE_ITERATIONS) { visit ->
+            val ui = launchFunctionalFixture("coldPredraw")
+            val candidates = ui.findObjects(By.text("Contacts")).ifEmpty { ui.findObjects(By.desc("Contacts")) }
+            val tab = checkNotNull(candidates.maxByOrNull { it.visibleBounds.bottom })
+            Log.i(UI_TAG, "cold=tap visit=" + visit + " atMs=" + SystemClock.elapsedRealtime())
+            tab.click()
+            // Don't inspect the window with UIAutomator until the fixture's real first row could have drawn.
+            SystemClock.sleep(1_800L)
+            ui.waitForSettledContacts()
+            Log.i(UI_TAG, "cold=end visit=" + visit + " atMs=" + SystemClock.elapsedRealtime())
+        }
+    }
+
+    @Test
     fun firstContacts() = benchmark.measureRepeated(
         packageName = target, metrics = listOf(FrameTimingMetric()),
         compilationMode = CompilationMode.None(), iterations = ITERATIONS,
@@ -410,5 +425,6 @@ class ContactsTabsBenchmark {
         const val POLL_MS = 25L
         const val MIN_SAMPLES = 5
         const val ITERATIONS = 10
+        const val COLD_PROBE_ITERATIONS = 12
     }
 }

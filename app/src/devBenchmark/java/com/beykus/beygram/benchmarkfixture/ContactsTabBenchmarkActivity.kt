@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.material3.Text
 import androidx.compose.material3.Button
 import androidx.compose.foundation.layout.Column
@@ -23,7 +25,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import com.beykus.beygram.BeyGramAppContent
@@ -94,6 +102,7 @@ class ContactsTabBenchmarkActivity : ComponentActivity() {
         val lastSeen = LastSeenSettingsStore(app)
 
         setContent {
+            if (scenario == "coldPredraw") ColdContactsPreDrawProbe(repository)
             val design = rememberDesign(appearance)
             val backdrop = rememberGlassBackdrop()
             BeyGramTheme(darkTheme = false, design = design, tokens = resolveTokens(appearance, systemDark = false)) {
@@ -115,6 +124,45 @@ class ContactsTabBenchmarkActivity : ComponentActivity() {
     }
 }
 
+/**
+ * QA-only marker for a laid-out real Contacts row before its first draw. No UIAutomator polling or
+ * screenshot reads in the critical interval, no changes to production Compose to add this probe.
+ */
+@OptIn(InternalComposeUiApi::class)
+@Composable
+private fun ColdContactsPreDrawProbe(repository: ContactsFixtureRepository) {
+    val view = LocalView.current
+    DisposableEffect(view, repository) {
+        val root = view as? RootForTest ?: error("Compose fixture has no semantics root")
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                val ready = repository.firstColdResultReadyAtMs ?: return true
+                if (containsLaidOutFirstContact(root.semanticsOwner.unmergedRootSemanticsNode)) {
+                    val drawnAt = SystemClock.elapsedRealtime()
+                    Log.i("BeyGramTabRepo", "preDraw=firstContact readyAtMs=" + ready + " atMs=" + drawnAt)
+                    repository.firstColdResultReadyAtMs = null
+                    // One marker per cold app process, then detach the observer.
+                    view.viewTreeObserver.removeOnPreDrawListener(this)
+                }
+                return true
+            }
+        }
+        view.viewTreeObserver.addOnPreDrawListener(listener)
+        onDispose {
+            if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnPreDrawListener(listener)
+        }
+    }
+}
+
+private fun containsLaidOutFirstContact(node: SemanticsNode, underContacts: Boolean = false): Boolean {
+    val inContacts = underContacts || node.config.getOrNull(SemanticsProperties.TestTag) == "MainTabPage-Contacts"
+    if (inContacts && node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Alpha Fixture 000" } == true) {
+        val bounds = node.boundsInWindow
+        if (bounds.width > 0f && bounds.height > 0f) return true
+    }
+    return node.children.any { containsLaidOutFirstContact(it, inContacts) }
+}
+
 private class ContactsFixtureRepository(private val scenario: String) :
     TelegramRepository by UnavailableTelegramRepository() {
     override val authState = MutableStateFlow<AuthState>(AuthState.Ready)
@@ -134,6 +182,7 @@ private class ContactsFixtureRepository(private val scenario: String) :
         )
     }
     private val requests = AtomicInteger()
+    var firstColdResultReadyAtMs: Long? = null // Both producer and pre-draw observer run on the app's Main thread.
     private var replacementSession = false
     private val replacementContacts = contacts.map { it.copy(title = it.title.replace("Alpha", "Beta")) }
 
@@ -175,7 +224,9 @@ private class ContactsFixtureRepository(private val scenario: String) :
                 record(request, "error")
                 return Result.failure(IllegalStateException("Synthetic first load failed"))
             }
-            record(request, "ready")
+            val readyAt = SystemClock.elapsedRealtime()
+            if (scenario == "coldPredraw" && request == 1) firstColdResultReadyAtMs = readyAt
+            record(request, "ready", readyAt)
             return Result.success(
                 when {
                     scenario == "staleEmpty" -> emptyList()
@@ -189,9 +240,9 @@ private class ContactsFixtureRepository(private val scenario: String) :
         }
     }
 
-    private fun record(request: Int, event: String) {
+    private fun record(request: Int, event: String, atMs: Long = SystemClock.elapsedRealtime()) {
         Log.i("BeyGramTabRepo", "case=" + scenario + " request=" + request + " event=" + event +
-            " atMs=" + SystemClock.elapsedRealtime())
+            " atMs=" + atMs)
     }
 }
 

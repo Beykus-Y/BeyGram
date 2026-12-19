@@ -1,4 +1,4 @@
-name: Contacts mutation after session replacement (QA only)
+name: Contacts cold pre-draw paired A/B (QA only)
 
 on:
   pull_request:
@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: qa-contacts-tab-baseline-${{ github.event.pull_request.number }}
+  group: qa-contacts-cold-predraw-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -68,17 +68,17 @@ jobs:
           path: ${{ runner.temp }}/beygram-openssl
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
-      - name: Retest only late Contacts mutation on the exact candidate
+      - name: Isolate first Contacts render from accessibility polling
         env:
           BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
-          CONTACTS_QA_SCOPE: owner-mutation
+          CONTACTS_QA_SCOPE: cold-predraw
         run: bash scripts/run-contacts-tab-baseline.sh
 
       - name: Save compact proof, raw samples and provenance
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: contacts-owner-mutation-summary-${{ github.sha }}
+          name: contacts-cold-predraw-summary-${{ github.sha }}
           path: |
             macrobenchmark/build/contacts-tab-baseline/*.txt
             macrobenchmark/build/contacts-tab-baseline/summary.json
@@ -93,7 +93,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: contacts-owner-mutation-diagnostics-${{ github.sha }}
+          name: contacts-cold-predraw-diagnostics-${{ github.sha }}
           path: |
             macrobenchmark/build/contacts-tab-baseline/*/test-output/
             macrobenchmark/build/contacts-tab-baseline/*/connected.txt
