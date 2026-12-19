@@ -452,11 +452,12 @@ internal data class ScPlaylist(
     val urn: String? = null,
 )
 
+/** A playlist position may hold a full track or only an ID to resolve in a later batch. */
+internal data class ScPlaylistEntry(val id: Long, val track: ScTrack? = null)
+
 internal data class ScPlaylistDetails(
     val playlist: ScPlaylist,
-    val tracks: List<ScTrack>,
-    /** Track ids that the playlist body listed without a full object; the provider loads them via `/tracks?ids=`. */
-    val missingIds: List<String> = emptyList(),
+    val entries: List<ScPlaylistEntry>,
 )
 
 internal fun scArtwork(url: String?): String? {
@@ -608,33 +609,21 @@ internal fun parsePlaylistArray(array: JSONArray?): List<ScPlaylist> {
 
 internal fun parsePlaylistDetails(obj: JSONObject): ScPlaylistDetails? {
     val playlist = parsePlaylist(obj) ?: return null
-    val tracks = ArrayList<ScTrack>()
-    val array = obj.optJSONArray("tracks")
-    val missingIds = ArrayList<String>()
-    if (array != null) {
+    val array = obj.optJSONArray("tracks") ?: return ScPlaylistDetails(playlist, emptyList())
+    val entries = buildList {
         for (i in 0 until array.length()) {
-            when {
-                array.isNull(i) -> continue
-                array.opt(i) is Number -> missingIds += array.optLong(i).toString()
-                else -> {
-                    val entry = array.optJSONObject(i) ?: continue
+            when (val entry = array.opt(i)) {
+                is Number -> entry.toLong().takeIf { it > 0L }?.let { add(ScPlaylistEntry(it)) }
+                is JSONObject -> {
                     val candidate = entry.optJSONObject("track") ?: entry
-                    // System playlists list stubs `{id, kind, policy}` without a title or media: load them by id.
-                    if (candidate.optString("title").isBlank()) {
-                        val stubId = entry.optLong("id", 0L)
-                        if (stubId > 0L) missingIds += stubId.toString()
-                        continue
-                    }
-                    val parsed = parseTrack(candidate)
-                    if (parsed != null) {
-                        tracks += parsed
-                    } else {
-                        val fallbackId = entry.optLong("id", 0L)
-                        if (fallbackId > 0L) missingIds += fallbackId.toString()
-                    }
+                    // System playlists can list stubs without metadata, including inside the track wrapper.
+                    val parsed = candidate.takeIf { it.optString("title").isNotBlank() }?.let(::parseTrack)
+                    val id = parsed?.id ?: candidate.optLong("id", 0L).takeIf { it > 0L } ?: entry.optLong("id", 0L)
+                    if (id > 0L) add(ScPlaylistEntry(id, parsed))
                 }
+                else -> Unit
             }
         }
     }
-    return ScPlaylistDetails(playlist, tracks, missingIds)
+    return ScPlaylistDetails(playlist, entries)
 }

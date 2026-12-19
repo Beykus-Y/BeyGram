@@ -106,10 +106,16 @@ internal class SoundCloudMusicProvider(
         }
     }
 
-    private suspend fun resolveDetails(details: ScPlaylistDetails): ProviderResult<Pair<String, List<ProviderTrack>>> =
-        api.tracks(details.missingIds).mapSoundCloud { missing ->
-            details.playlist.title to (details.tracks + missing).distinctBy { it.id }.playableTracks()
+    private suspend fun resolveDetails(details: ScPlaylistDetails): ProviderResult<Pair<String, List<ProviderTrack>>> {
+        val inline = details.entries.mapNotNull { it.track }.associateBy { it.id }
+        val missingIds = details.entries.asSequence().map { it.id }.distinct()
+            .filterNot(inline::containsKey).map(Long::toString).toList()
+        return api.tracks(missingIds).mapSoundCloud { missing ->
+            val fetched = missing.associateBy { it.id }
+            val ordered = details.entries.mapNotNull { it.track ?: inline[it.id] ?: fetched[it.id] }
+            details.playlist.title to ordered.playableTracks()
         }
+    }
 
     override suspend fun lyrics(trackId: String): ProviderResult<ProviderLyrics> = withContext(Dispatchers.IO) {
         synchronized(lyricsCache) { lyricsCache[trackId] }?.let { return@withContext it }
