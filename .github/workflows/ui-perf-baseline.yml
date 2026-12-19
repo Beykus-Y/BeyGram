@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: qa-ui-perf-baseline-${ github.event.pull_request.number }
+  group: qa-ui-perf-baseline-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -60,7 +60,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: synthetic-ui-aa-baseline-${ github.sha }
+          name: synthetic-ui-aa-baseline-${{ github.sha }}
           path: macrobenchmark/build/ui-perf-baseline/
           retention-days: 14
           if-no-files-found: warn
