@@ -1,4 +1,4 @@
-name: Contacts tab route smoke (QA only)
+name: Contacts tab A/A baseline (QA only)
 
 on:
   pull_request:
@@ -7,6 +7,7 @@ on:
       - '.github/workflows/contacts-tab-baseline.yml'
       - 'scripts/run-contacts-tab-baseline.sh'
       - 'scripts/summarize-contacts-tab-baseline.py'
+      - 'scripts/test_macrobenchmark_infrastructure.py'
       - 'macrobenchmark/src/main/java/com/beykus/beygram/macrobenchmark/ContactsTabsBenchmark.kt'
       - 'app/src/devBenchmark/java/com/beykus/beygram/benchmarkfixture/ContactsTabBenchmarkActivity.kt'
 
@@ -67,17 +68,17 @@ jobs:
           path: ${{ runner.temp }}/beygram-openssl
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
-      - name: Diagnose only cold Contacts and three warm route visits
+      - name: Run matching measured blocks on one fresh offline AVD
         env:
           BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
-          CONTACTS_QA_MODE: smoke
+          CONTACTS_QA_MODE: aa
         run: bash scripts/run-contacts-tab-baseline.sh
 
-      - name: Save Contacts route smoke and diagnostics
+      - name: Save Contacts A/A traces and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: contacts-tab-route-smoke-${{ github.sha }}
+          name: contacts-tab-aa-baseline-${{ github.sha }}
           path: macrobenchmark/build/contacts-tab-baseline/
           retention-days: 14
           if-no-files-found: warn

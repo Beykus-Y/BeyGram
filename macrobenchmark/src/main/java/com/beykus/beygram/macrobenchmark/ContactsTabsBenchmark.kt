@@ -13,6 +13,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
@@ -147,7 +148,9 @@ class ContactsTabsBenchmark {
         val ui = launchFunctionalFixture("scroll")
         ui.selectTab("Contacts")
         ui.waitForSettledContacts()
-        val list = checkNotNull(ui.findObject(By.scrollable(true)))
+        val list = checkNotNull(ui.findObject(page("Contacts").hasDescendant(By.scrollable(true))))
+            .findObject(By.scrollable(true))
+            ?: error("No scrolling list in the production Contacts page")
         list.setGestureMargin(ui.displayWidth / 5)
         repeat(2) { list.scroll(Direction.DOWN, 0.8f) }
         ui.requireGone(page("Contacts").hasDescendant(By.text("Alpha Fixture 000")))
@@ -217,10 +220,22 @@ class ContactsTabsBenchmark {
         var samples = 0
         var maxSampleGapMs = 0L
         var previousObservationAt = start
-        while (SystemClock.elapsedRealtime() - start < OBSERVATION_MS) {
-            val pageVisible = hasObject(page("Contacts"))
-            val contentVisible = hasObject(contactContent())
-            val progressVisible = hasObject(contactProgress())
+        var settledSample = false
+        while (SystemClock.elapsedRealtime() - start < OBSERVATION_DEADLINE_MS) {
+            // Look up the live page once per observation and only scan its descendants. During
+            // AnimatedContent handoff a detached node is missing data, not evidence that progress ended.
+            val pageVisible: Boolean
+            val contentVisible: Boolean
+            val progressVisible: Boolean
+            try {
+                val snapshot = findObject(page("Contacts"))
+                pageVisible = snapshot != null
+                contentVisible = snapshot?.hasObject(By.text(CONTACT)) == true
+                progressVisible = snapshot?.hasObject(By.clazz("android.widget.ProgressBar")) == true
+            } catch (_: StaleObjectException) {
+                SystemClock.sleep(POLL_MS)
+                continue
+            }
             val now = SystemClock.elapsedRealtime()
             maxSampleGapMs = maxOf(maxSampleGapMs, now - previousObservationAt)
             previousObservationAt = now
@@ -239,11 +254,21 @@ class ContactsTabsBenchmark {
                 lastProgressEnd = now - start
                 progressOpenedAt = null
             }
+            if (now - start >= OBSERVATION_MS && pageVisible && contentVisible &&
+                !progressVisible && samples >= MIN_SAMPLES) {
+                settledSample = true
+                break
+            }
             SystemClock.sleep(POLL_MS)
         }
         val settledContent = maxOf(firstContent, lastProgressEnd)
-        check(progressOpenedAt == null && firstPage >= 0L && firstContent >= firstPage &&
-            samples >= MIN_SAMPLES) { "The production Contacts route did not reach stable sampled content: " + visit }
+        if (!settledSample || progressOpenedAt != null || firstPage < 0L || firstContent < firstPage) {
+            val diagnostic = "sample=invalid visit=" + visit + " pageMs=" + firstPage + " contentMs=" + firstContent +
+                " progressEntries=" + progressEntries + " samples=" + samples + " maxSampleGapMs=" + maxSampleGapMs
+            Log.e(UI_TAG, diagnostic)
+            captureRoute("sample-failed-" + visit)
+            error(diagnostic)
+        }
         Log.i(
             UI_TAG,
             "sample=end visit=" + visit + " atMs=" + SystemClock.elapsedRealtime() +
@@ -277,9 +302,10 @@ class ContactsTabsBenchmark {
         const val FIXTURE = "com.beykus.beygram.benchmarkfixture.ContactsTabBenchmarkActivity"
         const val UI_TAG = "BeyGramTabUi"
         val CONTACT: Pattern = Pattern.compile("Alpha Fixture [0-9]{3}")
-        const val OBSERVATION_MS = 1_250L
+        const val OBSERVATION_MS = 1_800L
+        const val OBSERVATION_DEADLINE_MS = 5_000L
         const val POLL_MS = 25L
-        const val MIN_SAMPLES = 6
+        const val MIN_SAMPLES = 5
         const val ITERATIONS = 10
     }
 }

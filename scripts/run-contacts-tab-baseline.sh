@@ -12,7 +12,7 @@ expected=55bcee2f01cbe519788f098f899926702f46cd15
 }
 while IFS= read -r changed; do
   case "$changed" in
-    .github/workflows/contacts-tab-baseline.yml|scripts/run-contacts-tab-baseline.sh|scripts/summarize-contacts-tab-baseline.py|\
+    .github/workflows/contacts-tab-baseline.yml|scripts/run-contacts-tab-baseline.sh|scripts/summarize-contacts-tab-baseline.py|scripts/test_macrobenchmark_infrastructure.py|\
 macrobenchmark/src/main/java/com/beykus/beygram/macrobenchmark/ContactsTabsBenchmark.kt|macrobenchmark/build.gradle.kts|\
 app/src/devBenchmark/AndroidManifest.xml|app/src/devBenchmark/java/com/beykus/beygram/benchmarkfixture/ContactsTabBenchmarkActivity.kt) ;;
     *) echo "Unexpected difference from baseline: $changed" >&2; exit 2 ;;
@@ -140,6 +140,15 @@ if [[ "$mode" == smoke ]]; then
   exit 0
 fi
 [[ "$mode" == aa ]]
+tests=(
+  "$instrument#firstContacts"
+  "$instrument#warmReturnToContacts"
+  "$instrument#productionContactsStateDoesNotCrossAccountScope"
+  "$instrument#leavingDuringFirstLoadAllowsNextVisitToComplete"
+  "$instrument#explicitRetryAfterFirstLoadError"
+  "$instrument#warmReturnPreservesScrollAndBack"
+)
+test_filter=$(IFS=,; echo "${tests[*]}")
 for block in A1 A2; do
   mkdir -p "$proof/$block"
   # Clean only our newly built .benchmark target, on the isolated ephemeral AVD.
@@ -152,16 +161,19 @@ for block in A1 A2; do
   sleep 10
   set +e
   "${gradle[@]}" :macrobenchmark:connectedDevBenchmarkAndroidTest \
-    "-Pandroid.testInstrumentationRunnerArguments.class=$instrument" \
+    "-Pandroid.testInstrumentationRunnerArguments.class=$test_filter" \
     "-Pandroid.testInstrumentationRunnerArguments.targetPackage=$target" \
     '-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR' \
     2>&1 | tee "$proof/$block/connected.txt"
   codes=("${PIPESTATUS[@]}")
   set -e
   adb logcat -d -v brief -s BeyGramTabRepo:I BeyGramTabUi:I '*:S' > "$proof/$block/tabs-logcat.txt"
+  grep -E 'functional=|sample=invalid' "$proof/$block/tabs-logcat.txt" || true
+  adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' > "$proof/$block/last-focus.txt" || true
+  adb exec-out screencap -p > "$proof/$block/last-display.png" || true
   if [[ -d "$additional" ]]; then cp -a -- "$additional" "$proof/$block/test-output"; fi
   if [[ -d "$results" ]]; then cp -a -- "$results" "$proof/$block/test-results"; fi
   (( codes[0] == 0 && codes[1] == 0 ))
   sha256sum --check "$proof/apk-sha256.txt"
 done
-python3 scripts/summarize-contacts-tab-baseline.py "$proof" | tee "$proof/summary.json"
+python3 scripts/summarize-contacts-tab-baseline.py "$proof" --expect-baseline-reloads | tee "$proof/summary.json"

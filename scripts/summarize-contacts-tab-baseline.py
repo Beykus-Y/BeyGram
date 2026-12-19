@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Read measured Compose semantics and fake-repository call counts independently."""
+import argparse
 import json
 import math
 import statistics
-import sys
 from pathlib import Path
 
 ITERATIONS = 10
@@ -31,7 +31,7 @@ def fields(line):
     return dict(word.split("=", 1) for word in line.split() if "=" in word)
 
 
-def read_log(path):
+def read_log(path, expect_baseline_reloads=False):
     starts, samples, repo, functional = {}, {"first": [], "warm": []}, [], set()
     for line in path.read_text(encoding="utf-8").splitlines():
         if "BeyGramTabRepo" in line:
@@ -70,12 +70,19 @@ def read_log(path):
                 row.get("case") == "regular" and row.get("event") == "start" and a <= int(row["atMs"]) <= b
                 for row in repo
             )
-            check(case != "first" or sample["refreshes"] == 1, "Cold visit must really fetch one fixture response")
+            sample["readyResponses"] = sum(
+                row.get("case") == "regular" and row.get("event") == "ready" and a <= int(row["atMs"]) <= b
+                for row in repo
+            )
+            if case == "first" or expect_baseline_reloads:
+                check(sample["refreshes"] == sample["readyResponses"] == 1,
+                      f"{case} baseline visit must fetch and settle exactly one fixture response")
         out[case] = {
             "visits": len(visits),
             "visitsWithProgress": sum(v["progressEntries"] > 0 for v in visits),
             "totalProgressEntries": sum(v["progressEntries"] for v in visits),
             "refreshCalls": sum(v["refreshes"] for v in visits),
+            "readyResponses": sum(v["readyResponses"] for v in visits),
             "pageMs": summary([v["pageMs"] for v in visits]),
             "contentMs": summary([v["contentMs"] for v in visits]),
             "settledContentMs": summary([v["settledContentMs"] for v in visits]),
@@ -110,17 +117,21 @@ def attach_frame_data(root, out):
                 out[case]["deadlineMissPct"] = round(100 * sum(value > 0 for value in flat) / len(flat), 4)
 
 
-def read_block(root):
-    data = read_log(root / "tabs-logcat.txt")
+def read_block(root, expect_baseline_reloads=False):
+    data = read_log(root / "tabs-logcat.txt", expect_baseline_reloads)
     attach_frame_data(root, data)
     return data
 
 
 if __name__ == "__main__":
-    base = Path(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("proof", type=Path)
+    parser.add_argument("--expect-baseline-reloads", action="store_true")
+    args = parser.parse_args()
+    base = args.proof
     print(json.dumps({
         "scope": "Production phone routes, synthetic offline AVD, fake TelegramRepository with 650 ms delayed result.",
         "semantics": "Progress visibility sampled; duration uncertainty follows observed sample gap. Frame counters are separate.",
-        "A1": read_block(base / "A1"),
-        "A2": read_block(base / "A2"),
+        "A1": read_block(base / "A1", args.expect_baseline_reloads),
+        "A2": read_block(base / "A2", args.expect_baseline_reloads),
     }, indent=2))
