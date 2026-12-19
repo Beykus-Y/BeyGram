@@ -73,7 +73,8 @@ suspend fun resolveMusicOrigins(
 private suspend fun resolveMusicOrigin(
     repository: TelegramRepository,
     accountId: String,
-    origin: PlaybackOrigin?
+    origin: PlaybackOrigin?,
+    coldChats: ColdOriginChatLoads,
 ): PlaybackItem? {
     if (origin == null || origin.accountId != accountId) return null
     val chat = repository.observeChat(origin.chatId).value
