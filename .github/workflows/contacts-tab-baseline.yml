@@ -1,4 +1,4 @@
-name: Contacts tab A/A baseline (QA only)
+name: Contacts tab paired A/B (QA only)
 
 on:
   pull_request:
@@ -22,7 +22,7 @@ jobs:
   contacts-tab-aa:
     if: github.head_ref == 'qa/contacts-tab-baseline-0090' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 65
     env:
       # Same public Maven mirror used to compile this module in Android release CI.
       BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
@@ -68,17 +68,17 @@ jobs:
           path: ${{ runner.temp }}/beygram-openssl
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
-      - name: Run matching measured blocks on one fresh offline AVD
+      - name: Run exact DEV and Contacts candidate in ABBA order on one offline AVD
         env:
           BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
-          CONTACTS_QA_MODE: aa
+          CONTACTS_QA_MODE: ab
         run: bash scripts/run-contacts-tab-baseline.sh
 
-      - name: Save Contacts A/A traces and diagnostics
+      - name: Save exact paired Contacts traces and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: contacts-tab-aa-baseline-${{ github.sha }}
+          name: contacts-tab-ab-paired-${{ github.sha }}
           path: macrobenchmark/build/contacts-tab-baseline/
           retention-days: 14
           if-no-files-found: warn

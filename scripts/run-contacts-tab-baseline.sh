@@ -139,7 +139,28 @@ if [[ "$mode" == smoke ]]; then
   sha256sum --check "$proof/apk-sha256.txt"
   exit 0
 fi
-[[ "$mode" == aa ]]
+[[ "$mode" == aa || "$mode" == ab ]]
+blocks=(A1 A2)
+candidate=''
+if [[ "$mode" == ab ]]; then
+  candidate='c0500e02c17d7c9217d4cbde8b242a2a643a9298'
+  candidate_ref='refs/heads/perf/0090-contacts-tab-reentry'
+  product=(
+    app/src/main/java/com/beykus/beygram/BeyGramApp.kt
+    app/src/main/java/com/beykus/beygram/ui/screens/contacts/ContactsScreen.kt
+    app/src/main/java/com/beykus/beygram/ui/screens/contacts/ContactsScreenState.kt
+    app/src/test/java/com/beykus/beygram/ui/screens/contacts/ContactsScreenStateTest.kt
+  )
+  # Reviewed same-repo ref; abort if anything moves or changes outside the exact four known files.
+  git fetch --no-tags --depth=3 origin "$candidate_ref"
+  [[ $(git rev-parse FETCH_HEAD) == "$candidate" ]]
+  git merge-base --is-ancestor "$expected" "$candidate"
+  diff -u <(printf '%s\n' "${product[@]}" | LC_ALL=C sort) \
+    <(git diff --name-only "$expected" "$candidate" | LC_ALL=C sort)
+  git diff --binary "$expected" "$candidate" > "$proof/exact-candidate.diff"
+  printf 'candidate_sha=%s\ncomparison_order=A1,B1,B2,A2\n' "$candidate" | tee -a "$proof/provenance.txt"
+  blocks=(A1 B1 B2 A2)
+fi
 tests=(
   "$instrument#firstContacts"
   "$instrument#warmReturnToContacts"
@@ -149,8 +170,19 @@ tests=(
   "$instrument#warmReturnPreservesScrollAndBack"
 )
 test_filter=$(IFS=,; echo "${tests[*]}")
-for block in A1 A2; do
+for block in "${blocks[@]}"; do
   mkdir -p "$proof/$block"
+  source="$expected"
+  if [[ "$mode" == ab ]]; then
+    case "$block" in
+      B1) git restore --source="$candidate" --staged --worktree -- "${product[@]}" ;;
+      A2) git restore --source="$expected" --staged --worktree -- "${product[@]}" ;;
+    esac
+    if [[ "$block" == B* ]]; then source="$candidate"; fi
+    git diff --exit-code "$source" -- "${product[@]}"
+    git diff --exit-code HEAD -- .github scripts macrobenchmark app/src/devBenchmark
+  fi
+  printf 'block=%s\nproduct_sha=%s\nqa_sha=%s\n' "$block" "$source" "$(git rev-parse HEAD)" | tee "$proof/$block/source.txt"
   # Clean only our newly built .benchmark target, on the isolated ephemeral AVD.
   if adb shell pm path "$target" | grep -q '^package:'; then
     adb shell pm clear "$target" | grep -Fx Success
@@ -174,6 +206,61 @@ for block in A1 A2; do
   if [[ -d "$additional" ]]; then cp -a -- "$additional" "$proof/$block/test-output"; fi
   if [[ -d "$results" ]]; then cp -a -- "$results" "$proof/$block/test-results"; fi
   (( codes[0] == 0 && codes[1] == 0 ))
-  sha256sum --check "$proof/apk-sha256.txt"
+  while IFS= read -r -d '' apk; do
+    sha256sum "$apk"
+  done < <(find app/build/outputs/apk macrobenchmark/build/outputs/apk -type f -name '*.apk' -print0 | sort -z) > "$proof/$block/apk-sha256.txt"
+  test -s "$proof/$block/apk-sha256.txt"
+  grep 'macrobenchmark/' "$proof/$block/apk-sha256.txt" > "$proof/$block/test-apk-sha256.txt"
+  if [[ "$mode" == aa ]]; then sha256sum --check "$proof/apk-sha256.txt"; fi
+  if [[ "$block" == B2 ]]; then
+    cmp "$proof/B1/apk-sha256.txt" "$proof/B2/apk-sha256.txt"
+    cmp "$proof/A1/test-apk-sha256.txt" "$proof/B1/test-apk-sha256.txt"
+  fi
 done
-python3 scripts/summarize-contacts-tab-baseline.py "$proof" --expect-baseline-reloads | tee "$proof/summary.json"
+if [[ "$mode" == aa ]]; then
+  python3 scripts/summarize-contacts-tab-baseline.py "$proof" --expect-baseline-reloads | tee "$proof/summary.json"
+  exit 0
+fi
+cmp "$proof/A1/apk-sha256.txt" "$proof/A2/apk-sha256.txt"
+python3 scripts/summarize-contacts-tab-baseline.py "$proof" --paired | tee "$proof/summary.json"
+
+# Candidate-only behavior checks, separate from the measured blocks and their raw traces.
+mkdir -p "$proof/candidate-regressions"
+git restore --source="$candidate" --staged --worktree -- "${product[@]}"
+git diff --exit-code "$candidate" -- "${product[@]}"
+extra=(
+  "$instrument#sameSlotReauthRejectsLateOpen"
+  "$instrument#sameSlotReauthRejectsLateMutationRefresh"
+  "$instrument#emptySnapshotSurvivesFailedSilentRevalidation"
+  "$instrument#coveringWithChatAndBackKeepsFreshContacts"
+)
+extra_filter=$(IFS=,; echo "${extra[*]}")
+adb shell pm clear "$target" | grep -Fx Success
+rm -rf -- "$additional" "$results"
+adb logcat -c
+set +e
+"${gradle[@]}" :macrobenchmark:connectedDevBenchmarkAndroidTest \
+  "-Pandroid.testInstrumentationRunnerArguments.class=$extra_filter" \
+  "-Pandroid.testInstrumentationRunnerArguments.targetPackage=$target" \
+  2>&1 | tee "$proof/candidate-regressions/connected.txt"
+codes=("${PIPESTATUS[@]}")
+set -e
+adb logcat -d -v brief -s BeyGramTabRepo:I BeyGramTabUi:I '*:S' > "$proof/candidate-regressions/tabs-logcat.txt"
+if [[ -d "$additional" ]]; then cp -a -- "$additional" "$proof/candidate-regressions/test-output"; fi
+if [[ -d "$results" ]]; then cp -a -- "$results" "$proof/candidate-regressions/test-results"; fi
+grep -E 'candidate=|ownerOperation=|case=(ownerOpen|ownerMutation|staleEmpty|overlayBack)' "$proof/candidate-regressions/tabs-logcat.txt" || true
+(( codes[0] == 0 && codes[1] == 0 ))
+for flag in ownerOpen ownerMutation emptyFresh emptyStale overlayBack; do
+  [[ $(grep -c "candidate=$flag outcome=pass" "$proof/candidate-regressions/tabs-logcat.txt") == 1 ]]
+done
+for operation in open add; do
+  for event in signedOut reusedLegacy deliveredLate; do
+    [[ $(grep -c "ownerOperation=$operation state=$event" "$proof/candidate-regressions/tabs-logcat.txt") == 1 ]]
+  done
+done
+for pair in ownerOpen:2 ownerMutation:2 staleEmpty:2 overlayBack:1; do
+  case_name=${pair%:*}
+  [[ $(grep -Ec "case=$case_name request=[0-9]+ event=start" "$proof/candidate-regressions/tabs-logcat.txt") == "${pair#*:}" ]]
+done
+"${gradle[@]}" :app:testDevDebugUnitTest --tests 'com.beykus.beygram.ui.screens.contacts.ContactsScreenStateTest' \
+   | tee "$proof/candidate-regressions/unit-tests.txt"

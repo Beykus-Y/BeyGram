@@ -53,8 +53,10 @@ import com.beykus.beygram.ui.theme.resolveTokens
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 
 /** Shell-only activity in devBenchmark: real routes and screens, synthetic data and account only. */
 class ContactsTabBenchmarkActivity : ComponentActivity() {
@@ -123,6 +125,8 @@ private class ContactsFixtureRepository(private val scenario: String) :
             lastMessage = UiText.Raw("Local only"), lastMessageTime = "", unreadCount = 0, avatarColorArgb = 0L,
         ),
     ))
+    override fun observeChat(chatId: Long): MutableStateFlow<ChatPreview?> =
+        MutableStateFlow(chats.value.firstOrNull { it.id == chatId })
     private val contacts = List(48) { index ->
         ContactPreview(
             userId = index.toLong() + 1L, title = "Alpha Fixture " + index.toString().padStart(3, '0'),
@@ -130,18 +134,55 @@ private class ContactsFixtureRepository(private val scenario: String) :
         )
     }
     private val requests = AtomicInteger()
+    private var replacementSession = false
+    private val replacementContacts = contacts.map { it.copy(title = it.title.replace("Alpha", "Beta")) }
+
+    private suspend fun replaceSessionWithLateResult(operation: String) {
+        withContext(NonCancellable) {
+            delay(400L)
+            authState.value = AuthState.WaitingForPhone
+            Log.i("BeyGramTabRepo", "ownerOperation=" + operation + " state=signedOut")
+            delay(2_500L)
+            replacementSession = true
+            authState.value = AuthState.Ready
+            Log.i("BeyGramTabRepo", "ownerOperation=" + operation + " state=reusedLegacy")
+            delay(3_500L)
+        }
+        // Deliberately return success even when the screen's coroutine has already been cancelled.
+        Log.i("BeyGramTabRepo", "ownerOperation=" + operation + " state=deliveredLate")
+    }
+
+    override suspend fun openPrivateChat(userId: Long): Result<Long> {
+        if (scenario == "ownerOpen") replaceSessionWithLateResult("open")
+        return if (scenario == "ownerOpen" || scenario == "overlayBack") Result.success(41L)
+        else Result.failure(UnsupportedOperationException())
+    }
+
+    override suspend fun addContact(firstName: String, lastName: String, phone: String): Result<Unit> {
+        if (scenario != "ownerMutation") return Result.failure(UnsupportedOperationException())
+        check(firstName == "Local fixture name" && phone == "15550000123")
+        replaceSessionWithLateResult("add")
+        return Result.success(Unit)
+    }
 
     override suspend fun loadContacts(): Result<List<ContactPreview>> {
         val request = requests.incrementAndGet()
+        val forReplacement = replacementSession
         record(request, "start")
         try {
             delay(if (scenario == "cancelFirst" && request == 1) 4_000L else 650L)
-            if (scenario == "failFirst" && request == 1) {
+            if ((scenario == "failFirst" && request == 1) || (scenario == "staleEmpty" && request == 2)) {
                 record(request, "error")
                 return Result.failure(IllegalStateException("Synthetic first load failed"))
             }
             record(request, "ready")
-            return Result.success(contacts)
+            return Result.success(
+                when {
+                    scenario == "staleEmpty" -> emptyList()
+                    forReplacement -> replacementContacts
+                    else -> contacts
+                }
+            )
         } catch (cancelled: CancellationException) {
             record(request, "cancel")
             throw cancelled

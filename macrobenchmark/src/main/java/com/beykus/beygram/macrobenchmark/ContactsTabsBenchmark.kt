@@ -178,6 +178,93 @@ class ContactsTabsBenchmark {
         Log.i(UI_TAG, "functional=accountScope outcome=pass atMs=" + SystemClock.elapsedRealtime())
     }
 
+    /** Ensure old success cannot redirect the real app host after replacing the legacy session. */
+    @Test
+    fun sameSlotReauthRejectsLateOpen() {
+        val ui = launchFunctionalFixture("ownerOpen")
+        ui.selectTab("Contacts")
+        ui.waitForSettledContacts()
+        checkNotNull(ui.findObject(By.text(CONTACT))).click()
+        ui.assertReplacementContacts("ownerOpen")
+    }
+
+    @Test
+    fun sameSlotReauthRejectsLateMutationRefresh() {
+        val ui = launchFunctionalFixture("ownerMutation")
+        ui.selectTab("Contacts")
+        ui.waitForSettledContacts()
+        checkNotNull(ui.findObject(By.desc("Add contact"))).click()
+        ui.requireVisible(By.text("New contact"))
+        val fields = ui.findObjects(By.clazz("android.widget.EditText")).sortedBy { it.visibleBounds.top }
+        check(fields.size == 3) { "Expected first name, last name and phone in contact editor" }
+        fields.first().setText("Local fixture name")
+        fields.last().setText("15550000123")
+        ui.pressBack() // Hide IME; the dialog remains active.
+        ui.requireVisible(By.text("New contact"))
+        checkNotNull(ui.findObject(By.text("Add"))).click()
+        ui.assertReplacementContacts("ownerMutation")
+    }
+
+    private fun UiDevice.assertReplacementContacts(case: String) {
+        requireGone(page("Contacts"))
+        requireGone(By.text(CONTACT))
+        requireVisible(chatsReady())
+        selectTab("Contacts")
+        requireVisible(page("Contacts").hasDescendant(By.text(Pattern.compile("Beta Fixture [0-9]{3}"))))
+        requireGone(By.text(CONTACT))
+        // Clock starts after reauth has reached its real Chats route. Wait beyond the fake old response.
+        SystemClock.sleep(4_000L)
+        requireVisible(page("Contacts").hasDescendant(By.text(Pattern.compile("Beta Fixture [0-9]{3}"))))
+        requireGone(By.text(CONTACT))
+        requireGone(contactProgress())
+        captureRoute(case)
+        Log.i(UI_TAG, "candidate=" + case + " outcome=pass atMs=" + SystemClock.elapsedRealtime())
+    }
+
+    @Test
+    fun emptySnapshotSurvivesFailedSilentRevalidation() {
+        val ui = launchFunctionalFixture("staleEmpty")
+        val empty = page("Contacts").hasDescendant(By.text("No contacts yet"))
+        ui.selectTab("Contacts")
+        ui.requireVisible(empty)
+        ui.selectTab("Settings")
+        ui.requireVisible(settingsReady())
+        ui.requireGone(page("Contacts"))
+        ui.selectTab("Contacts")
+        ui.requireVisible(empty)
+        ui.requireGone(contactProgress())
+        Log.i(UI_TAG, "candidate=emptyFresh outcome=pass atMs=" + SystemClock.elapsedRealtime())
+        ui.selectTab("Settings")
+        ui.requireVisible(settingsReady())
+        ui.requireGone(page("Contacts"))
+        SystemClock.sleep(31_000L)
+        ui.selectTab("Contacts")
+        ui.requireVisible(empty)
+        // The fake failed request lasts 650ms; inspect the visible state before and after it.
+        repeat(5) {
+            check(!ui.hasObject(By.clazz("android.widget.ProgressBar")))
+            check(ui.hasObject(empty))
+            SystemClock.sleep(130L)
+        }
+        ui.requireGone(By.text("Retry"))
+        ui.captureRoute("emptyStale")
+        Log.i(UI_TAG, "candidate=emptyStale outcome=pass atMs=" + SystemClock.elapsedRealtime())
+    }
+
+    @Test
+    fun coveringWithChatAndBackKeepsFreshContacts() {
+        val ui = launchFunctionalFixture("overlayBack")
+        ui.selectTab("Contacts")
+        ui.waitForSettledContacts()
+        checkNotNull(ui.findObject(By.text(CONTACT))).click()
+        ui.requireVisible(By.text("Synthetic navigation chat"))
+        ui.requireGone(contactContent())
+        ui.pressBack()
+        ui.waitForSettledContacts()
+        ui.captureRoute("overlayBack")
+        Log.i(UI_TAG, "candidate=overlayBack outcome=pass atMs=" + SystemClock.elapsedRealtime())
+    }
+
     private fun MacrobenchmarkScope.launchAppFromChats() {
         killApp()
         startActivityAndWait { it.setClassName(target, FIXTURE) }

@@ -126,12 +126,23 @@ def read_block(root, expect_baseline_reloads=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("proof", type=Path)
-    parser.add_argument("--expect-baseline-reloads", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--expect-baseline-reloads", action="store_true")
+    mode.add_argument("--paired", action="store_true")
     args = parser.parse_args()
     base = args.proof
+    order = ("A1", "B1", "B2", "A2") if args.paired else ("A1", "A2")
+    blocks = {block: read_block(base / block, (args.paired or args.expect_baseline_reloads) and block.startswith("A"))
+              for block in order}
+    if args.paired:
+        for block in ("B1", "B2"):
+            cold, warm = blocks[block]["first"], blocks[block]["warm"]
+            check(cold["visitsWithProgress"] == ITERATIONS, f"{block}: missing first-load progress")
+            check(warm["refreshCalls"] == warm["readyResponses"] == warm["totalProgressEntries"] == 0,
+                  f"{block}: warmed contacts still refetched or showed progress")
     print(json.dumps({
         "scope": "Production phone routes, synthetic offline AVD, fake TelegramRepository with 650 ms delayed result.",
         "semantics": "Progress visibility sampled; duration uncertainty follows observed sample gap. Frame counters are separate.",
-        "A1": read_block(base / "A1", args.expect_baseline_reloads),
-        "A2": read_block(base / "A2", args.expect_baseline_reloads),
+        "order": order,
+        **blocks,
     }, indent=2))
