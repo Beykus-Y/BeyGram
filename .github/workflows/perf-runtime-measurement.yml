@@ -1,194 +1,47 @@
-name: Runtime isolated paired before-after (QA only)
+name: Runtime raw negative control (QA only)
 on:
   pull_request:
     branches: [DEV]
 
 permissions:
-  contents: read
+  actions: read
 
 jobs:
-  runtime-paired:
+  negative-control:
     if: github.head_ref == 'qa/perf-runtime-0090-paired' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    name: paired-${{ matrix.area }}
-    strategy:
-      fail-fast: false
-      matrix:
-        area: [window, resolver]
-    env:
-      PERF_AREA: ${{ matrix.area }}
-    timeout-minutes: 40
+    timeout-minutes: 5
     steps:
-      - name: Check out unchanged production tree plus measurement harness
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 5
-          persist-credentials: false
-          submodules: false
-
-      - name: Verify the exact unoptimized baseline
+      - name: Compare halves and odd-even samples of each unchanged process
         shell: bash
-        run: |
-          set -euo pipefail
-          baseline=55bcee2f01cbe519788f098f899926702f46cd15
-          git merge-base --is-ancestor "$baseline" HEAD
-          expected=$(printf '%s\n' \
-            .github/workflows/perf-runtime-measurement.yml \
-            app/src/test/java/com/beykus/beygram/playback/RuntimePerformanceBaselineTest.kt)
-          actual=$(git diff --name-only "$baseline" HEAD)
-          test "$actual" = "$expected"
-          mkdir runtime-perf-evidence
-          {
-            printf 'baseline=%s\nqa_sha=%s\n' "$baseline" "$(git rev-parse HEAD)"
-            printf 'image=%s version=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
-            uname -smr
-            lscpu | grep -E '^(Architecture|CPU\(s\)|Model name):' || true
-          } > runtime-perf-evidence/provenance.txt
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
-        with:
-          cache-read-only: true
-          gradle-home-cache-excludes: caches/build-cache-1
-
-      - name: Install Android compile SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
-          test -x "$sdkmanager"
-          yes | "$sdkmanager" --licenses > "$RUNNER_TEMP/perf-sdk-licenses.txt" 2>&1 || true
-          "$sdkmanager" --install "platforms;android-36.1"
-          java -version >> runtime-perf-evidence/provenance.txt 2>&1
-          grep '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties >> runtime-perf-evidence/provenance.txt
-
-      - name: Measure BAAB for one exact product head in one isolated runner
         env:
-          BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-        shell: bash
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          baseline=55bcee2f01cbe519788f098f899926702f46cd15
-          window=c44bad3da0333c1576495409267b215b03a7dbd9
-          resolver=e29d5f18499714b5ec7aa8e8f21dc6a38e7f2a79
-          store=app/src/main/java/com/beykus/beygram/playback/MusicSessionStore.kt
-          store_test=app/src/test/java/com/beykus/beygram/playback/MusicSessionPolicyTest.kt
-          resolve=app/src/main/java/com/beykus/beygram/playback/MusicSessionRestorer.kt
-          resolve_test=app/src/test/java/com/beykus/beygram/data/music/PlaylistOriginResolutionTest.kt
-          git fetch --no-tags --depth=5 origin "$window" "$resolver"
-          for commit in "$window" "$resolver"; do
-            git merge-base --is-ancestor "$baseline" "$commit"
-          done
-          test "$(git diff --name-only "$baseline" "$window")" = "$(printf '%s\n%s' "$store" "$store_test")"
-          test "$(git diff --name-only "$baseline" "$resolver")" = "$(printf '%s\n%s' "$resolve" "$resolve_test")"
-          {
-            printf 'window_product_head=%s\nresolver_product_head=%s\n' "$window" "$resolver"
-            printf 'area=%s order=B0,A0,A1,B1\n' "$PERF_AREA"
-          } >> runtime-perf-evidence/provenance.txt
-          result=app/build/test-results/testDevDebugUnitTest
-          fixture=com.beykus.beygram.playback.RuntimePerformanceBaselineTest
-          for pass in B0 A0 A1 B1; do
-            git restore --source="$baseline" --worktree -- "$store" "$store_test" "$resolve" "$resolve_test"
-            expected=""
-            if [[ "$pass" == B* ]]; then
-              if [[ "$PERF_AREA" == window ]]; then
-                git restore --source="$window" --worktree -- "$store" "$store_test"
-                expected=$(printf '%s\n' "$store" "$store_test")
-              elif [[ "$PERF_AREA" == resolver ]]; then
-                git restore --source="$resolver" --worktree -- "$resolve" "$resolve_test"
-                expected=$(printf '%s\n' "$resolve" "$resolve_test")
-              else
-                exit 2
-              fi
-            fi
-            test "$(git diff --name-only HEAD)" = "$expected"
-            mkdir "runtime-perf-evidence/$pass"
-            git hash-object "$store" "$store_test" "$resolve" "$resolve_test" > "runtime-perf-evidence/$pass/tested-blobs.txt"
-            # Drop only this runner's generated test results so a repeated variant must execute again.
-            rm -rf -- "$result"
-            ./gradlew --no-daemon --no-build-cache \
-              -PallowMissingTelegramCredentials=true -PtelegramApiId=0 -PtelegramApiHash= -PdiagnosticsApiBaseUrl= \
-              :app:testDevDebugUnitTest --tests "$fixture" \
-              --tests com.beykus.beygram.playback.MusicSessionPolicyTest \
-              --tests com.beykus.beygram.data.music.PlaylistOriginResolutionTest
-            cp "$result"/TEST-*.xml "runtime-perf-evidence/$pass/"
-          done
-
-      - name: Validate raw samples and summarize passes separately
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import collections, json, math, os, pathlib, xml.etree.ElementTree as ET
-          evidence = pathlib.Path("runtime-perf-evidence")
-          area = os.environ["PERF_AREA"]
-          fields = {
-              "resolver": ("jvm_ns", "allocation_bytes", "virtual_ms", "loadChat", "peakLoadChat", "singleMessage"),
-              "window": ("jvm_ns", "allocation_bytes", "indexed_queue_reads"),
-          }
-          classes = (
-              "com.beykus.beygram.playback.RuntimePerformanceBaselineTest",
-              "com.beykus.beygram.playback.MusicSessionPolicyTest",
-              "com.beykus.beygram.data.music.PlaylistOriginResolutionTest",
-          )
-          data = {}
-          for label in ("B0", "A0", "A1", "B1"):
-              folder = evidence / label
-              changed = label.startswith("B")
-              expected_tests = (3, 6 if changed and area == "window" else 4, 6 if changed and area == "resolver" else 2)
-              for cls, count in zip(classes, expected_tests, strict=True):
-                  xml = ET.parse(folder / f"TEST-{cls}.xml").getroot()
-                  assert xml.attrib["tests"] == str(count) and all(xml.attrib[k] == "0" for k in ("skipped", "errors", "failures")), (label, cls, xml.attrib)
-                  if cls == classes[0]:
-                      rows = [line for line in (xml.findtext("system-out") or "").splitlines() if line.startswith("BG_PERF,")]
-              groups = collections.defaultdict(list)
-              for line in rows:
-                  marker, kind, scenario, sample, *values = line.split(",")
-                  assert len(values) == len(fields[kind]), line
-                  groups[(kind, scenario)].append((int(sample), list(map(int, values))))
-              assert sum(kind == "resolver" for kind, _ in groups) == 5
-              assert sum(kind == "window" for kind, _ in groups) == 9
-              summary = {}
-              for (kind, scenario), samples in sorted(groups.items()):
-                  assert sorted(i for i, _ in samples) == list(range(64 if kind == "resolver" else 128)), (label, kind, scenario)
-                  resolved = {}
-                  for field, column in zip(fields[kind], zip(*(v for _, v in samples)), strict=True):
-                      xs = sorted(column)
-                      resolved[field] = {
-                          "min": xs[0],
-                          "p50": xs[math.ceil(0.5 * len(xs)) - 1],
-                          "p95": xs[math.ceil(0.95 * len(xs)) - 1],
-                          "max": xs[-1],
-                      }
-                  if kind == "resolver":
-                      expected = ({"cold_four_80": 6, "cold_same_80": 6, "warm_same_80": 0}
-                                  if not changed or area != "resolver" else {"cold_four_80": 4, "cold_same_80": 1, "warm_same_80": 0})
-                      expected.update({"warm_four_80": 0, "warm_one_1": 0})
-                      assert resolved["loadChat"]["min"] == resolved["loadChat"]["max"] == expected[scenario], (label, scenario, resolved)
-                      assert resolved["singleMessage"]["min"] == resolved["singleMessage"]["max"] == (1 if scenario == "warm_one_1" else 80), (label, scenario, resolved)
-                  if kind == "window" and changed and area == "window":
-                      size, index = map(int, scenario.split("_"))
-                      assert resolved["indexed_queue_reads"]["max"] <= index + 1 + min(size, 80), (label, scenario, resolved)
-                  summary[f"{kind}/{scenario}"] = {"samples": len(samples), **resolved}
-              (folder / "samples.csv").write_text("\n".join(rows) + "\n")
-              (folder / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-              data[label] = summary
-          if area == "window":
-              assert data["B0"]["window/5000_0"]["indexed_queue_reads"]["max"] < data["A0"]["window/5000_0"]["indexed_queue_reads"]["min"]
-          print("BAAB_JSON " + json.dumps(data))
+          cat > "$RUNNER_TEMP/compare-perf.py" <<'PY'
+          import csv, hashlib, io, json, math, sys, zipfile
+          expected, area=sys.argv[1:]
+          b=sys.stdin.buffer.read()
+          assert hashlib.sha256(b).hexdigest()==expected,(len(b),hashlib.sha256(b).hexdigest())
+          z=zipfile.ZipFile(io.BytesIO(b))
+          chosen={"window":{("window","80_0"),("window","80_40"),("window","80_79"),("window","5000_0"),("window","5000_2500"),("resolver","warm_same_80"),("resolver","warm_four_80")},
+          "resolver":{("resolver","warm_one_1"),("resolver","warm_four_80"),("resolver","warm_same_80"),("window","80_0"),("window","5000_4999")}}[area]
+          def pct(v,q):
+              return int(sorted(v)[math.ceil(len(v)*q)-1])
+          def split_metrics(v):
+              parts=[v[:len(v)//2], v[len(v)//2:],v[::2],v[1::2]]
+              return {f"p{int(q*100)}":{"whole":pct(v,q),"half":[pct(t,q) for t in parts[:2]],"odd_even":[pct(t,q) for t in parts[2:]]} for q in (0.50,0.95)}
+          for key in sorted(chosen):
+              obs={}
+              for arm in ("A0","A1","B0","B1"):
+                  f=next(n for n in z.namelist() if n.endswith("/"+arm+"/samples.csv") or n==arm+"/samples.csv")
+                  with z.open(f) as stream:
+                      rows=sorted((int(s),int(elapsed)) for _,k,c,s,elapsed,*_ in csv.reader(io.TextIOWrapper(stream)) if (k,c)==key)
+                  assert [i for i,_ in rows]==list(range(64 if key[0]=="resolver" else 128))
+                  obs[arm]=split_metrics([x for _,x in rows])
+              print("NEGATIVE_CONTROL",area,"/".join(key),json.dumps(obs,separators=(",",":")))
           PY
-
-      - name: Upload raw paired measurements
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: isolated-runtime-${{ matrix.area }}-baab
-          path: |
-            runtime-perf-evidence/
-            app/build/test-results/testDevDebugUnitTest/TEST-*.xml
-          retention-days: 14
-          if-no-files-found: error
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17305406384/zip" \
+            | python3 "$RUNNER_TEMP/compare-perf.py" da7b891aacf552f32d1e8d23c6225b5040b31ec670d1bc4f915071e213d5c893 window
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17304573847/zip" \
+            | python3 "$RUNNER_TEMP/compare-perf.py" f8d9a7c81026f04c461f88ac97cfef384fcc77bda2e65874b40cc1a75e006c02 resolver
