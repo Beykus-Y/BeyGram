@@ -24,7 +24,6 @@ jobs:
     env:
       # Same public Maven mirror used to compile this module in Android release CI.
       BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-      BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
     steps:
       - name: Check out the exact PR merge tree
         uses: actions/checkout@v4
@@ -68,6 +67,8 @@ jobs:
           key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
       - name: Run two identical measured blocks on one fresh offline AVD
+        env:
+          BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
         run: bash scripts/run-synthetic-ui-baseline.sh
 
       - name: Save synthetic A/A data and diagnostics
