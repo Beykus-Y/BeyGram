@@ -112,6 +112,8 @@ import com.beykus.beygram.navigation.equalizerBackRouteName
 import com.beykus.beygram.navigation.equalizerEntryReturnRouteName
 import com.beykus.beygram.navigation.lyricsSetupReturnDestination
 import com.beykus.beygram.navigation.accountRouteCanRender
+import com.beykus.beygram.navigation.LegacyAuthRouteGate
+import com.beykus.beygram.navigation.legacyAuthRouteGate
 import com.beykus.beygram.navigation.MainTab
 import com.beykus.beygram.navigation.MainTabPreferences
 import com.beykus.beygram.navigation.TabVisibility
@@ -503,8 +505,10 @@ internal fun BeyGramAppContent(
             )
         }
     }
-    val authState by repository.authState.collectAsStateWithLifecycle()
+    val selectedAuthState by repository.authState.collectAsStateWithLifecycle()
     val legacyAuthState by legacyRepository.authState.collectAsStateWithLifecycle()
+    val primaryAccountSelected = selectedAccountId == TdAccountStorageLayout.LEGACY_ACCOUNT_ID
+    val authState = if (primaryAccountSelected) legacyAuthState else selectedAuthState
     // ---- Автопроверка обновлений ---------------------------------------------
     // One process-wide coordinator, one stored release, one snooze record. The banner is a projection of that state,
     // it never creates a second source of "an update is available".
@@ -1834,7 +1838,7 @@ internal fun BeyGramAppContent(
     // Equalizer's own back handler still writes Settings. Intercept that transition in the route derivation so the
     // user returns to the screen that opened the equalizer without waiting for a Settings frame. Settings remains the
     // destination when the equalizer was opened from Settings.
-    val route = appRouteFromStored(
+    val requestedRoute = appRouteFromStored(
         equalizerBackRouteName(
             storedRouteName = storedRoute.name,
             previousRouteName = previousRouteName,
@@ -1843,6 +1847,12 @@ internal fun BeyGramAppContent(
             returnRouteName = equalizerReturnRouteName
         )
     )
+    val legacyRouteGate = legacyAuthRouteGate(primaryAccountSelected, authState, requestedRoute)
+    val route = when (legacyRouteGate) {
+        LegacyAuthRouteGate.Allow -> requestedRoute
+        LegacyAuthRouteGate.WaitForSession -> AppRoute.Start
+        LegacyAuthRouteGate.RequireSignIn -> AppRoute.LoginPhone
+    }
     // Направление перехода берётся из порядка открытия экранов: назад — pop, новый экран — push, вкладки — сдвиг по порядку панели.
     // Keep back-stack direction local to the active account. A route visited in another account
     // must not turn a new screen into a backwards transition after switching accounts.
@@ -1865,7 +1875,17 @@ internal fun BeyGramAppContent(
         }
         selectTab(tab)
     }
-    LaunchedEffect(route, previousRouteName) {
+    LaunchedEffect(route, previousRouteName, legacyRouteGate) {
+        when (legacyRouteGate) {
+            // A cold resume may still restore the saved TDLib session. Do not lose its route while waiting.
+            LegacyAuthRouteGate.WaitForSession -> return@LaunchedEffect
+            LegacyAuthRouteGate.RequireSignIn -> {
+                resetAccountScopedState()
+                routeName = route.name
+                return@LaunchedEffect
+            }
+            LegacyAuthRouteGate.Allow -> Unit
+        }
         // Every Equalizer entry (player, Settings, profile) records its caller here. The Settings shortcut used to
         // bypass LocalOpenEqualizer; this common transition keeps the return destination correct for all entries.
         equalizerReturnRouteName = equalizerEntryReturnRouteName(
@@ -3391,8 +3411,9 @@ GlobalSearchScreen(
                                 onPrimary = { chooseAccount(TdAccountStorageLayout.LEGACY_ACCOUNT_ID) }
                             )
                         }
-                        // An account switch resets the host: outgoing content must not render against the new account's state.
-                        else -> key(selectedAccountId, routeTwoPane) {
+                        // Drop outgoing content on confirmed session loss, as on an account switch.
+                        // Otherwise AnimatedContent retains the old authenticated screen during the transition.
+                        else -> key(selectedAccountId, routeTwoPane, primaryAccountSelected && legacyAuthState != AuthState.Ready) {
                         val baseRouteTransitionSpec = rememberRouteTransitionSpec<RouteTransitionFrame>(
                             move = routeMove,
                             push = pushSpec,
@@ -3435,7 +3456,8 @@ GlobalSearchScreen(
                             lastMountedMainTabName = MainTab.entries.first { it.route == route }.name
                         }
                         val lastMountedMainTab = MainTab.entries.firstOrNull { it.name == lastMountedMainTabName } ?: MainTab.Chats
-                        val keepPhoneTabsMounted = shouldKeepPhoneTabsMounted(currentFrame, phoneTabsVisited)
+                        val keepPhoneTabsMounted = (!primaryAccountSelected || legacyAuthState == AuthState.Ready) &&
+                            shouldKeepPhoneTabsMounted(currentFrame, phoneTabsVisited)
                         val phoneTabsCovered = keepPhoneTabsMounted && !usesSharedPhoneTabs(currentFrame)
                         Box(Modifier.fillMaxSize()) {
                         if (keepPhoneTabsMounted) {
