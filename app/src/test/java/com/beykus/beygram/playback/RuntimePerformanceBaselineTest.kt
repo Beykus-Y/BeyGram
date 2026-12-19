@@ -135,7 +135,7 @@ class RuntimePerformanceBaselineTest {
         private val protectedChats: Set<Long> = emptySet(),
         private val missingIds: Set<Long> = emptySet(),
     ) : TelegramRepository by unusedRepository() {
-        private val chats = mutableMapOf<Long, MutableStateFlow<ChatPreview?>>()
+        private val fixtureChats = mutableMapOf<Long, MutableStateFlow<ChatPreview?>>()
         val chatCalls = mutableListOf<Long>()
         val messageCalls = mutableListOf<PlaybackOrigin>()
         var chatInFlight = 0
@@ -147,7 +147,7 @@ class RuntimePerformanceBaselineTest {
             id, "Fixture", "F", UiText.Raw(""), "", 0, 0L, hasProtectedContent = id in protectedChats,
         )
         private fun chat(id: Long): MutableStateFlow<ChatPreview?> =
-            chats.getOrPut(id) { MutableStateFlow(if (warm) preview(id) else null) }
+            fixtureChats.getOrPut(id) { MutableStateFlow(if (warm) preview(id) else null) }
 
         override fun observeChat(chatId: Long): StateFlow<ChatPreview?> = chat(chatId)
 
