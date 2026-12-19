@@ -29,13 +29,17 @@ internal fun saveableMusicSession(state: PlaybackState, accountId: String): Save
     if (originalIndex < 0) return null
     val from = (originalIndex - MAX_RESTORED_MUSIC_ITEMS / 2).coerceAtLeast(0)
         .coerceAtMost((queue.size - MAX_RESTORED_MUSIC_ITEMS).coerceAtLeast(0))
-    val eligible = queue.drop(from).take(MAX_RESTORED_MUSIC_ITEMS)
-    if (eligible.any { it.systemPrivate || !it.isMusic || it.accountId != accountId ||
-            it.origin == null || it.origin.accountId != accountId
-        }) return null
+    // Persist only the selected window; do not copy the potentially much larger tail first.
+    val eligible = queue.subList(from, minOf(from + MAX_RESTORED_MUSIC_ITEMS, queue.size))
+    val origins = ArrayList<PlaybackOrigin>(eligible.size)
+    for (item in eligible) {
+        val origin = item.origin ?: return null
+        if (item.systemPrivate || !item.isMusic || item.accountId != accountId || origin.accountId != accountId) return null
+        origins += origin
+    }
     return SavedMusicSession(
         accountId = accountId,
-        origins = eligible.map { it.origin!! },
+        origins = origins,
         currentIndex = originalIndex - from,
         positionMs = state.positionMs.coerceIn(0L, 86_400_000L),
         shuffle = state.shuffleEnabled,
