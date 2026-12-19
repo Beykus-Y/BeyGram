@@ -21,6 +21,10 @@ jobs:
     if: github.head_ref == 'qa/ui-perf-baseline-0090' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # Same public Maven mirror used to compile this module in Android release CI.
+      BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+      BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
     steps:
       - name: Check out the exact PR merge tree
         uses: actions/checkout@v4
@@ -52,6 +56,16 @@ jobs:
           "$sdkmanager" --install 'platforms;android-36.1' "ndk;$ndk" 'cmake;4.1.2'
           rustup toolchain install 1.95.0 --profile minimal
           rustup target add --toolchain 1.95.0 aarch64-linux-android
+
+      - name: Read the NDK version for the shared native dependency cache
+        id: ndk
+        run: echo "version=$(sed -n 's/.*ndkVersion = \"\([^\"]*\)\".*/\1/p' app/build.gradle.kts | head -n 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore OpenSSL for Android without publishing a cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/beygram-openssl
+          key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
 
       - name: Run two identical measured blocks on one fresh offline AVD
         run: bash scripts/run-synthetic-ui-baseline.sh
