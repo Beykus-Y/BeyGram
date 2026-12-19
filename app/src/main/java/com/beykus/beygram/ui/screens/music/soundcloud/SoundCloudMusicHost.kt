@@ -52,6 +52,7 @@ import com.beykus.beygram.data.music.provider.ProviderPlaylist
 import com.beykus.beygram.data.music.provider.ProviderResult
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.soundcloud.SoundCloudMusicProvider
+import com.beykus.beygram.playback.LocalPlaybackAccountId
 import com.beykus.beygram.ui.components.BeyGramPopover
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.design.LocalDesignSystem
@@ -401,7 +402,7 @@ internal fun SoundCloudTrackRow(
     number: Int? = null,
 ) {
     val palette = beyGramPalette()
-    var menu by remember(track.key) { mutableStateOf(false) }
+    var menu by remember(track.key, LocalPlaybackAccountId.current) { mutableStateOf(false) }
     ProviderTrackRow(
         track = track,
         onClick = onClick,
