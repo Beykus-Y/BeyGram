@@ -84,13 +84,20 @@ adb shell settings put global animator_duration_scale 1.0
   printf 'runner_image=%s version=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
   printf 'sdk_image=%s emulator_gpu=swiftshader_indirect cores=2 memory_mib=2048\n' "$image"
   java -version
-  emulator -version | sed -n '1,3p'
+  # Printing -version can launch a second audio-capable qemu binary without
+  # libpulse. Use the same installed SDK packages that booted the -no-audio AVD.
+  emulator_revision=$(sed -n 's/^Pkg\.Revision[[:space:]]*=[[:space:]]*//p' "$ANDROID_HOME/emulator/source.properties")
+  image_revision=$(sed -n 's/^Pkg\.Revision[[:space:]]*=[[:space:]]*//p' "$ANDROID_HOME/system-images/android-34/google_apis/x86_64/source.properties")
+  test -n "$emulator_revision" && test -n "$image_revision" || {
+    echo 'Missing SDK package revision in the isolated benchmark environment.' >&2; exit 2;
+  }
+  printf 'emulator_revision=%s\nsdk_image_revision=%s\n' "$emulator_revision" "$image_revision"
   adb shell getprop ro.build.fingerprint
   adb shell getprop ro.product.cpu.abilist
   adb shell wm size
   adb shell wm density
   printf 'font_scale='; adb shell settings get system font_scale
-} > "$proof/provenance.txt" 2>&1
+} 2>&1 | tee "$proof/provenance.txt"
 
 instrument=com.beykus.beygram.macrobenchmark.SyntheticUiBaselineBenchmark
 target=com.beykus.beygram.dev.benchmark
