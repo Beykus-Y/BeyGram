@@ -71,14 +71,31 @@ jobs:
       - name: Run exact DEV and Contacts candidate in ABBA order on one offline AVD
         env:
           BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
-          CONTACTS_QA_MODE: ab
         run: bash scripts/run-contacts-tab-baseline.sh
 
-      - name: Save exact paired Contacts traces and diagnostics
+      - name: Save compact proof, raw samples and provenance
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: contacts-tab-ab-paired-${{ github.sha }}
-          path: macrobenchmark/build/contacts-tab-baseline/
+          name: contacts-tab-ab-summary-${{ github.sha }}
+          path: |
+            macrobenchmark/build/contacts-tab-baseline/*.txt
+            macrobenchmark/build/contacts-tab-baseline/summary.json
+            macrobenchmark/build/contacts-tab-baseline/*/tabs-logcat.txt
+            macrobenchmark/build/contacts-tab-baseline/*/installed-apks.txt
+            macrobenchmark/build/contacts-tab-baseline/*/source.txt
+            macrobenchmark/build/contacts-tab-baseline/*/test-output/**/*benchmarkData.json
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Save full traces and diagnostic UI captures separately
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contacts-tab-ab-traces-${{ github.sha }}
+          path: |
+            macrobenchmark/build/contacts-tab-baseline/*/test-output/
+            macrobenchmark/build/contacts-tab-baseline/*/connected.txt
+            macrobenchmark/build/contacts-tab-baseline/*/last-display.png
           retention-days: 14
           if-no-files-found: warn
