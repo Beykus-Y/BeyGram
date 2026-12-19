@@ -13,7 +13,7 @@ expected=55bcee2f01cbe519788f098f899926702f46cd15
 while IFS= read -r changed; do
   case "$changed" in
     .github/workflows/ui-perf-baseline.yml|scripts/run-synthetic-ui-baseline.sh|scripts/summarize-synthetic-ui-baseline.py|\
-macrobenchmark/src/main/java/com/beykus/beygram/macrobenchmark/SyntheticUiBaselineBenchmark.kt) ;;
+macrobenchmark/src/main/java/com/beykus/beygram/macrobenchmark/SyntheticUiBaselineBenchmark.kt|macrobenchmark/build.gradle.kts) ;;
     *) echo "Unexpected difference from baseline: $changed" >&2; exit 2 ;;
   esac
 done < <(git diff --name-only "$expected" HEAD)
