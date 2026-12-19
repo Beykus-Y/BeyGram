@@ -104,9 +104,15 @@ private suspend fun resolveMusicOrigin(
 
 /** Only in-flight reads are shared, inside one resolution of one account and repository. */
 private class ColdOriginChatLoads(private val repository: TelegramRepository) {
-    private val pending = ConcurrentHashMap<Long, CompletableDeferred<Unit>>()
+    // Most restores use a warm chat preview. No map, delegate or monitor is needed on that path.
+    private var coldRequests: ConcurrentHashMap<Long, CompletableDeferred<Unit>>? = null
+
+    private fun requests(): ConcurrentHashMap<Long, CompletableDeferred<Unit>> = synchronized(this) {
+        coldRequests ?: ConcurrentHashMap<Long, CompletableDeferred<Unit>>().also { coldRequests = it }
+    }
 
     suspend fun load(chatId: Long) {
+        val pending = requests()
         val mine = CompletableDeferred<Unit>()
         val shared = pending.putIfAbsent(chatId, mine)
         if (shared != null) {
