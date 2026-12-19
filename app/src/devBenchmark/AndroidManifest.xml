@@ -5,5 +5,10 @@
             android:name="com.beykus.beygram.benchmarkfixture.ChatProfileFixtureActivity"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <!-- Shell-only production tab fixture. This manifest is never shipped in Dev or Stable. -->
+        <activity
+            android:name="com.beykus.beygram.benchmarkfixture.ContactsTabBenchmarkActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>
