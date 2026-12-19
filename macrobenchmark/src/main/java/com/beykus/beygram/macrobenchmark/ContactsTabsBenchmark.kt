@@ -15,6 +15,7 @@ import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import java.io.File
 import java.util.regex.Pattern
 import org.junit.After
 import org.junit.Before
@@ -43,6 +44,51 @@ class ContactsTabsBenchmark {
     @After
     fun restoreIdleTimeout() {
         Configurator.getInstance().setWaitForIdleTimeout(previousIdleTimeout)
+    }
+
+    /** Single route smoke for diagnosing UI automation. This is not a frame benchmark. */
+    @Test
+    fun routeSmoke() {
+        val ui = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val case = "routeSmoke"
+        var stage = "launch"
+        try {
+            launchFunctionalFixture(case)
+            stage = "chats"
+            ui.captureRoute(stage)
+            repeat(4) { visit ->
+                val label = if (visit == 0) "cold" else "warm"
+                stage = label + visit
+                ui.selectTab("Contacts")
+                ui.requireVisible(page("Contacts"))
+                ui.waitForSettledContacts()
+                ui.captureRoute(stage)
+                Log.i(UI_TAG, "smoke=" + label + " visit=" + visit + " outcome=pass atMs=" + SystemClock.elapsedRealtime())
+                if (visit < 3) {
+                    stage = "settings" + visit
+                    ui.selectTab("Settings")
+                    ui.requireVisible(settingsReady())
+                    ui.requireGone(page("Contacts"))
+                    if (visit == 0) ui.captureRoute(stage)
+                }
+            }
+        } catch (failure: Throwable) {
+            ui.captureRoute("failed-" + stage)
+            Log.e(UI_TAG, "route smoke failed at=" + stage + " package=" + ui.currentPackageName, failure)
+            throw failure
+        }
+    }
+
+    private fun UiDevice.captureRoute(stage: String) {
+        try {
+            val root = checkNotNull(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir"))
+            val output = File(root)
+            output.mkdirs()
+            dumpWindowHierarchy(File(output, "contacts-route-" + stage + ".xml"))
+            check(takeScreenshot(File(output, "contacts-route-" + stage + ".png")))
+        } catch (failure: Exception) {
+            Log.w(UI_TAG, "Could not capture QA route stage=" + stage, failure)
+        }
     }
 
     @Test
@@ -138,8 +184,13 @@ class ContactsTabsBenchmark {
     private fun launchFunctionalFixture(case: String, opensChats: Boolean = true): UiDevice {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         device.executeShellCommand("am force-stop " + target)
-        val result = device.executeShellCommand("am start -W -n " + target + "/" + FIXTURE + " --es fixture_case " + case)
-        check(result.contains("Status: ok")) { "Could not start the shell-only fixture" }
+        val result = device.executeShellCommand(
+            "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " +
+                "-f 0x10000000 -n " + target + "/" + FIXTURE + " --es fixture_case " + case
+        )
+        check(result.contains("Status: ok") && result.contains(FIXTURE)) {
+            "Could not start the shell-only fixture: " + result
+        }
         if (opensChats) device.requireVisible(chatsReady())
         return device
     }

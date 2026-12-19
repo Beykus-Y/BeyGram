@@ -104,6 +104,42 @@ instrument=com.beykus.beygram.macrobenchmark.ContactsTabsBenchmark
 target=com.beykus.beygram.dev.benchmark
 additional=macrobenchmark/build/outputs/connected_android_test_additional_output
 results=macrobenchmark/build/outputs/androidTest-results/connected
+mode="${CONTACTS_QA_MODE:-aa}"
+if [[ "$mode" == smoke ]]; then
+  mkdir -p "$proof/smoke"
+  adb logcat -c
+  set +e
+  "${gradle[@]}" :macrobenchmark:connectedDevBenchmarkAndroidTest \
+    "-Pandroid.testInstrumentationRunnerArguments.class=$instrument#routeSmoke" \
+    "-Pandroid.testInstrumentationRunnerArguments.targetPackage=$target" \
+    2>&1 | tee "$proof/smoke/connected.txt"
+  codes=("${PIPESTATUS[@]}")
+  set -e
+  adb logcat -d -v brief -s BeyGramTabRepo:I BeyGramTabUi:I ActivityTaskManager:I AndroidRuntime:E '*:S' > "$proof/smoke/tabs-logcat.txt"
+  if [[ -d "$additional" ]]; then cp -a -- "$additional" "$proof/smoke/test-output"; fi
+  if [[ -d "$results" ]]; then cp -a -- "$results" "$proof/smoke/test-results"; fi
+  # The fixture and device are isolated and contain only generated local data.
+  adb exec-out screencap -p > "$proof/smoke/last-display.png" || true
+  adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' > "$proof/smoke/last-focus.txt" || true
+  grep -E 'smoke=|case=routeSmoke' "$proof/smoke/tabs-logcat.txt" || true
+  (( codes[0] == 0 && codes[1] == 0 ))
+  [[ $(grep -c 'smoke=cold visit=0 outcome=pass' "$proof/smoke/tabs-logcat.txt") == 1 ]]
+  [[ $(grep -c 'smoke=warm visit=[123] outcome=pass' "$proof/smoke/tabs-logcat.txt") == 3 ]]
+  for request in 1 2 3 4; do
+    for event in start ready; do
+      [[ $(grep -c "case=routeSmoke request=$request event=$event" "$proof/smoke/tabs-logcat.txt") == 1 ]]
+    done
+  done
+  [[ $(grep -Ec 'case=routeSmoke request=[0-9]+ event=start' "$proof/smoke/tabs-logcat.txt") == 4 ]]
+  # The functional smoke must leave hierarchy + full-size screenshot at every successful visit.
+  for stage in cold0 warm1 warm2 warm3; do
+    find "$proof/smoke/test-output" -type f -name "contacts-route-$stage.xml" | grep -q .
+    find "$proof/smoke/test-output" -type f -name "contacts-route-$stage.png" | grep -q .
+  done
+  sha256sum --check "$proof/apk-sha256.txt"
+  exit 0
+fi
+[[ "$mode" == aa ]]
 for block in A1 A2; do
   mkdir -p "$proof/$block"
   # Clean only our newly built .benchmark target, on the isolated ephemeral AVD.

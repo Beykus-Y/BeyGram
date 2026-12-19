@@ -77,6 +77,7 @@ class ContactsTabBenchmarkActivity : ComponentActivity() {
         val app = application as BeyGramApplication
         val scenario = intent.getStringExtra("fixture_case") ?: "regular"
         val repository = ContactsFixtureRepository(scenario)
+        Log.i("BeyGramTabRepo", "fixture=" + scenario + " launched atMs=" + SystemClock.elapsedRealtime())
         val missing = TdLibRuntimeStatus.Missing("Local benchmark fixture; no real Telegram session")
         val vpn = VpnBackend.getInstance(
             app, repository.connectionState, app.applicationScope,
@@ -85,6 +86,8 @@ class ContactsTabBenchmarkActivity : ComponentActivity() {
         val appearance = AppearanceConfig()
         MainTabPreferences(app).save(TabVisibility(musicVisible = true))
         val notifications = NotificationRuntime.get(app)
+        // Notification onboarding is out of scope; leave the permission ungranted in this offline fixture.
+        notifications.preferences.permissionAsked = true
         val recording = VideoMessageSettingsStore(app)
         val lastSeen = LastSeenSettingsStore(app)
 
