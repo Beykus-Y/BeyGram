@@ -1,0 +1,187 @@
+package com.beykus.beygram.benchmarkfixture
+
+import android.content.Context
+import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import com.beykus.beygram.ui.screens.contacts.ContactsScreen
+import com.beykus.beygram.domain.model.MediaFileState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.Composable
+import androidx.compose.material3.Text
+import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import com.beykus.beygram.BeyGramAppContent
+import com.beykus.beygram.BeyGramApplication
+import com.beykus.beygram.BuildConfig
+import com.beykus.beygram.data.appearance.AppearanceConfig
+import com.beykus.beygram.data.media.VideoMessageSettingsStore
+import com.beykus.beygram.data.presence.LastSeenSettingsStore
+import com.beykus.beygram.data.tdlib.TdLibReadiness
+import com.beykus.beygram.data.tdlib.TdLibRuntimeStatus
+import com.beykus.beygram.data.unavailable.UnavailableTelegramRepository
+import com.beykus.beygram.data.vpn.VpnBackend
+import com.beykus.beygram.domain.UiText
+import com.beykus.beygram.domain.model.AuthState
+import com.beykus.beygram.domain.model.ChatPreview
+import com.beykus.beygram.domain.model.ContactPreview
+import com.beykus.beygram.domain.model.TelegramConnectionState
+import com.beykus.beygram.domain.repository.TelegramRepository
+import com.beykus.beygram.navigation.MainTabPreferences
+import com.beykus.beygram.navigation.TabVisibility
+import com.beykus.beygram.notifications.NotificationRuntime
+import com.beykus.beygram.ui.design.LocalGlassBackdrop
+import com.beykus.beygram.ui.design.rememberDesign
+import com.beykus.beygram.ui.design.rememberGlassBackdrop
+import com.beykus.beygram.ui.theme.BeyGramTheme
+import com.beykus.beygram.ui.theme.resolveTokens
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** Shell-only activity in devBenchmark: real routes and screens, synthetic data and account only. */
+class ContactsTabBenchmarkActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        val config = Configuration(newBase.resources.configuration).apply { setLocale(Locale.US) }
+        super.attachBaseContext(newBase.createConfigurationContext(config))
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        check(packageName == "com.beykus.beygram.dev.benchmark")
+        check(BuildConfig.TELEGRAM_API_ID == 0 && BuildConfig.TELEGRAM_API_HASH.isEmpty() &&
+            BuildConfig.DIAGNOSTICS_API_BASE_URL.isEmpty())
+        check(getSystemService(ConnectivityManager::class.java)?.activeNetwork == null) {
+            "Run only with the disposable emulator offline."
+        }
+        enableEdgeToEdge()
+
+        val app = application as BeyGramApplication
+        val scenario = intent.getStringExtra("fixture_case") ?: "regular"
+        val repository = ContactsFixtureRepository(scenario)
+        Log.i("BeyGramTabRepo", "fixture=" + scenario + " launched atMs=" + SystemClock.elapsedRealtime())
+        val missing = TdLibRuntimeStatus.Missing("Local benchmark fixture; no real Telegram session")
+        val vpn = VpnBackend.getInstance(
+            app, repository.connectionState, app.applicationScope,
+            repository::setMihomoProxyEnabled, repository::isMihomoProxyEnabled,
+        )
+        val appearance = AppearanceConfig()
+        MainTabPreferences(app).save(TabVisibility(musicVisible = true))
+        val notifications = NotificationRuntime.get(app)
+        // Notification onboarding is out of scope; leave the permission ungranted in this offline fixture.
+        notifications.preferences.permissionAsked = true
+        val recording = VideoMessageSettingsStore(app)
+        val lastSeen = LastSeenSettingsStore(app)
+
+        setContent {
+            val design = rememberDesign(appearance)
+            val backdrop = rememberGlassBackdrop()
+            BeyGramTheme(darkTheme = false, design = design, tokens = resolveTokens(appearance, systemDark = false)) {
+                CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+                    Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+                        if (scenario == "accountScope") ContactsScopeProbe() else BeyGramAppContent(
+                            legacyRepository = repository, tdLibReadiness = TdLibReadiness(false, missing, missing),
+                            appearance = appearance, onAppearanceChange = {}, notificationRuntime = notifications,
+                            vpnBackend = vpn, recordingSettings = recording, lastSeenSettings = lastSeen,
+                            notificationRequest = null, onNotificationHandled = {},
+                            incomingShare = null, onIncomingShareHandled = {}, pendingDeepLink = null,
+                            onDeepLinkBound = { _, _ -> }, onDeepLinkHandled = {}, onSecureScreenChange = {},
+                            locked = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private class ContactsFixtureRepository(private val scenario: String) :
+    TelegramRepository by UnavailableTelegramRepository() {
+    override val authState = MutableStateFlow<AuthState>(AuthState.Ready)
+    override val connectionState = MutableStateFlow(TelegramConnectionState.Connected)
+    override val chats = MutableStateFlow(listOf(
+        ChatPreview(
+            id = 41L, title = "Synthetic navigation chat", initials = "SN",
+            lastMessage = UiText.Raw("Local only"), lastMessageTime = "", unreadCount = 0, avatarColorArgb = 0L,
+        ),
+    ))
+    private val contacts = List(48) { index ->
+        ContactPreview(
+            userId = index.toLong() + 1L, title = "Alpha Fixture " + index.toString().padStart(3, '0'),
+            subtitle = "", photo = null, avatarColorArgb = 0xff405d9aL,
+        )
+    }
+    private val requests = AtomicInteger()
+
+    override suspend fun loadContacts(): Result<List<ContactPreview>> {
+        val request = requests.incrementAndGet()
+        record(request, "start")
+        try {
+            delay(if (scenario == "cancelFirst" && request == 1) 4_000L else 650L)
+            if (scenario == "failFirst" && request == 1) {
+                record(request, "error")
+                return Result.failure(IllegalStateException("Synthetic first load failed"))
+            }
+            record(request, "ready")
+            return Result.success(contacts)
+        } catch (cancelled: CancellationException) {
+            record(request, "cancel")
+            throw cancelled
+        }
+    }
+
+    private fun record(request: Int, event: String) {
+        Log.i("BeyGramTabRepo", "case=" + scenario + " request=" + request + " event=" + event +
+            " atMs=" + SystemClock.elapsedRealtime())
+    }
+}
+
+/** Functional only: verify production ContactsScreen's account-scoped state, not actual login/account switching. */
+@Composable
+private fun ContactsScopeProbe() {
+    var account by remember { mutableStateOf("A") }
+    val owner = account
+    Column(Modifier.fillMaxSize()) {
+        Button(onClick = { account = "B" }, enabled = owner != "B") { Text("Switch to local account B") }
+        Box(Modifier.weight(1f)) {
+            ContactsScreen(
+                accountId = "fixture-" + owner,
+                loadContacts = {
+                    delay(450L)
+                    Result.success(listOf(ContactPreview(
+                        userId = if (owner == "A") 1L else 2L,
+                        title = "Account " + owner + " fixture contact",
+                        subtitle = "", photo = null, avatarColorArgb = 0xff405d9aL,
+                    )))
+                },
+                addContact = { _, _, _ -> Result.failure(UnsupportedOperationException()) },
+                updateContact = { _, _, _, _ -> Result.failure(UnsupportedOperationException()) },
+                deleteContact = { Result.failure(UnsupportedOperationException()) },
+                sendContact = { _, _ -> Result.failure(UnsupportedOperationException()) },
+                chats = emptyList(),
+                openPrivateChat = { Result.failure(UnsupportedOperationException()) },
+                observeFile = { MutableStateFlow(MediaFileState(it)) },
+                downloadFile = {},
+                onChatOpened = {},
+            )
+        }
+    }
+}

@@ -34,6 +34,8 @@ android {
     buildTypes {
         create("benchmark") {
             isDebuggable = false
+            // Installable self-instrumenting runner. This is only the test APK, not :app.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 }

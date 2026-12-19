@@ -1,0 +1,285 @@
+package com.beykus.beygram.macrobenchmark
+
+import android.os.SystemClock
+import android.util.Log
+import androidx.benchmark.macro.CompilationMode
+import androidx.benchmark.macro.FrameTimingMetric
+import androidx.benchmark.macro.MacrobenchmarkScope
+import androidx.benchmark.macro.junit4.MacrobenchmarkRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.LargeTest
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Configurator
+import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import java.io.File
+import java.util.regex.Pattern
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Real BeyGramAppContent and ContactsScreen, with deterministic local responses in a separate package. */
+@LargeTest
+@RunWith(AndroidJUnit4::class)
+class ContactsTabsBenchmark {
+    @get:Rule val benchmark = MacrobenchmarkRule()
+    private val target = Benchmarks.targetPackage().also {
+        require(it == "com.beykus.beygram.dev.benchmark")
+    }
+    private var previousIdleTimeout = 0L
+
+    @Before
+    fun doNotWaitForAnimationsBeforeObservingProgress() {
+        val config = Configurator.getInstance()
+        previousIdleTimeout = config.waitForIdleTimeout
+        // The spinner and outgoing tab may animate. Waiting for global idle would miss short visible progress.
+        config.setWaitForIdleTimeout(0L)
+    }
+
+    @After
+    fun restoreIdleTimeout() {
+        Configurator.getInstance().setWaitForIdleTimeout(previousIdleTimeout)
+    }
+
+    /** Single route smoke for diagnosing UI automation. This is not a frame benchmark. */
+    @Test
+    fun routeSmoke() {
+        val ui = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val case = "routeSmoke"
+        var stage = "launch"
+        try {
+            launchFunctionalFixture(case)
+            stage = "chats"
+            ui.captureRoute(stage)
+            repeat(4) { visit ->
+                val label = if (visit == 0) "cold" else "warm"
+                stage = label + visit
+                ui.selectTab("Contacts")
+                ui.requireVisible(page("Contacts"))
+                ui.waitForSettledContacts()
+                ui.captureRoute(stage)
+                Log.i(UI_TAG, "smoke=" + label + " visit=" + visit + " outcome=pass atMs=" + SystemClock.elapsedRealtime())
+                if (visit < 3) {
+                    stage = "settings" + visit
+                    ui.selectTab("Settings")
+                    ui.requireVisible(settingsReady())
+                    ui.requireGone(page("Contacts"))
+                    if (visit == 0) ui.captureRoute(stage)
+                }
+            }
+        } catch (failure: Throwable) {
+            ui.captureRoute("failed-" + stage)
+            Log.e(UI_TAG, "route smoke failed at=" + stage + " package=" + ui.currentPackageName, failure)
+            throw failure
+        }
+    }
+
+    private fun UiDevice.captureRoute(stage: String) {
+        try {
+            val root = checkNotNull(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir"))
+            val output = File(root)
+            output.mkdirs()
+            dumpWindowHierarchy(File(output, "contacts-route-" + stage + ".xml"))
+            check(takeScreenshot(File(output, "contacts-route-" + stage + ".png")))
+        } catch (failure: Exception) {
+            Log.w(UI_TAG, "Could not capture QA route stage=" + stage, failure)
+        }
+    }
+
+    @Test
+    fun firstContacts() = benchmark.measureRepeated(
+        packageName = target, metrics = listOf(FrameTimingMetric()),
+        compilationMode = CompilationMode.None(), iterations = ITERATIONS,
+        setupBlock = { launchAppFromChats() },
+    ) {
+        device.sampleContacts("first")
+    }
+
+    @Test
+    fun warmReturnToContacts() = benchmark.measureRepeated(
+        packageName = target, metrics = listOf(FrameTimingMetric()),
+        compilationMode = CompilationMode.None(), iterations = ITERATIONS,
+        setupBlock = {
+            launchAppFromChats()
+            device.selectTab("Contacts")
+            device.waitForSettledContacts()
+            device.selectTab("Settings")
+            device.requireVisible(settingsReady())
+            device.requireGone(page("Contacts"))
+        },
+    ) {
+        device.sampleContacts("warm")
+    }
+
+    @Test
+    fun explicitRetryAfterFirstLoadError() {
+        val ui = launchFunctionalFixture("failFirst")
+        ui.selectTab("Contacts")
+        ui.requireVisible(By.text("Retry"))
+        ui.requireGone(contactContent())
+        checkNotNull(ui.findObject(By.text("Retry"))).click()
+        ui.waitForSettledContacts()
+        Log.i(UI_TAG, "functional=retry outcome=pass atMs=" + SystemClock.elapsedRealtime())
+    }
+
+    @Test
+    fun leavingDuringFirstLoadAllowsNextVisitToComplete() {
+        val ui = launchFunctionalFixture("cancelFirst")
+        ui.selectTab("Contacts")
+        ui.requireVisible(contactProgress())
+        ui.selectTab("Settings")
+        ui.requireVisible(settingsReady())
+        ui.requireGone(page("Contacts"))
+        // Give the outgoing AnimatedContent page one frame to dispose before tapping back.
+        SystemClock.sleep(120L)
+        ui.selectTab("Contacts")
+        ui.waitForSettledContacts()
+        Log.i(UI_TAG, "functional=cancelReturn outcome=pass atMs=" + SystemClock.elapsedRealtime())
+    }
+
+    @Test
+    fun warmReturnPreservesScrollAndBack() {
+        val ui = launchFunctionalFixture("scroll")
+        ui.selectTab("Contacts")
+        ui.waitForSettledContacts()
+        val list = checkNotNull(ui.findObject(By.scrollable(true)))
+        list.setGestureMargin(ui.displayWidth / 5)
+        repeat(2) { list.scroll(Direction.DOWN, 0.8f) }
+        ui.requireGone(page("Contacts").hasDescendant(By.text("Alpha Fixture 000")))
+        ui.requireVisible(contactContent())
+        ui.selectTab("Settings")
+        ui.requireVisible(settingsReady())
+        ui.requireGone(page("Contacts"))
+        ui.selectTab("Contacts")
+        ui.waitForSettledContacts()
+        check(!ui.hasObject(By.text("Alpha Fixture 000"))) { "Returning from Settings lost Contacts scroll." }
+        ui.pressBack()
+        ui.requireVisible(chatsReady())
+        Log.i(UI_TAG, "functional=scrollBack outcome=pass atMs=" + SystemClock.elapsedRealtime())
+    }
+
+    @Test
+    fun productionContactsStateDoesNotCrossAccountScope() {
+        val ui = launchFunctionalFixture("accountScope", opensChats = false)
+        ui.requireVisible(By.text("Account A fixture contact"))
+        check(!ui.hasObject(By.text("Account B fixture contact")))
+        checkNotNull(ui.findObject(By.text("Switch to local account B"))).click()
+        ui.requireGone(By.text("Account A fixture contact"))
+        ui.requireVisible(By.text("Account B fixture contact"))
+        check(!ui.hasObject(By.text("Account A fixture contact")))
+        Log.i(UI_TAG, "functional=accountScope outcome=pass atMs=" + SystemClock.elapsedRealtime())
+    }
+
+    private fun MacrobenchmarkScope.launchAppFromChats() {
+        killApp()
+        startActivityAndWait { it.setClassName(target, FIXTURE) }
+        device.requireVisible(chatsReady())
+    }
+
+    private fun launchFunctionalFixture(case: String, opensChats: Boolean = true): UiDevice {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        device.executeShellCommand("am force-stop " + target)
+        val result = device.executeShellCommand(
+            "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " +
+                "-f 0x10000000 -n " + target + "/" + FIXTURE + " --es fixture_case " + case
+        )
+        check(result.contains("Status: ok") && result.contains(FIXTURE)) {
+            "Could not start the shell-only fixture: " + result
+        }
+        if (opensChats) device.requireVisible(chatsReady())
+        return device
+    }
+
+    private fun UiDevice.selectTab(label: String) {
+        val candidates = findObjects(By.text(label)).ifEmpty { findObjects(By.desc(label)) }
+        checkNotNull(candidates.maxByOrNull { it.visibleBounds.bottom }) {
+            "The production tab selector was absent: " + label
+        }.click()
+    }
+
+    private fun UiDevice.sampleContacts(visit: String) {
+        val start = SystemClock.elapsedRealtime()
+        Log.i(UI_TAG, "sample=start visit=" + visit + " atMs=" + start)
+        selectTab("Contacts")
+        var firstPage = -1L
+        var firstContent = -1L
+        var lastProgressEnd = -1L
+        val progressWindows = mutableListOf<String>()
+        var progressOpenedAt: Long? = null
+        var progressEntries = 0
+        var progressDurationMs = 0L
+        var progressSamples = 0
+        var samples = 0
+        var maxSampleGapMs = 0L
+        var previousObservationAt = start
+        while (SystemClock.elapsedRealtime() - start < OBSERVATION_MS) {
+            val pageVisible = hasObject(page("Contacts"))
+            val contentVisible = hasObject(contactContent())
+            val progressVisible = hasObject(contactProgress())
+            val now = SystemClock.elapsedRealtime()
+            maxSampleGapMs = maxOf(maxSampleGapMs, now - previousObservationAt)
+            previousObservationAt = now
+            samples++
+            if (pageVisible && firstPage < 0L) firstPage = now - start
+            if (contentVisible && firstContent < 0L) firstContent = now - start
+            if (progressVisible) {
+                progressSamples++
+                if (progressOpenedAt == null) {
+                    progressOpenedAt = now
+                    progressEntries++
+                }
+            } else if (progressOpenedAt != null) {
+                progressDurationMs += now - progressOpenedAt
+                progressWindows += progressOpenedAt.toString() + ":" + now
+                lastProgressEnd = now - start
+                progressOpenedAt = null
+            }
+            SystemClock.sleep(POLL_MS)
+        }
+        val settledContent = maxOf(firstContent, lastProgressEnd)
+        check(progressOpenedAt == null && firstPage >= 0L && firstContent >= firstPage &&
+            samples >= MIN_SAMPLES) { "The production Contacts route did not reach stable sampled content: " + visit }
+        Log.i(
+            UI_TAG,
+            "sample=end visit=" + visit + " atMs=" + SystemClock.elapsedRealtime() +
+                " pageMs=" + firstPage + " contentMs=" + firstContent + " settledContentMs=" + settledContent +
+                " progressEntries=" + progressEntries + " progressMs=" + progressDurationMs +
+                " progressSamples=" + progressSamples + " samples=" + samples + " maxSampleGapMs=" + maxSampleGapMs +
+                " progressWindows=" + progressWindows.joinToString(",").ifEmpty { "-" },
+        )
+    }
+
+    private fun UiDevice.waitForSettledContacts() {
+        requireVisible(contactContent())
+        requireGone(contactProgress())
+    }
+
+    private fun UiDevice.requireVisible(selector: BySelector) {
+        check(wait(Until.hasObject(selector), LAUNCH_TIMEOUT_MS)) { "Missing real route content: " + selector }
+    }
+
+    private fun UiDevice.requireGone(selector: BySelector) {
+        check(wait(Until.gone(selector), LAUNCH_TIMEOUT_MS)) { "Stale page/loading state: " + selector }
+    }
+
+    private fun page(tab: String) = By.res("MainTabPage-" + tab)
+    private fun chatsReady() = page("Chats").hasDescendant(By.text("Synthetic navigation chat"))
+    private fun settingsReady() = page("Settings").hasDescendant(By.text("Privacy and account"))
+    private fun contactContent() = page("Contacts").hasDescendant(By.text(CONTACT))
+    private fun contactProgress() = page("Contacts").hasDescendant(By.clazz("android.widget.ProgressBar"))
+
+    private companion object {
+        const val FIXTURE = "com.beykus.beygram.benchmarkfixture.ContactsTabBenchmarkActivity"
+        const val UI_TAG = "BeyGramTabUi"
+        val CONTACT: Pattern = Pattern.compile("Alpha Fixture [0-9]{3}")
+        const val OBSERVATION_MS = 1_250L
+        const val POLL_MS = 25L
+        const val MIN_SAMPLES = 6
+        const val ITERATIONS = 10
+    }
+}

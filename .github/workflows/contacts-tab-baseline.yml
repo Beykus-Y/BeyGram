@@ -1,0 +1,83 @@
+name: Contacts tab route smoke (QA only)
+
+on:
+  pull_request:
+    branches: [DEV]
+    paths:
+      - '.github/workflows/contacts-tab-baseline.yml'
+      - 'scripts/run-contacts-tab-baseline.sh'
+      - 'scripts/summarize-contacts-tab-baseline.py'
+      - 'macrobenchmark/src/main/java/com/beykus/beygram/macrobenchmark/ContactsTabsBenchmark.kt'
+      - 'app/src/devBenchmark/java/com/beykus/beygram/benchmarkfixture/ContactsTabBenchmarkActivity.kt'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-contacts-tab-baseline-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  contacts-tab-aa:
+    if: github.head_ref == 'qa/contacts-tab-baseline-0090' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      # Same public Maven mirror used to compile this module in Android release CI.
+      BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+    steps:
+      - name: Check out the exact PR merge tree
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Reuse public Gradle caches without writing to shared cache
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+          gradle-home-cache-excludes: caches/build-cache-1
+
+      - name: Install Android and Rust dependencies
+        run: |
+          set -euo pipefail
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+          ndk=$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          test -n "$ndk"
+          "$sdkmanager" --install 'platforms;android-36.1' "ndk;$ndk" 'cmake;4.1.2'
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup target add --toolchain 1.95.0 aarch64-linux-android
+
+      - name: Read the NDK version for the shared native dependency cache
+        id: ndk
+        run: echo "version=$(sed -n 's/.*ndkVersion = \"\([^\"]*\)\".*/\1/p' app/build.gradle.kts | head -n 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore OpenSSL for Android without publishing a cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/beygram-openssl
+          key: beygram-openssl-${{ hashFiles('scripts/build-openssl-android.sh') }}-ndk${{ steps.ndk.outputs.version }}-arm64-v8a-${{ runner.os }}
+
+      - name: Diagnose only cold Contacts and three warm route visits
+        env:
+          BEYGRAM_OPENSSL_CACHE: ${{ runner.temp }}/beygram-openssl
+          CONTACTS_QA_MODE: smoke
+        run: bash scripts/run-contacts-tab-baseline.sh
+
+      - name: Save Contacts route smoke and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contacts-tab-route-smoke-${{ github.sha }}
+          path: macrobenchmark/build/contacts-tab-baseline/
+          retention-days: 14
+          if-no-files-found: warn
