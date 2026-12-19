@@ -43,7 +43,7 @@ mkdir -p "$ANDROID_AVD_HOME"
 gradle=(./gradlew --no-daemon --no-configuration-cache --max-workers=2
   -PallowMissingTelegramCredentials=true -PtelegramApiId=0 -PtelegramApiHash=
   -PdiagnosticsApiBaseUrl=)
-candidate='c0500e02c17d7c9217d4cbde8b242a2a643a9298'
+candidate='a234d1d5fcd48439330cf2481f0a21c8c28c3c26'
 candidate_ref='refs/heads/perf/0090-contacts-tab-reentry'
 product=(
   app/src/main/java/com/beykus/beygram/BeyGramApp.kt
@@ -51,7 +51,7 @@ product=(
   app/src/main/java/com/beykus/beygram/ui/screens/contacts/ContactsScreenState.kt
   app/src/test/java/com/beykus/beygram/ui/screens/contacts/ContactsScreenStateTest.kt
 )
-git fetch --no-tags --depth=3 origin "$candidate_ref"
+git fetch --no-tags --depth=4 origin "$candidate_ref"
 [[ $(git rev-parse FETCH_HEAD) == "$candidate" ]]
 git merge-base --is-ancestor "$expected" "$candidate"
 diff -u <(printf '%s\n' "${product[@]}" | LC_ALL=C sort) \
@@ -59,7 +59,7 @@ diff -u <(printf '%s\n' "${product[@]}" | LC_ALL=C sort) \
 git diff --binary "$expected" "$candidate" > "$proof/exact-candidate.diff"
 
 scope=${CONTACTS_QA_SCOPE:-pair}
-[[ "$scope" == pair || "$scope" == owner-mutation || "$scope" == cold-predraw ]]
+[[ "$scope" == pair || "$scope" == owner-mutation || "$scope" == cold-predraw || "$scope" == owner-dialog ]]
 pinned=$(mktemp -d "$RUNNER_TEMP/contacts-pinned-apks.XXXXXXXX")
 app_apk=app/build/outputs/apk/dev/benchmark/app-dev-benchmark.apk
 test_apk=macrobenchmark/build/outputs/apk/dev/benchmark/macrobenchmark-dev-benchmark.apk
@@ -143,7 +143,10 @@ adb shell settings put global animator_duration_scale 1.0
 {
   printf 'kind=synthetic-hosted-emulator-no-real-account\nsource_parent=%s\ntested_sha=%s\n' "$expected" "$(git rev-parse HEAD)"
   printf 'candidate_sha=%s\nqa_scope=%s\n' "$candidate" "$scope"
-  if [[ "$scope" != owner-mutation ]]; then printf 'comparison_order=A1,B1,B2,A2\n'; fi
+  case "$scope" in
+    owner-dialog) printf 'comparison_order=baseline-editor,fixed-editor,final-route-smoke\n' ;;
+    pair|cold-predraw) printf 'comparison_order=A1,B1,B2,A2\n' ;;
+  esac
   printf 'runner_image=%s version=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
   printf 'sdk_image=%s emulator_gpu=swiftshader_indirect cores=2 memory_mib=2048\n' "$image"
   java -version
@@ -228,6 +231,37 @@ if [[ "$scope" == owner-mutation ]]; then
   done
   find "$proof/candidate-regressions/test-output" -type f -name 'contacts-route-ownerMutation-before-submit.xml' | grep -q .
   find "$proof/candidate-regressions/test-output" -type f -name 'contacts-route-ownerMutation.png' | grep -q .
+  exit 0
+fi
+
+if [[ "$scope" == owner-dialog ]]; then
+  run_block baseline-editor A "$instrument#observeBaselineDialogAfterSameSlotReuse" 1 no
+  run_block fixed-editor B "$instrument#sameSlotReauthRejectsLateMutationRefresh" 1 no
+  run_block final-route-smoke B "$instrument#routeSmoke" 1 no
+  cmp "$proof/fixed-editor/installed-apks.txt" "$proof/final-route-smoke/installed-apks.txt"
+
+  baseline="$proof/baseline-editor/tabs-logcat.txt"
+  fixed="$proof/fixed-editor/tabs-logcat.txt"
+  smoke="$proof/final-route-smoke/tabs-logcat.txt"
+  grep -E 'baselineOwnerMutation|ownerOperation=|case=ownerMutation' "$baseline"
+  grep -E 'candidate=|ownerOperation=|case=ownerMutation' "$fixed"
+  grep -E 'smoke=|case=routeSmoke' "$smoke"
+  [[ $(grep -c 'baselineOwnerMutation outcome=pass' "$baseline") == 1 ]]
+  [[ $(grep -c 'candidate=ownerMutation outcome=pass' "$fixed") == 1 ]]
+  [[ $(grep -Ec 'case=ownerMutation request=[0-9]+ event=start' "$fixed") == 2 ]]
+  [[ $(grep -Ec 'case=ownerMutation request=[0-9]+ event=ready' "$fixed") == 2 ]]
+  for log in "$baseline" "$fixed"; do
+    for event in signedOut reusedLegacy deliveredLate; do
+      [[ $(grep -c "ownerOperation=add state=$event" "$log") == 1 ]]
+    done
+  done
+  find "$proof/baseline-editor/test-output" -type f -name 'contacts-route-ownerMutation-baseline-terminal.png' | grep -q .
+  find "$proof/fixed-editor/test-output" -type f -name 'contacts-route-ownerMutation.png' | grep -q .
+
+  [[ $(grep -c 'smoke=cold visit=0 outcome=pass' "$smoke") == 1 ]]
+  [[ $(grep -c 'smoke=warm visit=[123] outcome=pass' "$smoke") == 3 ]]
+  [[ $(grep -Ec 'case=routeSmoke request=[0-9]+ event=start' "$smoke") == 1 ]]
+  [[ $(grep -Ec 'case=routeSmoke request=[0-9]+ event=ready' "$smoke") == 1 ]]
   exit 0
 fi
 

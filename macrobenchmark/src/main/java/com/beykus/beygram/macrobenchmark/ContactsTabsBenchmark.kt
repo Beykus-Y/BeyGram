@@ -206,6 +206,38 @@ class ContactsTabsBenchmark {
 
     @Test
     fun sameSlotReauthRejectsLateMutationRefresh() {
+        val ui = submitMutationAndStartReplacement()
+        try {
+            ui.assertReplacementContacts("ownerMutation")
+        } catch (failure: Throwable) {
+            ui.captureRoute("ownerMutation-failure")
+            throw failure
+        }
+    }
+
+    /** Diagnostic control on the original DEV SHA; never close another session's dialog to see its list. */
+    @Test
+    fun observeBaselineDialogAfterSameSlotReuse() {
+        val ui = submitMutationAndStartReplacement()
+        try {
+            ui.returnToReplacementContacts()
+            val modal = By.text("New contact")
+            val initiallyRestored = ui.wait(Until.hasObject(modal), 3_000L)
+            SystemClock.sleep(4_000L)
+            val terminal = if (ui.hasObject(modal)) "restored" else {
+                ui.requireVisible(replacementContact())
+                "closed"
+            }
+            ui.captureRoute("ownerMutation-baseline-terminal")
+            Log.i(UI_TAG, "baselineOwnerMutation outcome=pass initialModal=" + initiallyRestored +
+                " terminalModal=" + terminal + " atMs=" + SystemClock.elapsedRealtime())
+        } catch (failure: Throwable) {
+            ui.captureRoute("ownerMutation-baseline-failure")
+            throw failure
+        }
+    }
+
+    private fun submitMutationAndStartReplacement(): UiDevice {
         val ui = launchFunctionalFixture("ownerMutation")
         try {
             ui.selectTab("Contacts")
@@ -229,24 +261,33 @@ class ContactsTabsBenchmark {
             val add = checkNotNull(ui.findObject(confirm))
             check(add.isEnabled) { "The real Add button is not enabled after filling fixture data" }
             add.click()
-            ui.assertReplacementContacts("ownerMutation")
+            return ui
         } catch (failure: Throwable) {
             ui.captureRoute("ownerMutation-failure")
             throw failure
         }
     }
 
-    private fun UiDevice.assertReplacementContacts(case: String) {
+    private fun UiDevice.returnToReplacementContacts() {
         requireGone(page("Contacts"))
         requireGone(By.text(CONTACT))
         requireVisible(chatsReady())
         selectTab("Contacts")
-        requireVisible(page("Contacts").hasDescendant(By.text(Pattern.compile("Beta Fixture [0-9]{3}"))))
+    }
+
+    private fun replacementContact() =
+        page("Contacts").hasDescendant(By.text(Pattern.compile("Beta Fixture [0-9]{3}")))
+
+    private fun UiDevice.assertReplacementContacts(case: String) {
+        returnToReplacementContacts()
+        requireVisible(replacementContact())
         requireGone(By.text(CONTACT))
+        check(!hasObject(By.text("New contact"))) { "Previous session's contact editor reappeared" }
         // Clock starts after reauth has reached its real Chats route. Wait beyond the fake old response.
         SystemClock.sleep(4_000L)
-        requireVisible(page("Contacts").hasDescendant(By.text(Pattern.compile("Beta Fixture [0-9]{3}"))))
+        requireVisible(replacementContact())
         requireGone(By.text(CONTACT))
+        check(!hasObject(By.text("New contact"))) { "Late mutation reopened the contact editor" }
         requireGone(contactProgress())
         captureRoute(case)
         Log.i(UI_TAG, "candidate=" + case + " outcome=pass atMs=" + SystemClock.elapsedRealtime())
