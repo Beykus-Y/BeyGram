@@ -7,11 +7,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -123,6 +131,7 @@ class AdvancedMusicRepeatReadBaselineTest {
 
             fun providerEntry() {
                 compose.runOnIdle { visible.value = true }
+                compose.onNodeWithTag("advanced_music_source_provider").assertIsSelected()
                 compose.onNodeWithText("Offline Yandex shelf").assertIsDisplayed()
                 compose.runOnIdle { assertTrue("A provider screen must not read Telegram messages", lookups.isEmpty()) }
             }
@@ -133,11 +142,22 @@ class AdvancedMusicRepeatReadBaselineTest {
             compose.onNodeWithText("Music outside viewport").assertIsDisplayed()
             providerEntry()
 
-            // Exercise the real Advanced source switch; no stale downloaded count is reused from a previous source.
-            compose.onNodeWithText(app.getString(R.string.music_source_telegram)).performClick()
+            // The real rail intentionally ignores clicks on clipped tabs. Reveal Telegram before invoking its action.
+            val rail = compose.onNodeWithTag("advanced_music_sources")
+            val scroll = rail.fetchSemanticsNode().config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange)
+            val railOffset = scroll?.let { it.value() } ?: 0f
+            if (railOffset > 0f) rail.performSemanticsAction(SemanticsActions.ScrollBy) { it(-500f, 0f) }
+            val telegramTab = compose.onNodeWithTag("advanced_music_source_telegram")
+            telegramTab.assertIsDisplayed().performClick()
+            telegramTab.assertIsSelected()
+            compose.onNodeWithText("Offline Yandex shelf").assertDoesNotExist()
+            val downloaded = app.getString(R.string.music_section_downloaded)
+            compose.onNodeWithText(downloaded).assertIsDisplayed()
+            // Explicitly settle composition/host work before observing the effect rather than waiting on a counter alone.
+            compose.waitForIdle()
+            println("MUSIC_REPEAT_TRANSITION selected=telegram railOffsetBeforeClick=$railOffset lookups=${lookups.toList()}")
             compose.waitUntil(10_000) { lookups.size >= 4 }
             compose.runOnIdle { assertEquals(listOf(101L, 102L, 103L, 104L), lookups.toList().sorted()) }
-            val downloaded = app.getString(R.string.music_section_downloaded)
             compose.onNode(hasText(downloaded) and hasText("3")).assertIsDisplayed()
 
             // The currently shown Telegram count still tracks live file eviction and download completion.
@@ -157,6 +177,11 @@ class AdvancedMusicRepeatReadBaselineTest {
             compose.runOnIdle { assertEquals(listOf(MusicCollectionKind.Downloaded.id), routes.toList()) }
             println("MUSIC_REPEAT_PROOF real_advanced_screen provider_cold=0 provider_warm=0 " +
                 "telegram_transition=4 downloaded_count=3/2/3 downloaded_route_and_filter=ok")
+        } catch (failure: Throwable) {
+            println("MUSIC_REPEAT_DIAGNOSTIC active=${library.activeAccountId} ready=${library.isLoaded.value} " +
+                "origins=${library.library.value.favorites?.tracks.orEmpty().map { it.origin?.messageId }} lookups=${lookups.toList()}")
+            runCatching { compose.onRoot(useUnmergedTree = true).printToString(maxDepth = 5) }.onSuccess { println(it) }
+            throw failure
         } finally {
             visible.value = false
             MusicHomeModeStore.write(app, oldMode)
