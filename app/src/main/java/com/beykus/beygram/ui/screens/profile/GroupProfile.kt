@@ -16,9 +16,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutBoundsHolder
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layoutBounds
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -120,7 +123,15 @@ internal fun GroupProfileScreen(
     val listState = rememberLazyListState()
     var headerHeightPx by remember { mutableIntStateOf(0) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
-    val viewportHeight = with(LocalDensity.current) { viewportHeightPx.takeIf { it > 0 }?.toDp() }
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val viewportHeight = with(density) { viewportHeightPx.takeIf { it > 0 }?.toDp() }
+    val fallbackWidth = LocalWindowInfo.current.containerSize.width
+    val paneWidth = with(density) { (viewportWidthPx.takeIf { it > 0 } ?: fallbackWidth).toDp() }
+    // Like a personal Horizon profile, a group must not lay the scrolling identity over its
+    // toolbar at accessibility text sizes. Keep one stable heading and clip the portrait/actions.
+    val fixedNarrowIdentity = horizon && showChatReturnAction && paneWidth < 360.dp && density.fontScale >= 1.5f
+    val actionViewport = if (fixedNarrowIdentity) remember { LayoutBoundsHolder() } else null
     // Прокрутку читаем только при рисовании: иначе каждый кадр прокрутки перекомпоновывал бы весь экран.
     val collapse = remember { derivedStateOf { collapseFraction(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, headerHeightPx) } }
     val collapseGeometry = remember(info.id) { ProfileCollapseGeometry() }
@@ -153,21 +164,22 @@ internal fun GroupProfileScreen(
     }
     Box(
         Modifier.fillMaxSize().glassScreenBackground(design, palette.screen).windowInsetsPadding(chatProfilePaneInsets(horizon))
-            .onSizeChanged { viewportHeightPx = it.height }
+            .onSizeChanged { viewportHeightPx = it.height; viewportWidthPx = it.width }
     ) {
     Column(Modifier.fillMaxSize()) {
         GroupProfileToolbar(title, collapse, info, compactStatus, observeFile, downloadFile, collapseGeometry = collapseGeometry,
             onBack = onBack, onDelete = onDelete, onDeleted = onDeleted, profileTransition = profileTransition,
-            horizonTone = if (horizon) chatProfileHeroTone(palette.screen, palette.accent) else null)
+            horizonTone = if (horizon) chatProfileHeroTone(palette.screen, palette.accent) else null,
+            fixedProfileIdentity = fixedNarrowIdentity)
         if (state.isLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
         // Ошибку показываем над списком: в конце длинной вкладки она оказалась бы за сотнями строк.
         state.error?.let { error ->
             ProfileLoadError(error.resolve(), state.isLoading, onRefresh)
         }
         // The compact toolbar identity is the return flight's source from a collapsed profile.
-        LaunchedEffect(profileTransition, collapse) {
+        LaunchedEffect(profileTransition, collapse, fixedNarrowIdentity) {
             if (profileTransition == null) return@LaunchedEffect
-            snapshotFlow { collapse.value > com.beykus.beygram.ui.motion.ProfileCollapsedSwitch }
+            snapshotFlow { !fixedNarrowIdentity && collapse.value > com.beykus.beygram.ui.motion.ProfileCollapsedSwitch }
                 .distinctUntilChanged()
                 .collect { profileTransition.reportCollapsed(it) }
         }
@@ -178,31 +190,51 @@ internal fun GroupProfileScreen(
                 com.beykus.beygram.ui.motion.ChatProfileWindowFingerprint(container.width, container.height, densityScale)
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(bottom = 28.dp)) {
+        CompositionLocalProvider(LocalHorizonActionViewport provides actionViewport) {
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth()
+                .then(if (actionViewport != null) Modifier.clipToBounds().layoutBounds(actionViewport) else Modifier),
+            state = listState,
+            contentPadding = PaddingValues(bottom = 28.dp),
+        ) {
             item(key = "header") {
                 val avatarSlot: @Composable (Dp) -> Unit = { avatarSize ->
+                    val portraitVisibility = rememberHorizonControlVisibility()
+                    val atRest by remember { derivedStateOf { collapse.value <= 0f } }
+                    val canOpen = portraitVisibility.interactive && info.photo != null && atRest &&
+                        (profileTransition == null || !profileTransition.flightActive())
                     Box(
-                        Modifier
+                        portraitVisibility.modifier
+                            .then(if (canOpen) {
+                                Modifier.clickable(role = Role.Button, onClick = portraitVisibility.guard(onAvatarClick))
+                                    .semantics { contentDescription = context.getString(R.string.a11y_profile_photo_open) }
+                            } else Modifier)
                             .graphicsLayer {
-                                alpha = expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady) *
+                                alpha = (if (fixedNarrowIdentity) 1f else
+                                    expandedHeaderIdentityAlpha(collapse.value, collapseGeometry.overlayReady)) *
                                     (profileTransition?.headerVisibility() ?: 1f)
                             }
-                            .clickable(
-                                enabled = info.photo != null && collapse.value <= 0f && (profileTransition == null || !profileTransition.flightActive()),
-                                role = Role.Button,
-                                onClick = onAvatarClick
-                            )
-                            .semantics { contentDescription = context.getString(R.string.a11y_profile_photo_open) }
                             .onGloballyPositioned { coordinates ->
                                 val bounds = coordinates.boundsInWindow()
-                                val scrollOffset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
-                                val zeroBounds = bounds.translate(0f, scrollOffset)
-                                if (listState.firstVisibleItemIndex == 0) collapseGeometry.expandedAvatarAtZero = zeroBounds
-                                if (profileTransition != null && transitionFingerprint != null) {
-                                    val visualBounds = collapseGeometry.compactAvatar?.let { compact ->
-                                        if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
-                                    } ?: bounds
-                                    profileTransition.reportAvatar(visualBounds, transitionFingerprint)
+                                if (fixedNarrowIdentity) {
+                                    if (profileTransition != null && transitionFingerprint != null) {
+                                        profileTransition.reportAvatar(
+                                            bounds.takeIf {
+                                                it.width >= coordinates.size.width - 1f && it.height >= coordinates.size.height - 1f
+                                            },
+                                            transitionFingerprint,
+                                        )
+                                    }
+                                } else {
+                                    val scrollOffset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
+                                    val zeroBounds = bounds.translate(0f, scrollOffset)
+                                    if (listState.firstVisibleItemIndex == 0) collapseGeometry.expandedAvatarAtZero = zeroBounds
+                                    if (profileTransition != null && transitionFingerprint != null) {
+                                        val visualBounds = collapseGeometry.compactAvatar?.let { compact ->
+                                            if (collapse.value > 0f) lerpRect(zeroBounds, compact, collapse.value) else bounds
+                                        } ?: bounds
+                                        profileTransition.reportAvatar(visualBounds, transitionFingerprint)
+                                    }
                                 }
                             },
                         contentAlignment = Alignment.Center
@@ -269,8 +301,8 @@ internal fun GroupProfileScreen(
                 if (horizon) {
                     Column(header) {
                         ChatProfileFrame(
-                            avatar = avatarSlot, title = titleSlot,
-                            status = statusSlot.takeIf { compactStatus.isNotBlank() },
+                            avatar = avatarSlot, title = if (fixedNarrowIdentity) ({}) else titleSlot,
+                            status = statusSlot.takeUnless { fixedNarrowIdentity || compactStatus.isBlank() },
                             badges = badgeSlot.takeIf { info.isVerified || info.isPremium },
                             primaryAction = actionSlot, viewportHeight = viewportHeight,
                             profileAudioPlayback = profileAudioPlayback,
@@ -360,8 +392,10 @@ internal fun GroupProfileScreen(
                 sharedItems(activeTab.kind, info.id, window, observeFile, downloadFile, confirmExport, onContentOpened, onOpenMedia = { viewing = it }, onOpenMessage = openMessage, onRetry = { scope.launch { window.loadOlder() } }, access = attachments, autoDownloadFile = autoDownloadFile, onOpenMessageEntity = onOpenMessageEntity)
             }
         }
+        }
     }
-    if (collapsingOverlayActive(collapse.value) && collapseGeometry.overlayReady &&
+    val overlayActive by remember(collapse) { derivedStateOf { collapsingOverlayActive(collapse.value) } }
+    if (!fixedNarrowIdentity && overlayActive && collapseGeometry.overlayReady &&
         (profileTransition == null || !profileTransition.flightActive())
     ) {
         ProfileCollapsingOverlay(
@@ -412,6 +446,7 @@ private fun GroupProfileToolbar(
     onDelete: suspend () -> Result<Unit>, onDeleted: () -> Unit,
     profileTransition: com.beykus.beygram.ui.motion.ChatProfileHeaderTarget? = null,
     horizonTone: Color? = null,
+    fixedProfileIdentity: Boolean = false,
 ) {
     val palette = beyGramPalette()
     ProfileToolbar(
@@ -420,13 +455,14 @@ private fun GroupProfileToolbar(
         collapse = collapse,
         compactTitle = title,
         compactStatus = compactStatus,
-        compactAvatar = {
+        compactAvatar = if (fixedProfileIdentity) null else ({
             TelegramAvatar(info.initials, palette.accent, 40.dp, info.photo, observeFile, downloadFile,
                 Modifier.clearAndSetSemantics {})
-        },
+        }),
         collapseGeometry = collapseGeometry,
         transition = profileTransition,
         horizonTone = horizonTone,
+        fixedProfileIdentity = fixedProfileIdentity,
     ) {
         ChatInfoMenu(
             canBlock = false, canReport = false, isBlocked = false, canDelete = true,
