@@ -4,8 +4,12 @@ import android.content.Context
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.domain.model.MessageSendState
 import com.beykus.beygram.domain.repository.TelegramRepository
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -54,12 +58,13 @@ suspend fun resolveMusicOrigins(
     origins: List<PlaybackOrigin?>
 ): List<PlaybackItem?> {
     val semaphore = Semaphore(6)
+    val coldChats = ColdOriginChatLoads(repository)
     return coroutineScope {
         // Share successes and nulls only within this resolution, keyed by the complete identity.
         // Project back onto the original playlist so duplicate entries and gaps keep their positions.
         val requested = origins.asSequence().filterNotNull().filter { it.accountId == accountId }.distinct()
         val lookups = requested.associateWith { origin ->
-            async { semaphore.withPermit { resolveMusicOrigin(repository, accountId, origin) } }
+            async { semaphore.withPermit { resolveMusicOrigin(repository, accountId, origin, coldChats) } }
         }
         origins.map { origin -> origin?.let(lookups::get)?.await() }
     }
@@ -73,7 +78,7 @@ private suspend fun resolveMusicOrigin(
     if (origin == null || origin.accountId != accountId) return null
     val chat = repository.observeChat(origin.chatId).value
         ?: run {
-            repository.loadChat(origin.chatId)
+            coldChats.load(origin.chatId)
             repository.observeChat(origin.chatId).value
         }
     if (chat == null || chat.isSecret || chat.hasProtectedContent) return null
@@ -94,4 +99,33 @@ private suspend fun resolveMusicOrigin(
         accountId = accountId,
         sizeBytes = file.size
     )
+}
+
+/** Only in-flight reads are shared, inside one resolution of one account and repository. */
+private class ColdOriginChatLoads(private val repository: TelegramRepository) {
+    private val pending = ConcurrentHashMap<Long, CompletableDeferred<Unit>>()
+
+    suspend fun load(chatId: Long) {
+        val mine = CompletableDeferred<Unit>()
+        val shared = pending.putIfAbsent(chatId, mine)
+        if (shared != null) {
+            shared.await()
+            currentCoroutineContext().ensureActive()
+            // If the shared attempt produced no row, this origin still gets its own attempt as before.
+            // Do not turn a transient failure into a cached failure for the remaining origins.
+            if (repository.observeChat(chatId).value == null) repository.loadChat(chatId)
+            return
+        }
+        try {
+            currentCoroutineContext().ensureActive()
+            // Another load might have populated the cache since the original origin observed a miss.
+            if (repository.observeChat(chatId).value == null) repository.loadChat(chatId)
+            mine.complete(Unit)
+        } catch (failure: Throwable) {
+            mine.completeExceptionally(failure)
+            throw failure
+        } finally {
+            pending.remove(chatId, mine)
+        }
+    }
 }
