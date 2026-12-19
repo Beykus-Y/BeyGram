@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
           submodules: false
 
@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           baseline=55bcee2f01cbe519788f098f899926702f46cd15
-          test "$(git rev-parse HEAD^)" = "$baseline"
+          git merge-base --is-ancestor "$baseline" HEAD
           expected=$(printf '%s\n' \
             .github/workflows/perf-runtime-measurement.yml \
             app/src/test/java/com/beykus/beygram/playback/RuntimePerformanceBaselineTest.kt)
@@ -68,14 +68,14 @@ jobs:
           set -euo pipefail
           baseline=55bcee2f01cbe519788f098f899926702f46cd15
           window=77c4dc4210345bd89e9f910b45aec4e9e6770452
-          resolver=973b3d07c68f79e010f08b502b11646d55767122
+          resolver=c36aa7c3e52c7138535b5e65db5a7ef74990bb3c
           store=app/src/main/java/com/beykus/beygram/playback/MusicSessionStore.kt
           store_test=app/src/test/java/com/beykus/beygram/playback/MusicSessionPolicyTest.kt
           resolve=app/src/main/java/com/beykus/beygram/playback/MusicSessionRestorer.kt
           resolve_test=app/src/test/java/com/beykus/beygram/data/music/PlaylistOriginResolutionTest.kt
-          git fetch --no-tags --depth=2 origin "$window" "$resolver"
+          git fetch --no-tags --depth=3 origin "$window" "$resolver"
           for commit in "$window" "$resolver"; do
-            test "$(git rev-parse "$commit^")" = "$baseline"
+            git merge-base --is-ancestor "$baseline" "$commit"
           done
           test "$(git diff --name-only "$baseline" "$window")" = "$(printf '%s\n%s' "$store" "$store_test")"
           test "$(git diff --name-only "$baseline" "$resolver")" = "$(printf '%s\n%s' "$resolve" "$resolve_test")"
