@@ -148,7 +148,8 @@ internal fun ContactsScreen(
     var deletingContact by remember(state) { mutableStateOf<ContactPreview?>(null) }
     var sharingContact by remember(state) { mutableStateOf<ContactPreview?>(null) }
     var query by rememberSaveable(accountId) { mutableStateOf("") }
-    var showAddDialog by rememberSaveable(accountId) { mutableStateOf(false) }
+    // The form's unsaved values are also local; never resurrect a blank editor across session replacement/recreation.
+    var showAddDialog by remember(state) { mutableStateOf(false) }
     val coveredByOverlay = com.beykus.beygram.LocalMainTabsCovered.current
     LaunchedEffect(coveredByOverlay) {
         if (coveredByOverlay) {
