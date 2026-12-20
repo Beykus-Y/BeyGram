@@ -142,29 +142,42 @@ class AdvancedMusicRepeatReadBaselineTest {
             compose.onNodeWithText("Music outside viewport").assertIsDisplayed()
             providerEntry()
 
-            // The real rail intentionally ignores clicks on clipped tabs. Reveal Telegram before invoking its action.
-            val rail = compose.onNodeWithTag("advanced_music_sources")
-            val scroll = rail.fetchSemanticsNode().config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange)
-            val railOffset = scroll?.let { it.value() } ?: 0f
-            if (railOffset > 0f) rail.performSemanticsAction(SemanticsActions.ScrollBy) { it(-500f, 0f) }
-            val telegramTab = compose.onNodeWithTag("advanced_music_source_telegram")
-            telegramTab.assertIsDisplayed().performClick()
-            telegramTab.assertIsSelected()
+            fun selectSource(source: MusicHomeSource) {
+                // In this fixture both Telegram and Yandex are at the leading end of the rail.
+                // Reveal them before clicking: clipped tabs intentionally ignore clicks.
+                val rail = compose.onNodeWithTag("advanced_music_sources")
+                val scroll = rail.fetchSemanticsNode().config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange)
+                if (scroll != null && scroll.value() > 0f) {
+                    rail.performSemanticsAction(SemanticsActions.ScrollBy) { it(-500f, 0f) }
+                }
+                val tab = compose.onNodeWithTag("advanced_music_source_${source.storageKey}")
+                tab.assertIsDisplayed().performClick()
+                tab.assertIsSelected()
+            }
+            selectSource(MusicHomeSource.Telegram)
             compose.onNodeWithText("Offline Yandex shelf").assertDoesNotExist()
             val downloaded = app.getString(R.string.music_section_downloaded)
             compose.onNodeWithText(downloaded).assertIsDisplayed()
             // Explicitly settle composition/host work before observing the effect rather than waiting on a counter alone.
             compose.waitForIdle()
-            println("MUSIC_REPEAT_TRANSITION selected=telegram railOffsetBeforeClick=$railOffset lookups=${lookups.toList()}")
             compose.waitUntil(10_000) { lookups.size >= 4 }
             compose.runOnIdle { assertEquals(listOf(101L, 102L, 103L, 104L), lookups.toList().sorted()) }
             compose.onNode(hasText(downloaded) and hasText("3")).assertIsDisplayed()
 
-            // The currently shown Telegram count still tracks live file eviction and download completion.
+            // A source round trip stays inside this mounted screen. Evict a file while Telegram is hidden.
+            selectSource(MusicHomeSource.Provider)
+            compose.onNodeWithText("Offline Yandex shelf").assertIsDisplayed()
+            compose.onNodeWithText(downloaded).assertDoesNotExist()
             compose.runOnIdle {
                 files.getValue(103).value = MediaFileState(103)
+                assertEquals("Leaving Telegram does not query messages", 4, lookups.size)
             }
+            selectSource(MusicHomeSource.Telegram)
+            compose.onNodeWithText("Offline Yandex shelf").assertDoesNotExist()
             compose.onNode(hasText(downloaded) and hasText("2")).assertIsDisplayed()
+            compose.runOnIdle { assertEquals("Returning to Telegram does not query messages again", 4, lookups.size) }
+
+            // The same observer also tracks completion while Telegram is shown.
             compose.runOnIdle {
                 files.getValue(103).value = MediaFileState(103, localPath = app.cacheDir.resolve("offline-103.mp3").path)
             }
@@ -176,7 +189,8 @@ class AdvancedMusicRepeatReadBaselineTest {
             compose.onNodeWithText("Offline track 104").assertDoesNotExist()
             compose.runOnIdle { assertEquals(listOf(MusicCollectionKind.Downloaded.id), routes.toList()) }
             println("MUSIC_REPEAT_PROOF real_advanced_screen provider_cold=0 provider_warm=0 " +
-                "telegram_transition=4 downloaded_count=3/2/3 downloaded_route_and_filter=ok")
+                "telegram_first=4 telegram_yandex_telegram_additional=0 " +
+                "downloaded_count=3/2/3 downloaded_route_and_filter=ok")
         } catch (failure: Throwable) {
             println("MUSIC_REPEAT_DIAGNOSTIC active=${library.activeAccountId} ready=${library.isLoaded.value} " +
                 "origins=${library.library.value.favorites?.tracks.orEmpty().map { it.origin?.messageId }} lookups=${lookups.toList()}")

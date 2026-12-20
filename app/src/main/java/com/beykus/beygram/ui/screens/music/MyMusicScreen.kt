@@ -45,8 +45,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -118,7 +120,7 @@ internal fun MyMusicScreen(
     previewProviderHosts: AdvancedMusicPreviewHosts? = null,
 ) {
     if (MusicHomeModeStore.observe() == MusicHomeMode.Simple) {
-        androidx.compose.runtime.key(accountId) {
+        key(accountId) {
             SimpleMusicDestination(accountId, telegram, onBack,
                 onOpenSettings, onOpenPlaylist, miniPlayerBottomInset)
         }
@@ -164,12 +166,17 @@ internal fun MyMusicScreen(
     }
     val providerAccount = providerHost?.rememberLibraryAccount()
     val providerTab = shownSource != MusicHomeSource.Telegram && providerHost != null
-    // Only the Telegram shelf displays this count. Don't resolve its messages while another source is open.
-    val downloaded = if (!providerTab) {
-        val candidates = remember(library, nowMs) {
-            library?.let { MusicCollectionKind.Downloaded.baseTracks(it, nowMs) }.orEmpty()
+    // Start for the first Telegram visit, then keep file observation alive across source switches.
+    // Leaving this screen or changing its account/repository drops the observation.
+    val hasShownTelegram = remember(telegram, accountId) { mutableStateOf(false) }
+    if (!providerTab) SideEffect { hasShownTelegram.value = true }
+    val downloaded = if (!providerTab || hasShownTelegram.value) {
+        key(telegram, accountId) {
+            val candidates = remember(library, nowMs) {
+                library?.let { MusicCollectionKind.Downloaded.baseTracks(it, nowMs) }.orEmpty()
+            }
+            rememberDownloadedTracks(telegram, accountId, candidates)
         }
-        rememberDownloadedTracks(telegram, accountId, candidates)
     } else null
     val refreshing = providerHost?.isRefreshing() == true
     val allTelegramTracks = remember(favorites, recent) {
