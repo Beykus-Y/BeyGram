@@ -31,12 +31,17 @@ import com.beykus.beygram.R
 import com.beykus.beygram.data.music.provider.ProviderArtwork
 import com.beykus.beygram.data.music.provider.ProviderCovers
 import com.beykus.beygram.data.music.provider.ProviderPlaylist
+import com.beykus.beygram.data.music.provider.ProviderSource
 import com.beykus.beygram.data.music.provider.ProviderSpecialAudio
 import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderWaves
 import com.beykus.beygram.playback.ProviderPreview
 import com.beykus.beygram.playback.ProviderPreviewState
 import com.beykus.beygram.playback.KaraokePlayback
+import com.beykus.beygram.playback.LocalPlaybackAccountId
+import com.beykus.beygram.playback.PlaybackEngine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * The cached file of a source cover, or null while it downloads or when there is none. A cover this process already
@@ -127,15 +132,34 @@ internal fun ProviderTrackMenuItems(
     val liked = likes[track.trackId] ?: track.liked ?: false.takeIf { listKnown }
     val failed = stringResource(R.string.music_provider_like_failed)
     val chooser = stringResource(R.string.music_provider_share_link)
-    if (showPlayNext && track.isAvailable) BeyGramPopoverItem(
+    val soundCloud = track.source == ProviderSource.SoundCloud
+    val owner = LocalPlaybackAccountId.current
+    fun soundCloudQueueGeneration() = PlaybackEngine.queueGeneration.takeIf {
+        PlaybackEngine.canQueueSoundCloudNextFromUi(track.key, owner)
+    }
+    val menuGeneration = if (showPlayNext && track.isAvailable && soundCloud) {
+        val availability = remember(track.key, owner) {
+            PlaybackEngine.state.map { soundCloudQueueGeneration() }.distinctUntilChanged()
+        }
+        val generation by availability.collectAsStateWithLifecycle(initialValue = soundCloudQueueGeneration())
+        generation
+    } else null
+    if (showPlayNext && track.isAvailable && (!soundCloud || menuGeneration != null)) BeyGramPopoverItem(
         text = stringResource(R.string.queue_play_next),
         leadingIcon = { Icon(Icons.Rounded.QueueMusic, null, tint = palette.textSecondary) },
         onClick = {
             onDismiss()
-            ProviderTracks.playNext(context, track)
+            if (!soundCloud) {
+                ProviderTracks.playNext(context, track)
+            } else if (menuGeneration != null && PlaybackEngine.queueSoundCloudNextFromUi(track, owner, menuGeneration)) {
+                ProviderArtwork.watch(context)
+            } else {
+                // A stale menu callback never starts playback or edits a replacement queue.
+                Toast.makeText(context, R.string.music_unavailable, Toast.LENGTH_SHORT).show()
+            }
         }
     )
-    if (showLike && liked != null) BeyGramPopoverItem(
+    if (showLike && liked != null && track.source == com.beykus.beygram.data.music.provider.ProviderSource.Yandex) BeyGramPopoverItem(
         text = stringResource(if (liked) R.string.music_provider_unlike else R.string.music_provider_like),
         leadingIcon = {
             Icon(
@@ -152,8 +176,9 @@ internal fun ProviderTrackMenuItems(
             }
         }
     )
+    val isYandexTrack = track.source == com.beykus.beygram.data.music.provider.ProviderSource.Yandex
     val startWave = ProviderWaves.fromTrack
-    if (startWave != null && track.isAvailable) BeyGramPopoverItem(
+    if (isYandexTrack && startWave != null && track.isAvailable) BeyGramPopoverItem(
         text = stringResource(R.string.music_provider_wave_track),
         leadingIcon = { Icon(Icons.Rounded.Radio, null, tint = palette.textSecondary) },
         onClick = {
@@ -186,7 +211,7 @@ internal fun ProviderTrackMenuItems(
         )
     }
     val startArtistWave = ProviderWaves.fromArtist
-    if (startArtistWave != null && track.isAvailable) track.artistRefs.forEach { ref ->
+    if (isYandexTrack && startArtistWave != null && track.isAvailable) track.artistRefs.forEach { ref ->
         val label = if (track.artistRefs.size == 1) {
             stringResource(R.string.music_provider_wave_artist)
         } else {

@@ -1,7 +1,6 @@
 package com.beykus.beygram.ui.screens.chat
 
 import android.content.Context
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,7 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -137,16 +136,27 @@ internal fun ChatTimelineList(
     }
     val showParticipants: ((Long, ReactionOption) -> Unit)? =
         if (chat.isSecret || chat.hasProtectedContent) null else { messageId, option -> participants = messageId to option }
+    val emptyHistory = !history.isLoading && !history.hasOlderMessages && messages.isEmpty() && history.error == null
+    val hasHistoryAccessory = history.error != null || history.isLoading || emptyHistory
     CompositionLocalProvider(LocalReactionFlight provides reactionFlight) {
     LazyColumn(
         state = listState,
         reverseLayout = true,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = metrics.listPadding + chromeTopPad, bottom = metrics.listPadding + chromeBottomPad),
-        verticalArrangement = Arrangement.spacedBy(metrics.itemSpacing)
     ) {
-        items(messageListItems, key = { it.key }, contentType = { chatListContentType(it) }) { listItem ->
-            ChatScreenColumn(Modifier.fillMaxWidth()) {
+        itemsIndexed(messageListItems, key = { _, row -> row.key }, contentType = { _, row -> chatListContentType(row) }) { index, listItem ->
+            val older = messageListItems.getOrNull(index + 1)
+            val newerMessage = listItem.messages.singleOrNull()
+            val olderMessage = older?.messages?.singleOrNull()
+            val cadence = if (newerMessage == null || olderMessage == null) ChatEditorialCadence.Neutral else {
+                val boundary = daySeparators.containsKey(listItem.key) || feedTopicHeaders.containsKey(listItem.key) ||
+                    listItem.unreadSeparator || older?.unreadSeparator != false
+                chatEditorialCadence(newerMessage, olderMessage, boundary)
+            }
+            // Reverse layout: use the row's top edge for its older neighbor; do not change keys or indices.
+            val gap = if (older != null || hasHistoryAccessory) chatEditorialGap(metrics.itemSpacing, cadence) else 0.dp
+            ChatScreenColumn(Modifier.fillMaxWidth().padding(top = gap)) {
                 daySeparators[listItem.key]?.let { ChatHistoryDateSeparator(it) }
                 feedTopicHeaders[listItem.key]?.let { topicId ->
                     ForumFeedTopicHeader(
@@ -159,7 +169,7 @@ internal fun ChatTimelineList(
                     )
                 }
                 if (listItem.unreadSeparator) {
-                    UnreadMessagesSeparator()
+                    UnreadMessagesSeparator(contrastBacked = true)
                 } else if (listItem.pendingVideoNote != null) {
                     PendingVideoNoteBubble(listItem.pendingVideoNote)
                 } else if (listItem.mediaAlbumId != 0L) {
@@ -490,7 +500,10 @@ internal fun ChatTimelineList(
         }
         history.error?.let { historyError ->
             item(key = "history_error") {
-                Column(Modifier.fillMaxWidth().errorAnnouncement(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = if (history.isLoading) metrics.itemSpacing else 0.dp).errorAnnouncement(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(historyError.resolve(), color = palette.warningText, modifier = Modifier.padding(8.dp))
                     TextButton(onClick = { if (forumTopicId > 0L) conversation.loadOlderForumTopicMessages(chat.id, forumTopicId) else conversation.loadOlderMessages(chat.id) }) {
                         Text(stringResource(R.string.common_retry))
@@ -505,7 +518,7 @@ internal fun ChatTimelineList(
                     modifier = Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center
                 )
             }
-        } else if (!history.hasOlderMessages && messages.isEmpty() && history.error == null) {
+        } else if (emptyHistory) {
             item(key = "history_empty") {
                 Text(stringResource(R.string.chat_history_empty), color = palette.textSecondary, modifier = Modifier.padding(8.dp))
             }

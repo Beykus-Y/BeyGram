@@ -1,0 +1,25 @@
+<resources>
+    <string name="simple_home_empty">What shall we play?</string>
+    <string name="simple_home_empty_hint">Recent tracks, saved music and previously opened selections will appear here. Search for a track to get started.</string>
+    <string name="simple_home_play">Play</string>
+    <string name="simple_home_search_external">Search on %1$s</string>
+    <string name="simple_home_search_partial">Some catalogs are unavailable. You can still play the results shown.</string>
+    <string name="simple_home_search_empty">No matches yet.</string>
+    <string name="simple_home_simple">Music home: Simple</string>
+    <string name="simple_home_advanced">Music home: Advanced</string>
+    <string name="simple_home_feature">START LISTENING</string>
+    <string name="simple_home_now">Now playing</string>
+    <string name="simple_home_find">Find a track</string>
+    <string name="simple_home_play_track">Play this track</string>
+    <string name="simple_home_resume">Resume track</string>
+    <string name="simple_home_pause">Pause track</string>
+    <string name="simple_home_loading_track">Loading track…</string>
+    <string name="simple_home_retry_track">Try again</string>
+    <string name="simple_home_play_failed">Could not play this track</string>
+    <string name="simple_home_artist_hint">Unknown artist</string>
+    <string name="simple_home_named_action">%1$s: %2$s</string>
+    <string name="simple_home_more">More to listen to</string>
+    <string name="simple_home_in_player">In the player</string>
+    <string name="simple_home_known_artists">More from these artists</string>
+    <string name="simple_home_wave_source">Yandex Music</string>
+</resources>

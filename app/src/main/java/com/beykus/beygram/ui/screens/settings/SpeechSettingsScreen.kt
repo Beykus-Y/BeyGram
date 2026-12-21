@@ -65,7 +65,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
-internal fun SpeechSettingsScreen(onBack: () -> Unit) {
+internal fun SpeechSettingsScreen(onBack: () -> Unit, openLanguageOnEntry: Boolean = false, secure: Boolean = false) {
     val context = LocalContext.current
     val service = remember(context) { SpeechService.get(context) }
     val settings by service.settings.settings.collectAsStateWithLifecycle()
@@ -119,6 +119,8 @@ internal fun SpeechSettingsScreen(onBack: () -> Unit) {
         onLanguage = { value -> service.settings.update { it.copy(language = value) } },
         onModel = ::changeModel,
         onCancel = { job?.cancel() },
+        openLanguageOnEntry = openLanguageOnEntry,
+        secure = secure,
     )
 }
 
@@ -141,18 +143,21 @@ internal fun SpeechSettingsContent(
     onHighlight: (Boolean) -> Unit = {},
     onDictation: (Boolean) -> Unit = {},
     onMusicVoiceCommands: ((Boolean) -> Unit)? = null,
+    openLanguageOnEntry: Boolean = false,
+    secure: Boolean = false,
 ) {
     val design = LocalDesignSystem.current
     val palette = beyGramPalette()
     val locale = LocalContext.current.resources.configuration.locales[0]
     fun languageName(code: String): String = Locale.forLanguageTag(code).getDisplayLanguage(locale)
         .replaceFirstChar { it.titlecase(locale) }
-    var chooseLanguage by rememberSaveable { mutableStateOf(false) }
+    var chooseLanguage by rememberSaveable { mutableStateOf(openLanguageOnEntry) }
     var chosenCode by rememberSaveable(settings.language.code) { mutableStateOf(settings.language.code) }
     if (chooseLanguage) {
         val codes = models.flatMap { it.languages }.distinct().sortedBy(::languageName)
         BeyGramDialog(
             title = stringResource(R.string.bg_speech_language),
+            secure = secure,
             onDismissRequest = { chooseLanguage = false },
             confirmText = stringResource(R.string.search_filter_apply),
             onConfirm = {

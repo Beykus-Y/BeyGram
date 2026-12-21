@@ -232,7 +232,7 @@ internal fun GiftDetailSheet(
 
                 if (loadUpgradeExamples != null && target is GiftDetailTarget.Received) {
                     target.gift.upgradeExampleId(isSelf = true)?.let { giftId ->
-                        GiftUpgradeExamplesSection(giftId, loadUpgradeExamples)
+                        GiftUpgradeExamplesSection(giftId, target.gift.id, loadUpgradeExamples)
                     }
                 }
 

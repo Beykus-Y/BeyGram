@@ -17,6 +17,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
+/** A prepared request never adopts the account generation that replaced its originating login. */
+internal fun bindYandexWaveStartGeneration(current: Long?, expected: Long?): Long? =
+    current?.takeIf { expected == null || it == expected }
+
 /** Opens a «Моя волна» for some seeds (the personal wave, or one track) and plays it. */
 internal object YandexWaveLauncher {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -30,7 +34,7 @@ internal object YandexWaveLauncher {
     private var activeRadio: PlaybackRadio? = null
 
     /** A session whose requests run only under [generation], the sign-in the wave started under; the provider checks it under its lock. */
-    private fun openSession(
+    internal fun openSession(
         provider: YandexMusicProvider,
         generation: Long,
         seeds: List<String>,
@@ -106,14 +110,21 @@ internal object YandexWaveLauncher {
         onDone: (MusicProviderFailure?) -> Unit,
         /** Position of [startTrack] when it is already playing: the wave takes over there and the track is not restarted. */
         keepPositionMs: Long? = null,
+        /** Required when the caller prepared its seeds against a specific sign-in. */
+        expectedGeneration: Long? = null,
     ) {
-        val app = context.applicationContext
-        val generation = provider.accountGeneration()
+        val generation = bindYandexWaveStartGeneration(provider.accountGeneration(), expectedGeneration)
         if (generation == null) {
             onDone(MusicProviderFailure.NotSignedIn)
             return
         }
+        val app = context.applicationContext
         scope.launch {
+            if (expectedGeneration != null && !isCurrent()) {
+                onDone(null)
+                return@launch
+            }
+            // Capture the same pinned generation under the provider lock at waveStart; never recapture here.
             val session = openSession(provider, generation, seeds, emptyList())
             when (val first = session.first()) {
                 is ProviderResult.Failure -> onDone(first.failure)

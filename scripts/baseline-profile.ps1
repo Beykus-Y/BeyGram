@@ -36,16 +36,21 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $appDir = Join-Path $projectRoot 'app'
 $destination = Join-Path $appDir 'src/main/baseline-prof.txt'
 $variant = "${Flavor}Benchmark"
-$outputRoot = Join-Path $projectRoot "macrobenchmark/build/outputs/androidTest-results/connected"
+$outputRoots = @(
+    (Join-Path $projectRoot 'macrobenchmark/build/outputs/connected_android_test_additional_output'),
+    (Join-Path $projectRoot 'macrobenchmark/build/outputs/androidTest-results/connected')
+)
 
 function Assert-BaselineProfileInApk([string]$Path) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [System.IO.Compression.ZipFile]::OpenRead($Path)
     try {
-        $entry = $zip.Entries | Where-Object { $_.FullName -eq 'assets/dexopt/baseline.prof' }
-        if (-not $entry) { throw "No assets/dexopt/baseline.prof in $Path" }
-        if ($entry.Length -le 0) { throw "assets/dexopt/baseline.prof in $Path is empty" }
-        Write-Host "OK: baseline profile is packaged in $Path ($($entry.Length) bytes)."
+        foreach ($name in @('assets/dexopt/baseline.prof', 'assets/dexopt/baseline.profm')) {
+            $entry = $zip.GetEntry($name)
+            if (-not $entry -or $entry.Length -le 0) { throw "Missing or empty $name in $Path" }
+            Write-Host "OK: $name in $Path ($($entry.Length) bytes)."
+        }
+        Write-Host 'Presence may come from library rules; verify generated app methods with SDK profgen.'
     } finally {
         $zip.Dispose()
     }
@@ -69,30 +74,41 @@ if (-not $env:JAVA_HOME) {
     if (Test-Path -LiteralPath $jbr) { $env:JAVA_HOME = $jbr }
 }
 
-$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
-if (-not (Test-Path -LiteralPath $adb)) { throw "adb not found at $adb" }
+$adb = (Get-Command adb -CommandType Application -ErrorAction SilentlyContinue).Source
+if (-not $adb) {
+    $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
+    if (-not $sdk -and ($IsWindows -or $env:OS -eq 'Windows_NT') -and $env:LOCALAPPDATA) {
+        $sdk = Join-Path $env:LOCALAPPDATA 'Android/Sdk'
+    }
+    if ($sdk) {
+        $adbName = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'adb.exe' } else { 'adb' }
+        $adb = Join-Path $sdk "platform-tools/$adbName"
+    }
+}
+if (-not $adb -or -not (Test-Path -LiteralPath $adb)) { throw 'adb not found in PATH or Android SDK.' }
 
-$devices = & $adb devices | Select-String -Pattern '\sdevice$' | ForEach-Object { ($_ -split '\s+')[0] }
-if ($Serial) { $devices = @($devices | Where-Object { $_ -eq $Serial }) }
-if ($devices.Count -ne 1) {
-    throw "Connect exactly one physical device (found: $($devices -join ', ')). Use -Serial to choose one."
+# Gradle may discover every device. Validate the sole serial instead of filtering the list in this script.
+$devices = @(& $adb devices | Select-String -Pattern '\sdevice$' | ForEach-Object { ($_ -split '\s+')[0] })
+if ($devices.Count -ne 1 -or ($Serial -and $devices[0] -ne $Serial) -or $devices[0] -match '^emulator-') {
+    throw 'The signed-in generator requires exactly one approved physical test device. See docs for the offline emulator fixture.'
 }
 Write-Host "Target device: $($devices[0])"
-
-# Anything older than this belongs to a previous run (possibly of another flavour) and must not be copied.
-$startedAt = Get-Date
+$targetPackage = if ($Flavor -eq 'dev') { 'com.beykus.beygram.dev.benchmark' } else { 'com.beykus.beygram.benchmark' }
+$startedAt = [DateTime]::UtcNow
 & $gradlew ":macrobenchmark:connected${gradeFlavor}BenchmarkAndroidTest" `
-    "-Pandroid.testInstrumentationRunnerArguments.class=com.beykus.beygram.macrobenchmark.BaselineProfileGenerator" `
+    '-Pandroid.testInstrumentationRunnerArguments.class=com.beykus.beygram.macrobenchmark.BaselineProfileGenerator#generateBaselineProfile' `
+    "-Pandroid.testInstrumentationRunnerArguments.targetPackage=$targetPackage" `
     '--console=plain'
 if ($LASTEXITCODE -ne 0) { throw "Baseline Profile generation failed (gradle exit $LASTEXITCODE)." }
 
-$generated = Get-ChildItem -Path $outputRoot -Recurse -Filter 'baseline-prof.txt' -ErrorAction SilentlyContinue |
-    Where-Object { $_.LastWriteTime -gt $startedAt.AddMinutes(-1) } |
-    Where-Object { $_.FullName -match [regex]::Escape($variant) } |
-    Sort-Object LastWriteTime -Descending |
+# Only the freshly generated signed-in result can be promoted by this script.
+$generated = Get-ChildItem -Path $outputRoots -Recurse -Filter '*baseline-prof.txt' -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTimeUtc -ge $startedAt } |
+    Where-Object { $_.FullName -match [regex]::Escape($variant) -and $_.Name -notmatch 'synthetic-chat' } |
+    Sort-Object LastWriteTimeUtc -Descending |
     Select-Object -First 1
 if (-not $generated) {
-    throw "No baseline-prof.txt for $variant was produced by this run under $outputRoot. Nothing was copied."
+    throw "No fresh signed-in baseline profile found for $variant. Nothing was copied."
 }
 
 $lines = (Get-Content -LiteralPath $generated.FullName | Where-Object { $_.Trim().Length -gt 0 }).Count

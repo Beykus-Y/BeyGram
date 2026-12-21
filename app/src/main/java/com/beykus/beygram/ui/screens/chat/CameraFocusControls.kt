@@ -56,6 +56,8 @@ import com.beykus.beygram.ui.design.LocalDesignSystem
 import com.beykus.beygram.ui.design.styledShape
 import com.beykus.beygram.ui.motion.MotionToken
 import com.beykus.beygram.ui.motion.rememberMotionSpec
+import com.beykus.beygram.data.media.cameraExposureProgressIndex
+import com.beykus.beygram.data.media.cameraExposureProgressSteps
 import kotlin.math.roundToInt
 
 internal enum class CameraFocusStatus { Pending, Focused, Metered, Unfocused }
@@ -272,11 +274,12 @@ internal fun CameraFocusControls(
                                 progressBarRangeInfo = ProgressBarRangeInfo(
                                     exposure.index.toFloat(),
                                     exposure.range.first.toFloat()..exposure.range.last.toFloat(),
-                                    (exposure.range.last - exposure.range.first - 1).coerceAtLeast(0)
+                                    cameraExposureProgressSteps(exposure.range)
                                 )
                                 setProgress { requested ->
-                                    onExposureChange(requested.roundToInt().coerceIn(exposure.range))
-                                    true
+                                    val value = cameraExposureProgressIndex(requested, exposure.range)
+                                    if (value != null) onExposureChange(value)
+                                    value != null
                                 }
                             }
                             .pointerInput(exposure.range, trackTop, trackBottom) {
@@ -284,8 +287,9 @@ internal fun CameraFocusControls(
                                     val top = trackTop.coerceAtMost(size.height / 2f)
                                     val bottom = (size.height - trackBottom).coerceAtLeast(top)
                                     val fraction = ((bottom - y) / (bottom - top).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                    val value = exposure.range.first + fraction * (exposure.range.last - exposure.range.first)
-                                    onExposureChange(value.roundToInt())
+                                    val span = exposure.range.last.toDouble() - exposure.range.first
+                                    val value = exposure.range.first + fraction * span
+                                    cameraExposureProgressIndex(value.toFloat(), exposure.range)?.let(onExposureChange)
                                 }
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -309,8 +313,8 @@ internal fun CameraFocusControls(
                             val centerX = size.width / 2f
                             val top = trackTop.coerceAtMost(size.height / 2f)
                             val bottom = (size.height - trackBottom).coerceAtLeast(top)
-                            val fraction = (exposure.index - exposure.range.first).toFloat() /
-                                (exposure.range.last - exposure.range.first).toFloat()
+                            val fraction = ((exposure.index.toDouble() - exposure.range.first) /
+                                (exposure.range.last.toDouble() - exposure.range.first)).toFloat()
                             val thumbY = bottom - fraction * (bottom - top)
                             val centerY = (top + bottom) / 2f
                             drawLine(trackColor, Offset(centerX, top), Offset(centerX, bottom), 3.dp.toPx(), StrokeCap.Round)

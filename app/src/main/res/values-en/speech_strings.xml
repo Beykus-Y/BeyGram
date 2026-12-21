@@ -88,7 +88,6 @@
     <string name="bg_speech_model_unavailable_detail">Choose an available model or language in BG Speech settings.</string>
     <string name="bg_speech_edit_transcript">Edit transcript</string>
     <string name="bg_speech_review_transcript">Recognized text</string>
-    <string name="bg_speech_model_ready">Model ready</string>
     <string name="bg_speech_model_needs_download">Model download required</string>
     <string name="bg_speech_model_checking">Checking model…</string>
     <string name="bg_speech_draft_target_changed">The draft or reply changed. Your text and recording remain in this panel.</string>

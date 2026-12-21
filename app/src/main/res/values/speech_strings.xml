@@ -88,7 +88,6 @@
     <string name="bg_speech_model_unavailable_detail">Выберите доступную модель или язык в настройках BG Speech.</string>
     <string name="bg_speech_edit_transcript">Править текст</string>
     <string name="bg_speech_review_transcript">Распознанный текст</string>
-    <string name="bg_speech_model_ready">Модель готова</string>
     <string name="bg_speech_model_needs_download">Нужно скачать модель</string>
     <string name="bg_speech_model_checking">Проверяем модель…</string>
     <string name="bg_speech_draft_target_changed">Черновик или ответ изменился. Текст и запись сохранены в этой панели.</string>

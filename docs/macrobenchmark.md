@@ -117,7 +117,7 @@ debug с release; минимум 5 прогонов; чередование ва
 
 ## Baseline Profile
 
-Профиль генерируется только реальным прогоном на устройстве:
+Полный маршрут авторизованного приложения генерирует профиль только инструментальным прогоном на разрешённом тестовом устройстве:
 
 ```powershell
 ./scripts/baseline-profile.ps1 -Flavor dev
@@ -154,6 +154,37 @@ debug с release; минимум 5 прогонов; чередование ва
 
 `profileinstaller` уже подключён (`app/build.gradle.kts`), поэтому наличие файла в `app/src/main/` — единственное
 условие его установки при первом запуске.
+
+### Синтетический маршрут без аккаунта
+
+[AndroidX поддерживает сбор Baseline Profile на эмуляторе API 33+ без root](https://developer.android.com/topic/performance/baselineprofiles/create-baselineprofile).
+Это сбор правил ART, а **не измерение скорости**. Нужен один чистый временный AVD API 34+ в отдельном окружении
+ADB без других устройств, без аккаунтов, с отключённой сетью гостя **до установки**. Не используйте устройство
+владельца. Хост может скачивать зависимости; гостю Интернет не нужен. Устанавливается только изолированный
+`devBenchmark` с пустой конфигурацией сервисов:
+
+```bash
+./gradlew --no-configuration-cache \
+  -PallowMissingTelegramCredentials=true -PtelegramApiId=0 -PtelegramApiHash= -PdiagnosticsApiBaseUrl= \
+  :macrobenchmark:connectedDevBenchmarkAndroidTest \
+  '-Pandroid.testInstrumentationRunnerArguments.class=com.beykus.beygram.macrobenchmark.BaselineProfileGenerator#generateSyntheticChatProfile' \
+  '-Pandroid.testInstrumentationRunnerArguments.targetPackage=com.beykus.beygram.dev.benchmark' \
+  '-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile'
+```
+
+Активити из `app/src/devBenchmark` открывается только явно и только с системным разрешением
+`android.permission.DUMP` (вызов от shell). В нём 200 синтетических чатов и 500 текстовых сообщений через
+настоящие `ChatListItem` и `MessageBubble`; ни TDLib, ни реальных переписок или отправки. Генератор убеждается,
+что сдвинулись оба списка, чат открылся и возврат показывает список. Холодный старт авторизованного приложения,
+TDLib и медиа этот сценарий не покрывает. Правила fixture исключаются, startup profile не пишется,
+автокопирования в `app/src/main` нет.
+
+Сохраните `synthetic-chat-baseline-prof.txt` из выводов connected Android tests с SHA, SDK и вариантом APK.
+Соберите два одинаковых тестовых APK, с профилем и без него, не меняя параметры DEX/R8 или канал доставки.
+Запишите разницу размера APK и записи `assets/dexopt/baseline.prof` / `assets/dexopt/baseline.profm`; SDK
+`profgen dumpProfile` должен подтвердить правила общих методов BeyGram без fixture. Само наличие файлов не
+доказательство: Gradle может взять правила из зависимостей. Не публикуйте APK или профиль автоматически.
+Физические PSS и скорость не входят в этот прогон.
 
 ## Почему без Gradle-плагина `androidx.baselineprofile`
 

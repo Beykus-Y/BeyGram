@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.session.PlaybackState as PlatformPlaybackState
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -29,7 +30,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.FlagSet
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.beykus.beygram.diagnostics.SoundCloudPlaybackTicket
+import com.beykus.beygram.diagnostics.SoundCloudTraceBuffer.Phase
 import com.beykus.beygram.diagnostics.recordAppEvent
 import com.beykus.beygram.diagnostics.report.EventKind
 import com.beykus.beygram.diagnostics.report.Severity
@@ -44,6 +46,8 @@ import com.beykus.beygram.domain.model.AutoDownloadRequest
 import com.beykus.beygram.domain.model.MediaFileState
 import com.beykus.beygram.domain.model.MediaKind
 import com.beykus.beygram.data.yandex.WAVE_LAUNCH
+import com.beykus.beygram.data.music.provider.ProviderSource
+import com.beykus.beygram.data.music.provider.ProviderTrack
 import com.beykus.beygram.data.music.provider.ProviderTracks
 import com.beykus.beygram.media.bgmix.BgMixAudible
 import com.beykus.beygram.media.bgmix.BgMixNative
@@ -999,10 +1003,13 @@ object PlaybackEngine {
             target.getMediaItemAt(it).mediaId == current.systemMediaId
         } ?: return
         // During BG Mix ExoPlayer holds the placeholder; its metadata is what the notification and the lock screen show.
-        val replacement = if (bgMixActive()) placeholderItem(current) else mediaItemFor(current)
+        val existing = target.getMediaItemAt(index)
+        val replacement = if (bgMixActive()) placeholderItem(current) else mediaItemFor(current).let { updated ->
+            existing.soundCloudTicket?.let { updated.buildUpon().setTag(it).build() } ?: updated
+        }
         // Only the metadata changed. Media3 updates an item with the same address in place, so the playhead is not
         // touched: an explicit seek here would flush the decoder buffers and cause a glitch in a fresh track.
-        val existingUri = target.getMediaItemAt(index).localConfiguration?.uri
+        val existingUri = existing.localConfiguration?.uri
         val sameSource = existingUri == replacement.localConfiguration?.uri
         val position = target.currentPosition
         val wasPlaying = target.isPlaying
@@ -1028,7 +1035,7 @@ object PlaybackEngine {
         ensureCoexistence(context)
         val created = ExoPlayer.Builder(context.applicationContext)
             .setRenderersFactory(BgWaveRenderersFactory(context.applicationContext))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(PlaybackDataSourceFactory(context.applicationContext)))
+            .setMediaSourceFactory(PlaybackMediaSourceFactory(context))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ false
@@ -1069,7 +1076,20 @@ object PlaybackEngine {
                     _state.update { it.copy(intentPlaying = true) }
                     return
                 }
-                if (playbackState == Player.STATE_IDLE) prepare()
+                if (playbackState == Player.STATE_IDLE) {
+                    val selected = _state.value.item
+                    if (playerError != null && selected != null && isSoundCloudTrack(selected.key) &&
+                        currentMediaItem?.mediaId == selected.systemMediaId
+                    ) {
+                        // Start a new signed-link resolution, even if the failed media source survived in the timeline.
+                        val index = currentMediaItemIndex
+                        val positionMs = currentPosition.coerceAtLeast(0)
+                        replaceMediaItem(index, mediaItemFor(selected))
+                        seekTo(index, positionMs)
+                    }
+                    currentMediaItem?.soundCloudTicket?.tap()
+                    prepare()
+                }
                 if (playbackState == Player.STATE_ENDED) {
                     // Секретный файл после конца не повторяется ни кнопкой уведомления, ни мини-плеером.
                     if (_state.value.item?.systemPrivate == true) return
@@ -1647,6 +1667,7 @@ object PlaybackEngine {
         val requestedStart = (startPositionMs ?: 0L).coerceAtLeast(0L)
         val defer = shouldDeferGrowingSeek(item.growing, requestedStart)
         val mediaItems = resolvedQueue.map(::mediaItemFor)
+        if (autoPlay) mediaItems[queue.index].soundCloudTicket?.tap()
         target.setMediaItems(mediaItems, queue.index, if (defer) 0L else requestedStart)
         installShuffleOrder(target, resolvedQueue.size, currentIndex = queue.index)
         applyPlayerModes(target, music = true)
@@ -1731,7 +1752,8 @@ object PlaybackEngine {
         val resolved = resolvedItem(item)
         val requestedStart = (startPositionMs ?: 0L).coerceAtLeast(0L)
         val defer = shouldDeferGrowingSeek(resolved.growing, requestedStart)
-        target.setMediaItems(listOf(mediaItemFor(resolved)), 0, if (defer) 0L else requestedStart)
+        val mediaItem = mediaItemFor(resolved).also { it.soundCloudTicket?.tap() }
+        target.setMediaItems(listOf(mediaItem), 0, if (defer) 0L else requestedStart)
         applyPlayerModes(target, music = resolved.isMusic && !resolved.systemPrivate, speech = resolved.kind != MediaKind.Audio)
         applySpeed(target, resolved)
         updateWaveCaptureEligibility(resolved)
@@ -1911,7 +1933,12 @@ object PlaybackEngine {
         val needsSource = item.fileId != null || item.growing != null ||
             LazyTrackRegistry.isLazyKey(item.key) || !item.hasReadyLocalCopy ||
             BgVideoNoteFile.eligible(item)
-        val uri = if (needsSource) PlaybackSources.uri(mediaId) else Uri.fromFile(File(item.path))
+        val soundCloud = isSoundCloudTrack(item.key)
+        val uri = when {
+            soundCloud -> SOUND_CLOUD_STREAM_URI
+            needsSource -> PlaybackSources.uri(mediaId)
+            else -> Uri.fromFile(File(item.path))
+        }
         val mime = item.mimeType.ifBlank {
             when (item.kind) {
                 MediaKind.Audio -> "audio/mpeg"
@@ -1923,7 +1950,10 @@ object PlaybackEngine {
         return MediaItem.Builder()
             .setMediaId(mediaId)
             .setUri(uri)
-            .apply { if (mime.isNotBlank()) setMimeType(mime) }
+            .apply {
+                if (soundCloud) setTag(SoundCloudPlaybackTicket())
+                else if (mime.isNotBlank()) setMimeType(mime)
+            }
             .setMediaMetadata(
                 MediaMetadata.Builder().apply {
                     if (metadata.title.isNotBlank()) setTitle(metadata.title)
@@ -2228,6 +2258,33 @@ object PlaybackEngine {
     fun togglePlayPause() = togglePlayPause(fromForegroundUi = false)
 
     internal fun togglePlayPauseFromUi() = togglePlayPause(fromForegroundUi = true)
+
+    /**
+     * Resolve an explicit screen queue pick against the actual transport, not its last composed snapshot.
+     * On Main, a stale Pause cannot stop a replacement or restart the old item. An explicit Play
+     * is idempotent while its item is loading/playing, and may deliberately start the requested queue.
+     */
+    internal fun controlQueueItemFromUi(
+        context: Context,
+        items: List<PlaybackItem>,
+        index: Int,
+        source: PlaybackQueueSource,
+        pauseRequested: Boolean,
+    ) {
+        if (Looper.myLooper() != Looper.getMainLooper() || activeAccountId != source.accountId) return
+        val requested = items.getOrNull(index)?.takeIf { it.accountId == source.accountId } ?: return
+        val state = _state.value
+        val current = state.item
+        val matches = current != null && current.accountId == requested.accountId && current.key == requested.key
+        val wantsAudio = !state.ended && (state.intentPlaying || state.playing)
+        if (pauseRequested) {
+            if (matches && wantsAudio) togglePlayPause(fromForegroundUi = true)
+        } else if (matches) {
+            if (!wantsAudio) togglePlayPause(fromForegroundUi = true)
+        } else {
+            playQueue(context, items, index, source)
+        }
+    }
 
     private fun togglePlayPause(fromForegroundUi: Boolean) {
         clearHeadsetSpeechPause()
@@ -3066,6 +3123,7 @@ object PlaybackEngine {
      */
     private fun scheduleBgMixHandover(rejectedKey: String? = null) {
         cancelBgMixHandover()
+        if (_state.value.item?.let { isSoundCloudTrack(it.key) } == true) return
         val context = appContext ?: return
         BgMixSettingsStore.load(context)
         if (!BgMixSettingsStore.enabled.value) {
@@ -4093,6 +4151,30 @@ object PlaybackEngine {
         requestSilenceMeasurement()
     }
 
+    /** Only modify an existing, stable public-provider Media3 queue; never start or rebuild one from this menu. */
+    @OptIn(UnstableApi::class)
+    internal fun canQueueSoundCloudNextFromUi(key: String, expectedOwner: String): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper() || activeAccountId != expectedOwner || !isSoundCloudTrack(key)) return false
+        val state = _state.value
+        val current = state.item ?: return false
+        val target = exo ?: return false
+        return current.isMusic && !current.systemPrivate && current.key != key &&
+            current.accountId == LEGACY_PLAYBACK_ACCOUNT_ID && ProviderTracks.isProviderKey(current.key) &&
+            state.queue.getOrNull(state.queueIndex)?.key == current.key &&
+            target.currentMediaItemIndex == state.queueIndex && target.currentMediaItem?.mediaId == current.systemMediaId &&
+            !bgMixHandoverFading && !crossfader.isOverlapping() && canEditInPlace(target, state.queue.size)
+    }
+
+    internal fun queueSoundCloudNextFromUi(track: ProviderTrack, expectedOwner: String, expectedGeneration: Long): Boolean {
+        if (track.source != ProviderSource.SoundCloud || !track.isAvailable || expectedGeneration != queueGeneration ||
+            !canQueueSoundCloudNextFromUi(track.key, expectedOwner)
+        ) return false
+        // Unlike enqueue(), playNext() cannot start a new queue. The in-place guard also rules out its rebuild path.
+        ProviderTracks.remember(listOf(track))
+        playNext(ProviderTracks.playbackItem(track))
+        return true
+    }
+
     /** Inserts [item] after the current item and keeps the current position. */
     @OptIn(UnstableApi::class)
     fun playNext(item: PlaybackItem, source: PlaybackQueueSource? = null) {
@@ -4511,7 +4593,10 @@ object PlaybackEngine {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (bgMixActive()) return
             updateAudioSessionId()
-            if (playbackState == Player.STATE_READY) applyPendingStartFraction()
+            if (playbackState == Player.STATE_READY) {
+                exo?.currentMediaItem?.soundCloudTicket?.current?.step(Phase.Ready)
+                applyPendingStartFraction()
+            }
             val endedNow = playbackState == Player.STATE_ENDED
             _state.update {
                 it.copy(
@@ -4573,6 +4658,7 @@ object PlaybackEngine {
                             speed = speed,
                             ended = false,
                             failed = false,
+                            soundCloudFailure = null,
                             started = exo?.isPlaying == true,
                             isBuffering = exo?.playbackState == Player.STATE_BUFFERING,
                             intentPlaying = exo?.playWhenReady ?: it.intentPlaying
@@ -4605,8 +4691,12 @@ object PlaybackEngine {
             clearDeferredSeek()
             val target = exo
             val snapshot = _state.value
+            val cloudFailure = target?.currentMediaItem?.soundCloudTicket?.let { ticket ->
+                ticket.current?.playerFailure(soundCloudPlayerFailure(error.errorCode))
+                soundCloudPlaybackFailure(error)
+            }
             val musicQueue = snapshot.item?.let { it.isMusic && !it.systemPrivate } == true
-            if (musicQueue && target != null) {
+            if (musicQueue && target != null && cloudFailure == null) {
                 val kind = classifyPlaybackError(error)
                 val now = SystemClock.elapsedRealtime()
                 if (kind == PlaybackErrorKind.NetworkWait && networkWaitSince == 0L) networkWaitSince = now
@@ -4626,7 +4716,10 @@ object PlaybackEngine {
             networkWaitJob?.cancel()
             networkWaitSince = 0L
             _state.update {
-                it.copy(playing = false, intentPlaying = false, failed = true, waitingForNetwork = false, isBuffering = false)
+                it.copy(
+                    playing = false, intentPlaying = false, failed = true, waitingForNetwork = false, isBuffering = false,
+                    soundCloudFailure = cloudFailure,
+                )
                     .withTimelineNavigation(exo)
             }
             // Голосовое или кружок, которые не открылись, не должны оставить прерванную музыку навсегда на паузе.
@@ -4828,6 +4921,7 @@ object PlaybackEngine {
                 syncPosition()
                 settleFinishedDownload()
                 val target = exo ?: break
+                if (target.isPlaying) target.currentMediaItem?.soundCloudTicket?.current?.playingAt(target.currentPosition)
                 crossfader.watch(target)
                 measureBeforeTransition(target)
                 skipTrailingSilence(target)
@@ -4882,7 +4976,7 @@ object PlaybackEngine {
         val generation = queuePageGeneration
         val currentAccount = snapshot.item.accountId
         // Source tracks (such as «Моя волна») belong to no Telegram account, so the account switch check skips them.
-        val providerItem = snapshot.item.key.startsWith(com.beykus.beygram.data.music.provider.YANDEX_TRACK_KEY_PREFIX)
+        val providerItem = com.beykus.beygram.data.music.provider.ProviderTracks.isProviderKey(snapshot.item.key)
         _queuePageLoading.value = true
         queuePageJob = scope.launch {
             try {
@@ -5180,7 +5274,7 @@ object PlaybackEngine {
         return ExoPlayer.Builder(context)
             // Keep BgWaveHostTap fed solely by the primary player so the overlapping tail never double-pushes at 2x speed.
             .setRenderersFactory(BgWaveRenderersFactory(context, tapEnabled = false))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(PlaybackDataSourceFactory(context)))
+            .setMediaSourceFactory(PlaybackMediaSourceFactory(context))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ false

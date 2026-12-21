@@ -8,7 +8,7 @@
     <string name="wallpaper_dim">Затемнение</string>
     <string name="wallpaper_import_failed">Не удалось открыть это фото</string>
     <string name="wallpaper_curated_title">Узорные обои</string>
-    <string name="wallpaper_curated_subtitle">16 узоров, созданных для BeyGram. Оттенки подстраиваются под тему.</string>
+    <string name="wallpaper_curated_subtitle">Узоры BeyGram: %1$d. Оттенки подстраиваются под тему.</string>
     <string name="wallpaper_preview_input">Сообщение…</string>
     <string name="wallpaper_preset_lavender_flow">Лавандовые волны</string>
     <string name="wallpaper_preset_arctic_blue">Арктический лёд</string>

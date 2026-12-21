@@ -1,0 +1,25 @@
+<resources>
+    <string name="simple_home_empty">Что послушаем?</string>
+    <string name="simple_home_empty_hint">Здесь появятся недавние треки, сохранённая музыка и уже открытые подборки. Пока можно найти трек через поиск.</string>
+    <string name="simple_home_play">Слушать</string>
+    <string name="simple_home_search_external">Найти в %1$s</string>
+    <string name="simple_home_search_partial">Часть каталогов сейчас недоступна. Найденные треки можно слушать.</string>
+    <string name="simple_home_search_empty">Совпадений пока нет.</string>
+    <string name="simple_home_simple">Главная: простой режим</string>
+    <string name="simple_home_advanced">Главная: расширенный режим</string>
+    <string name="simple_home_feature">НАЧАТЬ ПРОСЛУШИВАНИЕ</string>
+    <string name="simple_home_now">Сейчас играет</string>
+    <string name="simple_home_find">Найти трек</string>
+    <string name="simple_home_play_track">Слушать трек</string>
+    <string name="simple_home_resume">Продолжить</string>
+    <string name="simple_home_pause">Пауза</string>
+    <string name="simple_home_loading_track">Загружаем трек…</string>
+    <string name="simple_home_retry_track">Повторить попытку</string>
+    <string name="simple_home_play_failed">Не удалось включить этот трек</string>
+    <string name="simple_home_artist_hint">Исполнитель не указан</string>
+    <string name="simple_home_named_action">%1$s: %2$s</string>
+    <string name="simple_home_more">Дальше послушать</string>
+    <string name="simple_home_in_player">Уже в плеере</string>
+    <string name="simple_home_known_artists">Ещё от этих исполнителей</string>
+    <string name="simple_home_wave_source">Яндекс Музыка</string>
+</resources>

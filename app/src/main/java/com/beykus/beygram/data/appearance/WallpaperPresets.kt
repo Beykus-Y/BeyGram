@@ -1,7 +1,7 @@
 package com.beykus.beygram.data.appearance
 
 /** Original, built-in wallpapers rendered entirely in Compose; no images or network requests. */
-enum class WallpaperMotif { Waves, Dots, Orbits, Doodles, Leaves, Arches, Grid, Confetti }
+enum class WallpaperMotif { Waves, Dots, Orbits, Doodles, Leaves, Arches, Grid, Confetti, Alpine, Silk, Aurora, Lagoon, Prism, DeepField }
 
 data class WallpaperPresetSpec(
     val id: String,
@@ -11,6 +11,11 @@ data class WallpaperPresetSpec(
     val lightInk: Int,
     val darkInk: Int
 ) {
+    val procedural: Boolean get() = when (motif) {
+        WallpaperMotif.Aurora, WallpaperMotif.Lagoon, WallpaperMotif.Prism, WallpaperMotif.DeepField -> true
+        else -> false
+    }
+
     init {
         require(lightColors.size == 3 && darkColors.size == 3)
     }
@@ -39,6 +44,18 @@ private fun spec(
 
 /** Stable identifiers are persisted via `ChatWallpaper.Preset`. Never reorder by changing the IDs. */
 val WallpaperPresets: List<WallpaperPresetSpec> = listOf(
+    spec("first-light", WallpaperMotif.Alpine,
+        0xFFAFBDFF, 0xFFFFDED0, 0xFFB7B6ED, 0xFF131736, 0xFF574063, 0xFF141634, 0xFF403681, 0xFFCAB6FF),
+    spec("silk-tide", WallpaperMotif.Silk,
+        0xFFD8FAEE, 0xFFBDEBF4, 0xFFE0DCFF, 0xFF091D2B, 0xFF103640, 0xFF211F43, 0xFF275691, 0xFF85F5E0),
+    spec("polar-lights", WallpaperMotif.Aurora,
+        0xFFE7E2FF, 0xFFBFCDF4, 0xFFF3D9EE, 0xFF0B1233, 0xFF203261, 0xFF130F30, 0xFF65F5D6, 0xFF63FFC2),
+    spec("lagoon", WallpaperMotif.Lagoon,
+        0xFFC8F1EC, 0xFF89D7DD, 0xFFACCAED, 0xFF042034, 0xFF0C4C62, 0xFF0C2343, 0xFFF8FFF8, 0xFF88EED8),
+    spec("prism-glass", WallpaperMotif.Prism,
+        0xFFE9E9FB, 0xFFD8E1F7, 0xFFEAD7EC, 0xFF0F112F, 0xFF21193F, 0xFF101A3A, 0xFFFFF1CB, 0xFFF9DBA2),
+    spec("deep-field", WallpaperMotif.DeepField,
+        0xFFDFE5F8, 0xFFCDD6EC, 0xFFEBDDED, 0xFF090E23, 0xFF171538, 0xFF101027, 0xFF5C579F, 0xFFC1FFF1),
     spec("lavender-flow", WallpaperMotif.Waves,
         0xFFF9F4FF, 0xFFF1E7FF, 0xFFE8E4FF, 0xFF18132B, 0xFF272040, 0xFF19172F, 0xFF6A4FBB, 0xFFC5ACFF),
     spec("arctic-blue", WallpaperMotif.Arches,

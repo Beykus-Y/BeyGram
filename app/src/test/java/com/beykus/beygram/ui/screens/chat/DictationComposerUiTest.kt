@@ -55,6 +55,18 @@ class DictationComposerUiTest {
     val rule = createComposeRule()
 
     @Test
+    fun speechSettingsRequireAnIdleSessionWithoutSetupOrPermissionHandoff() {
+        assertTrue(mayOpenDictationSettings(DictationUiState(), setupOpen = false, permissionPending = false))
+        for (phase in DictationPhase.entries - DictationPhase.Idle) {
+            assertEquals(phase.name, false, mayOpenDictationSettings(
+                DictationUiState(phase = phase, hasVoice = true), setupOpen = false, permissionPending = false,
+            ))
+        }
+        assertEquals(false, mayOpenDictationSettings(DictationUiState(), setupOpen = true, permissionPending = false))
+        assertEquals(false, mayOpenDictationSettings(DictationUiState(), setupOpen = false, permissionPending = true))
+    }
+
+    @Test
     fun sharedVoiceBackKeepsPausedTakeUnlessDiscardIsConfirmed() {
         val rawPcm = java.util.concurrent.atomic.AtomicReference<java.io.File?>()
         lateinit var session: DictationSession
@@ -93,7 +105,6 @@ class DictationComposerUiTest {
                 val headerBack = dictationBackNavigation(
                     dictation = ChatDictation(
                         ui = session.ui,
-                        start = null,
                         startVoiceNote = session::startVoiceNote,
                         pause = session::pause,
                         resume = session::resume,
@@ -155,7 +166,6 @@ class DictationComposerUiTest {
                 val chatBack = dictationBackNavigation(
                     dictation = ChatDictation(
                         ui = ui,
-                        start = null,
                         startVoiceNote = null,
                         pause = {},
                         resume = {},

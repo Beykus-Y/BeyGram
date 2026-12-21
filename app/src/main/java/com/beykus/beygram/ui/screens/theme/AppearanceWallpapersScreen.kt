@@ -1,5 +1,6 @@
 package com.beykus.beygram.ui.screens.theme
 
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -64,6 +65,7 @@ import com.beykus.beygram.data.appearance.WallpaperGradientChoices
 import com.beykus.beygram.data.appearance.WallpaperPresetSpec
 import com.beykus.beygram.data.appearance.WallpaperPresets
 import com.beykus.beygram.data.appearance.WallpaperSolidChoices
+import com.beykus.beygram.data.appearance.wallpaperPreset
 import com.beykus.beygram.ui.components.beyGramPalette
 import com.beykus.beygram.ui.screens.chat.PatternWallpaper
 import com.beykus.beygram.ui.theme.LocalBeyGramTokens
@@ -219,13 +221,20 @@ private fun PatternsSection(
             modifier = Modifier.padding(horizontal = 4.dp)
         )
         Text(
-            stringResource(R.string.wallpaper_curated_subtitle),
+            stringResource(R.string.wallpaper_curated_subtitle, WallpaperPresets.size),
             color = palette.textSecondary,
             fontSize = 12.sp,
             lineHeight = 17.sp,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
         if (selectedPreset != null) {
+            if (wallpaperPreset(selectedPreset.id)?.procedural == true) {
+                Text(
+                    stringResource(if (Build.VERSION.SDK_INT >= 33) R.string.wallpaper_live_hint else R.string.wallpaper_still_hint),
+                    color = palette.textSecondary, fontSize = 12.sp, lineHeight = 17.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
             AppearanceCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
                 AppearanceSliderRow(
                     title = stringResource(R.string.appearance_pattern_intensity),
