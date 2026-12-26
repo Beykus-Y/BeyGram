@@ -310,18 +310,27 @@ class FakeBenchmark {
         self.assertIn("generateBaselineProfile", source)
 
     def test_account_free_fixture_stays_in_dev_benchmark_and_shell_only(self):
-        component = "com.beykus.beygram.benchmarkfixture.ChatProfileFixtureActivity"
+        components = (
+            "com.beykus.beygram.benchmarkfixture.ChatProfileFixtureActivity",
+            "com.beykus.beygram.benchmarkfixture.ContactsTabBenchmarkActivity",
+        )
         app_src = ROOT / "app" / "src"
         fixture = ET.fromstring(_read(app_src / "devBenchmark" / "AndroidManifest.xml"))
         activities = fixture.findall("application/activity")
         namespace = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(1, len(activities))
-        self.assertEqual(component, activities[0].get(f"{namespace}name"))
-        self.assertEqual("android.permission.DUMP", activities[0].get(f"{namespace}permission"))
-        self.assertFalse(activities[0].findall("intent-filter"))
+        self.assertCountEqual(
+            components,
+            [activity.get(f"{namespace}name") for activity in activities],
+        )
+        self.assertFalse(fixture.findall("application/activity-alias"))
+        for activity in activities:
+            self.assertEqual("true", activity.get(f"{namespace}exported"))
+            self.assertEqual("android.permission.DUMP", activity.get(f"{namespace}permission"))
+            self.assertFalse(activity.findall("intent-filter"))
         for manifest in app_src.glob("*/AndroidManifest.xml"):
             if manifest.parent.name != "devBenchmark":
-                self.assertNotIn(component, _read(manifest))
+                for component in components:
+                    self.assertNotIn(component, _read(manifest))
 
     def test_synthetic_profile_is_not_a_startup_profile_or_auto_copied(self):
         source = _strip_comments(_read(MACROBENCHMARK_SRC / "BaselineProfileGenerator.kt"))
