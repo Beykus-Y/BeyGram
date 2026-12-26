@@ -1,0 +1,47 @@
+name: Runtime raw negative control (QA only)
+on:
+  pull_request:
+    branches: [DEV]
+
+permissions:
+  actions: read
+
+jobs:
+  negative-control:
+    if: github.head_ref == 'qa/perf-runtime-0090-paired' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Compare halves and odd-even samples of each unchanged process
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/compare-perf.py" <<'PY'
+          import csv, hashlib, io, json, math, sys, zipfile
+          expected, area=sys.argv[1:]
+          b=sys.stdin.buffer.read()
+          assert hashlib.sha256(b).hexdigest()==expected,(len(b),hashlib.sha256(b).hexdigest())
+          z=zipfile.ZipFile(io.BytesIO(b))
+          chosen={"window":{("window","80_0"),("window","80_40"),("window","80_79"),("window","5000_0"),("window","5000_2500"),("resolver","warm_same_80"),("resolver","warm_four_80")},
+          "resolver":{("resolver","warm_one_1"),("resolver","warm_four_80"),("resolver","warm_same_80"),("window","80_0"),("window","5000_4999")}}[area]
+          def pct(v,q):
+              return int(sorted(v)[math.ceil(len(v)*q)-1])
+          def split_metrics(v):
+              parts=[v[:len(v)//2], v[len(v)//2:],v[::2],v[1::2]]
+              return {f"p{int(q*100)}":{"whole":pct(v,q),"half":[pct(t,q) for t in parts[:2]],"odd_even":[pct(t,q) for t in parts[2:]]} for q in (0.50,0.95)}
+          for key in sorted(chosen):
+              obs={}
+              for arm in ("A0","A1","B0","B1"):
+                  f=next(n for n in z.namelist() if n.endswith("/"+arm+"/samples.csv") or n==arm+"/samples.csv")
+                  with z.open(f) as stream:
+                      rows=sorted((int(s),int(elapsed)) for _,k,c,s,elapsed,*_ in csv.reader(io.TextIOWrapper(stream)) if (k,c)==key)
+                  assert [i for i,_ in rows]==list(range(64 if key[0]=="resolver" else 128))
+                  obs[arm]=split_metrics([x for _,x in rows])
+              print("NEGATIVE_CONTROL",area,"/".join(key),json.dumps(obs,separators=(",",":")))
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17305406384/zip" \
+            | python3 "$RUNNER_TEMP/compare-perf.py" da7b891aacf552f32d1e8d23c6225b5040b31ec670d1bc4f915071e213d5c893 window
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17304573847/zip" \
+            | python3 "$RUNNER_TEMP/compare-perf.py" f8d9a7c81026f04c461f88ac97cfef384fcc77bda2e65874b40cc1a75e006c02 resolver
