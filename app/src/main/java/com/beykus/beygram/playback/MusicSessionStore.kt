@@ -1,6 +1,7 @@
 package com.beykus.beygram.playback
 
 import android.content.Context
+import java.util.RandomAccess
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,7 +30,7 @@ internal fun saveableMusicSession(state: PlaybackState, accountId: String): Save
     if (originalIndex < 0) return null
     val from = (originalIndex - MAX_RESTORED_MUSIC_ITEMS / 2).coerceAtLeast(0)
         .coerceAtMost((queue.size - MAX_RESTORED_MUSIC_ITEMS).coerceAtLeast(0))
-    val eligible = queue.drop(from).take(MAX_RESTORED_MUSIC_ITEMS)
+    val eligible = sessionQueueWindow(queue, from)
     if (eligible.any { it.systemPrivate || !it.isMusic || it.accountId != accountId ||
             it.origin == null || it.origin.accountId != accountId
         }) return null
@@ -41,6 +42,17 @@ internal fun saveableMusicSession(state: PlaybackState, accountId: String): Save
         shuffle = state.shuffleEnabled,
         repeat = state.repeatMode
     )
+}
+
+/** Keep the old path for a short tail or a list without efficient indexed reads. */
+private fun sessionQueueWindow(queue: List<PlaybackItem>, from: Int): List<PlaybackItem> {
+    if (queue !is RandomAccess || queue.size - from <= 2 * MAX_RESTORED_MUSIC_ITEMS) {
+        return queue.drop(from).take(MAX_RESTORED_MUSIC_ITEMS)
+    }
+    // Same list and validation as drop/take, without first materializing the larger tail.
+    return ArrayList<PlaybackItem>(MAX_RESTORED_MUSIC_ITEMS).apply {
+        for (index in from until from + MAX_RESTORED_MUSIC_ITEMS) add(queue[index])
+    }
 }
 
 /**
