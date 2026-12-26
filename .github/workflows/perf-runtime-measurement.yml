@@ -1,0 +1,120 @@
+name: Runtime measurement fixture (QA only)
+on:
+  pull_request:
+    branches: [DEV]
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-baseline:
+    if: github.head_ref == 'qa/perf-runtime-0090-baseline' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out unchanged production tree plus measurement harness
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+
+      - name: Verify the exact unoptimized baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=55bcee2f01cbe519788f098f899926702f46cd15
+          test "$(git rev-parse HEAD^1)" = "$baseline"
+          expected=$(printf '%s\n' \
+            .github/workflows/perf-runtime-measurement.yml \
+            app/src/test/java/com/beykus/beygram/playback/RuntimePerformanceBaselineTest.kt)
+          actual=$(git diff --name-only "$baseline" HEAD)
+          test "$actual" = "$expected"
+          mkdir runtime-perf-evidence
+          {
+            printf 'baseline=%s\nmerge_sha=%s\n' "$baseline" "$(git rev-parse HEAD)"
+            printf 'image=%s version=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            uname -smr
+            lscpu | grep -E '^(Architecture|CPU\(s\)|Model name):' || true
+          } > runtime-perf-evidence/provenance.txt
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: true
+          gradle-home-cache-excludes: caches/build-cache-1
+
+      - name: Install Android compile SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses > "$RUNNER_TEMP/perf-sdk-licenses.txt" 2>&1 || true
+          "$sdkmanager" --install "platforms;android-36.1"
+          java -version >> runtime-perf-evidence/provenance.txt 2>&1
+          grep '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties >> runtime-perf-evidence/provenance.txt
+
+      - name: Measure on production functions without Android accounts or credentials
+        env:
+          BEYGRAM_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+        run: >-
+          ./gradlew --no-daemon --no-build-cache
+          -PallowMissingTelegramCredentials=true
+          -PtelegramApiId=0 -PtelegramApiHash= -PdiagnosticsApiBaseUrl=
+          :app:testDevDebugUnitTest
+          --tests com.beykus.beygram.playback.RuntimePerformanceBaselineTest
+
+      - name: Save and validate measured samples
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import collections, json, math, pathlib, xml.etree.ElementTree as ET
+          path = pathlib.Path("app/build/test-results/testDevDebugUnitTest/TEST-com.beykus.beygram.playback.RuntimePerformanceBaselineTest.xml")
+          evidence = pathlib.Path("runtime-perf-evidence")
+          xml = ET.parse(path).getroot()
+          assert xml.attrib["tests"] == "3" and all(xml.attrib[k] == "0" for k in ("skipped", "errors", "failures")), xml.attrib
+          rows = [line for line in (xml.findtext("system-out") or "").splitlines() if line.startswith("BG_PERF,")]
+          groups = collections.defaultdict(list)
+          fields = {
+              "resolver": ("jvm_ns", "virtual_ms", "loadChat", "peakLoadChat", "singleMessage"),
+              "window": ("jvm_ns", "allocation_bytes", "indexed_queue_reads"),
+          }
+          for line in rows:
+              marker, kind, scenario, sample, *values = line.split(",")
+              assert len(values) == len(fields[kind]), line
+              groups[(kind, scenario)].append((int(sample), list(map(int, values))))
+          assert sum(kind == "resolver" for kind, _ in groups) == 3
+          assert sum(kind == "window" for kind, _ in groups) == 9
+          summary = {}
+          for (kind, scenario), samples in sorted(groups.items()):
+              assert sorted(i for i, _ in samples) == list(range(48 if kind == "resolver" else 64)), (kind, scenario)
+              metrics = {}
+              for field, column in zip(fields[kind], zip(*(v for _, v in samples)), strict=True):
+                  xs = sorted(column)
+                  metrics[field] = {
+                      "min": xs[0],
+                      "p50": xs[math.ceil(0.5 * len(xs)) - 1],
+                      "p95": xs[math.ceil(0.95 * len(xs)) - 1],
+                      "max": xs[-1],
+                  }
+              summary[f"{kind}/{scenario}"] = {"samples": len(samples), **metrics}
+          (evidence / "samples.csv").write_text("\n".join(rows) + "\n")
+          (evidence / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+          print(json.dumps(summary))
+          PY
+
+      - name: Upload raw isolated measurement evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-runtime-baseline
+          path: |
+            runtime-perf-evidence/
+            app/build/test-results/testDevDebugUnitTest/TEST-com.beykus.beygram.playback.RuntimePerformanceBaselineTest.xml
+          retention-days: 14
+          if-no-files-found: error
